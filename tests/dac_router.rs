@@ -300,6 +300,9 @@ fn hard_cut_error_marks_dac_faulted_and_stays_disarmed() {
 
     router.arm_dac("sim-bad").unwrap();
     router.arm_dac("sim-ok").unwrap();
+    // T157: `arm_dac` only requests the ARM; wait for the status to report it
+    // so the blackout below lands on armed DACs (a blackout cancels a queued ARM).
+    assert!(wait_for(Duration::from_secs(1), || router.statuses().iter().all(|s| s.armed)));
 
     router.blackout_all();
     assert!(wait_for(Duration::from_secs(1), || {

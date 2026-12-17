@@ -19,20 +19,27 @@
 //! arming; and the USB cube (fake transport behind `SharedLaserCubeUsbOutput`)
 //! unplugged mid-stream, both behind a bare router and in the `--multi-dac`
 //! engine. No hardware: every DAC is a `SimulatorDac` or the fake cube.
+//!
+//! T157 (section 6) adds the way back from a fault: Clear Fault
+//! (`POST /api/dac/<id>/clear_fault`, driven over loopback on port 0) works
+//! only while DISARMED, never arms or lights the DAC, and is allowed while
+//! PAUSED; and a per-DAC `arm_dac` never waits on a stalled DAC.
 
 use laser_dac::protocols::lasercube_usb::Sample as CubeSample;
 use laser_dac::LaserPoint;
 use lasercube_control::dac_router::{
-    BlackoutPlane, DacOutput, DacOutputKind, DacOutputStatus, DacRouter, SharedLaserCubeUsbOutput,
-    SimDacFaults, SimulatorDac,
+    BlackoutPlane, ClearFaultError, ClearFaultOutcome, DacOutput, DacOutputKind, DacOutputStatus, DacRouter,
+    SharedLaserCubeUsbOutput, SimDacFaults, SimulatorDac,
 };
 use lasercube_control::events::EventSource;
 use lasercube_control::live::{CubeStatus, NoCamera};
 use lasercube_control::patterns::PatternKind;
 use lasercube_control::safety::{OutputState, SharedSafety};
-use lasercube_control::server::AppState;
+use lasercube_control::server::{serve_http, AppState};
 use lasercube_control::usb_output::{LaserCubeTransport, TransportError, UsbOutputManager};
 use std::collections::BTreeSet;
+use std::io::{Read as _, Write as _};
+use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -152,6 +159,9 @@ impl DacOutput for Recorded {
     }
     fn set_pps(&mut self, pps: u32) -> u32 {
         self.inner.set_pps(pps)
+    }
+    fn clear_fault(&mut self) {
+        self.inner.clear_fault();
     }
 }
 
@@ -1093,4 +1103,405 @@ fn dac_hanging_in_arm_never_holds_up_laser_on_for_the_others() {
     }
     rig.assert_dark("sim-b", bo, on_start, 1, "between BLACKOUT and LASER ON");
     rig.assert_relit("sim-b", on, t1, peak, "after its slow arm");
+}
+
+// ---------------------------------------------------------------------------
+// 6. Clear Fault and per-DAC ARM (T157)
+// ---------------------------------------------------------------------------
+
+/// Serve `state` on a free loopback port through the real HTTP routes.
+fn serve(state: &Arc<AppState>) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind port 0");
+    let port = listener.local_addr().unwrap().port();
+    let s = state.clone();
+    std::thread::spawn(move || serve_http(listener, s, Arc::from(Vec::<String>::new())));
+    port
+}
+
+/// POST the way the console does (same origin, JSON). Returns (status, body).
+fn post(port: u16, path: &str) -> (u16, serde_json::Value) {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    s.set_read_timeout(Some(WAIT)).unwrap();
+    write!(
+        s,
+        "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+    )
+    .unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).unwrap();
+    let code = out.split_whitespace().nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
+    let body = out.split_once("\r\n\r\n").map_or("", |(_, b)| b);
+    (code, serde_json::from_str(body).unwrap_or(serde_json::Value::Null))
+}
+
+fn clear_fault_path(id: &str) -> String {
+    format!("/api/dac/{id}/clear_fault")
+}
+
+/// `id`'s entry in a `/api/state` body's `multi_dac` list.
+fn dac_json<'a>(state: &'a serde_json::Value, id: &str) -> &'a serde_json::Value {
+    state["multi_dac"]
+        .as_array()
+        .and_then(|l| l.iter().find(|d| d["id"] == id))
+        .unwrap_or_else(|| panic!("no {id} in multi_dac: {state}"))
+}
+
+/// Session-log messages of `kind` from `source`.
+fn logged(state: &AppState, source: EventSource, kind: &str) -> Vec<String> {
+    state
+        .events
+        .lock()
+        .unwrap()
+        .since(0)
+        .into_iter()
+        .filter(|e| e.source == source && e.kind == kind)
+        .map(|e| e.message)
+        .collect()
+}
+
+/// ARM -> LASER ON, then BLACKOUT while `id`'s hard cut fails: `id` ends
+/// faulted, every DAC dark, the output DISARMED. Its hard cut works again
+/// afterwards. Returns the lit peak and when the blackout returned.
+fn fault_one(rig: &Rig, id: &str) -> (u16, Instant) {
+    let (_, on) = rig.laser_on();
+    let peak = rig.lit_peak(on);
+    let faults = &rig.sim(id).faults;
+    faults.set_fail_hard_cut(true);
+    let bo = rig.blackout();
+    assert!(
+        wait_until(WAIT, || {
+            let sts = rig.statuses();
+            sts.iter().all(|s| !s.armed) && sts.iter().any(|s| s.id == id && s.faulted)
+        }),
+        "{id} should be faulted after its failed hard cut: {:?}",
+        rig.statuses()
+    );
+    faults.set_fail_hard_cut(false);
+    assert_eq!(rig.state.safety.output_state(), OutputState::Disarmed);
+    (peak, bo)
+}
+
+/// A faulted DAC refuses ARM, per DAC and through LASER ON. Clear Fault
+/// while DISARMED resets the flag and reason, is logged with its source and
+/// the DAC id, and leaves the DAC DISARMED with nothing arming or lighting
+/// it. Only the operator's ARM -> LASER ON then relights it, at the peak.
+#[test]
+fn clear_fault_while_disarmed_then_arm_relights_the_dac() {
+    let rig = Rig::start(&["sim-a", "sim-b", "sim-c"]);
+    let port = serve(&rig.state);
+    let (peak, bo) = fault_one(&rig, "sim-b");
+    let b = rig.sim("sim-b");
+
+    // Refused per DAC, and through the operator's LASER ON.
+    let err = rig.arm_dac("sim-b").expect_err("a faulted DAC must refuse ARM");
+    assert!(err.contains("faulted"), "unexpected refusal: {err}");
+    let (on_start, on) = rig.laser_on();
+    assert!(
+        wait_until(WAIT, || {
+            ["sim-a", "sim-c"].iter().all(|&id| rig.sim(id).log.lit_since(on) >= 3) && b.log.since(on).len() >= 10
+        }),
+        "LASER ON should relight only the healthy DACs: {:?}",
+        rig.statuses()
+    );
+    let st = rig.status("sim-b");
+    assert!(st.faulted && !st.armed, "sim-b must refuse LASER ON's arm: {st:?}");
+    rig.assert_dark("sim-b", bo, Instant::now(), 0, "while faulted, through LASER ON");
+    assert!(on_start > bo);
+
+    // Clear Fault while DISARMED.
+    rig.blackout();
+    let (code, body) = post(port, &clear_fault_path("sim-b"));
+    let cleared = Instant::now();
+    assert_eq!(code, 200, "{body}");
+    let j = dac_json(&body, "sim-b");
+    assert_eq!(j["faulted"], false, "{j}");
+    assert_eq!(j["armed"], false, "{j}");
+    assert!(j["last_error"].is_null(), "the fault reason must be cleared: {j}");
+    let st = rig.status("sim-b");
+    assert!(!st.faulted && !st.armed && st.last_error.is_none(), "{st:?}");
+    let log = logged(&rig.state, EventSource::Ui, "dac");
+    assert!(
+        log.iter().any(|m| m.contains("Fault cleared on DAC 'sim-b'") && m.contains("DISARMED")),
+        "Clear Fault must be logged with the DAC id: {log:?}"
+    );
+
+    // Clearing armed nothing: the engine and the DAC stay DISARMED and dark.
+    assert!(wait_until(WAIT, || b.log.since(cleared).len() >= 20), "the feeder stopped");
+    assert_eq!(rig.state.safety.output_state(), OutputState::Disarmed);
+    let st = rig.status("sim-b");
+    assert!(!st.armed && !st.faulted, "{st:?}");
+    assert_eq!(b.log.lit_since(cleared), 0, "a cleared DAC must stay dark until ARM -> LASER ON");
+    let ev = b.faults.events();
+    let at = ev.iter().rposition(|e| e == "clear_fault").expect("the clear reached sim-b");
+    assert_eq!(ev[at..], ["clear_fault".to_string()], "nothing, and no arm, may follow the clear: {ev:?}");
+
+    // The normal ARM -> LASER ON relights it with the others, at the peak.
+    let (_, on) = rig.laser_on();
+    assert!(
+        wait_until(WAIT, || rig.sims.iter().all(|s| s.log.lit_since(on) >= 3)),
+        "ARM -> LASER ON after Clear Fault should relight every DAC: {:?}",
+        rig.statuses()
+    );
+    let t1 = Instant::now();
+    for s in &rig.sims {
+        rig.assert_relit(s.id, on, t1, peak, "after Clear Fault and ARM -> LASER ON");
+    }
+}
+
+/// Clear Fault is refused (409, JSON error) while the output is ARMED or
+/// LASER ON, and the router refuses an armed DAC on its own. The fault, its
+/// reason and the dark DAC all stay; once DISARMED the clear goes through.
+#[test]
+fn clear_fault_while_armed_or_laser_on_is_refused_and_the_fault_stays() {
+    let rig = Rig::start(&["sim-a", "sim-b", "sim-c"]);
+    let port = serve(&rig.state);
+    let (_, bo) = fault_one(&rig, "sim-b");
+    let b = rig.sim("sim-b");
+
+    // ARMED (step 1, still blanked).
+    rig.state.touch_heartbeat();
+    assert!(rig.state.safety.transition(OutputState::Disarmed, OutputState::Armed));
+    let (code, body) = post(port, &clear_fault_path("sim-b"));
+    assert_eq!(code, 409, "{body}");
+    assert!(body["error"].as_str().unwrap_or("").contains("ARMED"), "{body}");
+    assert_eq!(body["dac"], "sim-b");
+    assert!(rig.status("sim-b").faulted, "a refused clear must keep the fault");
+
+    // LASER ON.
+    rig.state.laser_on_by(EventSource::Ui);
+    assert_eq!(rig.state.safety.output_state(), OutputState::LaserOn);
+    let on = Instant::now();
+    assert!(wait_until(WAIT, || ["sim-a", "sim-c"].iter().all(|&id| rig.sim(id).log.lit_since(on) >= 3)));
+    let (code, body) = post(port, &clear_fault_path("sim-b"));
+    assert_eq!(code, 409, "{body}");
+    assert!(body["error"].as_str().unwrap_or("").contains("LASER ON"), "{body}");
+
+    // Below the engine check, the router itself refuses an armed DAC.
+    assert!(wait_until(WAIT, || rig.status("sim-a").armed));
+    let refused = rig.state.multi_dac.lock().unwrap().as_ref().unwrap().clear_fault("sim-a").err();
+    assert!(
+        matches!(&refused, Some(ClearFaultError::Refused(e)) if e.contains("armed")),
+        "the router must refuse to clear an armed DAC: {refused:?}"
+    );
+
+    // The fault, its reason and the darkness all stayed.
+    assert!(wait_until(WAIT, || b.log.since(on).len() >= 10));
+    let st = rig.status("sim-b");
+    assert!(st.faulted && !st.armed, "{st:?}");
+    assert!(st.last_error.as_deref().is_some_and(|e| e.contains("hard cut failed")), "{st:?}");
+    rig.assert_dark("sim-b", bo, Instant::now(), 0, "through both refused clears");
+    let log = logged(&rig.state, EventSource::Ui, "dac");
+    assert_eq!(
+        log.iter().filter(|m| m.starts_with("Clear fault refused on DAC 'sim-b'")).count(),
+        2,
+        "both refusals must be logged: {log:?}"
+    );
+
+    // DISARMED again: now it clears.
+    rig.blackout();
+    let (code, body) = post(port, &clear_fault_path("sim-b"));
+    assert_eq!(code, 200, "{body}");
+    assert_eq!(dac_json(&body, "sim-b")["faulted"], false);
+}
+
+/// Router level with lit frames flowing the whole time (no engine, no
+/// safety state to hold the frames back): a cleared DAC stays disarmed and
+/// puts out only dark chunks beside a lit, armed sibling until it is
+/// explicitly armed. A second clear finds nothing to clear.
+#[test]
+fn clearing_a_fault_never_arms_or_lights_the_dac_while_lit_frames_flow() {
+    let plane = BlackoutPlane::new();
+    let mut router = DacRouter::new(plane.clone());
+    let fa = SimDacFaults::connected();
+    let fb = SimDacFaults::connected();
+    let (la, lb) = (ChunkLog::default(), ChunkLog::default());
+    for (id, f, log) in [("sim-a", &fa, &la), ("sim-b", &fb, &lb)] {
+        router.add_dac(Box::new(Recorded {
+            inner: Box::new(SimulatorDac::new(id, plane.clone(), f.clone())),
+            log: log.clone(),
+        }));
+    }
+    let router = Arc::new(router);
+    let stop = Arc::new(AtomicBool::new(false));
+    let feeder = {
+        let (router, stop, frame) = (router.clone(), stop.clone(), circle(300));
+        std::thread::spawn(move || {
+            while !stop.load(Ordering::SeqCst) {
+                router.send_frame_all(frame.clone());
+                std::thread::sleep(TICK);
+            }
+        })
+    };
+    let status = |id: &str| router.statuses().into_iter().find(|s| s.id == id).unwrap();
+
+    let start = Instant::now();
+    router.arm_dac("sim-a").expect("arm sim-a");
+    router.arm_dac("sim-b").expect("arm sim-b");
+    assert!(wait_until(WAIT, || la.lit_since(start) >= 3 && lb.lit_since(start) >= 3));
+
+    fb.set_fail_hard_cut(true);
+    router.blackout_all();
+    assert!(wait_until(WAIT, || status("sim-b").faulted && !status("sim-a").armed));
+    fb.set_fail_hard_cut(false);
+    plane.clear();
+    let rearm_a = Instant::now();
+    router.arm_dac("sim-a").expect("re-arm the healthy DAC");
+    assert!(wait_until(WAIT, || la.lit_since(rearm_a) >= 3));
+    let err = router.arm_dac("sim-b").expect_err("a faulted DAC must refuse ARM");
+    assert!(err.contains("faulted"), "{err}");
+
+    let cleared = Instant::now();
+    let ticket = router.clear_fault("sim-b").expect("sim-b is disarmed");
+    assert_eq!(ticket.wait(WAIT), Ok(ClearFaultOutcome::Cleared));
+    assert!(wait_until(WAIT, || lb.since(cleared).len() >= 20));
+    let st = status("sim-b");
+    assert!(!st.faulted && !st.armed && st.last_error.is_none(), "{st:?}");
+    assert_eq!(lb.lit_since(cleared), 0, "a cleared DAC must put out no lit chunk until it is armed");
+    assert!(la.lit_since(cleared) >= 20, "the armed sibling must keep streaming lit");
+    assert_eq!(
+        fb.events(),
+        ["arm", "disarm", "hard_cut_err", "clear_fault"],
+        "clearing must never arm"
+    );
+    let again = router.clear_fault("sim-b").expect("nothing to refuse").wait(WAIT);
+    assert_eq!(again, Ok(ClearFaultOutcome::NotFaulted));
+
+    let rearm_b = Instant::now();
+    router.arm_dac("sim-b").expect("explicit ARM after the clear");
+    assert!(wait_until(WAIT, || lb.lit_since(rearm_b) >= 3), "explicitly armed sim-b never lit");
+    stop.store(true, Ordering::SeqCst);
+    feeder.join().unwrap();
+}
+
+/// An unknown DAC id is a 404 with a JSON error, and so is any id when
+/// `--multi-dac` is off. Neither changes anything.
+#[test]
+fn clear_fault_on_an_unknown_dac_is_404() {
+    let rig = Rig::start(&["sim-a"]);
+    let port = serve(&rig.state);
+    let (code, body) = post(port, &clear_fault_path("nope"));
+    assert_eq!(code, 404, "{body}");
+    assert_eq!(body["dac"], "nope");
+    assert!(body["error"].as_str().unwrap_or("").contains("unknown DAC 'nope'"), "{body}");
+    // The id is percent-decoded before the lookup.
+    let (code, body) = post(port, &clear_fault_path("sim%2Dz"));
+    assert_eq!((code, &body["dac"]), (404, &serde_json::json!("sim-z")), "{body}");
+    assert_eq!(rig.state.safety.output_state(), OutputState::Disarmed);
+    assert!(rig.statuses().iter().all(|s| !s.armed && !s.faulted));
+
+    let plain = AppState::with_camera(false, 0, Box::new(NoCamera));
+    let port = serve(&plain);
+    let (code, body) = post(port, &clear_fault_path("sim-1"));
+    assert_eq!(code, 404, "{body}");
+    assert!(body["error"].as_str().unwrap_or("").contains("multi-DAC routing is off"), "{body}");
+}
+
+/// `arm_dac` never waits on the DAC (it holds the `multi_dac` lock, which
+/// the feeder needs): on a DAC stuck in a 2 s write it is refused as busy at
+/// once, and on a DAC that hangs 2 s in its arm it returns "requested" at
+/// once. The other two DACs never go `STALL_LIMIT` without a chunk and stay
+/// lit at their peak; the slow DAC's status reports the arm when it lands.
+#[test]
+fn arm_dac_on_a_stalled_dac_returns_promptly_and_the_others_keep_streaming() {
+    let rig = Rig::start(&["sim-a", "sim-b", "sim-c"]);
+    let (_, on) = rig.laser_on();
+    let peak = rig.lit_peak(on);
+    let t0 = Instant::now();
+    let b = rig.sim("sim-b");
+
+    // Stuck in a write: its queue is full, so the ARM is refused at once.
+    b.faults.set_stall_ms(STALL.as_millis() as u64);
+    let stuck_at = rig.wait_stuck("sim-b");
+    let asked = Instant::now();
+    let res = rig.arm_dac("sim-b");
+    let took = asked.elapsed();
+    assert!(took < STALL_LIMIT, "arm_dac on a DAC stuck in a write took {took:?}");
+    assert!(res.as_ref().is_err_and(|e| e.contains("busy")), "{res:?}");
+    b.faults.set_stall_ms(0);
+    assert!(wait_until(WAIT, || b.log.since(stuck_at).len() >= 5), "sim-b never came back");
+
+    // Drop and return, so sim-b is connected and disarmed beside lit siblings.
+    b.faults.trigger_drop();
+    assert!(wait_until(WAIT, || !rig.status("sim-b").connected));
+    b.faults.simulate_return();
+    let back = Instant::now();
+    assert!(wait_until(WAIT, || b.log.since(back).iter().filter(|c| c.ok).count() >= 10));
+    assert!(!rig.status("sim-b").armed);
+
+    // Hangs 2 s in its arm: "requested" at once, armed when it lands.
+    b.faults.set_arm_stall_ms(STALL.as_millis() as u64);
+    let asked = Instant::now();
+    let res = rig.arm_dac("sim-b");
+    let took = asked.elapsed();
+    assert!(took < STALL_LIMIT, "arm_dac on a DAC hanging in its arm took {took:?}");
+    assert_eq!(res, Ok(()), "the ARM should be requested");
+    assert!(!rig.status("sim-b").armed, "the slow arm cannot have landed yet");
+    assert!(
+        wait_until(WAIT, || rig.status("sim-b").armed && b.log.lit_since(asked) >= 3),
+        "sim-b's status should report the arm once it lands: {:?}",
+        rig.status("sim-b")
+    );
+    b.faults.set_arm_stall_ms(0);
+    assert!(asked.elapsed() >= STALL, "the arm stall was not injected");
+    let t1 = Instant::now();
+
+    for id in ["sim-a", "sim-c"] {
+        rig.assert_on_time(id, t0, t1);
+        rig.assert_lit(id, t0, t1, peak);
+    }
+    rig.assert_relit("sim-b", asked, t1, peak, "after its slow arm");
+}
+
+/// PAUSED (`PAUSE.json`) keeps ARM and LASER ON refused (423) as before, but
+/// Clear Fault still works: it only clears a flag and never arms.
+#[test]
+fn clear_fault_works_while_paused_but_arm_stays_refused() {
+    let dir = std::env::temp_dir().join(format!("lc-t157-paused-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    lasercube_control::pause::cli(&dir, "set", Some("T157-TEST")).expect("set the pause");
+
+    // Pauses apply with USB output on; no cube is opened and no feeder runs.
+    let state = AppState::with_camera(true, 0, Box::new(NoCamera));
+    *state.pause_dir.lock().unwrap() = Some(dir.clone());
+    assert!(state.paused_reason().is_some(), "the test pause should be in force");
+    let plane = BlackoutPlane::new();
+    let mut router = DacRouter::new(plane.clone());
+    let fb = SimDacFaults::connected();
+    router.add_dac(Box::new(SimulatorDac::new("sim-a", plane.clone(), SimDacFaults::connected())));
+    router.add_dac(Box::new(SimulatorDac::new("sim-b", plane, fb.clone())));
+    *state.multi_dac.lock().unwrap() = Some(router);
+    let status = |id: &str| {
+        let g = state.multi_dac.lock().unwrap();
+        g.as_ref().unwrap().statuses().into_iter().find(|s| s.id == id).unwrap()
+    };
+
+    fb.set_fail_hard_cut(true);
+    state.blackout_by(EventSource::Ui, Some("T157 pause check"));
+    assert!(wait_until(WAIT, || status("sim-b").faulted), "sim-b should fault: {:?}", status("sim-b"));
+    fb.set_fail_hard_cut(false);
+
+    let port = serve(&state);
+    let (code, body) = post(port, "/api/arm_step");
+    assert_eq!(code, 423, "ARM must stay refused while PAUSED: {body}");
+    assert_eq!(body["paused"], true);
+
+    let (code, body) = post(port, &clear_fault_path("sim-b"));
+    assert_eq!(code, 200, "Clear Fault must work while PAUSED: {body}");
+    assert_eq!(dac_json(&body, "sim-b")["faulted"], false, "{body}");
+
+    let (code, _) = post(port, "/api/arm_step");
+    assert_eq!(code, 423, "clearing must not lift the pause");
+    let (code, _) = post(port, "/api/laser_on");
+    assert_eq!(code, 423);
+    assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+    for id in ["sim-a", "sim-b"] {
+        let st = status(id);
+        assert!(!st.armed && !st.faulted, "{st:?}");
+    }
+    assert!(!fb.events().contains(&"arm".to_string()), "nothing may arm while PAUSED: {:?}", fb.events());
+
+    let router = state.multi_dac.lock().unwrap().take();
+    drop(router);
+    let _ = std::fs::remove_dir_all(&dir);
 }

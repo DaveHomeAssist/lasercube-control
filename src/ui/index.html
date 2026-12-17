@@ -462,6 +462,13 @@
 
   #usbState { font-size: 11px; color: var(--ink-2); }
   .usb-btns { display: flex; gap: 6px; }
+  /* T157 multi-DAC outputs: one row per DAC, Clear Fault next to a faulted one. */
+  #dacList { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  #dacList li { display: flex; align-items: center; gap: 8px; min-height: 30px; font-size: 11px; }
+  #dacList .dac-id { flex: 1; font-family: var(--mono); color: var(--ink); }
+  #dacList .dac-state { font-family: var(--mono); color: var(--ink-2); }
+  #dacList li.faulted .dac-state { color: var(--amber); font-weight: 700; }
+  #dacList button { min-height: 30px; padding: 0 8px; font-size: 11px; }
 
   /* session event log: newest first, scrolls inside its own frame */
   #logSection { flex: none; }
@@ -502,7 +509,7 @@
     .controls > .tabs { grid-column: 1; grid-row: 1; }
     .controls > #panelShow, .controls > #panelBurn { grid-column: 1; grid-row: 2 / span 2; }
     .controls > .safety { grid-column: 2; grid-row: 1 / span 2; }
-    .controls > #usbSection { grid-column: 1; }
+    .controls > #usbSection, .controls > #dacSection { grid-column: 1; }
     .controls > #logSection { grid-column: 2; grid-row: 3; min-height: 0; }
     #logSection .log { height: auto; flex: 1; }
     .dock { border-top: 0; border-left: 1px solid var(--hair); justify-content: flex-start; padding: 18px; }
@@ -914,6 +921,13 @@
               <button id="btnUsbDisc">Disconnect</button>
             </div>
           </div>
+        </div>
+
+        <!-- T157: multi-DAC outputs (shown with --multi-dac only) -->
+        <div id="dacSection" class="section" style="display:none">
+          <h2>DAC Outputs <span class="hint">--multi-dac</span></h2>
+          <ul id="dacList" aria-label="Multi-DAC outputs"></ul>
+          <div class="hint mono" id="dacNote" role="status" aria-live="polite"></div>
         </div>
 
         <!-- SESSION EVENT LOG -->
@@ -1385,6 +1399,59 @@ document.getElementById('clipFps').addEventListener('input', async () => {
 document.getElementById('btnUsbConn').onclick = async () => { state = await post('/api/usb/connect'); render(); };
 document.getElementById('btnUsbDisc').onclick = async () => { state = await post('/api/usb/disconnect'); render(); };
 
+// T157: multi-DAC rows (--multi-dac). A DAC whose hard cut failed in a
+// blackout is FAULTED and refuses ARM. Clear Fault works only while DISARMED
+// and never arms it: light comes back through ARM, then LASER ON.
+let dacKey = '';
+function renderDacs(s) {
+  const dacs = s.multi_dac || [];
+  document.getElementById('dacSection').style.display = dacs.length ? 'flex' : 'none';
+  const disarmed = s.output_state === 'disarmed';
+  const key = JSON.stringify([disarmed, dacs.map(d => [d.id, d.connected, d.armed, d.faulted, d.last_error])]);
+  if (key === dacKey) return; // rebuild only on change, so a focused button survives the 50 ms poll
+  dacKey = key;
+  const list = document.getElementById('dacList');
+  list.innerHTML = '';
+  for (const d of dacs) {
+    const li = document.createElement('li');
+    li.className = d.faulted ? 'faulted' : '';
+    const id = document.createElement('span');
+    id.className = 'dac-id'; id.textContent = d.id;
+    const st = document.createElement('span');
+    st.className = 'dac-state';
+    st.textContent = d.faulted ? 'FAULTED' : !d.connected ? 'OFFLINE' : d.armed ? 'ARMED' : 'DISARMED';
+    if (d.last_error) st.title = d.last_error;
+    li.append(id, st);
+    if (d.faulted) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.textContent = 'Clear fault';
+      b.disabled = !disarmed;
+      b.title = disarmed
+        ? 'Clear the fault flag. The DAC stays DISARMED until ARM, then LASER ON.'
+        : 'BLACKOUT first: Clear Fault works only while DISARMED.';
+      b.onclick = () => clearDacFault(d.id);
+      li.append(b);
+    }
+    list.append(li);
+  }
+}
+async function clearDacFault(id) {
+  const note = document.getElementById('dacNote');
+  try {
+    const res = await fetch('/api/dac/' + encodeURIComponent(id) + '/clear_fault', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}'
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) { note.textContent = body.error || `Clear fault failed (${res.status})`; return; }
+    note.textContent = res.status === 202
+      ? `${id}: clear requested (DAC busy)`
+      : `${id}: fault cleared · stays DISARMED until ARM → LASER ON`;
+    state = body; render();
+  } catch (e) {
+    note.textContent = 'Clear fault failed: ' + e.message;
+  }
+}
+
 function toPx(x, y) { return [(x + 1) * 0.5 * canvas.width, (1 - (y + 1) * 0.5) * canvas.height]; }
 
 // ---------- Display-only helpers (no engine traffic) ----------
@@ -1823,6 +1890,7 @@ function render() {
   if (s.allow_usb) {
     document.getElementById('usbState').textContent = s.usb.connected ? (s.usb.device_id || 'Connected') : 'Disconnected';
   }
+  renderDacs(s);
 
   decorate(s);
   drawScope(s);

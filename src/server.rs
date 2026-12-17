@@ -53,6 +53,10 @@ const FEEDER_TICK: Duration = Duration::from_millis(16);
 /// T45: building one frame (pattern / clip / framing / cached burn job) plus the
 /// safety filter must fit in a quarter of a feeder tick, leaving the rest for USB.
 pub const FRAME_BUILD_BUDGET: Duration = Duration::from_millis(4);
+/// T157: how long a Clear Fault waits for the DAC's worker, after the
+/// `multi_dac` lock is released. A DAC stuck in a write answers later: the
+/// clear is then reported as requested and `/api/state` shows when it lands.
+pub const CLEAR_FAULT_WAIT: Duration = Duration::from_millis(250);
 const WATCHDOG_POLL: Duration = Duration::from_millis(10);
 /// T143: while USB output is ARMED or LASER ON, the feeder re-reads the
 /// project pause sources this often (a few small file reads, never per frame).
@@ -312,6 +316,56 @@ impl AppState {
     /// Record one entry in the session event log.
     pub fn log_event(&self, source: EventSource, kind: &'static str, message: impl Into<String>) {
         self.events.lock().unwrap().push(source, kind, message);
+    }
+
+    /// T157: operator Clear Fault on one `--multi-dac` output (a DAC whose
+    /// hard cut failed in a blackout is faulted and refuses ARM, T133).
+    ///
+    /// Only while the output is DISARMED: refused (fault kept) while ARMED or
+    /// LASER ON, or while the DAC itself reports armed. It clears the fault
+    /// flag and reason and nothing else: it never arms, never clears the
+    /// blackout plane and never sends a frame, so the DAC stays DISARMED until
+    /// a normal ARM -> LASER ON. Allowed while PAUSED (it lights nothing;
+    /// ARM stays refused). Logged with its source and the DAC id.
+    ///
+    /// The DISARMED check runs under the `multi_dac` lock, which LASER ON
+    /// takes for `arm_all`, so the clear is queued before any later ARM. The
+    /// wait for the worker (`CLEAR_FAULT_WAIT`) runs after the lock is
+    /// released, so a stalled DAC never holds up the feeder.
+    pub fn clear_dac_fault_by(
+        &self,
+        source: EventSource,
+        id: &str,
+    ) -> Result<crate::dac_router::ClearFaultOutcome, crate::dac_router::ClearFaultError> {
+        use crate::dac_router::{ClearFaultError, ClearFaultOutcome};
+        let ticket = {
+            let router = self.multi_dac.lock().unwrap();
+            match router.as_ref() {
+                None => Err(ClearFaultError::UnknownDac(
+                    "multi-DAC routing is off (start with --multi-dac)".to_string(),
+                )),
+                Some(router) => match self.safety.output_state() {
+                    OutputState::Disarmed => router.clear_fault(id),
+                    other => Err(ClearFaultError::Refused(format!(
+                        "output is {}; BLACKOUT first (Clear Fault works only while DISARMED)",
+                        state_label(other)
+                    ))),
+                },
+            }
+        };
+        let result = ticket.and_then(|t| t.wait(CLEAR_FAULT_WAIT));
+        let msg = match &result {
+            Ok(ClearFaultOutcome::Cleared) => {
+                format!("Fault cleared on DAC '{id}' · stays DISARMED until ARM → LASER ON")
+            }
+            Ok(ClearFaultOutcome::NotFaulted) => format!("Clear fault on DAC '{id}': not faulted, nothing to clear"),
+            Ok(ClearFaultOutcome::Requested) => format!(
+                "Clear fault requested on DAC '{id}' (DAC busy; its status shows when it lands) · stays DISARMED"
+            ),
+            Err(e) => format!("Clear fault refused on DAC '{id}': {e}"),
+        };
+        self.log_event(source, "dac", msg);
+        result
     }
 
     /// The current show (cues, scan rate, full safety config) as a `.lcc` document.
@@ -1882,9 +1936,9 @@ pub fn run_server(
     spawn_feeder_with_hang(state.clone(), child.hang_safety_loop_after);
 
     let listener = TcpListener::bind(format!("127.0.0.1:{port}"))?;
-    // `--port 0` takes a free port from the OS; everything below uses the real one.
+    // `--port 0` takes a free port from the OS; everything below (and
+    // `serve_http`, which reads it back from the listener) uses the real one.
     let addr = listener.local_addr()?;
-    let port = addr.port();
     println!("lasercube-control v1 operator UI running at http://{addr}");
     println!(
         "Mode: {} | OSC: udp://127.0.0.1:{osc_port} | State: DISARMED",
@@ -1897,6 +1951,16 @@ pub fn run_server(
         );
     }
 
+    serve_http(listener, state, extra_hosts);
+    Ok(())
+}
+
+/// The HTTP accept loop: one thread per connection, every request through
+/// `check_request` and the real routes. Runs until the listener fails.
+/// `run_server` uses it; integration tests serve an `AppState` they built
+/// (with simulator DAC fault hooks) on a port-0 listener (T157).
+pub fn serve_http(listener: TcpListener, state: Arc<AppState>, extra_hosts: Arc<[String]>) {
+    let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
     for stream in listener.incoming() {
         match stream {
             Ok(stream) => {
@@ -1909,7 +1973,6 @@ pub fn run_server(
             Err(e) => log::error!("Accept error: {e}"),
         }
     }
-    Ok(())
 }
 
 /// Validate `--allow-host` entries and return them normalised (lowercase `host:port`).
@@ -2377,6 +2440,28 @@ pub(crate) fn handle_connection(
             let json = format!("{{\"armed\":{}}}", state.safety.is_laser_on());
             send_response(&mut stream, "200 OK", "application/json", json.as_bytes())
         }
+        ("POST", p) if dac_action(p).is_some_and(|(_, action)| action == "clear_fault") => {
+            // T157: `/api/dac/<id>/clear_fault`. Not PAUSE-gated: it never
+            // arms (ARM and LASER ON stay 423 while PAUSED).
+            use crate::dac_router::{ClearFaultError, ClearFaultOutcome};
+            let id = dac_action(p).map(|(id, _)| percent_decode(id)).unwrap_or_default();
+            match state.clear_dac_fault_by(EventSource::Ui, &id) {
+                Ok(ClearFaultOutcome::Requested) => {
+                    send_json_status(&mut stream, "202 Accepted", &build_state_response(state))
+                }
+                Ok(_) => send_json(&mut stream, &build_state_response(state)),
+                Err(ClearFaultError::UnknownDac(e)) => send_json_status(
+                    &mut stream,
+                    "404 Not Found",
+                    &serde_json::json!({ "error": e, "dac": id }),
+                ),
+                Err(ClearFaultError::Refused(e)) => send_json_status(
+                    &mut stream,
+                    "409 Conflict",
+                    &serde_json::json!({ "error": e, "dac": id }),
+                ),
+            }
+        }
         _ => send_response(&mut stream, "404 Not Found", "text/plain", b"Not Found"),
     }
 }
@@ -2411,6 +2496,13 @@ fn percent_decode(s: &str) -> String {
         i += 1;
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+/// `/api/dac/<id>/<action>` split into the raw (still percent-encoded) id and
+/// the action (T157). `None` for any other path, or an empty id or action.
+fn dac_action(path: &str) -> Option<(&str, &str)> {
+    let (id, action) = path.strip_prefix("/api/dac/")?.rsplit_once('/')?;
+    (!id.is_empty() && !action.is_empty()).then_some((id, action))
 }
 
 fn query_param<'a>(path: &'a str, key: &str) -> Option<&'a str> {
@@ -2669,8 +2761,12 @@ fn build_state_response(state: &AppState) -> StateResponse {
 }
 
 fn send_json<T: Serialize>(stream: &mut TcpStream, value: &T) -> std::io::Result<()> {
+    send_json_status(stream, "200 OK", value)
+}
+
+fn send_json_status<T: Serialize>(stream: &mut TcpStream, status: &str, value: &T) -> std::io::Result<()> {
     let json = serde_json::to_vec(value).unwrap_or_default();
-    send_response(stream, "200 OK", "application/json", &json)
+    send_response(stream, status, "application/json", &json)
 }
 
 /// 423 Locked with a JSON reason: the cube is PAUSED.

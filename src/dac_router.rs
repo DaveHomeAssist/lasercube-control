@@ -8,7 +8,7 @@ use crate::usb_output::UsbOutputManager;
 use laser_dac::LaserPoint;
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{self, SyncSender, TrySendError};
+use std::sync::mpsc::{self, RecvTimeoutError, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -82,6 +82,11 @@ pub trait DacOutput: Send {
     fn hard_cut(&mut self) -> Result<(), String>;
     fn send_frame(&mut self, points: &[LaserPoint]) -> Result<(), String>;
     fn set_pps(&mut self, pps: u32) -> u32;
+    /// T157: operator Clear Fault. Reset this DAC's fault flag and fault
+    /// reason. `DacRouter` calls it only while the DAC is disarmed. It must
+    /// not arm, enable output or send data: the DAC stays disarmed until an
+    /// explicit ARM.
+    fn clear_fault(&mut self);
 }
 
 /// Adapter wrapping the existing `UsbOutputManager` behind `DacOutput`.
@@ -178,6 +183,12 @@ impl DacOutput for LaserCubeUsbOutput {
 
     fn set_pps(&mut self, pps: u32) -> u32 {
         self.manager.set_pps(pps)
+    }
+
+    fn clear_fault(&mut self) {
+        // The USB manager's own `last_error` is its connection history, not a
+        // router fault, so it is left alone.
+        self.faulted = false;
     }
 }
 
@@ -298,6 +309,11 @@ impl DacOutput for SharedLaserCubeUsbOutput {
 
     fn set_pps(&mut self, pps: u32) -> u32 {
         self.manager.lock().unwrap().set_pps(pps)
+    }
+
+    fn clear_fault(&mut self) {
+        // Flag only: no USB traffic, and the manager's `last_error` stays.
+        self.faulted = false;
     }
 }
 
@@ -517,11 +533,22 @@ impl DacOutput for SimulatorDac {
         self.pps = pps.clamp(1_000, 25_000);
         self.pps
     }
+
+    fn clear_fault(&mut self) {
+        self.faulted = false;
+        self.last_error = None;
+        self.faults.inner.lock().unwrap().events.push("clear_fault".to_string());
+    }
 }
 
 enum DacCmd {
-    Arm(mpsc::SyncSender<Result<(), String>>),
+    /// `epoch`: the blackout epoch when the ARM was requested. A BLACKOUT
+    /// that lands before the worker gets to it cancels it (T157).
+    Arm { epoch: u64 },
     Blackout,
+    /// T157: `faults` is how many faults the worker had raised when the clear
+    /// was requested, so it never clears one the operator could not have seen.
+    ClearFault { faults: u64, reply: SyncSender<Result<(), String>> },
     Frame(Arc<Vec<LaserPoint>>),
     SetPps(u32),
 }
@@ -530,7 +557,74 @@ struct DacWorker {
     id: String,
     tx: Option<SyncSender<DacCmd>>,
     status: Arc<Mutex<DacOutputStatus>>,
+    /// Faults this worker has raised (failed hard cuts), never reset. Bumped
+    /// under the `status` lock together with the status that shows the fault.
+    faults: Arc<AtomicU64>,
     handle: Option<std::thread::JoinHandle<()>>,
+}
+
+/// T157: why `DacRouter::clear_fault` did not clear a fault.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ClearFaultError {
+    /// No DAC with that id, or no multi-DAC router (HTTP 404).
+    UnknownDac(String),
+    /// Not now: the output or the DAC is ARMED / LASER ON, its worker is busy
+    /// or gone, or it faulted again after the request (HTTP 409). The fault
+    /// stays.
+    Refused(String),
+}
+
+impl std::fmt::Display for ClearFaultError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnknownDac(e) | Self::Refused(e) => f.write_str(e),
+        }
+    }
+}
+
+/// T157: what a Clear Fault did. None of these arms the DAC.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum ClearFaultOutcome {
+    /// Fault flag and reason cleared; the DAC stays disarmed.
+    Cleared,
+    /// The DAC was not faulted; nothing changed.
+    NotFaulted,
+    /// Queued behind a DAC still busy after the wait (stuck in a write);
+    /// `statuses()` shows the result when it lands.
+    Requested,
+}
+
+/// T157: a Clear Fault handed to one DAC's worker. Getting one never waits;
+/// `wait` does, so call it only after releasing the `multi_dac` lock.
+#[must_use]
+pub struct ClearFaultTicket(Option<mpsc::Receiver<Result<(), String>>>);
+
+impl ClearFaultTicket {
+    /// Wait up to `timeout` for the worker's answer.
+    pub fn wait(self, timeout: Duration) -> Result<ClearFaultOutcome, ClearFaultError> {
+        let Some(rx) = self.0 else {
+            return Ok(ClearFaultOutcome::NotFaulted);
+        };
+        match rx.recv_timeout(timeout) {
+            Ok(Ok(())) => Ok(ClearFaultOutcome::Cleared),
+            Ok(Err(e)) => Err(ClearFaultError::Refused(e)),
+            Err(RecvTimeoutError::Timeout) => Ok(ClearFaultOutcome::Requested),
+            Err(RecvTimeoutError::Disconnected) => {
+                Err(ClearFaultError::Refused("DAC worker shut down; nothing cleared".to_string()))
+            }
+        }
+    }
+}
+
+/// A worker's status as published: a worker-level fault always shows as
+/// faulted and disarmed.
+fn worker_status(dac: &dyn DacOutput, worker_faulted: bool) -> DacOutputStatus {
+    let mut st = dac.status();
+    if worker_faulted {
+        st.faulted = true;
+        st.armed = false;
+    }
+    st
 }
 
 /// Multi-DAC router with isolated per-DAC worker threads and one shared
@@ -568,12 +662,17 @@ impl DacRouter {
         let id = dac.id().to_string();
         let status = Arc::new(Mutex::new(dac.status()));
         let status_bg = status.clone();
+        let faults = Arc::new(AtomicU64::new(0));
+        let faults_bg = faults.clone();
         let plane_bg = self.plane.clone();
+        // Read before the thread starts, so a BLACKOUT that lands before the
+        // worker first runs is still applied to this DAC (T157).
+        let start_epoch = self.plane.epoch();
         let (tx, rx) = mpsc::sync_channel::<DacCmd>(4);
 
         let handle = std::thread::spawn(move || {
             let mut pps = 25_000u32;
-            let mut last_blackout_epoch = plane_bg.epoch();
+            let mut last_blackout_epoch = start_epoch;
             let mut worker_faulted = false;
 
             let apply_blackout = |dac: &mut Box<dyn DacOutput>,
@@ -586,14 +685,18 @@ impl DacRouter {
                 let cut_res = dac.hard_cut();
                 let mut st = dac.status();
                 st.armed = false;
+                // Count the fault and publish it under one lock, so a Clear
+                // Fault never sees the new count with the old status (T157).
+                let mut published = status_bg.lock().unwrap();
                 if let Err(err) = cut_res {
                     *worker_faulted = true;
+                    faults_bg.fetch_add(1, Ordering::SeqCst);
                     st.faulted = true;
                     st.last_error = Some(err);
                 } else if *worker_faulted {
                     st.faulted = true;
                 }
-                *status_bg.lock().unwrap() = st;
+                *published = st;
             };
 
             while let Ok(cmd) = rx.recv() {
@@ -604,18 +707,40 @@ impl DacRouter {
                 }
 
                 match cmd {
-                    DacCmd::Arm(reply) => {
+                    DacCmd::Arm { epoch } => {
+                        // Nobody waits for this result (T147 / T157): the
+                        // published status reports it.
                         let res = if worker_faulted {
                             Err(format!("DAC '{}' is faulted; stays disarmed", dac.id()))
+                        } else if plane_bg.epoch() != epoch {
+                            Err(format!(
+                                "DAC '{}': a BLACKOUT landed after this ARM was requested; stays disarmed",
+                                dac.id()
+                            ))
                         } else {
                             dac.arm()
                         };
-                        let mut st = dac.status();
-                        if worker_faulted {
-                            st.faulted = true;
-                            st.armed = false;
+                        if let Err(e) = res {
+                            log::info!("ARM not applied: {e}");
                         }
-                        *status_bg.lock().unwrap() = st;
+                        *status_bg.lock().unwrap() = worker_status(dac.as_ref(), worker_faulted);
+                    }
+                    DacCmd::ClearFault { faults: seen, reply } => {
+                        // T157: flag only. Never arms, never sends a frame;
+                        // the DAC stays disarmed until an explicit ARM.
+                        let res = if faults_bg.load(Ordering::SeqCst) != seen {
+                            Err(format!(
+                                "DAC '{}' faulted again after this clear was requested; still faulted, check it and clear again",
+                                dac.id()
+                            ))
+                        } else if dac.status().armed {
+                            Err(format!("DAC '{}' is armed; BLACKOUT first", dac.id()))
+                        } else {
+                            dac.clear_fault();
+                            worker_faulted = false;
+                            Ok(())
+                        };
+                        *status_bg.lock().unwrap() = worker_status(dac.as_ref(), worker_faulted);
                         let _ = reply.send(res);
                     }
                     DacCmd::Blackout => {
@@ -667,6 +792,7 @@ impl DacRouter {
             id,
             tx: Some(tx),
             status,
+            faults,
             handle: Some(handle),
         });
     }
@@ -677,13 +803,13 @@ impl DacRouter {
     /// frame on every DAC, so a DAC stuck in a write or a slow arm can't hold
     /// up LASER ON, or the caller's `multi_dac` lock and with it the feeder,
     /// for the others. A DAC whose queue is full because it is stuck misses
-    /// this arm and stays disarmed until it is re-armed.
+    /// this arm and stays disarmed until it is re-armed. A queued arm that a
+    /// BLACKOUT overtakes is dropped (T157).
     pub fn arm_all(&self) {
+        let epoch = self.plane.epoch();
         for w in &self.workers {
             if let Some(tx) = &w.tx {
-                // Nobody waits for the reply; the worker's send just fails.
-                let (reply, _) = mpsc::sync_channel(1);
-                let _ = tx.try_send(DacCmd::Arm(reply));
+                let _ = tx.try_send(DacCmd::Arm { epoch });
             }
         }
     }
@@ -701,7 +827,23 @@ impl DacRouter {
         }
     }
 
-    /// Arm one specific DAC by id (only succeeds if blackout plane is cleared).
+    /// Request an ARM of one DAC by id (an explicit operator re-arm).
+    ///
+    /// T157: never waits on the worker, the same rule as `arm_all` (T147), so
+    /// a DAC stuck in a write or a slow arm can't hold the caller's
+    /// `multi_dac` lock, and with it the feeder, for the other DACs.
+    ///
+    /// `Ok(())` means *requested*: the ARM is queued ahead of the DAC's next
+    /// frame, and `statuses()` reports the outcome (`armed`). It is refused at
+    /// once if the DAC is unknown, faulted (T133: Clear Fault first), the
+    /// blackout plane is tripped, or its queue is full (stuck in a write; it
+    /// stays disarmed, try again). A BLACKOUT that lands before the worker
+    /// gets to the ARM cancels it.
+    ///
+    /// This replaced a 1 s wait for the result. "Requested" is the safer of
+    /// the two options: a timed-out wait reported failure while the ARM stayed
+    /// queued and could still arm the DAC later, and any wait under the lock
+    /// stalled every DAC.
     pub fn arm_dac(&self, id: &str) -> Result<(), String> {
         let Some(w) = self.workers.iter().find(|w| w.id == id) else {
             return Err(format!("unknown DAC '{id}'"));
@@ -709,11 +851,52 @@ impl DacRouter {
         let Some(tx) = &w.tx else {
             return Err(format!("DAC '{id}' worker shut down"));
         };
-        let (rtx, rrx) = mpsc::sync_channel(1);
-        tx.try_send(DacCmd::Arm(rtx))
-            .map_err(|_| format!("DAC '{id}' worker busy"))?;
-        rrx.recv_timeout(Duration::from_secs(1))
-            .map_err(|_| format!("DAC '{id}' arm timed out"))?
+        if w.status.lock().unwrap().faulted {
+            return Err(format!("DAC '{id}' is faulted; stays disarmed (Clear Fault while DISARMED first)"));
+        }
+        if self.plane.is_blacked_out() {
+            return Err(format!("DAC '{id}': blackout plane is active"));
+        }
+        tx.try_send(DacCmd::Arm { epoch: self.plane.epoch() }).map_err(|e| match e {
+            TrySendError::Full(_) => format!("DAC '{id}' is busy (stuck in a write); not armed, try again"),
+            TrySendError::Disconnected(_) => format!("DAC '{id}' worker shut down"),
+        })
+    }
+
+    /// T157: request a Clear Fault on one DAC by id. Never waits: the returned
+    /// ticket's `wait` does, so call it after releasing the `multi_dac` lock.
+    ///
+    /// Refused while the DAC is armed (the engine-level DISARMED check is the
+    /// caller's, see `AppState::clear_dac_fault_by`) or while its queue is
+    /// full. A DAC that is not faulted gets nothing queued. The worker clears
+    /// the fault flag and reason only if no new fault came in since this
+    /// request; it never arms the DAC or sends it a frame.
+    pub fn clear_fault(&self, id: &str) -> Result<ClearFaultTicket, ClearFaultError> {
+        let Some(w) = self.workers.iter().find(|w| w.id == id) else {
+            return Err(ClearFaultError::UnknownDac(format!("unknown DAC '{id}'")));
+        };
+        // Status and fault count read under one lock (see `apply_blackout`).
+        let (st, faults) = {
+            let st = w.status.lock().unwrap();
+            (st.clone(), w.faults.load(Ordering::SeqCst))
+        };
+        if st.armed && !self.plane.is_blacked_out() {
+            return Err(ClearFaultError::Refused(format!("DAC '{id}' is armed; BLACKOUT first")));
+        }
+        if !st.faulted {
+            return Ok(ClearFaultTicket(None));
+        }
+        let Some(tx) = &w.tx else {
+            return Err(ClearFaultError::Refused(format!("DAC '{id}' worker shut down")));
+        };
+        let (reply, rx) = mpsc::sync_channel(1);
+        tx.try_send(DacCmd::ClearFault { faults, reply }).map_err(|e| {
+            ClearFaultError::Refused(match e {
+                TrySendError::Full(_) => format!("DAC '{id}' is busy (stuck in a write); still faulted, try again"),
+                TrySendError::Disconnected(_) => format!("DAC '{id}' worker shut down"),
+            })
+        })?;
+        Ok(ClearFaultTicket(Some(rx)))
     }
 
     /// Fan out a frame to every DAC without blocking on any stalled worker.

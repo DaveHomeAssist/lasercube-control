@@ -189,3 +189,14 @@ What happens:
 What it does not cover: a frozen or crashed computer (blue screen, kernel hang), a stuck USB driver, a wedged cube, or a hang in the supervisor itself. **The physical E-stop and an operator with line of sight stay mandatory.** A USB line-break hardware watchdog (research R2) is the planned cover for those.
 
 Bench check (research note test plan items 4 to 6, needs the camera and a hand on the E-stop): with a lit square on target, suspend the server (`kill -STOP <server pid>` on macOS; Sysinternals `pssuspend <server pid>` on Windows) or `taskkill /F` it, and confirm the camera goes dark and the supervisor log shows `GET_OUTPUT (0x81) reads 0`. The server pid is in the supervisor's first log line.
+
+## 10. Multi-DAC (`serve --multi-dac`, v2.0 groundwork)
+
+Off by default. With `--multi-dac` the engine drives the USB cube (with `--allow-usb`) plus two simulator DACs (`sim-1`, `sim-2`) through one router. One BLACKOUT trips every DAC at once, and a stalled or dropped DAC never stalls, dims or unblanks another (T147). The console shows a **DAC Outputs** panel with one row per DAC: `ARMED`, `DISARMED`, `OFFLINE` or `FAULTED`; hover a state for its last error.
+
+- **FAULTED:** the DAC's device-level hard cut failed during a blackout (T133), so the engine could not confirm its output was cut. A faulted DAC stays dark and refuses ARM, including the next LASER ON, while the other DACs re-arm normally. Find out why first (for the cube: keys, E-stop, USB) before clearing it.
+- **Clear fault (T157):** the **Clear fault** button next to a faulted DAC, or `POST /api/dac/<id>/clear_fault`. It works only while the output is **DISARMED**: press BLACKOUT first. It resets the fault flag and reason and logs `Fault cleared on DAC '<id>'` with its source. It never arms the DAC and never sends it light; the DAC stays DISARMED until the normal ARM, then LASER ON.
+  - `200`: cleared (or the DAC was not faulted). `202`: queued behind a DAC busy in a write; its row updates when the clear lands.
+  - `409 Conflict` (JSON `error`, `dac`): refused, fault kept. The output is ARMED or LASER ON, the DAC is armed or stuck, or it faulted again after you asked.
+  - `404 Not Found`: no DAC with that id, or `--multi-dac` is off.
+  - **While PAUSED** Clear Fault still works (it lights nothing); ARM and LASER ON stay `423 Locked`.
