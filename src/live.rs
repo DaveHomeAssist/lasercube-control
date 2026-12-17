@@ -3,8 +3,9 @@
 //!
 //! The USB backend updates a shared [`LiveTelemetry`] snapshot while it
 //! streams (every write records counters; about every 400 ms it reads the
-//! cube's status back). Nothing here ever sends a command that changes output:
-//! a failed read-back only records the error.
+//! cube's status back). While connected and DISARMED, the T155 keep-alive
+//! reads the same status every 2 s. Nothing here ever sends a command that
+//! changes output: a failed read-back only records the error.
 //!
 //! What USB cannot tell us: the key switch, the interlock and the E-stop are
 //! hardware-only on the LaserCube 1.2W Gen1 and are not reported over USB, so
@@ -123,6 +124,17 @@ pub struct LiveTelemetry {
     /// likely; about the write timeout = the cube stopped accepting data
     /// mid-stream (T153). None until the first drop.
     pub idle_ms_before_fault: Option<u64>,
+    /// T155: successful keep-alive status reads this session. While connected
+    /// and DISARMED, with nothing else using the link, the backend reads the
+    /// cube's status every `usb_output::USB_KEEPALIVE_INTERVAL` so Windows
+    /// does not suspend it.
+    pub keepalive_reads: u64,
+    /// T155: ms since the last successful keep-alive read, computed when
+    /// served. None until the first one this session.
+    pub keepalive_last_ms_ago: Option<u64>,
+    /// Unix ms of the last successful keep-alive read (served only as the age above).
+    #[serde(skip)]
+    pub keepalive_last_at_ms: Option<u64>,
     /// Unix ms of the last update (write or read-back).
     pub updated_at_ms: Option<u64>,
     /// Unix ms of the last USB data write, and its age when served.
@@ -499,11 +511,28 @@ impl SharedLive {
         });
     }
 
+    /// T155: the outcome of one keep-alive status read. A success fills the
+    /// cube fields as a streaming read-back does (not `ring_draining`, which
+    /// needs the stream) and counts the read; a failure is recorded like
+    /// every status read-back failure, in `last_usb_error` only. Never
+    /// touches output, the session or the drop count.
+    pub fn record_keepalive(&self, result: Result<CubeStatus, String>) {
+        match result {
+            Ok(st) => self.update(|t| {
+                apply_cube_status(t, st);
+                t.keepalive_reads += 1;
+                t.keepalive_last_at_ms = Some(now_ms());
+            }),
+            Err(e) => self.record_error(&format!("{STATUS_READ_FAILED} (keep-alive): {e}")),
+        }
+    }
+
     /// Snapshot with the verdict and ages filled in for `now`.
     pub fn snapshot_at(&self, now: u64) -> LiveTelemetry {
         let mut t = self.0.lock().map(|g| g.clone()).unwrap_or_default();
         t.data_age_ms = t.last_write_at_ms.map(|w| now.saturating_sub(w));
         t.last_usb_error_age_ms = t.last_usb_error_at_ms.map(|e| now.saturating_sub(e));
+        t.keepalive_last_ms_ago = t.keepalive_last_at_ms.map(|k| now.saturating_sub(k));
         let (line, fault) = verdict(&t, t.data_age_ms);
         t.verdict = line.to_string();
         t.fault = fault;
@@ -636,23 +665,29 @@ impl LiveRecorder {
                 self.prev_ring_free = Some(st.ring_free);
                 self.samples_since_read = 0;
                 self.live.update(|t| {
-                    t.cube_output_enabled = Some(st.output_enabled);
-                    t.dac_rate = Some(st.dac_rate);
-                    t.ring_free = Some(st.ring_free);
-                    t.ring_capacity = Some(st.ring_capacity);
+                    apply_cube_status(t, st);
                     if draining.is_some() {
                         t.ring_draining = draining;
                     }
-                    t.dac_min = Some(st.min_dac_value);
-                    t.dac_max = Some(st.max_dac_value);
-                    t.firmware = Some(st.firmware);
                 });
             }
-            Err(e) => self
-                .live
-                .record_error(&format!("cube status read-back failed: {e}")),
+            Err(e) => self.live.record_error(&format!("{STATUS_READ_FAILED}: {e}")),
         }
     }
+}
+
+/// Prefix of every failed status read-back in `last_usb_error`.
+const STATUS_READ_FAILED: &str = "cube status read-back failed";
+
+/// What one status read-back reported, into the snapshot.
+fn apply_cube_status(t: &mut LiveTelemetry, st: CubeStatus) {
+    t.cube_output_enabled = Some(st.output_enabled);
+    t.dac_rate = Some(st.dac_rate);
+    t.ring_free = Some(st.ring_free);
+    t.ring_capacity = Some(st.ring_capacity);
+    t.dac_min = Some(st.min_dac_value);
+    t.dac_max = Some(st.max_dac_value);
+    t.firmware = Some(st.firmware);
 }
 
 fn opt<T: std::fmt::Display>(v: Option<T>) -> String {

@@ -27,9 +27,18 @@
 //!   cube that stops accepting data is a write-timeout fault: DISARMED first,
 //!   counted in `usb_drops`, then `SET_OUTPUT(0)`, ring clear and a `0x81`
 //!   read-back before the handle is dropped.
+//! - Keep-alive (T155, [`USB_KEEPALIVE_INTERVAL`]): while a session is open,
+//!   the safety state is DISARMED and nothing has used the link for 2 s, a
+//!   separate thread reads the cube's status through the same read-only
+//!   status path the live monitor uses. It never sends `SET_OUTPUT`, samples
+//!   or any other command, never waits on the session (it only `try_lock`s
+//!   the link), never changes output or safety state, and a failed read only
+//!   sets `last_usb_error`. No read starts while ARMED or LASER ON, or while
+//!   the session has the cube's output enabled, so one can never be in
+//!   flight when a disarm's `SET_OUTPUT(0)` needs the link.
 
 use crate::live::{CubeStatus, LiveRecorder, SharedLive};
-use crate::safety::{SafetyFilter, SharedSafety};
+use crate::safety::{OutputState, SafetyFilter, SharedSafety};
 use laser_dac::buffer_estimate::{BufferEstimator, SoftwareDecayEstimator};
 use laser_dac::protocols::lasercube_usb::protocol::{
     CMD_CLEAR_RINGBUFFER, CMD_GET_OUTPUT, CMD_SET_OUTPUT, CONTROL_INTERFACE, CONTROL_PACKET_SIZE,
@@ -47,7 +56,7 @@ use laser_dac::{
 };
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -368,6 +377,324 @@ impl LaserCubeTransport for RealLaserCubeTransport {
 pub type TransportOpener =
     Box<dyn FnOnce() -> Result<Box<dyn LaserCubeTransport>, TransportError> + Send>;
 
+/// T155: how long the USB link may sit unused while a session is open and
+/// output is DISARMED before the keep-alive reads the cube's status. DISARMED
+/// sends nothing, and Windows
+/// selectively suspends an idle USB device after its idle timeout, 5 s by
+/// default: the top cause of Gen 1 drops in LASERBOT's T153 field checklist
+/// (`docs/research/gen1-usb-drops-field-checklist-d3.md`). T170
+/// (`docs/research/windows-per-device-usb-selective-suspend.md`) found that a
+/// read every 2 s keeps the cube awake (its `0x81` query starts with a bulk
+/// OUT write, which resets the idle timer) with 3 s of margin. It does not
+/// help while the server is stopped or disconnected.
+pub const USB_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(2);
+
+/// T155: name of the keep-alive thread (tests attribute transport calls by it).
+pub const USB_KEEPALIVE_THREAD: &str = "usb-keepalive";
+
+/// T155: while output is not DISARMED the keep-alive sends nothing and looks
+/// again this often, so a link left idle while ARMED is read soon after
+/// DISARMED rather than up to an interval later.
+const KEEPALIVE_HELD_POLL: Duration = Duration::from_millis(100);
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// T155: one open USB link, shared by the session thread, which owns the
+/// transport and uses it through [`LinkedTransport`], and the keep-alive
+/// thread, which only ever `try_lock`s it for one status read.
+struct UsbLink {
+    /// The cube's transport. `None` before the open and once the session has
+    /// dropped it; a link is never reopened (each connect makes a new one).
+    transport: Mutex<Option<Box<dyn LaserCubeTransport>>>,
+    /// Start or end of the latest call on this link, failed or not, from
+    /// either thread, or a keep-alive that found the link in use. The
+    /// keep-alive waits until this is [`USB_KEEPALIVE_INTERVAL`] old.
+    last_activity: Mutex<Instant>,
+    /// End of the last successful transfer (open, command, read-back, data
+    /// write or keep-alive read): `idle_ms_before_fault` (T159).
+    last_ok: Mutex<Option<Instant>>,
+    /// Set by the fault path before its safe-off and when the session drops
+    /// the transport: the keep-alive stops for good.
+    closing: AtomicBool,
+    /// The session has sent `SET_OUTPUT(1)` (set before it goes out) and no
+    /// `SET_OUTPUT(0)` has succeeded since. Changed only under the transport
+    /// lock, so no keep-alive read is ever in flight once the session has
+    /// enabled output, and none can delay the `SET_OUTPUT(0)` that ends it.
+    cube_output_on: AtomicBool,
+}
+
+/// What one keep-alive step did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KeepAliveStep {
+    /// The link was used less than an interval ago: nothing sent.
+    NotDue,
+    /// Output is not DISARMED (the safety state, or the session has the
+    /// cube's output enabled): nothing sent.
+    NotDisarmed,
+    /// The session holds the link right now (it is awake): nothing sent.
+    Busy,
+    /// The link is closed or closing: the keep-alive ends.
+    Closed,
+    /// One status read went out; `ok` is whether it succeeded.
+    Read { ok: bool },
+}
+
+impl UsbLink {
+    fn new() -> Self {
+        Self {
+            transport: Mutex::new(None),
+            last_activity: Mutex::new(Instant::now()),
+            last_ok: Mutex::new(None),
+            closing: AtomicBool::new(false),
+            cube_output_on: AtomicBool::new(false),
+        }
+    }
+
+    /// The keep-alive may read: the safety state is DISARMED and the session
+    /// has not left the cube's output enabled.
+    fn disarmed(&self, safety: &SharedSafety) -> bool {
+        safety.output_state() == OutputState::Disarmed && !self.cube_output_on.load(Ordering::SeqCst)
+    }
+
+    fn touch(&self) {
+        let now = Instant::now();
+        let mut at = lock(&self.last_activity);
+        *at = (*at).max(now);
+    }
+
+    fn last_activity(&self) -> Instant {
+        *lock(&self.last_activity)
+    }
+
+    fn mark_ok(&self) {
+        *lock(&self.last_ok) = Some(Instant::now());
+    }
+
+    fn last_ok(&self) -> Option<Instant> {
+        *lock(&self.last_ok)
+    }
+
+    /// One keep-alive step, the only USB traffic the keep-alive makes: one
+    /// read-only status read ([`LaserCubeTransport::read_status`], the live
+    /// monitor's read-back) once output is DISARMED and the link has been
+    /// unused for `interval`. Never waits on the session, never sends any
+    /// other command, and records the result in `live` before it releases
+    /// the link, so a later session read-back always lands after it. A read
+    /// already in flight when the state leaves DISARMED finishes; no new one
+    /// starts until DISARMED again.
+    fn keepalive_step(&self, live: &SharedLive, safety: &SharedSafety, interval: Duration) -> KeepAliveStep {
+        if self.closing.load(Ordering::SeqCst) {
+            return KeepAliveStep::Closed;
+        }
+        if !self.disarmed(safety) {
+            return KeepAliveStep::NotDisarmed;
+        }
+        let mut slot = match self.transport.try_lock() {
+            Ok(guard) => guard,
+            Err(TryLockError::Poisoned(p)) => p.into_inner(),
+            Err(TryLockError::WouldBlock) => {
+                // A transfer is in flight: the cube is awake. Check again an
+                // interval from now (its end also counts as activity).
+                self.touch();
+                return KeepAliveStep::Busy;
+            }
+        };
+        if self.closing.load(Ordering::SeqCst) {
+            return KeepAliveStep::Closed;
+        }
+        let Some(transport) = slot.as_deref_mut() else {
+            return KeepAliveStep::Closed;
+        };
+        // Re-checked under the lock: the session may have just armed or used the link.
+        if !self.disarmed(safety) {
+            return KeepAliveStep::NotDisarmed;
+        }
+        if self.last_activity().elapsed() < interval {
+            return KeepAliveStep::NotDue;
+        }
+        self.touch();
+        let result = transport.read_status().map_err(|e| e.to_string());
+        let ok = result.is_ok();
+        if ok {
+            self.mark_ok();
+        }
+        self.touch();
+        live.record_keepalive(result);
+        KeepAliveStep::Read { ok }
+    }
+}
+
+/// The transport the backend holds: every call takes the link's lock for its
+/// own duration and stamps the link's activity, so the keep-alive never runs
+/// inside or within an interval of a session transfer. Dropping it (any
+/// disconnect or fault) closes the link and drops the real transport on the
+/// dropping thread, after any in-flight keep-alive read.
+struct LinkedTransport {
+    link: Arc<UsbLink>,
+}
+
+impl LinkedTransport {
+    /// Put a freshly opened transport on `link`. Opening read the device info
+    /// back over the control endpoint: a successful transfer.
+    fn install(link: Arc<UsbLink>, transport: Box<dyn LaserCubeTransport>) -> Self {
+        *lock(&link.transport) = Some(transport);
+        link.mark_ok();
+        link.touch();
+        Self { link }
+    }
+
+    fn call<T>(
+        &self,
+        f: impl FnOnce(&mut dyn LaserCubeTransport) -> Result<T, TransportError>,
+    ) -> Result<T, TransportError> {
+        let mut slot = lock(&self.link.transport);
+        self.link.touch();
+        let result = match slot.as_deref_mut() {
+            Some(transport) => f(transport),
+            None => Err(TransportError::Fatal("LaserCube USB link is closed".to_string())),
+        };
+        if result.is_ok() {
+            self.link.mark_ok();
+        }
+        self.link.touch();
+        result
+    }
+}
+
+impl LaserCubeTransport for LinkedTransport {
+    fn max_dac_rate(&self) -> u32 {
+        lock(&self.link.transport).as_ref().map_or(0, |t| t.max_dac_rate())
+    }
+
+    fn enable_output(&mut self) -> Result<(), TransportError> {
+        self.call(|t| {
+            // Before it goes out: if it fails, output may be on anyway.
+            self.link.cube_output_on.store(true, Ordering::SeqCst);
+            t.enable_output()
+        })
+    }
+
+    fn disable_output(&mut self) -> Result<(), TransportError> {
+        self.call(|t| {
+            t.disable_output()?;
+            self.link.cube_output_on.store(false, Ordering::SeqCst);
+            Ok(())
+        })
+    }
+
+    fn read_output_enabled(&mut self) -> Result<bool, TransportError> {
+        self.call(|t| t.read_output_enabled())
+    }
+
+    fn write_frame(
+        &mut self,
+        samples: &[LaserCubeUsbSample],
+        pps: u32,
+    ) -> Result<u32, TransportError> {
+        self.call(|t| t.write_frame(samples, pps))
+    }
+
+    fn clear_ringbuffer(&mut self) -> Result<(), TransportError> {
+        self.call(|t| t.clear_ringbuffer())
+    }
+
+    fn stop(&mut self) -> Result<(), TransportError> {
+        self.call(|t| t.stop())
+    }
+
+    fn read_status(&mut self) -> Result<CubeStatus, TransportError> {
+        self.call(|t| t.read_status())
+    }
+}
+
+impl Drop for LinkedTransport {
+    fn drop(&mut self) {
+        self.link.closing.store(true, Ordering::SeqCst);
+        // Waits for an in-flight keep-alive read; the real transport (whose
+        // own drop sends SET_OUTPUT(0) and releases the interfaces) is then
+        // dropped here, on the session's thread, never on the keep-alive's.
+        let transport = lock(&self.link.transport).take();
+        drop(transport);
+    }
+}
+
+/// T155: the keep-alive thread's loop. Sleeps until the link has been unused
+/// for [`USB_KEEPALIVE_INTERVAL`] (and, while output is not DISARMED, polls
+/// every [`KEEPALIVE_HELD_POLL`]), then takes one [`UsbLink::keepalive_step`].
+/// Ends when `stop` is dropped or the link closes.
+fn keepalive_loop(link: &UsbLink, live: &SharedLive, safety: &SharedSafety, stop: &mpsc::Receiver<()>) {
+    let mut failing = false;
+    let mut held_until: Option<Instant> = None;
+    loop {
+        let due = link.last_activity() + USB_KEEPALIVE_INTERVAL;
+        let wake = held_until.map_or(due, |h| h.max(due));
+        match stop.recv_timeout(wake.saturating_duration_since(Instant::now())) {
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
+        }
+        let step = link.keepalive_step(live, safety, USB_KEEPALIVE_INTERVAL);
+        held_until = (step == KeepAliveStep::NotDisarmed).then(|| Instant::now() + KEEPALIVE_HELD_POLL);
+        match step {
+            KeepAliveStep::Closed => return,
+            KeepAliveStep::NotDue | KeepAliveStep::NotDisarmed | KeepAliveStep::Busy => {}
+            KeepAliveStep::Read { ok: true } => {
+                if failing {
+                    log::info!("USB keep-alive status read OK again");
+                }
+                failing = false;
+            }
+            KeepAliveStep::Read { ok: false } => {
+                if !failing {
+                    log::warn!(
+                        "USB keep-alive status read failed (in last_usb_error; output, safety \
+                         and the session unchanged); retrying every {} ms",
+                        USB_KEEPALIVE_INTERVAL.as_millis()
+                    );
+                }
+                failing = true;
+            }
+        }
+    }
+}
+
+/// T155: the running keep-alive thread of one session.
+struct KeepAlive {
+    stop: Option<mpsc::Sender<()>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl KeepAlive {
+    fn spawn(link: Arc<UsbLink>, live: SharedLive, safety: SharedSafety) -> Self {
+        let (tx, rx) = mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name(USB_KEEPALIVE_THREAD.to_string())
+            .spawn(move || keepalive_loop(&link, &live, &safety, &rx));
+        match spawned {
+            Ok(thread) => Self { stop: Some(tx), thread: Some(thread) },
+            Err(e) => {
+                log::error!("USB keep-alive thread did not start ({e}): an idle cube may be suspended by the OS");
+                Self { stop: None, thread: None }
+            }
+        }
+    }
+
+    /// Stop the thread and wait for it: at most one in-flight status read.
+    fn stop(&mut self) {
+        self.stop.take();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Drop for KeepAlive {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
 /// Safety-verified LaserCube USB backend for `laser-dac` `FrameSession`.
 ///
 /// Guarantees:
@@ -390,9 +717,10 @@ pub struct VerifiedLaserCubeBackend {
     shared_error: Arc<Mutex<Option<String>>>,
     /// Live monitor telemetry (read-only observer; never affects output).
     live: LiveRecorder,
-    /// End of the last successful USB transfer of this session (open, any
-    /// control command or read-back, or a data write): `idle_ms_before_fault`.
-    last_ok_transfer: Option<Instant>,
+    /// T155: this backend's USB link, shared with the keep-alive. `transport`
+    /// is a [`LinkedTransport`] on it, which also stamps the end of every
+    /// successful transfer there: `idle_ms_before_fault`.
+    link: Arc<UsbLink>,
 }
 
 impl VerifiedLaserCubeBackend {
@@ -412,7 +740,7 @@ impl VerifiedLaserCubeBackend {
             disconnected_flag,
             shared_error,
             live: LiveRecorder::new(SharedLive::new(true)),
-            last_ok_transfer: None,
+            link: Arc::new(UsbLink::new()),
         }
     }
 
@@ -434,11 +762,6 @@ impl VerifiedLaserCubeBackend {
         Self::with_opener(opener, safety, disconnected_flag, shared_error)
     }
 
-    /// A USB transfer just succeeded.
-    fn transfer_ok(&mut self) {
-        self.last_ok_transfer = Some(Instant::now());
-    }
-
     fn record_fault(&mut self, msg: String) -> DacError {
         self.fault(msg, false)
     }
@@ -451,9 +774,12 @@ impl VerifiedLaserCubeBackend {
     /// best effort, and releases the interfaces). Never re-enables output.
     fn fault(&mut self, msg: String, stalled: bool) -> DacError {
         self.safety.disarm();
+        // T155: no keep-alive read from here on, so none can slip in between
+        // the safe-off steps below.
+        self.link.closing.store(true, Ordering::SeqCst);
         // A fault that ends an open session is a USB drop. A failed open is
         // only a failed connect.
-        let idle_ms = self.last_ok_transfer.map(|t| t.elapsed().as_millis() as u64);
+        let idle_ms = self.link.last_ok().map(|t| t.elapsed().as_millis() as u64);
         if self.transport.is_some() {
             let drops = self.live.live().record_drop(idle_ms);
             let idle = idle_ms.map_or_else(|| "?".to_string(), |ms| ms.to_string());
@@ -513,14 +839,8 @@ impl VerifiedLaserCubeBackend {
                 "LaserCube SET_OUTPUT(0) failed during {context}: {err}"
             )));
         }
-        // `transport` still borrows `self.transport`: set the field directly.
-        self.last_ok_transfer = Some(Instant::now());
 
-        let readback = transport.read_output_enabled();
-        if readback.is_ok() {
-            self.last_ok_transfer = Some(Instant::now());
-        }
-        match readback {
+        match transport.read_output_enabled() {
             Ok(false) => {
                 self.live.live().set_cube_output(false);
                 self.live.live().output_blanked();
@@ -574,9 +894,8 @@ impl DacBackend for VerifiedLaserCubeBackend {
         if max_rate > 0 {
             self.caps.pps_max = max_rate;
         }
-        self.transport = Some(transport);
-        // Opening read the device info back over the control endpoint.
-        self.transfer_ok();
+        // T155: every call from here on goes through the shared link.
+        self.transport = Some(Box::new(LinkedTransport::install(self.link.clone(), transport)));
 
         // Mandatory safety check: explicitly send SET_OUTPUT(0) and verify
         // GET_OUTPUT (0x81) == 0 before allowing the session to proceed.
@@ -609,7 +928,6 @@ impl DacBackend for VerifiedLaserCubeBackend {
             if let Err(err) = transport.clear_ringbuffer() {
                 return Err(self.handle_transport_error(err));
             }
-            self.transfer_ok();
         }
         Ok(())
     }
@@ -633,13 +951,7 @@ impl DacBackend for VerifiedLaserCubeBackend {
             .as_mut()
             .expect("transport checked above")
             .enable_output();
-        match result {
-            Ok(()) => {
-                self.transfer_ok();
-                Ok(())
-            }
-            Err(err) => Err(self.handle_transport_error(err)),
-        }
+        result.map_err(|err| self.handle_transport_error(err))
     }
 }
 
@@ -657,16 +969,12 @@ impl FifoBackend for VerifiedLaserCubeBackend {
         match transport.write_frame(&self.point_buffer, pps) {
             Ok(effective_pps) => {
                 let now = Instant::now();
-                self.last_ok_transfer = Some(now);
                 self.estimator.record_send(now, n as u64, effective_pps);
                 self.live.record_write(&self.point_buffer, now);
                 // Live monitor read-back: read-only, and a failure only
                 // records the error; it never touches output or the session.
                 if self.live.status_due(now) {
                     let status = transport.read_status().map_err(|e| e.to_string());
-                    if status.is_ok() {
-                        self.last_ok_transfer = Some(Instant::now());
-                    }
                     self.live.record_status(status, now);
                 }
                 Ok(WriteOutcome::Written)
@@ -685,7 +993,6 @@ impl FifoBackend for VerifiedLaserCubeBackend {
         };
         match transport.clear_ringbuffer() {
             Ok(()) => {
-                self.transfer_ok();
                 self.estimator.reset(Instant::now());
                 Ok(())
             }
@@ -723,6 +1030,8 @@ struct ActiveSession {
     device_id: String,
     device_name: String,
     hardware_max_pps: u32,
+    /// T155: reads the cube's status while DISARMED and the link is otherwise idle.
+    keepalive: KeepAlive,
 }
 
 impl UsbOutputManager {
@@ -910,6 +1219,7 @@ impl UsbOutputManager {
         initial_pps: u32,
     ) -> Result<(), String> {
         backend.set_live(self.live.clone());
+        let link = backend.link.clone();
         let info = DacInfo {
             id: device_id.clone(),
             name: device_name.clone(),
@@ -959,13 +1269,16 @@ impl UsbOutputManager {
             device_id,
             device_name,
             hardware_max_pps: hw_max,
+            keepalive: KeepAlive::spawn(link, self.live.clone(), self.safety.clone()),
         });
         Ok(())
     }
 
     pub fn disconnect(&mut self) {
         self.safety.disarm();
-        if let Some(active) = self.session.take() {
+        if let Some(mut active) = self.session.take() {
+            // T155: first, so no keep-alive read runs during the teardown.
+            active.keepalive.stop();
             active.session.send_frame(blank_frame());
             let _ = active.session.control().disarm();
             let _ = active.session.control().stop();
@@ -1334,6 +1647,17 @@ mod tests {
         /// clear and 0x81 read-back, when `observe` is set.
         seen: Vec<(MockOp, OutputState, u64)>,
         observe: Option<(SharedSafety, SharedLive)>,
+        /// T155: every transport call, in order, with the thread it came from.
+        calls: Vec<MockCall>,
+    }
+
+    /// T155: one transport call: when it started (a data write's completion
+    /// is in `writes`), whether the keep-alive thread made it, and which call.
+    #[derive(Clone, Copy, Debug)]
+    struct MockCall {
+        at: Instant,
+        keepalive: bool,
+        what: &'static str,
     }
 
     /// The Gen 1 ring (768 samples) under the worst acceptance the T160 note
@@ -1350,6 +1674,11 @@ mod tests {
     const MOCK_PACKET: usize = 64;
 
     impl MockState {
+        fn record_call(&mut self, what: &'static str) {
+            let keepalive = std::thread::current().name() == Some(USB_KEEPALIVE_THREAD);
+            self.calls.push(MockCall { at: Instant::now(), keepalive, what });
+        }
+
         fn observe(&mut self, op: MockOp) {
             if let Some((safety, live)) = &self.observe {
                 let seen = (op, safety.output_state(), live.snapshot().usb_drops);
@@ -1404,6 +1733,7 @@ mod tests {
                 max_bound: Duration::ZERO,
                 seen: Vec::new(),
                 observe: None,
+                calls: Vec::new(),
             }));
             (
                 Self {
@@ -1421,6 +1751,7 @@ mod tests {
 
         fn enable_output(&mut self) -> Result<(), TransportError> {
             let mut s = self.state.lock().unwrap();
+            s.record_call("enable_output");
             s.output_enabled = true;
             s.ops.push(MockOp::SetOutput(1));
             Ok(())
@@ -1428,6 +1759,7 @@ mod tests {
 
         fn disable_output(&mut self) -> Result<(), TransportError> {
             let mut s = self.state.lock().unwrap();
+            s.record_call("disable_output");
             s.observe(MockOp::SetOutput(0));
             s.ops.push(MockOp::SetOutput(0));
             if s.fail_set_output_zero {
@@ -1441,6 +1773,7 @@ mod tests {
 
         fn read_output_enabled(&mut self) -> Result<bool, TransportError> {
             let mut s = self.state.lock().unwrap();
+            s.record_call("read_output_enabled");
             let val = s.output_enabled;
             let op = MockOp::GetOutput(if val { 1 } else { 0 });
             s.observe(op.clone());
@@ -1453,10 +1786,14 @@ mod tests {
             samples: &[LaserCubeUsbSample],
             pps: u32,
         ) -> Result<u32, TransportError> {
-            if self.state.lock().unwrap().fail_writes {
-                return Err(TransportError::Fatal(
-                    "mock: LaserCube unplugged mid-write".to_string(),
-                ));
+            {
+                let mut s = self.state.lock().unwrap();
+                s.record_call("write_frame");
+                if s.fail_writes {
+                    return Err(TransportError::Fatal(
+                        "mock: LaserCube unplugged mid-write".to_string(),
+                    ));
+                }
             }
             let rate = pps.min(64_000);
             // T159: the bound the real transport would set for this write.
@@ -1526,6 +1863,7 @@ mod tests {
 
         fn clear_ringbuffer(&mut self) -> Result<(), TransportError> {
             let mut s = self.state.lock().unwrap();
+            s.record_call("clear_ringbuffer");
             s.observe(MockOp::ClearRingbuffer);
             s.ops.push(MockOp::ClearRingbuffer);
             s.bound.ring_cleared();
@@ -1538,6 +1876,7 @@ mod tests {
 
         fn stop(&mut self) -> Result<(), TransportError> {
             let mut s = self.state.lock().unwrap();
+            s.record_call("stop");
             if !s.stuck_output_high {
                 s.output_enabled = false;
             }
@@ -1547,6 +1886,7 @@ mod tests {
 
         fn read_status(&mut self) -> Result<CubeStatus, TransportError> {
             let mut s = self.state.lock().unwrap();
+            s.record_call("read_status");
             s.status_reads += 1;
             if s.fail_status {
                 return Err(TransportError::Transient("mock: status read failed".into()));
@@ -3288,5 +3628,448 @@ mod tests {
         // The model really did block longer than a fixed 500 ms bound allows
         // (about 768 ms per full ring at 1 kpps): only the rate term saves it.
         assert!(max_wait > USB_DATA_WRITE_TIMEOUT, "{max_wait:?}");
+    }
+
+    // --- T155: read-only USB keep-alive while connected and idle ---
+
+    /// Start times of the keep-alive's status reads.
+    fn keepalive_reads(mock: &Arc<Mutex<MockState>>) -> Vec<Instant> {
+        let m = mock.lock().unwrap();
+        m.calls.iter().filter(|c| c.keepalive && c.what == "read_status").map(|c| c.at).collect()
+    }
+
+    /// Everything the keep-alive ever asked the transport for.
+    fn keepalive_call_kinds(mock: &Arc<Mutex<MockState>>) -> std::collections::BTreeSet<&'static str> {
+        mock.lock().unwrap().calls.iter().filter(|c| c.keepalive).map(|c| c.what).collect()
+    }
+
+    /// Deterministic T155 contract, checked on the mock's call log: the
+    /// keep-alive only ever reads status, and each read comes a full interval
+    /// after every other USB call (session command, read-back or data write),
+    /// so it never runs inside or beside a session transfer.
+    fn assert_keepalive_only_reads_after_an_idle_interval(mock: &Arc<Mutex<MockState>>) {
+        let m = mock.lock().unwrap();
+        let others: Vec<Instant> = m
+            .calls
+            .iter()
+            .filter(|c| !c.keepalive)
+            .map(|c| c.at)
+            .chain(m.writes.iter().map(|w| w.at))
+            .collect();
+        let mut prev_read: Option<Instant> = None;
+        for c in m.calls.iter().filter(|c| c.keepalive) {
+            assert_eq!(c.what, "read_status", "the keep-alive sent {}", c.what);
+            if let Some(last) = others.iter().copied().filter(|&t| t <= c.at).max() {
+                let idle = c.at - last;
+                assert!(idle >= USB_KEEPALIVE_INTERVAL, "keep-alive read only {idle:?} after a session USB call");
+            }
+            if let Some(p) = prev_read {
+                assert!(c.at - p >= USB_KEEPALIVE_INTERVAL, "keep-alive reads {:?} apart", c.at - p);
+            }
+            prev_read = Some(c.at);
+        }
+    }
+
+    /// The live engine (60 Hz feeder plus UI heartbeat) on its own thread, as
+    /// `serve` runs it, and a T141 scheduling witness that takes no engine
+    /// lock and records when this test process got CPU time.
+    struct Engine {
+        stop: Arc<AtomicBool>,
+        feeder: std::thread::JoinHandle<()>,
+        witness: std::thread::JoinHandle<Vec<Instant>>,
+    }
+
+    impl Engine {
+        fn start(state: &Arc<AppState>) -> Self {
+            let stop = Arc::new(AtomicBool::new(false));
+            let feeder = {
+                let (s, stop) = (state.clone(), stop.clone());
+                std::thread::spawn(move || {
+                    while !stop.load(Ordering::SeqCst) {
+                        s.touch_heartbeat();
+                        s.feeder_tick();
+                        std::thread::sleep(Duration::from_millis(16));
+                    }
+                })
+            };
+            let witness = {
+                let stop = stop.clone();
+                std::thread::spawn(move || {
+                    let mut ran = vec![Instant::now()];
+                    while !stop.load(Ordering::SeqCst) {
+                        std::thread::sleep(Duration::from_millis(5));
+                        ran.push(Instant::now());
+                    }
+                    ran
+                })
+            };
+            Self { stop, feeder, witness }
+        }
+
+        /// Stop both threads; returns when the witness ran.
+        fn stop(self) -> Vec<Instant> {
+            self.stop.store(true, Ordering::SeqCst);
+            self.feeder.join().unwrap();
+            self.witness.join().unwrap()
+        }
+    }
+
+    /// T141: how much of `a..b` this process was demonstrably not scheduled
+    /// (the witness's own silences of 50 ms or more).
+    fn unscheduled(ran: &[Instant], a: Instant, b: Instant) -> Duration {
+        ran.windows(2)
+            .filter(|p| p[1] - p[0] >= Duration::from_millis(50))
+            .map(|p| p[1].min(b).saturating_duration_since(p[0].max(a)))
+            .sum()
+    }
+
+    /// Spec margin: a keep-alive read lands within 0.5 s of being due.
+    const KEEPALIVE_LATE: Duration = Duration::from_millis(500);
+
+    /// Spec (T155): connected and DISARMED, the keep-alive reads the status
+    /// every 2 s (+/- 0.5 s) and sends nothing else: no SET_OUTPUT, no
+    /// sample, no other read-back; `/api/live` shows it.
+    #[test]
+    fn t155_keepalive_reads_every_2_s_while_disarmed_and_sends_nothing_else() {
+        let state = AppState::new(true, 0);
+        let mock = connect_mock(&state);
+        let connected_at = Instant::now();
+        let (ops0, calls0) = {
+            let m = mock.lock().unwrap();
+            (m.ops.clone(), m.calls.len())
+        };
+        let engine = Engine::start(&state);
+        let got = wait_until(3 * USB_KEEPALIVE_INTERVAL + WAIT, || keepalive_reads(&mock).len() >= 3);
+        let ran = engine.stop();
+        let snap = state.live_snapshot();
+        let reads = keepalive_reads(&mock);
+        let (ops, others, writes) = {
+            let m = mock.lock().unwrap();
+            let others: Vec<&'static str> = m.calls[calls0..].iter().filter(|c| !c.keepalive).map(|c| c.what).collect();
+            (m.ops.clone(), others, m.writes.len())
+        };
+        let out = state.safety.output_state();
+        let connected = state.usb.lock().unwrap().status().connected;
+        state.usb.lock().unwrap().disconnect();
+
+        assert!(got, "only {} keep-alive reads in {:?}", reads.len(), connected_at.elapsed());
+        // First read: due 2 s after the connect's 0x81 read-back.
+        let first = reads[0] - connected_at;
+        assert!(first >= USB_KEEPALIVE_INTERVAL - Duration::from_millis(100), "first read after {first:?}");
+        for pair in reads.windows(2) {
+            let gap = pair[1] - pair[0];
+            assert!(gap >= USB_KEEPALIVE_INTERVAL, "reads only {gap:?} apart");
+            let scheduled = gap.saturating_sub(unscheduled(&ran, pair[0], pair[1]));
+            assert!(
+                scheduled <= USB_KEEPALIVE_INTERVAL + KEEPALIVE_LATE,
+                "reads {gap:?} apart ({scheduled:?} of it scheduled)"
+            );
+        }
+        // Read-only: nothing else went to the cube, and nothing changed.
+        assert_eq!(keepalive_call_kinds(&mock).into_iter().collect::<Vec<_>>(), vec!["read_status"]);
+        assert_keepalive_only_reads_after_an_idle_interval(&mock);
+        assert_eq!(ops, ops0, "SET_OUTPUT or another command went out while idle");
+        assert!(others.is_empty(), "session USB calls while DISARMED: {others:?}");
+        assert_eq!(writes, 0, "samples written while DISARMED");
+        assert_eq!(out, OutputState::Disarmed);
+        assert!(connected);
+        // /api/live (additive fields).
+        let json = serde_json::to_value(&snap).unwrap();
+        assert!(json["keepalive_reads"].as_u64().unwrap() >= 3, "{json}");
+        let ago = json["keepalive_last_ms_ago"].as_u64().expect("keepalive_last_ms_ago");
+        assert!(ago <= (USB_KEEPALIVE_INTERVAL + WAIT).as_millis() as u64, "{ago}");
+        assert!(json.get("keepalive_last_at_ms").is_none(), "internal timestamp served");
+        assert_eq!(snap.cube_output_enabled, Some(false), "{snap:?}");
+        assert_eq!(snap.verdict, live::V_OUTPUT_OFF);
+        assert!(!snap.fault);
+        assert!(snap.last_usb_error.is_none(), "{snap:?}");
+        assert_eq!(snap.usb_drops, 0);
+    }
+
+    /// Spec (T155): no keep-alive read while LASER ON streams (the data
+    /// writes keep the cube awake); after BLACKOUT the reads resume 2 s
+    /// after the disarm's last transfer.
+    #[test]
+    fn t155_keepalive_stops_while_laser_on_streams_and_resumes_after_blackout() {
+        let state = AppState::new(true, 0);
+        let mock = connect_mock(&state);
+        let engine = Engine::start(&state);
+        live_on(&state);
+        assert!(wait_until(WAIT, || lit_samples(&mock) > 0), "LASER ON never lit");
+
+        // Stream for well over an interval, with plenty of chunks landing.
+        let t0 = Instant::now();
+        let n0 = write_count(&mock);
+        let streamed = wait_until(2 * WAIT, || {
+            t0.elapsed() >= USB_KEEPALIVE_INTERVAL + Duration::from_secs(1) && write_count(&mock) >= n0 + 50
+        });
+        let t1 = Instant::now();
+        assert!(streamed, "LASER ON did not keep streaming");
+        assert_eq!(state.safety.output_state(), OutputState::LaserOn);
+        let during: Vec<Instant> = keepalive_reads(&mock).into_iter().filter(|&t| t >= t0 && t <= t1).collect();
+
+        mock.lock().unwrap().ops.clear();
+        let blackout_at = Instant::now();
+        state.blackout(None);
+        assert!(
+            wait_until(WAIT, || mock.lock().unwrap().ops.contains(&MockOp::SetOutput(0))),
+            "BLACKOUT never reached the cube"
+        );
+        let resumed = wait_until(USB_KEEPALIVE_INTERVAL + WAIT, || {
+            keepalive_reads(&mock).iter().any(|&t| t > blackout_at)
+        });
+        let ran = engine.stop();
+        let reads = keepalive_reads(&mock);
+        let (last_session, ops) = {
+            let m = mock.lock().unwrap();
+            let first = reads.iter().copied().find(|&t| t > blackout_at);
+            let last = first.and_then(|f| {
+                m.calls.iter().filter(|c| !c.keepalive && c.at < f).map(|c| c.at).chain(m.writes.iter().map(|w| w.at)).max()
+            });
+            (last, m.ops.clone())
+        };
+        let out = state.safety.output_state();
+        state.usb.lock().unwrap().disconnect();
+
+        // While streaming: none, unless this whole process was descheduled
+        // for the idle stretch before it (a VM pause stops the stream too).
+        for &at in &during {
+            let prev = mock
+                .lock()
+                .unwrap()
+                .writes
+                .iter()
+                .map(|w| w.at)
+                .filter(|&w| w < at)
+                .max()
+                .expect("a write before the read");
+            let scheduled = (at - prev).saturating_sub(unscheduled(&ran, prev, at));
+            assert!(scheduled < Duration::from_millis(250), "keep-alive read while LASER ON streamed ({scheduled:?} scheduled idle)");
+        }
+        // After BLACKOUT: resumes about one interval after the last session transfer.
+        assert!(resumed, "no keep-alive read after BLACKOUT");
+        let first = reads.iter().copied().find(|&t| t > blackout_at).unwrap();
+        let last_session = last_session.expect("the blackout's SET_OUTPUT(0) and 0x81");
+        let idle = first - last_session;
+        assert!(idle >= USB_KEEPALIVE_INTERVAL, "resumed {idle:?} after the last transfer");
+        let scheduled = idle.saturating_sub(unscheduled(&ran, last_session, first));
+        assert!(scheduled <= USB_KEEPALIVE_INTERVAL + KEEPALIVE_LATE, "resumed {idle:?} ({scheduled:?} scheduled) after the blackout");
+        // Never touched output.
+        assert_eq!(out, OutputState::Disarmed);
+        assert!(!ops.contains(&MockOp::SetOutput(1)), "{ops:?}");
+        assert_eq!(ops.iter().filter(|o| **o == MockOp::SetOutput(0)).count(), 1, "{ops:?}");
+        assert_eq!(keepalive_call_kinds(&mock).into_iter().collect::<Vec<_>>(), vec!["read_status"]);
+        assert_keepalive_only_reads_after_an_idle_interval(&mock);
+    }
+
+    /// Spec (T155): a failing keep-alive read sets `last_usb_error` and
+    /// nothing else: no drop, no disconnect, no arm (DISARMED stays
+    /// DISARMED), no command, no faster retry; it counts again once reads work.
+    #[test]
+    fn t155_failing_keepalive_read_only_sets_last_usb_error() {
+        let state = AppState::new(true, 0);
+        let mock = connect_mock(&state);
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+        let (ops0, writes0) = {
+            let mut m = mock.lock().unwrap();
+            m.fail_status = true;
+            (m.ops.clone(), m.writes.len())
+        };
+        let engine = Engine::start(&state);
+        let failed = wait_until(2 * USB_KEEPALIVE_INTERVAL + WAIT, || {
+            keepalive_reads(&mock).len() >= 2
+                && state.live.snapshot().last_usb_error.is_some_and(|e| e.contains("keep-alive"))
+        });
+        let s = state.live_snapshot();
+        let flagged = state.usb.lock().unwrap().disconnected_flag.load(Ordering::SeqCst);
+        let connected = state.usb.lock().unwrap().status().connected;
+        let out = state.safety.output_state();
+        let tries = keepalive_reads(&mock);
+
+        // Reads work again: the next one counts.
+        mock.lock().unwrap().fail_status = false;
+        let recovered = wait_until(USB_KEEPALIVE_INTERVAL + WAIT, || state.live.snapshot().keepalive_reads >= 1);
+        let ran = engine.stop();
+        let after = state.live_snapshot();
+        let out_after = state.safety.output_state();
+        let (ops, writes) = {
+            let m = mock.lock().unwrap();
+            (m.ops.clone(), m.writes.len())
+        };
+        state.usb.lock().unwrap().disconnect();
+
+        assert!(failed, "no failed keep-alive read recorded: {:?}", s.last_usb_error);
+        let err = s.last_usb_error.as_deref().unwrap_or("");
+        assert!(err.contains("cube status read-back failed (keep-alive)") && err.contains("mock: status read failed"), "{err}");
+        assert!(s.last_usb_error_age_ms.is_some());
+        assert_eq!(s.usb_drops, 0, "a failed keep-alive read counted as a drop");
+        assert_eq!(s.idle_ms_before_fault, None);
+        assert!(!flagged, "a failed keep-alive read flagged a disconnect");
+        assert!(connected, "a failed keep-alive read dropped the session");
+        assert!(s.usb_connected);
+        assert_eq!(out, OutputState::Disarmed, "a failed keep-alive read changed the output state");
+        assert_eq!((s.keepalive_reads, s.keepalive_last_ms_ago), (0, None), "a failed read counted");
+        // Retried an interval later, not hammered.
+        let gap = tries[1] - tries[0];
+        assert!(gap >= USB_KEEPALIVE_INTERVAL, "retried after {gap:?}");
+        assert!(
+            gap.saturating_sub(unscheduled(&ran, tries[0], tries[1])) <= USB_KEEPALIVE_INTERVAL + KEEPALIVE_LATE,
+            "retried after {gap:?}"
+        );
+        assert!(recovered, "keep-alive never recovered: {after:?}");
+        assert!(after.keepalive_last_ms_ago.is_some());
+        assert_eq!(out_after, OutputState::Disarmed);
+        assert_eq!(ops, ops0, "commands sent: {ops:?}");
+        assert_eq!(writes, writes0);
+        assert_eq!(keepalive_call_kinds(&mock).into_iter().collect::<Vec<_>>(), vec!["read_status"]);
+        assert_keepalive_only_reads_after_an_idle_interval(&mock);
+    }
+
+    /// Spec (T155, coordinator): the keep-alive runs only while DISARMED, so
+    /// one is never in flight when a disarm needs the link. ARMED and idle
+    /// for 3 s (over an interval): no read. Back to DISARMED: reads resume.
+    #[test]
+    fn t155_no_keepalive_while_armed_and_idle() {
+        let state = AppState::new(true, 0);
+        let mock = connect_mock(&state);
+        state.safety.set_output_state(OutputState::Armed);
+        let armed_at = Instant::now();
+        let (ops0, calls0) = {
+            let m = mock.lock().unwrap();
+            (m.ops.clone(), m.calls.len())
+        };
+        let engine = Engine::start(&state);
+        let held = wait_until(Duration::from_secs(3) + WAIT, || armed_at.elapsed() >= Duration::from_secs(3));
+        let out = state.safety.output_state();
+        let during = keepalive_reads(&mock);
+        let others: Vec<&'static str> =
+            mock.lock().unwrap().calls[calls0..].iter().filter(|c| !c.keepalive).map(|c| c.what).collect();
+
+        state.safety.disarm();
+        let disarmed_at = Instant::now();
+        let resumed = wait_until(WAIT, || keepalive_reads(&mock).iter().any(|&t| t >= disarmed_at));
+        let ran = engine.stop();
+        let first = keepalive_reads(&mock).into_iter().find(|&t| t >= disarmed_at);
+        let ops = mock.lock().unwrap().ops.clone();
+        state.usb.lock().unwrap().disconnect();
+
+        assert!(held);
+        assert_eq!(out, OutputState::Armed, "left ARMED during the check");
+        assert!(during.is_empty(), "keep-alive read while ARMED: {:?} after ARM", during.iter().map(|t| *t - armed_at).collect::<Vec<_>>());
+        assert!(others.is_empty(), "USB calls while ARMED and idle: {others:?}");
+        // The link sat idle for over an interval, so DISARMED reads at the next poll.
+        assert!(resumed, "no keep-alive read after DISARMED");
+        let first = first.unwrap();
+        let late = (first - disarmed_at).saturating_sub(unscheduled(&ran, disarmed_at, first));
+        assert!(late <= KEEPALIVE_HELD_POLL + KEEPALIVE_LATE, "resumed {late:?} (scheduled) after DISARMED");
+        assert_eq!(ops, ops0, "commands sent: {ops:?}");
+        assert_eq!(keepalive_call_kinds(&mock).into_iter().collect::<Vec<_>>(), vec!["read_status"]);
+        assert_keepalive_only_reads_after_an_idle_interval(&mock);
+    }
+
+    /// Spec (T155): nothing runs when disconnected, whether the operator
+    /// disconnected or a fault ended the session (before the feeder has
+    /// cleaned up), and nothing runs before a connect.
+    #[test]
+    fn t155_no_keepalive_when_disconnected() {
+        // Operator disconnect: the thread is stopped and joined.
+        let state = AppState::new(true, 0);
+        let mock = connect_mock(&state);
+        state.usb.lock().unwrap().disconnect();
+        let off_at = Instant::now();
+
+        // A fault (an unplug mid-stream), with no feeder to clean up after it.
+        let faulted = AppState::new(true, 0);
+        let mock2 = connect_mock(&faulted);
+        faulted.safety.set_output_state(OutputState::LaserOn);
+        faulted.usb.lock().unwrap().arm().expect("arm the mock session");
+        mock2.lock().unwrap().fail_writes = true;
+        faulted.usb.lock().unwrap().send_frame(vec![LaserPoint::blanked(0.0, 0.0); 64]);
+        assert!(
+            wait_until(WAIT, || !faulted.usb.lock().unwrap().status().connected),
+            "mock session never dropped"
+        );
+        let fault_at = Instant::now();
+        assert!(faulted.usb.lock().unwrap().session.is_some(), "the session was cleaned up");
+
+        // Never connected: an allowed manager with no session.
+        let idle = AppState::new(true, 0);
+
+        // Watch for more than an interval past both.
+        let watched = wait_until(USB_KEEPALIVE_INTERVAL + Duration::from_secs(1) + WAIT, || {
+            off_at.elapsed() >= USB_KEEPALIVE_INTERVAL + Duration::from_secs(1)
+                && fault_at.elapsed() >= USB_KEEPALIVE_INTERVAL + Duration::from_secs(1)
+        });
+        assert!(watched);
+        assert!(keepalive_reads(&mock).is_empty(), "keep-alive read after disconnect");
+        assert!(keepalive_call_kinds(&mock2).is_empty(), "keep-alive ran on a faulted session");
+        assert_eq!(state.live.snapshot().keepalive_reads, 0);
+        assert_eq!(faulted.live.snapshot().keepalive_reads, 0);
+        assert_eq!(idle.live.snapshot().keepalive_reads, 0);
+        assert!(idle.live.snapshot().keepalive_last_ms_ago.is_none());
+        faulted.usb.lock().unwrap().disconnect();
+    }
+
+    /// The keep-alive step on its own (no waiting): never waits on a held
+    /// link, reads only while DISARMED with the cube's output not enabled by
+    /// the session and once the link is due, and stops for good once the
+    /// fault path or the transport's drop closes the link.
+    #[test]
+    fn t155_keepalive_step_never_waits_and_stops_once_the_link_closes() {
+        let (transport, mock) = MockTransport::new(false, false);
+        let link = Arc::new(UsbLink::new());
+        let live = SharedLive::new(true);
+        let safety = SharedSafety::default();
+        let mut linked = LinkedTransport::install(link.clone(), Box::new(transport));
+
+        // Just opened: not due yet.
+        assert_eq!(link.keepalive_step(&live, &safety, USB_KEEPALIVE_INTERVAL), KeepAliveStep::NotDue);
+        // Due (a zero interval): one read, counted.
+        assert_eq!(link.keepalive_step(&live, &safety, Duration::ZERO), KeepAliveStep::Read { ok: true });
+        assert_eq!(live.snapshot().keepalive_reads, 1);
+        // A session call holds the link: the step returns at once, sends nothing.
+        {
+            let _session = lock(&link.transport);
+            assert_eq!(link.keepalive_step(&live, &safety, Duration::ZERO), KeepAliveStep::Busy);
+        }
+        // ARMED or LASER ON: nothing, however long the link has been idle.
+        for st in [OutputState::Armed, OutputState::LaserOn] {
+            safety.set_output_state(st);
+            assert_eq!(link.keepalive_step(&live, &safety, Duration::ZERO), KeepAliveStep::NotDisarmed);
+        }
+        // The session enabled the cube's output: nothing even if DISARMED,
+        // until its SET_OUTPUT(0) has succeeded.
+        linked.enable_output().unwrap();
+        safety.disarm();
+        assert_eq!(link.keepalive_step(&live, &safety, Duration::ZERO), KeepAliveStep::NotDisarmed);
+        linked.disable_output().unwrap();
+        assert_eq!(link.keepalive_step(&live, &safety, Duration::ZERO), KeepAliveStep::Read { ok: true });
+        // A failed read is reported as such and only recorded.
+        mock.lock().unwrap().fail_status = true;
+        assert_eq!(link.keepalive_step(&live, &safety, Duration::ZERO), KeepAliveStep::Read { ok: false });
+        let s = live.snapshot();
+        assert_eq!((s.keepalive_reads, s.usb_drops), (2, 0));
+        assert!(s.last_usb_error.as_deref().unwrap_or("").contains("(keep-alive)"));
+        // The session dropped its transport: closed for good.
+        drop(linked);
+        assert_eq!(link.keepalive_step(&live, &safety, Duration::ZERO), KeepAliveStep::Closed);
+        // Only the three reads went out from the step; the rest is the session's.
+        let kinds: Vec<&str> = mock.lock().unwrap().calls.iter().map(|c| c.what).collect();
+        assert_eq!(kinds, vec!["read_status", "enable_output", "disable_output", "read_status", "read_status"]);
+
+        // The fault path closes the link before its safe-off.
+        let (transport, _mock) = MockTransport::new(false, false);
+        let mut backend = VerifiedLaserCubeBackend::with_opener(
+            Box::new(move || Ok(Box::new(transport) as Box<dyn LaserCubeTransport>)),
+            SharedSafety::default(),
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(Mutex::new(None)),
+        );
+        backend.connect().unwrap();
+        let link = backend.link.clone();
+        assert_eq!(link.keepalive_step(&live, &safety, Duration::ZERO), KeepAliveStep::Read { ok: true });
+        let _ = backend.record_fault("mock fault".into());
+        assert!(link.closing.load(Ordering::SeqCst));
+        assert_eq!(link.keepalive_step(&live, &safety, Duration::ZERO), KeepAliveStep::Closed);
     }
 }

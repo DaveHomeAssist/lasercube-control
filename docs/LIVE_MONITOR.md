@@ -25,9 +25,36 @@ consuming lit samples and there is still no beam, check those by hand.
 
 All reads are read-only. While streaming, the backend reads the cube's status
 back about every 400 ms. A failed read-back only records `last_usb_error`; it
-never changes output, disarms or disconnects. While the output is disarmed the
-session sends no samples, so there are no read-backs then; the output flag shown
-is the one read back by the safety check on connect or disarm.
+never changes output, disarms or disconnects. While nothing is streaming
+(DISARMED, or ARMED before LASER ON) the session sends no samples. While
+DISARMED the keep-alive below reads the same status every 2 s, and the output
+flag shown is the latest of those reads (or the safety check's on connect or
+disarm).
+
+**Keep-alive (T155).** Windows selectively suspends an idle USB device after
+its idle timeout (5 s by default), the top cause of Gen 1 drops in the T153
+field checklist (`docs/research/gen1-usb-drops-field-checklist-d3.md`). So
+while a USB session is open, output is DISARMED and nothing has used the link
+for 2 s (`usb_output::USB_KEEPALIVE_INTERVAL`), a separate `usb-keepalive`
+thread reads the cube's status once (the same read-only status read as above:
+`0x81` `GET_OUTPUT` and the other GETs of `refresh_device_info`). No read
+starts while ARMED or LASER ON (while streaming the writes keep the cube
+awake), or while the session has the cube's output enabled, so a keep-alive
+read is never in flight when a disarm's `SET_OUTPUT(0)` needs the link and a
+BLACKOUT is never delayed by one. A read already in flight when the state
+leaves DISARMED finishes; reads resume within about 0.1 s of DISARMED once
+the link has been idle for 2 s. The keep-alive ends on disconnect or on any
+USB fault. It never sends `SET_OUTPUT`, samples or any other command, never
+changes output or safety state, and never waits for the session: it only
+tries the link's lock, and skips if a transfer is in flight. ARMED and idle
+gets no keep-alive by design, so do not leave the cube ARMED and idle for
+long on a PC where selective suspend is on.
+A failed keep-alive read only records `last_usb_error` (`cube status read-back
+failed (keep-alive): ...`, logged once until reads work again) and is retried
+2 s later; it is not a drop and does not disconnect. It does not help while the
+server is stopped or disconnected; T170
+(`docs/research/windows-per-device-usb-selective-suspend.md`) covers the
+per-device Windows settings for that.
 
 Every USB data transfer is bounded (T159): `max(500 ms, 4 x (ring + 64) / rate)`,
 so 500 ms at show rates and 3.3 s at 1 kpps (`usb_output::data_write_timeout`).
@@ -72,7 +99,9 @@ everything else, and red for `last_usb_error` text.
 | `peak_r`, `peak_g`, `peak_b` | highest R/G/B byte (0-255) sent over the last ~1 s; all 0 means black |
 | `last_usb_error`, `last_usb_error_at_ms`, `last_usb_error_age_ms` | last USB or read-back error, when it happened (Unix ms) and how long ago |
 | `usb_drops` | USB faults that ended an open session (unplug, write timeout, read-back fault) since the server started; kept across reconnects. A failed connect does not count (T159) |
-| `idle_ms_before_fault` | at the last drop, ms since the previous successful USB transfer; `null` until the first drop. Minutes = the link sat idle (DISARMED sends nothing), so suspect USB selective suspend; about the write timeout (500 ms at 25 kpps) = the cube stopped accepting data mid-stream (T153 field checklist) |
+| `idle_ms_before_fault` | at the last drop, ms since the previous successful USB transfer (keep-alive reads count); `null` until the first drop. Up to about 2 s is normal while DISARMED (the keep-alive reads every 2 s); while ARMED and idle there is no keep-alive, so it can be long. Much longer while DISARMED = keep-alive reads were failing before the drop (see `last_usb_error`), so suspect USB selective suspend or the cable; about the write timeout (500 ms at 25 kpps) = the cube stopped accepting data mid-stream (T153 field checklist) |
+| `keepalive_reads` | successful keep-alive status reads this session (T155; one every 2 s while connected and DISARMED; 0 after a reconnect until the first) |
+| `keepalive_last_ms_ago` | ms since the last successful keep-alive read, computed when served; `null` until the first one this session. Stays under about 2000 while connected and DISARMED, and grows while ARMED or LASER ON (no keep-alive then). Growing past 2000 while DISARMED means the reads are failing (see `last_usb_error`) |
 | `updated_at_ms` | Unix ms of the last telemetry update |
 | `last_write_at_ms`, `data_age_ms` | Unix ms of the last USB data write, and its age when served |
 | `latched` | `true` when lit data has flowed for 3 s and a fresh camera frame taken since then reads `DARK`: most likely the US E-stop latch. Advisory, never a fault; always `false` without a camera |
@@ -114,5 +143,5 @@ target\debug\lasercube-control.exe serve --allow-usb --port 8766 --camwatch-log 
 ```
 
 Code: `src/live.rs` (telemetry, verdict, camwatch tail reader, console line), `src/usb_output.rs`
-(`VerifiedLaserCubeBackend` records writes and read-backs), `src/server.rs`
+(`VerifiedLaserCubeBackend` records writes and read-backs; `UsbLink` and `keepalive_loop` are the T155 keep-alive), `src/server.rs`
 (`/api/live`), `src/ui/index.html` (`renderLive`).
