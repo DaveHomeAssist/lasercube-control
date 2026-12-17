@@ -106,7 +106,7 @@ impl RealLaserCubeTransport {
     fn listen(&mut self, samples: &[LaserCubeUsbSample], rate: u32) {
         let due = self
             .last_diag
-            .map_or(true, |t| t.elapsed() >= std::time::Duration::from_millis(1000));
+            .is_none_or(|t| t.elapsed() >= std::time::Duration::from_millis(1000));
         if !due {
             return;
         }
