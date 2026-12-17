@@ -1,0 +1,51 @@
+﻿Device instance : USB\VID_1FC9&PID_04D8\431FD0D000000335
+Parent hub      : USB\ROOT_HUB30\4&a3f7854&0&0
+Hub port        : 2
+
+=== Cached connection info (hub driver, no bus traffic) ===
+Connection status : 1 (1 = DeviceConnected)
+Speed             : 1 (Full)
+Device address    : 12
+Current config    : 1
+Open pipes        : 5
+   pipe 0: 0x01 OUT  Bulk        wMaxPacketSize=64   bInterval=0
+   pipe 1: 0x81 IN   Bulk        wMaxPacketSize=64   bInterval=0
+   pipe 2: 0x04 OUT  Isochronous wMaxPacketSize=512  bInterval=1
+   pipe 3: 0x02 OUT  Bulk        wMaxPacketSize=64   bInterval=0
+   pipe 4: 0x82 IN   Bulk        wMaxPacketSize=64   bInterval=0
+
+=== Device descriptor (cached) ===
+Raw              : 12 01 00 02 00 00 00 40 C9 1F D8 04 00 01 01 02 03 01
+bcdUSB           : 0200
+Class/Sub/Proto  : 00/00/00
+bMaxPacketSize0  : 64
+idVendor:idProduct: 1FC9:04D8
+bcdDevice        : 0100
+iManufacturer / iProduct / iSerialNumber : 1 / 2 / 3
+bNumConfigurations: 1
+
+=== Strings (LANGID 0x0409) ===
+Manufacturer  : "WICKED"
+Product       : "Laserdock."
+Serial number : "431FD0D000000335"
+
+=== Configuration descriptor (87 of 87 bytes) ===
+CONFIG  wTotalLength=87 bNumInterfaces=3 bConfigurationValue=1 iConfiguration=0 (none) bmAttributes=0x80 MaxPower=500 mA
+  INTERFACE 0 alt 0  endpoints=2  class FF/FF/00  iInterface=0 (none)
+      ENDPOINT 0x01 OUT  Bulk        wMaxPacketSize=64   bInterval=0
+      ENDPOINT 0x81 IN   Bulk        wMaxPacketSize=64   bInterval=0
+  INTERFACE 1 alt 0  endpoints=1  class FF/FF/00  iInterface=0 (none)
+      ENDPOINT 0x04 OUT  Isochronous wMaxPacketSize=512  bInterval=1
+  INTERFACE 1 alt 1  endpoints=1  class FF/FF/00  iInterface=0 (none)
+      ENDPOINT 0x03 OUT  Bulk        wMaxPacketSize=64   bInterval=0
+  INTERFACE 2 alt 0  endpoints=2  class FF/FF/00  iInterface=0 (none)
+      ENDPOINT 0x02 OUT  Bulk        wMaxPacketSize=64   bInterval=0
+      ENDPOINT 0x82 IN   Bulk        wMaxPacketSize=64   bInterval=0
+
+Raw config descriptor:
+  0000: 09 02 57 00 03 01 00 80 FA 09 04 00 00 02 FF FF
+  0010: 00 00 07 05 01 02 40 00 00 07 05 81 02 40 00 00
+  0020: 09 04 01 00 01 FF FF 00 00 07 05 04 01 00 02 01
+  0030: 09 04 01 01 01 FF FF 00 00 07 05 03 02 40 00 00
+  0040: 09 04 02 00 02 FF FF 00 00 07 05 02 02 40 00 00
+  0050: 07 05 82 02 40 00 00

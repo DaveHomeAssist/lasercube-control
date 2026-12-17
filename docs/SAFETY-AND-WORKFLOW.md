@@ -1,0 +1,38 @@
+# Safety Layer & Operator Workflow (v0)
+
+> **Class 4 Laser Notice:** Software controls are a convenience and defense-in-depth layer only. Never rely on software disarm, crash handlers, or USB disconnect as the sole safety measure. Physical keys, interlock loop, external E-stop box, controlled test area, and applicable US FDA variance rules remain mandatory before any emission.
+
+## 1. Default & Startup Invariants
+- Engine always starts **DISARMED** (`output_enabled = false`) and in **Simulator** mode.
+- Connecting or reconnecting a USB LaserCube **never** auto-arms output.
+- Idle policy defaults to `IdlePolicy::Blank` (laser off, scanners parked at center `(0, 0)`).
+- Startup blanking defaults to `2 ms` after arming so galvos settle before diodes fire.
+
+## 2. Mandatory Software `OutputFilter`
+Every presented point slice passes through a deterministic `SafetyFilter` right before hardware transmission (and before the simulator preview renders, so the operator sees the exact filtered beam):
+
+1. **Disarm Gate:** If state != `Armed`, every point is forced to blank (`r=0, g=0, b=0, intensity=0`).
+2. **Master Brightness Cap:** Scales RGB/intensity by `brightness_cap` (`0.0..=1.0`; default `0.10` on startup for safe bench testing).
+3. **Scan-Zone Masking (Horizon & Bounds):**
+   - Hard X/Y bounding box (`x_min..=x_max`, `y_min..=y_max`; default `-0.5..=0.5` for initial bench tests).
+   - Any point outside the allowed zone (including below the horizon floor `y_min`) is clamped in position and **blanked** (`RGB 0,0,0`).
+4. **Static-Beam / Dwell Guard:** Tracks consecutive lit points within a small radius (`epsilon`). If dwell exceeds the configured threshold (e.g., `10 ms` at current PPS), subsequent lit points are blanked until the beam moves.
+5. **PPS Guard:** Clamps target point rate to `<= 25_000` PPS by default for Gen 1 1.2W AT-25K scanners (and always `<= device.max_dac_rate`).
+
+## 3. Fault, Disconnect, Crash & Restart Behavior
+- **USB stall / timeout / disconnect:** `laser-dac-rs` surfaces a fatal write timeout or disconnect -> engine immediately transitions to `DISARMED` and requires an explicit operator re-arm after reconnection.
+- **UI Watchdog:** While `Armed` on live hardware, the web UI sends a heartbeat every `250 ms`. If no heartbeat arrives for `1500 ms` (tab closed, browser hung, network drop), the engine auto-disarms and blanks output.
+- **Operator Panic Stop (`Space` / `Esc` / big red UI button):** Immediately transitions to `DISARMED`, sends blank frame, calls `disable_output()` + `clear_ringbuffer()`.
+- **Process exit / `Ctrl+C`:** Signal handler + `Stream::drop` issue `disable_output()` + `clear_ringbuffer()` before releasing USB interfaces.
+
+## 4. Operator Workflow (v0)
+1. **Offline Simulation (zero hardware):**
+   - Launch engine -> open local web UI (`http://127.0.0.1:<port>`).
+   - Select pattern (test grid, horizon frame, circle, blank, custom pattern), adjust scan zone, brightness cap, and PPS (`<= 25 kpps`).
+   - Verify live post-filter preview shows exact blanking, zone clipping, and FPS/point-count budget.
+2. **Read-Only Hardware Info Check (keys OFF, E-stop engaged):**
+   - Run `probe-info` subcommand (opens USB Interfaces 0 & 1, reads `DeviceInfo`: firmware major/minor, `max_dac_rate`, `ringbuffer_capacity`, `bulk_packet_sample_count`, `output_enabled`, then closes).
+   - **Never calls `enable_output()` (`0x80 0x01`).**
+3. **Armed Bench Acceptance (future gate — requires physical safety sign-off):**
+   - Controlled environment, beam dump/termination, laser safety eyewear, keys + E-stop ready, brightness cap at `<= 10%`, tight scan zone.
+   - Explicit two-step UI arming (`Unlock Live Output` -> `ARM`), verify `Space` panic stop and USB unplug kill.
