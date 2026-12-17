@@ -18,11 +18,16 @@ use laser_dac::LaserPoint;
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const INDEX_HTML: &str = include_str!("ui/index.html");
 const WATCHDOG_TIMEOUT: Duration = Duration::from_millis(1500);
+const FEEDER_TICK: Duration = Duration::from_millis(16);
+const WATCHDOG_POLL: Duration = Duration::from_millis(10);
+/// The UI only needs a picture of the stream, not every point of a long burn job.
+const MAX_PREVIEW_POINTS: usize = 8_000;
 const DEFAULT_BURN_SVG: &str =
     r##"<svg><rect x="10" y="10" width="80" height="80" stroke="#0000ff"/><path d="M 20 50 L 80 50 M 50 20 L 50 80" stroke="#0000ff"/></svg>"##;
 
@@ -47,6 +52,12 @@ pub struct AppState {
     config_trail: Mutex<Option<ConfigTrail>>,
     /// `--osc-feedback` targets, shown in the UI.
     pub osc_feedback: Mutex<Vec<String>>,
+    /// Monotonic clock origin for `heartbeat_ms`.
+    epoch: Instant,
+    /// Last UI heartbeat, in ms since `epoch`. Atomic so the safety watchdog
+    /// never waits on the `inner` or `usb` locks (a slow frame build or a
+    /// stalled USB call must not delay an auto-blackout).
+    heartbeat_ms: AtomicU64,
 }
 
 struct ConfigTrail {
@@ -57,6 +68,15 @@ struct ConfigTrail {
     pattern: PatternKind,
 }
 
+/// What the planned burn path depends on; any change re-plans it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BurnJobKey {
+    svg_generation: u64,
+    speed_bits: u32,
+    pps: u32,
+    blue_only: bool,
+}
+
 pub struct EngineInner {
     pub op_mode: OperatorMode,
     pub cues: Vec<CuePad>,
@@ -65,7 +85,11 @@ pub struct EngineInner {
     pub pps: u32,
     pub burn: BurnController,
     pub burn_polylines: Vec<Polyline>,
-    pub last_heartbeat: Instant,
+    /// Bumped whenever `burn_polylines` is replaced.
+    pub svg_generation: u64,
+    /// Cached constant-velocity burn path (can be hundreds of thousands of
+    /// points), built outside the lock and shared by reference.
+    pub burn_job: Option<(BurnJobKey, Arc<Vec<LaserPoint>>)>,
     pub start_time: Instant,
     pub last_event: Option<String>,
     pub osc_listening: bool,
@@ -90,7 +114,8 @@ impl AppState {
                 pps: 25_000,
                 burn: BurnController::default(),
                 burn_polylines,
-                last_heartbeat: now,
+                svg_generation: 0,
+                burn_job: None,
                 start_time: now,
                 last_event: None,
                 osc_listening: false,
@@ -98,6 +123,8 @@ impl AppState {
             events: Mutex::new(EventLog::new()),
             config_trail: Mutex::new(None),
             osc_feedback: Mutex::new(Vec::new()),
+            epoch: now,
+            heartbeat_ms: AtomicU64::new(0),
         })
     }
 
@@ -156,6 +183,36 @@ impl AppState {
             .lock()
             .unwrap()
             .push_keyed(source, "config", "config", message);
+    }
+
+
+    fn now_ms(&self) -> u64 {
+        self.epoch.elapsed().as_millis() as u64
+    }
+
+    /// Record a UI heartbeat (lock-free).
+    pub fn touch_heartbeat(&self) {
+        self.heartbeat_ms.store(self.now_ms(), Ordering::SeqCst);
+    }
+
+    /// Time since the last UI heartbeat (lock-free).
+    pub fn heartbeat_age(&self) -> Duration {
+        let last = self.heartbeat_ms.load(Ordering::SeqCst);
+        Duration::from_millis(self.now_ms().saturating_sub(last))
+    }
+
+    /// Heartbeat watchdog. Uses only atomics, so it runs on time even while
+    /// another thread holds `inner` or `usb`. Returns true if it disarmed.
+    pub fn check_heartbeat_watchdog(&self) -> bool {
+        if self.safety.is_armed() && self.heartbeat_age() > WATCHDOG_TIMEOUT {
+            // Atomic disarm first: the SafetyFilter blanks from this instant,
+            // whatever happens to the locks below.
+            self.safety.disarm();
+            log::warn!("UI heartbeat watchdog expired (>1500ms) — auto-blackout");
+            self.blackout_by(EventSource::Watchdog, Some("Watchdog timeout (>1500ms without UI heartbeat)"));
+            return true;
+        }
+        false
     }
 
     #[cfg(test)]
@@ -238,11 +295,8 @@ impl AppState {
             );
             return;
         }
-        {
-            let mut inner = self.inner.lock().unwrap();
-            inner.last_heartbeat = Instant::now();
-            inner.last_event = None;
-        }
+        self.touch_heartbeat();
+        self.inner.lock().unwrap().last_event = None;
         // Bind the result in its own statement so the USB mutex guard is
         // dropped before `blackout()`, which takes the same (non re-entrant)
         // lock. Matching directly on `self.usb.lock().unwrap().arm()` keeps the
@@ -312,35 +366,125 @@ impl AppState {
             active_cue: inner.active_cue,
             cues: inner.cues.iter().map(|c| (c.id, c.label.clone())).collect(),
             dimmer,
-            watchdog_ok: inner.last_heartbeat.elapsed() <= WATCHDOG_TIMEOUT,
+            watchdog_ok: self.heartbeat_age() <= WATCHDOG_TIMEOUT,
             usb,
             burn: format!("{:?}", inner.burn.status).to_lowercase(),
             event,
         }
     }
 
-    fn current_raw_frame(&self) -> (Vec<LaserPoint>, u32) {
-        let inner = self.inner.lock().unwrap();
-        let phase = (inner.start_time.elapsed().as_secs_f32() * 0.25) % 1.0;
-        let pps = inner.pps;
+    /// The planned burn path for the current SVG, speed, PPS and spectrum.
+    /// Planning runs outside the `inner` lock; the result is cached.
+    fn burn_job(&self) -> Arc<Vec<LaserPoint>> {
+        let (key, polylines, speed) = {
+            let inner = self.inner.lock().unwrap();
+            let key = BurnJobKey {
+                svg_generation: inner.svg_generation,
+                speed_bits: inner.burn.config.speed_units_per_sec.to_bits(),
+                pps: inner.pps,
+                blue_only: inner.burn.config.spectrum == BeamSpectrum::BlueOnly445nm,
+            };
+            if let Some((k, job)) = &inner.burn_job {
+                if *k == key {
+                    return job.clone();
+                }
+            }
+            (key, inner.burn_polylines.clone(), inner.burn.config.speed_units_per_sec)
+        };
+        let job = Arc::new(resample_constant_velocity(
+            &polylines,
+            key.pps,
+            speed,
+            key.blue_only,
+        ));
+        self.inner.lock().unwrap().burn_job = Some((key, job.clone()));
+        job
+    }
 
-        let pts = match inner.op_mode {
-            OperatorMode::Show => generate_pattern(inner.pattern, phase),
-            OperatorMode::Burn => match inner.burn.status {
-                BurnStatus::FramingPreview => compute_bounds(&inner.burn_polylines)
-                    .map(|b| build_framing_preview(b, inner.burn.config.framing_power_cap))
-                    .unwrap_or_else(|| vec![LaserPoint::blanked(0.0, 0.0)]),
-                BurnStatus::Running => resample_constant_velocity(
-                    &inner.burn_polylines,
-                    pps,
-                    inner.burn.config.speed_units_per_sec,
-                    inner.burn.config.spectrum == BeamSpectrum::BlueOnly445nm,
-                ),
-                _ => vec![LaserPoint::blanked(0.0, 0.0)],
-            },
+    fn current_raw_frame(&self) -> (Vec<LaserPoint>, u32) {
+        enum Src {
+            Pattern(PatternKind, f32),
+            Framing(Vec<Polyline>, f32),
+            BurnJob,
+            Blank,
+        }
+        // Copy what the frame needs under the lock, then build it unlocked.
+        let (src, pps) = {
+            let inner = self.inner.lock().unwrap();
+            let phase = (inner.start_time.elapsed().as_secs_f32() * 0.25) % 1.0;
+            let src = match inner.op_mode {
+                OperatorMode::Show => Src::Pattern(inner.pattern, phase),
+                OperatorMode::Burn => match inner.burn.status {
+                    BurnStatus::FramingPreview => Src::Framing(
+                        inner.burn_polylines.clone(),
+                        inner.burn.config.framing_power_cap,
+                    ),
+                    BurnStatus::Running => Src::BurnJob,
+                    _ => Src::Blank,
+                },
+            };
+            (src, inner.pps)
+        };
+        let pts = match src {
+            Src::Pattern(kind, phase) => generate_pattern(kind, phase),
+            Src::Framing(polylines, cap) => compute_bounds(&polylines)
+                .map(|b| build_framing_preview(b, cap))
+                .unwrap_or_else(|| vec![LaserPoint::blanked(0.0, 0.0)]),
+            Src::BurnJob => self.burn_job().as_ref().clone(),
+            Src::Blank => vec![LaserPoint::blanked(0.0, 0.0)],
         };
         (pts, pps)
     }
+
+    /// One pass of the background feeder: watchdogs first, then output.
+    pub fn feeder_tick(&self) {
+        // 1. Heartbeat watchdog: lock-free, always first.
+        self.check_heartbeat_watchdog();
+
+        // 2. USB disconnect -> blackout.
+        let disconnect_reason = self.usb.lock().unwrap().take_disconnect_reason();
+        if let Some(reason) = disconnect_reason {
+            self.usb.lock().unwrap().disconnect();
+            self.blackout_by(EventSource::Engine, Some(&reason));
+        }
+
+        // 3. Burn job watchdog.
+        let burn_expired = self.inner.lock().unwrap().burn.check_watchdog_expired();
+        if burn_expired {
+            self.blackout_by(EventSource::Watchdog, Some("Burn job watchdog expired — auto-blackout"));
+        }
+
+        // 4. Output.
+        if self.allow_usb {
+            let (pts, _) = self.current_raw_frame();
+            let usb = self.usb.lock().unwrap();
+            if usb.status().connected {
+                if self.safety.is_laser_on() {
+                    usb.send_frame(pts);
+                } else {
+                    usb.send_frame(vec![]);
+                }
+            }
+        }
+    }
+}
+
+/// Background 60 Hz frame feeder + burn watchdog thread.
+pub fn spawn_feeder(state: Arc<AppState>) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(FEEDER_TICK);
+        state.feeder_tick();
+    })
+}
+
+/// Dedicated heartbeat watchdog thread. It shares no lock with the feeder
+/// before it disarms, so a feeder stalled on `inner` or `usb` (slow frame
+/// build, blocked USB write) cannot delay the 1.5 s auto-blackout.
+pub fn spawn_watchdog(state: Arc<AppState>) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(WATCHDOG_POLL);
+        state.check_heartbeat_watchdog();
+    })
 }
 
 #[derive(Serialize)]
@@ -499,47 +643,8 @@ pub fn run_server(
         spawn_osc_feedback(state.clone(), feedback_targets);
     }
 
-    // Background 60 Hz frame feeder + safety & burn watchdog thread.
-    {
-        let s = state.clone();
-        std::thread::spawn(move || loop {
-            std::thread::sleep(Duration::from_millis(16));
-
-            let disconnect_reason = s.usb.lock().unwrap().take_disconnect_reason();
-            if let Some(reason) = disconnect_reason {
-                s.usb.lock().unwrap().disconnect();
-                s.blackout_by(EventSource::Engine, Some(&reason));
-            }
-
-            if s.safety.is_armed() {
-                let expired = {
-                    let inner = s.inner.lock().unwrap();
-                    inner.last_heartbeat.elapsed() > WATCHDOG_TIMEOUT
-                };
-                if expired {
-                    log::warn!("UI heartbeat watchdog expired (>1500ms) — auto-blackout");
-                    s.blackout_by(EventSource::Watchdog, Some("Watchdog timeout (>1500ms without UI heartbeat)"));
-                }
-            }
-
-            let burn_expired = s.inner.lock().unwrap().burn.check_watchdog_expired();
-            if burn_expired {
-                s.blackout_by(EventSource::Watchdog, Some("Burn job watchdog expired — auto-blackout"));
-            }
-
-            if s.allow_usb {
-                let (pts, _) = s.current_raw_frame();
-                let usb = s.usb.lock().unwrap();
-                if usb.status().connected {
-                    if s.safety.is_laser_on() {
-                        usb.send_frame(pts);
-                    } else {
-                        usb.send_frame(vec![]);
-                    }
-                }
-            }
-        });
-    }
+    spawn_watchdog(state.clone());
+    spawn_feeder(state.clone());
 
     let addr = format!("127.0.0.1:{port}");
     let listener = TcpListener::bind(&addr)?;
@@ -743,7 +848,7 @@ fn handle_connection(mut stream: TcpStream, state: &AppState, port: u16) -> std:
         ("POST", "/api/arm_step") => {
             // Step 1: DISARMED -> ARMED (still blanked)
             let prior = state.safety.output_state();
-            state.inner.lock().unwrap().last_heartbeat = Instant::now();
+            state.touch_heartbeat();
             state.safety.set_output_state(OutputState::Armed);
             let msg = match prior {
                 OutputState::Disarmed => "ARMED (output still blanked)".to_string(),
@@ -797,6 +902,7 @@ fn handle_connection(mut stream: TcpStream, state: &AppState, port: u16) -> std:
                         Ok(pls) => {
                             notes.push(format!("SVG loaded: {} paths", pls.len()));
                             inner.burn_polylines = pls;
+                            inner.svg_generation += 1;
                         }
                         Err(e) => {
                             notes.push(format!("SVG rejected: {e}"));
@@ -859,7 +965,7 @@ fn handle_connection(mut stream: TcpStream, state: &AppState, port: u16) -> std:
             send_json(&mut stream, &build_state_response(state))
         }
         ("POST", "/api/heartbeat") => {
-            state.inner.lock().unwrap().last_heartbeat = Instant::now();
+            state.touch_heartbeat();
             let json = format!("{{\"armed\":{}}}", state.safety.is_laser_on());
             send_response(&mut stream, "200 OK", "application/json", json.as_bytes())
         }
@@ -1006,8 +1112,10 @@ fn build_state_response(state: &AppState) -> StateResponse {
     let point_count = raw.len().max(1);
     let est_fps = pps as f32 / point_count as f32;
 
+    let stride = raw.len().div_ceil(MAX_PREVIEW_POINTS).max(1);
     let preview = raw
         .iter()
+        .step_by(stride)
         .map(|p| {
             let lit = is_lit(p);
             let dim = |c: u16| -> u8 {
@@ -1043,7 +1151,7 @@ fn build_state_response(state: &AppState) -> StateResponse {
         usb,
         output_state: out_state,
         armed: out_state == OutputState::LaserOn,
-        watchdog_ok: inner.last_heartbeat.elapsed() <= WATCHDOG_TIMEOUT,
+        watchdog_ok: state.heartbeat_age() <= WATCHDOG_TIMEOUT,
         osc_port: state.osc_port,
         osc_listening: inner.osc_listening,
         osc_feedback,
@@ -1087,6 +1195,66 @@ mod tests {
     use super::*;
 
     const PORT: u16 = 8765;
+
+    fn go_live(state: &AppState) {
+        state.touch_heartbeat();
+        state.safety.set_output_state(OutputState::Armed);
+        state.laser_on();
+        assert_eq!(state.safety.output_state(), OutputState::LaserOn);
+    }
+
+    /// Gate 3 gap: with a slow burn running, `/api/state` held `inner` while it
+    /// built a 385k-point frame and the watchdog disarmed at 2.06 s. Hold
+    /// `inner` (and then `usb`) for 3 s and require the disarm inside 1.5 s
+    /// plus one poll.
+    #[test]
+    fn heartbeat_watchdog_holds_1500ms_while_locks_are_held() {
+        for hog_usb in [false, true] {
+            let state = AppState::new(false, 0);
+            go_live(&state);
+            let hb = Instant::now();
+            spawn_watchdog(state.clone());
+            spawn_feeder(state.clone());
+
+            let hog = state.clone();
+            std::thread::spawn(move || {
+                if hog_usb {
+                    let _g = hog.usb.lock().unwrap();
+                    std::thread::sleep(Duration::from_secs(3));
+                } else {
+                    let _g = hog.inner.lock().unwrap();
+                    std::thread::sleep(Duration::from_secs(3));
+                }
+            });
+
+            while state.safety.is_armed() && hb.elapsed() < Duration::from_secs(3) {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            let t = hb.elapsed();
+            assert!(!state.safety.is_armed(), "hog_usb={hog_usb}: never disarmed");
+            assert!(
+                t >= WATCHDOG_TIMEOUT && t < WATCHDOG_TIMEOUT + Duration::from_millis(100),
+                "hog_usb={hog_usb}: disarmed after {t:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn heartbeats_keep_laser_on_under_lock_contention() {
+        let state = AppState::new(false, 0);
+        go_live(&state);
+        spawn_watchdog(state.clone());
+        let hog = state.clone();
+        std::thread::spawn(move || {
+            let _g = hog.inner.lock().unwrap();
+            std::thread::sleep(Duration::from_millis(2500));
+        });
+        for _ in 0..10 {
+            std::thread::sleep(Duration::from_millis(250));
+            state.touch_heartbeat();
+        }
+        assert_eq!(state.safety.output_state(), OutputState::LaserOn);
+    }
 
     fn headers(host: Option<&str>, origin: Option<&str>, content_type: Option<&str>) -> RequestHeaders {
         RequestHeaders {
