@@ -1,9 +1,9 @@
 //! PAUSED guard (T68): a hardware walkthrough refuses to start while the
 //! project is paused.
 //!
-//! The pause flag is any line of STATUS.md that begins with `PAUSED`
-//! (markdown markers such as `#`, `*`, `>` or `-` in front are ignored), or a
-//! file named `PAUSED` at the repo root. Both the local STATUS.md and the one
+//! The pause flag is the shared rule in `crate::pause` (the console uses it
+//! too): the first non-empty line of STATUS.md starts with `PAUSED`, or a file
+//! named `PAUSED` sits at the repo root. Both the local STATUS.md and the one
 //! on `origin/main` are checked, so a pause pushed from another machine stops
 //! a run even when this checkout has not pulled yet. Simulator dry runs are
 //! never blocked.
@@ -16,16 +16,10 @@ use std::time::{Duration, Instant};
 /// the last fetched copy of origin/main.
 pub const FETCH_LIMIT: Duration = Duration::from_secs(15);
 
-/// The first PAUSED line in a STATUS.md text, if any.
+/// The PAUSED line of a STATUS.md text: its first non-empty line, when that
+/// starts with `PAUSED` (the same rule as `crate::pause`, which the console uses).
 pub fn paused_line(status: &str) -> Option<String> {
-    status.lines().find_map(|l| {
-        let t = l.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '#' | '*' | '>' | '-' | '_'));
-        if t.starts_with("PAUSED") {
-            Some(l.trim().to_string())
-        } else {
-            None
-        }
-    })
+    status.lines().map(str::trim).find(|l| !l.is_empty()).filter(|l| l.starts_with("PAUSED")).map(str::to_string)
 }
 
 /// The folder that holds STATUS.md / .git, found by walking up from `start`.
@@ -69,21 +63,21 @@ impl Check {
 pub fn check(root: &Path, use_origin: bool) -> Check {
     let mut c = Check::default();
     let flag = root.join("PAUSED");
-    c.checked.push(format!("{}", flag.display()));
-    if flag.is_file() {
-        let text = std::fs::read_to_string(&flag).unwrap_or_default();
-        let first = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("(empty file)");
-        c.paused.push(("local PAUSED file".into(), first.to_string()));
-    }
     let local = root.join("STATUS.md");
     c.checked.push(format!("{}", local.display()));
-    match std::fs::read_to_string(&local) {
-        Ok(text) => {
-            if let Some(l) = paused_line(&text) {
-                c.paused.push(("local STATUS.md".into(), l));
-            }
-        }
-        Err(_) => c.notes.push(format!("no local STATUS.md at {}", local.display())),
+    c.checked.push(format!("{}", flag.display()));
+    if !local.is_file() {
+        c.notes.push(format!("no local STATUS.md at {}", local.display()));
+    }
+    let status_line = std::fs::read_to_string(&local).ok().and_then(|t| paused_line(&t));
+    if let Some(reason) = crate::pause::pause_reason_in(root) {
+        let src = if status_line.as_deref() == Some(reason.as_str()) { "local STATUS.md" } else { "local PAUSED file" };
+        c.paused.push((src.into(), reason));
+    }
+    if status_line.is_some() && flag.is_file() {
+        let text = std::fs::read_to_string(&flag).unwrap_or_default();
+        let first = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("(empty file)").to_string();
+        c.paused.push(("local PAUSED file".into(), first));
     }
     if use_origin && root.join(".git").exists() {
         c.checked.push("origin/main:STATUS.md".into());
@@ -141,8 +135,8 @@ mod tests {
     #[test]
     fn finds_paused_lines() {
         assert!(paused_line("PAUSED: fan noise\n# STATUS.md").unwrap().contains("fan noise"));
-        assert!(paused_line("# STATUS\n\n**PAUSED** until Friday").is_some());
-        assert!(paused_line("> PAUSED").is_some());
+        assert!(paused_line("\n  PAUSED until Friday").is_some());
+        assert!(paused_line("# STATUS.md\nPAUSED: an old note further down").is_none());
         assert!(paused_line("# STATUS.md\nLive work resumed. The PAUSED line was cleared.").is_none());
         assert!(paused_line("paused: lowercase is prose").is_none());
         assert!(paused_line("").is_none());
@@ -160,7 +154,7 @@ mod tests {
         std::fs::write(d.join("PAUSED"), "cube off for the night\n").unwrap();
         let c = check(&d, false);
         assert!(c.is_paused());
-        assert!(c.message().contains("cube off for the night"));
+        assert!(c.message().contains("local PAUSED file: PAUSED: cube off for the night"), "{}", c.message());
         std::fs::remove_file(d.join("PAUSED")).unwrap();
         std::fs::write(d.join("STATUS.md"), "PAUSED: Nick asked to shut the cube down\n").unwrap();
         let c = check(&d, false);

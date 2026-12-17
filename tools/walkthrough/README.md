@@ -120,7 +120,7 @@ Before any `--hardware` or `--live` run the runner looks for a pause flag and re
 
 | Source | Paused when |
 |---|---|
-| `STATUS.md` in this checkout | any line begins with `PAUSED` (leading `#`, `*`, `>` or `-` ignored) |
+| `STATUS.md` in this checkout | its first non-empty line starts with `PAUSED` (the shared rule in `src/pause.rs`, same as the console) |
 | `STATUS.md` on `origin/main` | same rule, after `git fetch origin main` (15 s limit; falls back to the last fetched copy and says so) |
 | `PAUSED` file at the repo root | the file exists (its first line is shown) |
 

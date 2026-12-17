@@ -68,7 +68,9 @@ function Get-PausedLines {
   $out = @()
   $local = Join-Path $Repo 'STATUS.md'
   if (Test-Path $local) {
-    $out += Get-Content $local | Where-Object { ($_ -replace '^[\s#*>\-_]+', '') -like 'PAUSED*' } | ForEach-Object { "STATUS.md: $($_.Trim())" }
+    # Same rule as src/pause.rs: the first non-empty line starts with PAUSED.
+    $first = Get-Content $local | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' } | Select-Object -First 1
+    if ($first -and $first.StartsWith('PAUSED')) { $out += "STATUS.md: $first" }
   }
   $flag = Join-Path $Repo 'PAUSED'
   if (Test-Path $flag) { $out += "PAUSED file: " + ((Get-Content $flag | Select-Object -First 1) -as [string]) }

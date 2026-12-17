@@ -671,7 +671,7 @@ fn paused_project_refuses_hardware_runs_but_not_simulator_dry_runs() {
     std::fs::write(root.join("PAUSED"), "fan noise\n").unwrap();
     let o = run(&["--hardware", "--auto-confirm"]);
     assert_eq!(o.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&o.stderr).contains("local PAUSED file: fan noise"));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("local PAUSED file: PAUSED: fan noise"));
     // Simulator dry runs are never blocked.
     let o = run(&["--auto-confirm"]);
     assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
