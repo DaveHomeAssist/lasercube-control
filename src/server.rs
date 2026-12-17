@@ -438,7 +438,7 @@ impl AppState {
         let mut inner = self.inner.lock().unwrap();
         if matches!(
             inner.burn.status,
-            BurnStatus::Running | BurnStatus::FramingPreview | BurnStatus::Cooldown
+            BurnStatus::Running | BurnStatus::FramingPreview | BurnStatus::Cooldown | BurnStatus::Paused
         ) {
             inner.burn.abort();
         }
@@ -754,6 +754,11 @@ impl AppState {
                         inner.burn.config.framing_power_cap,
                     ),
                     BurnStatus::Running => Src::BurnJob,
+                    // T100: a paused job is blank, except its low-power re-frame.
+                    BurnStatus::Paused if inner.burn.reframing => Src::Framing(
+                        inner.burn_polylines.clone(),
+                        inner.burn.config.framing_power_cap,
+                    ),
                     _ => Src::Blank,
                 },
             };
@@ -1508,7 +1513,7 @@ pub(crate) fn handle_connection(
                             // New artwork: earlier framing no longer applies,
                             // and a job in progress must not switch paths.
                             inner.burn.invalidate_framing();
-                            if inner.burn.is_job_active() {
+                            if inner.burn.has_job() {
                                 inner.burn.reset_idle();
                                 notes.push("SVG changed: burn job stopped".into());
                                 inner.last_event =
@@ -1532,6 +1537,27 @@ pub(crate) fn handle_connection(
                         },
                         "start" => match inner.burn.start_burn() {
                             Ok(()) => notes.push("Burn job started (pass 1)".into()),
+                            Err(e) => {
+                                notes.push(e.clone());
+                                inner.last_event = Some(e);
+                            }
+                        },
+                        "pause" => match inner.burn.pause() {
+                            Ok(()) => notes.push("Burn job paused (output blank; re-frame before resuming)".into()),
+                            Err(e) => {
+                                notes.push(e.clone());
+                                inner.last_event = Some(e);
+                            }
+                        },
+                        "reframe" => match inner.burn.start_reframe() {
+                            Ok(()) => notes.push("Burn re-frame started (low-power outline)".into()),
+                            Err(e) => {
+                                notes.push(e.clone());
+                                inner.last_event = Some(e);
+                            }
+                        },
+                        "resume" => match inner.burn.resume() {
+                            Ok(()) => notes.push(format!("Burn job resumed (pass {})", inner.burn.current_pass)),
                             Err(e) => {
                                 notes.push(e.clone());
                                 inner.last_event = Some(e);

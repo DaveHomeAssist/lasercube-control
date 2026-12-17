@@ -26,6 +26,9 @@ pub enum BurnStatus {
     Cooldown,
     Completed,
     Aborted,
+    /// T100: job held mid-pass, output blanked. Resume needs a fresh
+    /// low-power re-frame (LASER ON for `MIN_FRAMING_SECS`).
+    Paused,
 }
 
 /// T64: framing used to be 5% *of the dimmer* (6/255 at 50%), too dim to see.
@@ -113,6 +116,12 @@ pub struct BurnController {
     pass_lit_secs: f32,
     pass_secs: f32,
     cooldown_left_secs: f32,
+    /// T100: phase to return to on resume (Running or Cooldown).
+    paused_from: Option<BurnStatus>,
+    paused_at: Option<Instant>,
+    /// True while the paused job shows its low-power re-frame outline.
+    pub reframing: bool,
+    reframe_lit_secs: f32,
 }
 
 impl Default for BurnController {
@@ -127,6 +136,10 @@ impl Default for BurnController {
             pass_lit_secs: 0.0,
             pass_secs: 0.0,
             cooldown_left_secs: 0.0,
+            paused_from: None,
+            paused_at: None,
+            reframing: false,
+            reframe_lit_secs: 0.0,
         }
     }
 }
@@ -136,6 +149,66 @@ impl BurnController {
         self.status = BurnStatus::Aborted;
         self.started_at = None;
         self.framing_lit_secs = 0.0;
+        self.clear_pause();
+    }
+
+    fn clear_pause(&mut self) {
+        self.paused_from = None;
+        self.paused_at = None;
+        self.reframing = false;
+        self.reframe_lit_secs = 0.0;
+    }
+
+    /// A job exists (running, cooling down or paused): artwork must not change under it.
+    pub fn has_job(&self) -> bool {
+        self.is_job_active() || self.status == BurnStatus::Paused
+    }
+
+    /// T100: hold the job where it is. Output is blank from the next frame;
+    /// pass progress and cooldown time are kept.
+    pub fn pause(&mut self) -> Result<(), String> {
+        if !self.is_job_active() {
+            return Err("Pause refused: no burn job is running".into());
+        }
+        self.paused_from = Some(self.status);
+        self.paused_at = Some(Instant::now());
+        self.status = BurnStatus::Paused;
+        self.reframing = false;
+        self.reframe_lit_secs = 0.0;
+        Ok(())
+    }
+
+    /// T100: show the low-power outline while paused (re-check alignment).
+    pub fn start_reframe(&mut self) -> Result<(), String> {
+        if self.status != BurnStatus::Paused {
+            return Err("Re-frame refused: the job is not paused".into());
+        }
+        self.reframing = true;
+        self.reframe_lit_secs = 0.0;
+        Ok(())
+    }
+
+    pub fn reframe_ready(&self) -> bool {
+        self.status == BurnStatus::Paused && self.reframing && self.reframe_lit_secs >= MIN_FRAMING_SECS
+    }
+
+    /// T100: continue from the held position, only after a fresh re-frame.
+    /// The job watchdog does not count the paused time.
+    pub fn resume(&mut self) -> Result<(), String> {
+        if self.status != BurnStatus::Paused {
+            return Err("Resume refused: the job is not paused".into());
+        }
+        if !self.reframe_ready() {
+            return Err(format!(
+                "Resume refused: run the low-power re-frame with LASER ON for at least {MIN_FRAMING_SECS:.0} s first"
+            ));
+        }
+        if let (Some(t0), Some(p)) = (self.started_at, self.paused_at) {
+            self.started_at = Some(t0 + p.elapsed());
+        }
+        self.status = self.paused_from.unwrap_or(BurnStatus::Running);
+        self.clear_pause();
+        Ok(())
     }
 
     pub fn reset_idle(&mut self) {
@@ -145,6 +218,7 @@ impl BurnController {
         self.framing_lit_secs = 0.0;
         self.pass_lit_secs = 0.0;
         self.cooldown_left_secs = 0.0;
+        self.clear_pause();
     }
 
     /// Back to Idle with the safety gate cleared (mode switch).
@@ -163,8 +237,8 @@ impl BurnController {
         if !self.gate_confirmed {
             return Err("Framing refused: confirm the Burn safety gate first".into());
         }
-        if self.is_job_active() {
-            return Err("Framing refused: a burn job is running (Stop it first)".into());
+        if self.has_job() {
+            return Err("Framing refused: a burn job is running or paused (Stop it first, or use Re-frame while paused)".into());
         }
         self.status = BurnStatus::FramingPreview;
         self.started_at = Some(Instant::now());
@@ -214,6 +288,10 @@ impl BurnController {
         match self.status {
             BurnStatus::FramingPreview if laser_on => {
                 self.framing_lit_secs += dt;
+                None
+            }
+            BurnStatus::Paused if laser_on && self.reframing => {
+                self.reframe_lit_secs += dt;
                 None
             }
             BurnStatus::Running => {
@@ -468,5 +546,54 @@ mod tests {
         b.tick(4.0, true, 4.0);
         assert_eq!(b.status, BurnStatus::Completed);
         assert_eq!(b.remaining_secs(4.0), None);
+    }
+
+    #[test]
+    fn pause_holds_position_and_resume_needs_a_fresh_reframe() {
+        let mut b = BurnController { gate_confirmed: true, ..Default::default() };
+        b.config.passes = 2;
+        b.config.cooldown_secs = 1.0;
+        assert!(b.pause().is_err(), "nothing to pause");
+        b.start_framing().unwrap();
+        b.tick(3.0, true, 0.0);
+        b.start_burn().unwrap();
+        b.tick(1.5, true, 4.0);
+        let before = b.snapshot_with(4.0).pass_progress;
+        b.pause().unwrap();
+        assert_eq!(b.status, BurnStatus::Paused);
+        assert!(!b.is_job_active() && b.has_job());
+        // Paused time never advances the pass, lit or not.
+        b.tick(10.0, true, 4.0);
+        assert_eq!(b.pass_lit_secs, 1.5);
+        // Resume refused without a re-frame, and with one that was dark or short.
+        assert!(b.resume().is_err());
+        b.start_reframe().unwrap();
+        b.tick(5.0, false, 4.0);
+        assert!(b.resume().is_err(), "dark re-frame does not count");
+        b.tick(1.0, true, 4.0);
+        assert!(b.resume().is_err(), "1 s is too short");
+        b.tick(1.5, true, 4.0);
+        b.resume().unwrap();
+        assert_eq!(b.status, BurnStatus::Running);
+        assert_eq!(b.snapshot_with(4.0).pass_progress, before, "position kept");
+        assert!(!b.reframing);
+        // A new framing preview can't hijack a paused job.
+        b.pause().unwrap();
+        assert!(b.start_framing().is_err());
+        // Pause during cooldown returns to cooldown.
+        b.start_reframe().unwrap();
+        b.tick(2.5, true, 4.0);
+        b.resume().unwrap();
+        b.tick(2.5, true, 4.0);
+        assert_eq!(b.status, BurnStatus::Cooldown);
+        b.pause().unwrap();
+        b.start_reframe().unwrap();
+        b.tick(2.5, true, 4.0);
+        b.resume().unwrap();
+        assert_eq!(b.status, BurnStatus::Cooldown);
+        // Abort clears the pause.
+        b.pause().unwrap();
+        b.abort();
+        assert!(!b.has_job() && !b.reframing);
     }
 }
