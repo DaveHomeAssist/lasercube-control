@@ -76,6 +76,42 @@ impl ZoneRect {
     }
 }
 
+/// Most beam attenuation zones kept (T98).
+pub const ATTENUATION_ZONES_MAX: usize = 8;
+
+/// Beam attenuation zone (T98, soft-dim): lit samples inside are scaled by
+/// `factor` (`0..=1`) after the dimmer and colour balance. Never brightens.
+/// Hard keep-out masks still blank first; use those for eyes and mirrors.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct AttenuationZone {
+    pub label: String,
+    pub x_min: f32,
+    pub x_max: f32,
+    pub y_min: f32,
+    pub y_max: f32,
+    pub factor: f32,
+}
+
+impl AttenuationZone {
+    pub fn sanitized(self) -> Self {
+        let r = ZoneRect { label: self.label, x_min: self.x_min, x_max: self.x_max, y_min: self.y_min, y_max: self.y_max }.sanitized();
+        Self {
+            label: r.label,
+            x_min: r.x_min,
+            x_max: r.x_max,
+            y_min: r.y_min,
+            y_max: r.y_max,
+            // Not finite = fully dark, never full power.
+            factor: if self.factor.is_finite() { self.factor.clamp(0.0, 1.0) } else { 0.0 },
+        }
+    }
+
+    #[inline]
+    pub fn contains(&self, x: f32, y: f32) -> bool {
+        x >= self.x_min && x <= self.x_max && y >= self.y_min && y <= self.y_max
+    }
+}
+
 /// Maximum allowed per-channel minimum floor (20%, matching LaserOS).
 pub const COLOR_MIN_LIMIT: f32 = 0.20;
 pub const COLOR_GAMMA_MIN: f32 = 0.20;
@@ -452,6 +488,9 @@ pub struct SafetyConfig {
     /// Keep-out masks (e.g., camera lens, doorway, audience zone).
     #[serde(default)]
     pub keep_out_masks: Vec<ZoneRect>,
+    /// Soft-dim beam attenuation zones (T98). Empty = no change.
+    #[serde(default)]
+    pub attenuation_zones: Vec<AttenuationZone>,
     /// Optional corner-pin / keystone warp (T77). `None` = no warp.
     #[serde(default)]
     pub keystone: Option<Keystone>,
@@ -478,6 +517,7 @@ impl Default for SafetyConfig {
             y_min: -0.50,
             y_max: 0.60,
             keep_out_masks: Vec::new(),
+            attenuation_zones: Vec::new(),
             keystone: None,
             dwell_guard_enabled: true,
             dwell_radius: 0.015,
@@ -523,6 +563,12 @@ impl SafetyConfig {
             .map(ZoneRect::sanitized)
             .collect();
         self.keystone = self.keystone.and_then(Keystone::sanitized);
+        self.attenuation_zones = self
+            .attenuation_zones
+            .into_iter()
+            .take(ATTENUATION_ZONES_MAX)
+            .map(AttenuationZone::sanitized)
+            .collect();
         self.dwell_radius = self.dwell_radius.clamp(0.001, 0.25);
         self.dwell_max_ms = self.dwell_max_ms.clamp(1.0, 100.0);
         self.max_pps = self.max_pps.clamp(MIN_PPS, DEFAULT_MAX_PPS);
@@ -887,6 +933,25 @@ impl SafetyFilter {
             // 4b. Per-channel Color Balance (lit points only; blanks stay 0)
             if is_lit(p) && !cfg.color_balance.is_identity() {
                 cfg.color_balance.apply_point(p);
+            }
+
+            // 4c. Beam attenuation zones (T98): the lowest factor of any zone
+            // the sample sits in. Scales the final emission, never raises it.
+            if is_lit(p) && !cfg.attenuation_zones.is_empty() {
+                let f = cfg
+                    .attenuation_zones
+                    .iter()
+                    .filter(|z| z.contains(p.x, p.y))
+                    .map(|z| z.factor)
+                    .fold(1.0f32, f32::min);
+                if f < 1.0 {
+                    p.intensity = ((p.intensity as f32) * f).round() as u16;
+                    if p.intensity == 0 {
+                        p.r = 0;
+                        p.g = 0;
+                        p.b = 0;
+                    }
+                }
             }
 
             // 5. Static-beam dwell guard
@@ -1317,6 +1382,44 @@ mod tests {
             assert!(out.iter().filter(|p| is_lit(p)).count() > max_pts, "shift {shift}: output still lit");
             }
         }
+    }
+
+    #[test]
+    fn attenuation_zones_soft_dim_inside_only_and_never_brighten() {
+        let zone = |f: f32| AttenuationZone { label: "cam".into(), x_min: -0.2, x_max: 0.2, y_min: -0.2, y_max: 0.2, factor: f };
+        let run = |zones: Vec<AttenuationZone>, masks: Vec<ZoneRect>| {
+            let shared = SharedSafety::new(SafetyConfig {
+                brightness_cap: 0.5,
+                attenuation_zones: zones,
+                keep_out_masks: masks,
+                dwell_guard_enabled: false,
+                ..SafetyConfig::default()
+            });
+            shared.set_output_state(OutputState::LaserOn);
+            let mut pts = vec![white(0.0, 0.0), white(0.4, 0.4)];
+            SafetyFilter::new(shared).apply(&mut pts, 25_000);
+            pts
+        };
+        let base = run(vec![], vec![]);
+        let dim = run(vec![zone(0.25)], vec![]);
+        assert_eq!(dim[0].intensity, (base[0].intensity as f32 * 0.25).round() as u16, "inside dimmed by factor");
+        assert_eq!(dim[1], base[1], "outside untouched");
+        // Overlap: the lowest factor wins; factor > 1 or NaN never brightens.
+        let both = run(vec![zone(0.5), zone(0.1)], vec![]);
+        assert_eq!(both[0].intensity, (base[0].intensity as f32 * 0.1).round() as u16);
+        let cfg = SafetyConfig { attenuation_zones: vec![zone(7.0), zone(f32::NAN)], ..SafetyConfig::default() }.sanitized();
+        assert_eq!(cfg.attenuation_zones[0].factor, 1.0);
+        assert_eq!(cfg.attenuation_zones[1].factor, 0.0, "NaN = dark, never full power");
+        let zero = run(vec![zone(0.0)], vec![]);
+        assert!(!is_lit(&zero[0]), "factor 0 is dark");
+        // Hard keep-out still wins over a soft zone.
+        let mask = ZoneRect { label: "eyes".into(), x_min: -0.1, x_max: 0.1, y_min: -0.1, y_max: 0.1 };
+        let ko = run(vec![zone(1.0)], vec![mask]);
+        assert!(!is_lit(&ko[0]));
+        // Capped at 8 zones; default empty is byte-identical.
+        let many = SafetyConfig { attenuation_zones: (0..12).map(|_| zone(0.5)).collect(), ..SafetyConfig::default() }.sanitized();
+        assert_eq!(many.attenuation_zones.len(), ATTENUATION_ZONES_MAX);
+        assert_eq!(run(vec![zone(1.0)], vec![]), base);
     }
 
     #[test]

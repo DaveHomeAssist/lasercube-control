@@ -136,9 +136,18 @@ mod tests {
             bl: [-0.9, -0.7],
         };
         s.safety.keystone = Some(k);
+        s.safety.attenuation_zones = vec![crate::safety::AttenuationZone {
+            label: "camera".into(),
+            x_min: -0.2,
+            x_max: 0.2,
+            y_min: -0.2,
+            y_max: 0.2,
+            factor: 0.3,
+        }];
         let body = serde_json::to_vec(&s).unwrap();
         let back = ShowFile::parse(&body).unwrap();
         assert_eq!(back.safety.keystone, Some(k));
+        assert_eq!(back.safety.attenuation_zones, s.safety.attenuation_zones, "T98 zones saved in .lcc");
         // A bad quad in a file is dropped to no warp, never applied.
         let mut bad = base();
         bad.safety.keystone = Some(crate::safety::Keystone { tr: [1.0, -1.0], br: [1.0, 1.0], ..k });
@@ -147,6 +156,7 @@ mod tests {
         // Files saved before T77 have no keystone field.
         let mut v = serde_json::to_value(base()).unwrap();
         v["safety"].as_object_mut().unwrap().remove("keystone");
+        v["safety"].as_object_mut().unwrap().remove("attenuation_zones");
         let old = ShowFile::parse(&serde_json::to_vec(&v).unwrap()).unwrap();
         assert_eq!(old.safety.keystone, None);
     }
