@@ -6,6 +6,7 @@ use crate::cues::{default_cue_pads, CuePad};
 use crate::showfile::ShowFile;
 use crate::events::{EventLog, EventSource, SessionEvent};
 use crate::modulation::{modulated_phase, ModulationSource, NoModulation};
+use crate::reconnect::{ReconnectPolicy, USB_AUTO_RECONNECT};
 use crate::osc::{decode_osc_packet, OscCommand, OscLimiter};
 use crate::osc_feedback::{feedback_messages, resolve_targets, FeedbackSnapshot};
 use crate::patterns::{generate_pattern, PatternKind};
@@ -24,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -77,6 +78,13 @@ pub struct AppState {
     /// Unix ms of the last hard blackout that sent SET_OUTPUT(0) to a connected
     /// cube (0 = none since start). Drives `relatch_risk` in `/api/live` (T59).
     pub last_hard_off_ms: AtomicU64,
+    /// T47: retry USB after a fault (always DISARMED). Starts at
+    /// `reconnect::USB_AUTO_RECONNECT` (false = manual reconnect only).
+    pub usb_auto_reconnect: AtomicBool,
+    pub reconnect: Mutex<ReconnectPolicy>,
+    /// How a reconnect attempt opens the cube (tests swap in a mock).
+    #[allow(clippy::type_complexity)]
+    pub usb_connector: Mutex<Box<dyn Fn(&mut UsbOutputManager, u32) -> Result<(), String> + Send + Sync>>,
     /// Monotonic clock origin for `heartbeat_ms`.
     epoch: Instant,
     /// Last UI heartbeat, in ms since `epoch`. Atomic so the safety watchdog
@@ -178,6 +186,9 @@ impl AppState {
             frame_build_us_last: AtomicU64::new(0),
             frame_build_us_max: AtomicU64::new(0),
             last_hard_off_ms: AtomicU64::new(0),
+            usb_auto_reconnect: AtomicBool::new(USB_AUTO_RECONNECT),
+            reconnect: Mutex::new(ReconnectPolicy::default()),
+            usb_connector: Mutex::new(Box::new(|usb: &mut UsbOutputManager, pps| usb.connect(pps))),
             epoch: now,
             heartbeat_ms: AtomicU64::new(0),
         })
@@ -749,7 +760,19 @@ impl AppState {
         if let Some(reason) = disconnect_reason {
             self.usb.lock().unwrap().disconnect();
             self.blackout_by(EventSource::Engine, Some(&reason));
+            if self.usb_auto_reconnect.load(Ordering::SeqCst) {
+                let mut policy = self.reconnect.lock().unwrap();
+                policy.on_fault(crate::live::now_ms());
+                self.log_event(
+                    EventSource::Engine,
+                    "usb",
+                    format!("USB auto-reconnect in {} ms (stays DISARMED)", policy.delay_ms()),
+                );
+            }
         }
+
+        // 2b. T47 auto-reconnect (off by default): retry with backoff, never arm.
+        self.try_auto_reconnect();
 
         // 3. Burn framing / pass / cooldown progression.
         self.tick_burn();
@@ -778,6 +801,39 @@ impl AppState {
 }
 
 impl AppState {
+    /// One reconnect attempt if one is due. The connector is the normal connect
+    /// path: it disarms, sends SET_OUTPUT(0) and checks the 0x81 read-back, and
+    /// never sends SET_OUTPUT(1). Output stays DISARMED whatever happens.
+    fn try_auto_reconnect(&self) {
+        if !self.usb_auto_reconnect.load(Ordering::SeqCst) || !self.allow_usb {
+            return;
+        }
+        let now = crate::live::now_ms();
+        if !self.reconnect.lock().unwrap().due(now) {
+            return;
+        }
+        self.safety.disarm();
+        let pps = self.inner.lock().unwrap().pps;
+        let result = {
+            let connector = self.usb_connector.lock().unwrap();
+            let mut usb = self.usb.lock().unwrap();
+            if usb.status().connected {
+                Ok(())
+            } else {
+                connector(&mut usb, pps)
+            }
+        };
+        self.safety.disarm();
+        let mut policy = self.reconnect.lock().unwrap();
+        policy.on_result(result.is_ok(), now);
+        let msg = match &result {
+            Ok(()) => "USB auto-reconnected · DISARMED (ARM and LASER ON to resume)".to_string(),
+            Err(e) => format!("USB auto-reconnect failed: {e} · next try in {} ms", policy.delay_ms()),
+        };
+        drop(policy);
+        self.log_event(EventSource::Engine, "usb", msg);
+    }
+
     /// Record one frame build time for `/api/state` (T45).
     pub fn record_frame_build(&self, took: Duration) {
         let us = took.as_micros().min(u64::MAX as u128) as u64;
@@ -837,6 +893,8 @@ struct StateResponse {
     osc_feedback: Vec<String>,
     osc_dropped: u64,
     frame_build_us: FrameBuildTiming,
+    usb_auto_reconnect: bool,
+    usb_reconnect_pending: bool,
     events_rev: u64,
     last_event: Option<String>,
     cues: Vec<CuePad>,
@@ -1421,6 +1479,7 @@ pub(crate) fn handle_connection(
             send_json(&mut stream, &build_state_response(state))
         }
         ("POST", "/api/usb/connect") => {
+            state.reconnect.lock().unwrap().cancel();
             state.blackout_by(EventSource::Engine, None);
             let pps = state.inner.lock().unwrap().pps;
             let result = state.usb.lock().unwrap().connect(pps);
@@ -1434,6 +1493,7 @@ pub(crate) fn handle_connection(
             send_json(&mut stream, &build_state_response(state))
         }
         ("POST", "/api/usb/disconnect") => {
+            state.reconnect.lock().unwrap().cancel();
             state.blackout_by(EventSource::Engine, None);
             state.usb.lock().unwrap().disconnect();
             state.log_event(EventSource::Ui, "usb", "USB disconnected");
@@ -1664,6 +1724,8 @@ fn build_state_response(state: &AppState) -> StateResponse {
         osc_listening: inner.osc_listening,
         osc_error: inner.osc_error.clone(),
         osc_dropped: state.osc_dropped.load(Ordering::Relaxed),
+        usb_auto_reconnect: state.usb_auto_reconnect.load(Ordering::SeqCst),
+        usb_reconnect_pending: state.reconnect.lock().unwrap().pending(),
         frame_build_us: FrameBuildTiming {
             last: state.frame_build_us_last.load(Ordering::Relaxed),
             max: state.frame_build_us_max.load(Ordering::Relaxed),

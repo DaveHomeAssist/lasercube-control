@@ -19,7 +19,9 @@
 //! - Always starts DISARMED (`IdlePolicy::Blank`, 2 ms startup blanking).
 //! - No automatic reconnect: on USB unplug, write timeout, or read-back fault,
 //!   immediately disarms `SharedSafety` and disconnects cleanly until the
-//!   operator explicitly reconnects.
+//!   operator explicitly reconnects. (T47 option, OFF by default: see
+//!   `reconnect.rs`; when on, the feeder retries this same verified connect
+//!   with backoff and never arms.)
 
 use crate::live::{CubeStatus, LiveRecorder, SharedLive};
 use crate::safety::{SafetyFilter, SharedSafety};
@@ -1396,6 +1398,112 @@ mod tests {
         *cam.0.lock().unwrap() = None;
         assert!(state.live_snapshot().relatch_risk.is_none());
         state.usb.lock().unwrap().disconnect();
+    }
+
+    /// Light the cube on a mock, then make its next write fail (an unplug) and
+    /// let the feeder handle the fault.
+    fn fault_out(state: &Arc<AppState>, mock: &Arc<Mutex<MockState>>) {
+        live_on(state);
+        mock.lock().unwrap().fail_writes = true;
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while state.usb.lock().unwrap().status().connected {
+            assert!(Instant::now() < deadline, "mock session never dropped");
+            state.touch_heartbeat();
+            state.feeder_tick();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        state.feeder_tick();
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+    }
+
+    type Mocks = Arc<Mutex<Vec<Arc<Mutex<MockState>>>>>;
+
+    /// Connector that fails `fail_first` times, then opens a fresh mock cube.
+    fn mock_connector(state: &Arc<AppState>, fail_first: usize) -> (Mocks, Arc<Mutex<Vec<Instant>>>) {
+        let mocks: Mocks = Arc::new(Mutex::new(Vec::new()));
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let (m, c) = (mocks.clone(), calls.clone());
+        *state.usb_connector.lock().unwrap() = Box::new(move |usb: &mut UsbOutputManager, pps| {
+            c.lock().unwrap().push(Instant::now());
+            if c.lock().unwrap().len() <= fail_first {
+                return Err("No LaserCube USB (0x1fc9:0x04d8) device found".into());
+            }
+            usb.safety.disarm();
+            let (transport, mock) = MockTransport::new(true, false);
+            m.lock().unwrap().push(mock);
+            let backend = VerifiedLaserCubeBackend::with_opener(
+                Box::new(move || Ok(Box::new(transport) as Box<dyn LaserCubeTransport>)),
+                usb.safety.clone(),
+                usb.disconnected_flag.clone(),
+                usb.shared_error.clone(),
+            );
+            usb.connect_with_backend("mock-lc2".into(), "Mock LaserCube 2".into(), backend, pps)
+        });
+        (mocks, calls)
+    }
+
+    #[test]
+    fn auto_reconnect_off_by_default_keeps_manual_reconnect() {
+        let state = AppState::new(true, 0);
+        assert!(!state.usb_auto_reconnect.load(Ordering::SeqCst));
+        let mock = connect_mock(&state);
+        let (_mocks, calls) = mock_connector(&state, 0);
+        *state.reconnect.lock().unwrap() = crate::reconnect::ReconnectPolicy::new(5, 20);
+        fault_out(&state, &mock);
+        run_feeder(&state, 10);
+        assert!(calls.lock().unwrap().is_empty(), "reconnected with the flag off");
+        assert!(!state.usb.lock().unwrap().status().connected);
+    }
+
+    #[test]
+    fn auto_reconnect_backs_off_reconnects_disarmed_and_verifies_readback() {
+        let state = AppState::new(true, 0);
+        state.usb_auto_reconnect.store(true, Ordering::SeqCst);
+        *state.reconnect.lock().unwrap() = crate::reconnect::ReconnectPolicy::new(40, 400);
+        let mock = connect_mock(&state);
+        let (mocks, calls) = mock_connector(&state, 2);
+        fault_out(&state, &mock);
+        let fault_at = Instant::now();
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !state.usb.lock().unwrap().status().connected {
+            assert!(Instant::now() < deadline, "never reconnected");
+            assert_ne!(state.safety.output_state(), OutputState::LaserOn);
+            state.touch_heartbeat();
+            state.feeder_tick();
+            std::thread::sleep(Duration::from_millis(4));
+        }
+        // Two failures then success, spaced 40 ms, 80 ms, 160 ms apart (backoff).
+        let calls = calls.lock().unwrap().clone();
+        assert_eq!(calls.len(), 3);
+        assert!(calls[0].duration_since(fault_at) >= Duration::from_millis(30));
+        assert!(calls[1].duration_since(calls[0]) >= Duration::from_millis(75));
+        assert!(calls[2].duration_since(calls[1]) >= Duration::from_millis(155));
+
+        // Never armed: DISARMED, SET_OUTPUT(0) + 0x81 == 0 on the new cube, no SET_OUTPUT(1).
+        run_feeder(&state, 5);
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+        let m = mocks.lock().unwrap()[0].clone();
+        let st = m.lock().unwrap();
+        assert!(!st.output_enabled, "reconnect left cube output on");
+        assert!(st.ops.contains(&MockOp::SetOutput(0)));
+        assert!(st.ops.contains(&MockOp::GetOutput(0)), "no 0x81 read-back: {:?}", st.ops);
+        assert!(!st.ops.contains(&MockOp::SetOutput(1)), "reconnect armed the cube: {:?}", st.ops);
+        drop(st);
+        assert!(!state.reconnect.lock().unwrap().pending());
+        state.usb.lock().unwrap().disconnect();
+    }
+
+    #[test]
+    fn manual_disconnect_never_triggers_auto_reconnect() {
+        let state = AppState::new(true, 0);
+        state.usb_auto_reconnect.store(true, Ordering::SeqCst);
+        *state.reconnect.lock().unwrap() = crate::reconnect::ReconnectPolicy::new(5, 20);
+        let _mock = connect_mock(&state);
+        let (_mocks, calls) = mock_connector(&state, 0);
+        state.usb.lock().unwrap().disconnect();
+        run_feeder(&state, 10);
+        assert!(calls.lock().unwrap().is_empty(), "an operator disconnect was undone");
     }
 
     #[test]

@@ -11,6 +11,7 @@ mod osc;
 mod osc_feedback;
 mod patterns;
 mod probe;
+mod reconnect;
 mod safety;
 mod showfile;
 mod server;
