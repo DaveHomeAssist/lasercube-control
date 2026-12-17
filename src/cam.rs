@@ -11,6 +11,7 @@
 
 use crate::live::{now_ms, CamTelemetry, EmissionSensor, CAM_STALE_AFTER_SECS};
 use jpeg_decoder::{Decoder, PixelFormat};
+use std::collections::VecDeque;
 use std::io::{Cursor, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::{Arc, Mutex};
@@ -47,6 +48,14 @@ pub struct CamConfig {
     pub near_frac: f32,
     pub light_px: usize,
     pub beam_px: usize,
+    pub beam_long_px: usize,
+    pub beam_elong: f64,
+    pub led_reach: f64,
+    pub led_frac: f64,
+    pub led_fill: f64,
+    pub watch_chroma: f64,
+    pub watch_luma: f64,
+    pub roll_s: f64,
     pub abs_blob_px: usize,
     pub flood_cast: f64,
     pub flood_delta: f64,
@@ -74,6 +83,14 @@ impl Default for CamConfig {
             near_frac: 0.75,
             light_px: 8,
             beam_px: 40,
+            beam_long_px: 12,
+            beam_elong: 4.0,
+            led_reach: 0.6,
+            led_frac: 0.75,
+            led_fill: 0.25,
+            watch_chroma: 15.0,
+            watch_luma: 25.0,
+            roll_s: 120.0,
             abs_blob_px: 3000,
             flood_cast: 30.0,
             flood_delta: 12.0,
@@ -412,6 +429,7 @@ struct Blob {
     y1: usize,
     peak: u8,
     near: usize,
+    pixels: Vec<usize>,
 }
 
 impl Blob {
@@ -420,6 +438,71 @@ impl Blob {
         let h = (self.y1 - self.y0 + 1) as f64;
         w.max(h) / w.min(h).max(1.0)
     }
+
+    fn fill(&self) -> f64 {
+        let w = (self.x1 - self.x0 + 1) as f64;
+        let h = (self.y1 - self.y0 + 1) as f64;
+        self.area as f64 / (w * h).max(1.0)
+    }
+}
+
+fn beam_shaped(area: usize, elongation: f64, cfg: &CamConfig) -> bool {
+    area >= cfg.beam_long_px && elongation >= cfg.beam_elong
+}
+
+fn build_led_zone(mask: &[u8], cfg: &CamConfig) -> (Vec<u8>, usize) {
+    let mut zone = vec![0u8; CAM_NPX];
+    if cfg.led_reach <= 0.0 || !mask.iter().any(|&v| v != 0) {
+        return (zone, 0);
+    }
+    let mut led_max = 0usize;
+    for spot in find_blobs(mask, None) {
+        if spot.area > led_max {
+            led_max = spot.area;
+        }
+        let reach = (cfg.led_reach * (spot.area as f64).sqrt()).round() as usize;
+        if reach == 0 {
+            continue;
+        }
+        let mut edge = vec![0u8; CAM_NPX];
+        for &p in &spot.pixels {
+            let y = p / CAM_W;
+            let x = p % CAM_W;
+            let on_border = x == 0
+                || x == CAM_W - 1
+                || y == 0
+                || y == CAM_H - 1
+                || mask[p - CAM_W - 1] == 0
+                || mask[p - CAM_W] == 0
+                || mask[p - CAM_W + 1] == 0
+                || mask[p - 1] == 0
+                || mask[p + 1] == 0
+                || mask[p + CAM_W - 1] == 0
+                || mask[p + CAM_W] == 0
+                || mask[p + CAM_W + 1] == 0;
+            if on_border {
+                edge[p] = 1;
+            }
+        }
+        let grown = grow_mask(&edge, reach);
+        for i in 0..CAM_NPX {
+            if grown[i] != 0 && mask[i] == 0 {
+                zone[i] = 1;
+            }
+        }
+    }
+    (zone, led_max)
+}
+
+fn led_like(bl: &Blob, baseline: &CamBaseline, cfg: &CamConfig) -> bool {
+    if baseline.led_max == 0 || bl.area > baseline.led_max {
+        return false;
+    }
+    if beam_shaped(bl.area, bl.elongation(), cfg) || bl.fill() < cfg.led_fill {
+        return false;
+    }
+    let in_zone = bl.pixels.iter().filter(|&&p| baseline.zone[p] != 0).count();
+    (in_zone as f64) >= cfg.led_frac * (bl.area as f64)
 }
 
 fn find_blobs(map: &[u8], near: Option<&[u8]>) -> Vec<Blob> {
@@ -439,7 +522,9 @@ fn find_blobs(map: &[u8], near: Option<&[u8]>) -> Vec<Blob> {
         let mut y1 = 0usize;
         let mut peak = 0u8;
         let mut near_cnt = 0usize;
+        let mut pixels = Vec::new();
         while let Some(p) = stack.pop() {
+            pixels.push(p);
             area += 1;
             if map[p] > peak {
                 peak = map[p];
@@ -486,6 +571,7 @@ fn find_blobs(map: &[u8], near: Option<&[u8]>) -> Vec<Blob> {
             y1,
             peak,
             near: near_cnt,
+            pixels,
         });
     }
     blobs.sort_by_key(|a| std::cmp::Reverse(a.area));
@@ -529,6 +615,8 @@ pub struct CamBaseline {
     bb: Vec<u8>,
     mask: Vec<u8>,
     near: Vec<u8>,
+    zone: Vec<u8>,
+    led_max: usize,
     blocks: Vec<f64>,
     small: Vec<f64>,
     cast: f64,
@@ -575,6 +663,7 @@ impl CamBaseline {
         let near: Vec<u8> = (0..CAM_NPX)
             .map(|i| u8::from(ring[i] != 0 && mask[i] == 0))
             .collect();
+        let (zone, led_max) = build_led_zone(&mask, cfg);
         let (br, bg, bb) = split_channels(&med);
         let lum = luma_of(&br, &bg, &bb);
         let blocks = block_means(&lum, BLOCK_W, BLOCK_H);
@@ -585,6 +674,8 @@ impl CamBaseline {
             bb,
             mask,
             near,
+            zone,
+            led_max,
             blocks,
             small,
             cast: cast_sum / k as f64,
@@ -592,13 +683,207 @@ impl CamBaseline {
         };
         let mut noise_max = 0usize;
         for fr in frames {
-            let m = analyze_frame(fr, cfg, Some(&bl));
+            let m = analyze_frame(fr, cfg, Some(&bl), None);
             if m.light_px > noise_max {
                 noise_max = m.light_px;
             }
         }
         bl.noise_max = noise_max;
         Ok(bl)
+    }
+}
+
+/// Rectangular region in analysis coordinates (`320x180`) for any-colour `--watch` glow detection.
+#[derive(Clone, Debug)]
+pub struct WatchRegion {
+    pub x0: usize,
+    pub y0: usize,
+    pub x1: usize,
+    pub y1: usize,
+}
+
+impl WatchRegion {
+        // Construct from pixel box `(x, y, w, h)` in a `(frame_w, frame_h)` frame, or
+        // normalized `0.0..=1.0` fractions when all four values are `<= 1.0`.
+        #[allow(dead_code)]
+        pub fn from_box(x: f64, y: f64, w: f64, h: f64, frame_w: f64, frame_h: f64) -> Self {
+        let frac = x <= 1.0 && y <= 1.0 && w <= 1.0 && h <= 1.0;
+        let (sx, sy) = if frac {
+            (CAM_W as f64, CAM_H as f64)
+        } else {
+            (CAM_W as f64 / frame_w.max(1.0), CAM_H as f64 / frame_h.max(1.0))
+        };
+        let x0 = (x * sx).round().clamp(0.0, CAM_W as f64) as usize;
+        let y0 = (y * sy).round().clamp(0.0, CAM_H as f64) as usize;
+        let x1 = ((x + w) * sx).round().clamp(x0 as f64, CAM_W as f64) as usize;
+        let y1 = ((y + h) * sy).round().clamp(y0 as f64, CAM_H as f64) as usize;
+        Self { x0, y0, x1, y1 }
+    }
+
+    fn indices(&self) -> Vec<usize> {
+        let mut out = Vec::new();
+        for y in self.y0..self.y1 {
+            let row = y * CAM_W;
+            for x in self.x0..self.x1 {
+                out.push(row + x);
+            }
+        }
+        out
+    }
+}
+
+/// Any-colour `--watch` surface glow detector with a rolling 120 s DARK reference
+/// (ported from `tools/camwatch/camwatch.py` `Watch`, commit `11b04fc`).
+#[derive(Clone, Debug)]
+pub struct CamWatch {
+    idx: Vec<Vec<usize>>,
+    excl: Vec<usize>,
+    room_n: usize,
+    seed: Vec<[f64; 3]>,
+    hist: VecDeque<(f64, Vec<[f64; 3]>)>,
+    last: Option<Vec<[f64; 3]>>,
+}
+
+fn luma3(c: [f64; 3]) -> f64 {
+    (77.0 * c[0] + 150.0 * c[1] + 29.0 * c[2]) / 256.0
+}
+
+fn median_f64(vals: &mut [f64]) -> f64 {
+    vals.sort_by(|a, b| a.total_cmp(b));
+    let n = vals.len();
+    if n == 0 {
+        0.0
+    } else if n % 2 == 1 {
+        vals[n / 2]
+    } else {
+        0.5 * (vals[n / 2 - 1] + vals[n / 2])
+    }
+}
+
+impl CamWatch {
+    const OFS: f64 = 8.0;
+
+    pub fn new(regions: &[WatchRegion], baseline: &CamBaseline) -> Self {
+        let mut inside = vec![0u8; CAM_NPX];
+        let mut idx = Vec::with_capacity(regions.len());
+        for ro in regions {
+            let ix: Vec<usize> = ro
+                .indices()
+                .into_iter()
+                .filter(|&i| baseline.mask[i] == 0 && inside[i] == 0)
+                .collect();
+            for &i in &ix {
+                inside[i] = 1;
+            }
+            idx.push(ix);
+        }
+        let excl: Vec<usize> = (0..CAM_NPX)
+            .filter(|&i| inside[i] != 0 || baseline.mask[i] != 0)
+            .collect();
+        let room_n = (CAM_NPX - excl.len()).max(1);
+        let mut watch = Self {
+            idx,
+            excl,
+            room_n,
+            seed: Vec::new(),
+            hist: VecDeque::new(),
+            last: None,
+        };
+        watch.seed = watch.means(&baseline.br, &baseline.bg, &baseline.bb);
+        watch
+    }
+
+    fn means(&self, r: &[u8], g: &[u8], b: &[u8]) -> Vec<[f64; 3]> {
+        let mut out = Vec::with_capacity(self.idx.len() + 1);
+        for ix in &self.idx {
+            let n = ix.len().max(1) as f64;
+            let sr: f64 = ix.iter().map(|&i| r[i] as f64).sum();
+            let sg: f64 = ix.iter().map(|&i| g[i] as f64).sum();
+            let sb: f64 = ix.iter().map(|&i| b[i] as f64).sum();
+            out.push([sr / n, sg / n, sb / n]);
+        }
+        let tot_r: f64 = r.iter().map(|&v| v as f64).sum::<f64>()
+            - self.excl.iter().map(|&i| r[i] as f64).sum::<f64>();
+        let tot_g: f64 = g.iter().map(|&v| v as f64).sum::<f64>()
+            - self.excl.iter().map(|&i| g[i] as f64).sum::<f64>();
+        let tot_b: f64 = b.iter().map(|&v| v as f64).sum::<f64>()
+            - self.excl.iter().map(|&i| b[i] as f64).sum::<f64>();
+        let rn = self.room_n as f64;
+        out.push([tot_r / rn, tot_g / rn, tot_b / rn]);
+        out
+    }
+
+    fn reference(&self) -> Vec<[f64; 3]> {
+        let mut pool: Vec<&Vec<[f64; 3]>> = self.hist.iter().map(|(_, m)| m).collect();
+        if pool.len() < 3 {
+            pool.push(&self.seed);
+        }
+        let mut out = Vec::with_capacity(self.seed.len());
+        for j in 0..self.seed.len() {
+            let mut rgb = [0.0; 3];
+            for (c, slot) in rgb.iter_mut().enumerate() {
+                let mut vals: Vec<f64> = pool.iter().map(|p| p[j][c]).collect();
+                *slot = median_f64(&mut vals);
+            }
+            out.push(rgb);
+        }
+        out
+    }
+
+    /// Returns `(any_lit, peak_chroma)` across all watched regions.
+    pub fn measure(&mut self, r: &[u8], g: &[u8], b: &[u8], cfg: &CamConfig) -> (bool, u8) {
+        let cur = self.means(r, g, b);
+        let ref_m = self.reference();
+        let o = Self::OFS;
+        let room = *cur.last().unwrap();
+        let room0 = *ref_m.last().unwrap();
+        let gain = [
+            (room[0] + o) / (room0[0] + o),
+            (room[1] + o) / (room0[1] + o),
+            (room[2] + o) / (room0[2] + o),
+        ];
+        let yroom = luma3(room) / luma3(room0).max(1.0);
+        let mut any_lit = false;
+        let mut max_chroma = 0.0f64;
+        for (now, was) in cur.iter().zip(ref_m.iter()).take(self.idx.len()) {
+            let pred = [(was[0] + o) * gain[0], (was[1] + o) * gain[1], (was[2] + o) * gain[2]];
+            let k = ((now[0] + o) / pred[0])
+                .min((now[1] + o) / pred[1])
+                .min((now[2] + o) / pred[2]);
+            let extra = [
+                now[0] + o - k * pred[0],
+                now[1] + o - k * pred[1],
+                now[2] + o - k * pred[2],
+            ];
+            let chroma = extra[0].max(extra[1]).max(extra[2]);
+            let rise = luma3(*now) - luma3(*was) * yroom;
+            if chroma > max_chroma {
+                max_chroma = chroma;
+            }
+            if chroma >= cfg.watch_chroma || rise >= cfg.watch_luma {
+                any_lit = true;
+            }
+        }
+        self.last = Some(cur);
+        (any_lit, max_chroma.clamp(0.0, 255.0).round() as u8)
+    }
+
+    /// Feed the verdict of the last measured frame: only `DARK` frames roll the reference.
+    pub fn update(&mut self, t_secs: f64, verdict: &str, cfg: &CamConfig) {
+        if verdict == DARK {
+            if let Some(last) = self.last.take() {
+                self.hist.push_back((t_secs, last));
+            }
+        } else {
+            self.last = None;
+        }
+        while let Some(&(ts, _)) = self.hist.front() {
+            if ts < t_secs - cfg.roll_s {
+                self.hist.pop_front();
+            } else {
+                break;
+            }
+        }
     }
 }
 
@@ -616,9 +901,16 @@ struct Measures {
     changed: f64,
     shift_dx: isize,
     shift_dy: isize,
+    watch_lit: bool,
+    watch_peak: u8,
 }
 
-fn analyze_frame(rgb: &[u8], cfg: &CamConfig, baseline: Option<&CamBaseline>) -> Measures {
+fn analyze_frame(
+    rgb: &[u8],
+    cfg: &CamConfig,
+    baseline: Option<&CamBaseline>,
+    watch: Option<&mut CamWatch>,
+) -> Measures {
     let st = frame_stats(rgb);
     let gdom = green_dom_map(&st.r, &st.g, &st.b, cfg);
     let abs_blobs = find_blobs(&gdom, None);
@@ -640,6 +932,8 @@ fn analyze_frame(rgb: &[u8], cfg: &CamConfig, baseline: Option<&CamBaseline>) ->
             changed: 0.0,
             shift_dx: 0,
             shift_dy: 0,
+            watch_lit: false,
+            watch_peak: 0,
         };
     };
 
@@ -676,6 +970,7 @@ fn analyze_frame(rgb: &[u8], cfg: &CamConfig, baseline: Option<&CamBaseline>) ->
             b.area >= cfg.min_blob
                 && (b.near as f32) < cfg.near_frac * (b.area as f32)
                 && b.peak >= cfg.strong
+                && !led_like(b, bl, cfg)
         })
         .collect();
 
@@ -685,6 +980,10 @@ fn analyze_frame(rgb: &[u8], cfg: &CamConfig, baseline: Option<&CamBaseline>) ->
     let small = block_means(&st.luma, SHIFT_CELL, SHIFT_CELL);
     let (dx, dy, fit) = estimate_shift(&small, &bl.small);
     let shifted = ((dx * dx + dy * dy) as f64).sqrt() >= cfg.shift_px && fit >= cfg.shift_fit;
+    let (watch_lit, watch_peak) = match watch {
+        Some(w) => w.measure(&st.r, &st.g, &st.b, cfg),
+        None => (false, 0),
+    };
 
     Measures {
         blank,
@@ -700,16 +999,29 @@ fn analyze_frame(rgb: &[u8], cfg: &CamConfig, baseline: Option<&CamBaseline>) ->
         changed,
         shift_dx: dx,
         shift_dy: dy,
+        watch_lit,
+        watch_peak,
     }
 }
 
 /// Judge a decoded `320x180` RGB24 frame and return `(verdict, detail, peak)`.
+#[cfg(test)]
 pub fn judge_rgb(
     rgb: &[u8],
     cfg: &CamConfig,
     baseline: Option<&CamBaseline>,
 ) -> (String, String, u32) {
-    let m = analyze_frame(rgb, cfg, baseline);
+    judge_rgb_with_watch(rgb, cfg, baseline, None)
+}
+
+/// Judge a decoded `320x180` RGB24 frame with an optional any-colour `--watch` detector.
+pub fn judge_rgb_with_watch(
+    rgb: &[u8],
+    cfg: &CamConfig,
+    baseline: Option<&CamBaseline>,
+    watch: Option<&mut CamWatch>,
+) -> (String, String, u32) {
+    let m = analyze_frame(rgb, cfg, baseline, watch);
     if m.blank {
         return (NOSIG.into(), "blank frame".into(), 0);
     }
@@ -741,10 +1053,13 @@ pub fn judge_rgb(
         return (LIGHT.into(), "flood".into(), m.peak as u32);
     }
     if m.light_px >= cfg.light_px + bl.noise_max {
-        if m.max_blob >= cfg.beam_px || (m.max_blob >= 12 && m.elongation >= 4.0) {
+        if m.max_blob >= cfg.beam_px || beam_shaped(m.max_blob, m.elongation, cfg) {
             return (LIGHT.into(), "beam".into(), m.peak as u32);
         }
         return (LIGHT.into(), "dots".into(), m.peak as u32);
+    }
+    if m.watch_lit {
+        return (LIGHT.into(), "glow".into(), m.watch_peak as u32);
     }
     (DARK.into(), String::new(), 0)
 }
@@ -815,8 +1130,13 @@ pub struct MjpegCamera {
 impl MjpegCamera {
     /// Spawn the background MJPEG watcher thread for `url` and return an [`EmissionSensor`].
     pub fn spawn(url: String) -> Self {
+        Self::spawn_with_watch(url, Vec::new())
+    }
+
+    /// Spawn the background MJPEG watcher thread with optional `--watch` surface regions.
+    pub fn spawn_with_watch(url: String, watch_regions: Vec<WatchRegion>) -> Self {
         let shared = SharedCam::new();
-        spawn_cam_watcher(url, shared.clone());
+        spawn_cam_watcher(url, watch_regions, shared.clone());
         Self { shared }
     }
 }
@@ -828,16 +1148,17 @@ impl EmissionSensor for MjpegCamera {
 }
 
 /// Spawn the background MJPEG watcher thread for `--cam-url`.
-pub fn spawn_cam_watcher(url: String, shared: SharedCam) {
+pub fn spawn_cam_watcher(url: String, watch_regions: Vec<WatchRegion>, shared: SharedCam) {
     std::thread::Builder::new()
         .name("cam-watcher".into())
-        .spawn(move || run_cam_loop(&url, &shared))
+        .spawn(move || run_cam_loop(&url, &watch_regions, &shared))
         .expect("spawn cam-watcher thread");
 }
 
-fn run_cam_loop(url: &str, shared: &SharedCam) {
+fn run_cam_loop(url: &str, watch_regions: &[WatchRegion], shared: &SharedCam) {
     let cfg = CamConfig::default();
     let mut baseline: Option<CamBaseline> = None;
+    let mut watch: Option<CamWatch> = None;
     let mut learn_buf: Vec<Vec<u8>> = Vec::with_capacity(BASELINE_FRAMES);
     let mut last_decode: Option<Instant> = None;
 
@@ -920,6 +1241,9 @@ fn run_cam_loop(url: &str, shared: &SharedCam) {
                                                     learn_buf.len(),
                                                     bl.noise_max
                                                 );
+                                                if !watch_regions.is_empty() {
+                                                    watch = Some(CamWatch::new(watch_regions, &bl));
+                                                }
                                                 baseline = Some(bl);
                                             }
                                             Err(e) => {
@@ -929,8 +1253,15 @@ fn run_cam_loop(url: &str, shared: &SharedCam) {
                                         learn_buf.clear();
                                     }
                                 }
-                                let (verdict, detail, peak) =
-                                    judge_rgb(&rgb, &cfg, baseline.as_ref());
+                                let (verdict, detail, peak) = judge_rgb_with_watch(
+                                    &rgb,
+                                    &cfg,
+                                    baseline.as_ref(),
+                                    watch.as_mut(),
+                                );
+                                if let Some(ref mut w) = watch {
+                                    w.update(ts_ms as f64 / 1000.0, &verdict, &cfg);
+                                }
                                 shared.update(
                                     CamTelemetry {
                                         verdict,
@@ -991,12 +1322,21 @@ mod tests {
             .collect();
         let bl = CamBaseline::build(&base_frames, &cfg).expect("build baseline");
 
-        let cases: [(&str, &str, Option<&str>); 5] = [
+        let cases: [(&str, &str, Option<&str>); 13] = [
             ("dark_led_e.jpg", DARK, None),
             ("dark_led_f.jpg", DARK, None),
             ("lit_flood_closeup.jpg", LIGHT, Some("flood")),
             ("lit_fan_sideways.jpg", MOVED, None),
             ("lit_fan_moving.jpg", MOVED, None),
+            ("lit_flood_1254.jpg", LIGHT, Some("flood")),
+            // T17 LED false-positive fixtures: must all read DARK with the LED zone.
+            ("dark_hand_glint.jpg", DARK, None),
+            ("dark_glint_cable.jpg", DARK, None),
+            ("dark_hand_ledglow.jpg", DARK, None),
+            ("dark_ledglow_estop_moved.jpg", DARK, None),
+            ("dark_ledglow_armed.jpg", DARK, None),
+            ("dark_720p_leds_143417.jpg", DARK, None),
+            ("lit_720p_tower_green_144830.jpg", LIGHT, None),
         ];
 
         for (file, want_verdict, want_detail) in cases {
@@ -1011,6 +1351,65 @@ mod tests {
                 assert_eq!(detail, d, "{file}: expected detail {d}, got {detail}");
             }
         }
+    }
+
+    #[test]
+    fn watch_720p_fixtures_and_rolling_dark_reference_match_camwatch_py() {
+        let cfg = CamConfig::default();
+        let base_names = [
+            "dark_720p_base_a.jpg",
+            "dark_720p_base_b.jpg",
+            "dark_720p_base_c.jpg",
+        ];
+        let base_frames: Vec<Vec<u8>> = base_names
+            .iter()
+            .map(|n| {
+                let bytes = std::fs::read(fixture_path(n)).expect("read 720p baseline fixture");
+                decode_jpeg_rgb(&bytes).expect("decode 720p baseline fixture")
+            })
+            .collect();
+        let bl = CamBaseline::build(&base_frames, &cfg).expect("build 720p baseline");
+        let tower = [WatchRegion::from_box(500.0, 0.0, 200.0, 300.0, 1280.0, 720.0)];
+
+        let cases: [(&str, &str, Option<&str>); 8] = [
+            ("dark_720p_leds_143417.jpg", DARK, None),
+            ("dark_720p_haze_150002.jpg", DARK, None),
+            ("dark_720p_warm_150026.jpg", DARK, None),
+            ("dark_720p_green_corner_150022.jpg", DARK, None),
+            ("lit_720p_tower_green_144830.jpg", LIGHT, None),
+            ("lit_720p_green10_144858.jpg", LIGHT, None),
+            ("lit_720p_colour_balance_144912.jpg", LIGHT, Some("glow")),
+            ("lit_720p_magenta_tower_145144.jpg", LIGHT, Some("glow")),
+        ];
+
+        for (file, want_verdict, want_detail) in cases {
+            let mut watch = CamWatch::new(&tower, &bl);
+            let bytes = std::fs::read(fixture_path(file)).expect("read 720p case fixture");
+            let rgb = decode_jpeg_rgb(&bytes).expect("decode 720p case fixture");
+            let (verdict, detail, _peak) = judge_rgb_with_watch(&rgb, &cfg, Some(&bl), Some(&mut watch));
+            assert_eq!(
+                verdict, want_verdict,
+                "{file}: expected {want_verdict}, got {verdict} ({detail})"
+            );
+            if let Some(d) = want_detail {
+                assert_eq!(detail, d, "{file}: expected detail {d}, got {detail}");
+            }
+        }
+
+        // Rolling dark reference: DARK updates history, LIGHT does not, and entries older than roll_s drop.
+        let mut watch = CamWatch::new(&tower, &bl);
+        let dark_rgb = decode_jpeg_rgb(&std::fs::read(fixture_path("dark_720p_warm_150026.jpg")).unwrap()).unwrap();
+        let lit_rgb = decode_jpeg_rgb(&std::fs::read(fixture_path("lit_720p_magenta_tower_145144.jpg")).unwrap()).unwrap();
+        let (v1, _, _) = judge_rgb_with_watch(&dark_rgb, &cfg, Some(&bl), Some(&mut watch));
+        assert_eq!(v1, DARK);
+        watch.update(10.0, &v1, &cfg);
+        assert_eq!(watch.hist.len(), 1);
+        let (v2, d2, _) = judge_rgb_with_watch(&lit_rgb, &cfg, Some(&bl), Some(&mut watch));
+        assert_eq!((v2.as_str(), d2.as_str()), (LIGHT, "glow"));
+        watch.update(12.0, &v2, &cfg);
+        assert_eq!(watch.hist.len(), 1, "LIGHT frame must not enter rolling dark reference");
+        watch.update(200.0, DARK, &cfg);
+        assert!(watch.hist.is_empty(), "old entries past roll_s must be evicted");
     }
 
     #[test]
