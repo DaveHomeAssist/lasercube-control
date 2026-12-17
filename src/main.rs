@@ -3,6 +3,7 @@ mod clip;
 mod cues;
 mod events;
 mod ilda;
+mod live;
 mod osc;
 mod osc_feedback;
 mod patterns;

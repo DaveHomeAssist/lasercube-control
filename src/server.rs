@@ -15,6 +15,7 @@ use crate::svg_path::{
     resample_constant_velocity,
     Polyline,
 };
+use crate::live::{LiveTelemetry, SharedLive};
 use crate::usb_output::{UsbOutputManager, UsbStatusSnapshot};
 use laser_dac::LaserPoint;
 use serde::{Deserialize, Serialize};
@@ -46,6 +47,8 @@ pub struct AppState {
     pub allow_usb: bool,
     pub osc_port: u16,
     pub usb: Mutex<UsbOutputManager>,
+    /// Live monitor telemetry, readable without the `usb` lock.
+    pub live: SharedLive,
     pub inner: Mutex<EngineInner>,
     /// Session event log. Lock it on its own, never while holding another lock.
     pub events: Mutex<EventLog>,
@@ -108,12 +111,14 @@ impl AppState {
         let now = Instant::now();
         let safety = SharedSafety::default();
         let usb = UsbOutputManager::new(allow_usb, safety.clone());
+        let live = usb.live();
         let burn_polylines = parse_svg_polylines(DEFAULT_BURN_SVG, 0.35).unwrap_or_default();
         Arc::new(Self {
             safety,
             allow_usb,
             osc_port,
             usb: Mutex::new(usb),
+            live,
             inner: Mutex::new(EngineInner {
                 op_mode: OperatorMode::Show,
                 cues: default_cue_pads(),
@@ -633,6 +638,7 @@ struct StateResponse {
     op_mode: OperatorMode,
     allow_usb: bool,
     usb: UsbStatusSnapshot,
+    live: LiveTelemetry,
     output_state: OutputState,
     armed: bool,
     watchdog_ok: bool,
@@ -1007,6 +1013,7 @@ fn handle_connection(
     match (method, path) {
         ("GET", "/") => send_response(&mut stream, "200 OK", "text/html; charset=utf-8", INDEX_HTML.as_bytes()),
         ("GET", "/api/state") => send_json(&mut stream, &build_state_response(state)),
+        ("GET", "/api/live") => send_json(&mut stream, &state.live.snapshot()),
         ("GET", p) if p == "/api/events" || p.starts_with("/api/events?") => {
             let since = query_param(p, "since").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
             let log = state.events.lock().unwrap();
@@ -1367,6 +1374,7 @@ fn build_state_response(state: &AppState) -> StateResponse {
         op_mode: inner.op_mode,
         allow_usb: state.allow_usb,
         usb,
+        live: state.live.snapshot(),
         output_state: out_state,
         armed: out_state == OutputState::LaserOn,
         watchdog_ok: state.heartbeat_age() <= WATCHDOG_TIMEOUT,
@@ -1596,6 +1604,7 @@ mod tests {
     fn dns_rebinding_hosts_are_rejected() {
         let rebound = headers(Some("evil.example:8765"), None, None);
         assert!(check_request("GET", "/api/state", &rebound, PORT, &[]).is_err());
+        assert!(check_request("GET", "/api/live", &rebound, PORT, &[]).is_err());
         assert!(check_request("GET", "/", &rebound, PORT, &[]).is_err());
         let wrong_port = headers(Some("127.0.0.1:9999"), None, None);
         assert!(check_request("GET", "/api/state", &wrong_port, PORT, &[]).is_err());
@@ -1607,6 +1616,7 @@ mod tests {
         let get = headers(Some("127.0.0.1:8765"), None, None);
         assert!(check_request("GET", "/", &get, PORT, &[]).is_ok());
         assert!(check_request("GET", "/api/state", &get, PORT, &[]).is_ok());
+        assert!(check_request("GET", "/api/live", &get, PORT, &[]).is_ok());
     }
 
     fn messages(state: &AppState) -> Vec<(EventSource, &'static str, String)> {

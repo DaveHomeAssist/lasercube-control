@@ -21,6 +21,7 @@
 //!   immediately disarms `SharedSafety` and disconnects cleanly until the
 //!   operator explicitly reconnects.
 
+use crate::live::{CubeStatus, LiveRecorder, SharedLive};
 use crate::safety::{SafetyFilter, SharedSafety};
 use laser_dac::buffer_estimate::{BufferEstimator, SoftwareDecayEstimator};
 use laser_dac::protocols::lasercube_usb::{
@@ -78,6 +79,9 @@ pub trait LaserCubeTransport: Send {
     ) -> Result<u32, TransportError>;
     fn clear_ringbuffer(&mut self) -> Result<(), TransportError>;
     fn stop(&mut self) -> Result<(), TransportError>;
+    /// Live monitor: read-only status read-back (output flag, DAC rate, ring
+    /// buffer, DAC range, firmware). Must never change output.
+    fn read_status(&mut self) -> Result<CubeStatus, TransportError>;
 }
 
 /// Production transport wrapping `laser-dac`'s `Stream<rusb::DeviceHandle<Context>>`.
@@ -91,12 +95,15 @@ struct RealLaserCubeTransport {
     last_diag: Option<std::time::Instant>,
     frames: u64,
     samples: u64,
+    /// Last live-monitor status read-back, reused by the listen log when fresh
+    /// so the cube is not polled twice for the same information.
+    last_status: Option<(Instant, Result<CubeStatus, String>)>,
 }
 
 impl RealLaserCubeTransport {
     fn open(device: rusb::Device<rusb::Context>) -> Result<Self, TransportError> {
         let stream = LaserCubeStream::open(device).map_err(classify_usb_error)?;
-        Ok(Self { stream, last_diag: None, frames: 0, samples: 0 })
+        Ok(Self { stream, last_diag: None, frames: 0, samples: 0, last_status: None })
     }
 
     /// USB listen mode: about once a second while streaming, read back what the cube reports
@@ -127,21 +134,21 @@ impl RealLaserCubeTransport {
             .take(3)
             .map(|s| format!("{:02x?}", s.to_bytes()))
             .collect();
-        let dev = match self.stream.refresh_device_info() {
-            Ok(()) => {
-                let i = self.stream.info();
-                format!(
-                    "cube: output={} rate={} ring_free={}/{} dac_value={}..{} fw={}.{}",
-                    i.output_enabled,
-                    i.current_rate,
-                    i.ringbuffer_free_space,
-                    i.ringbuffer_capacity,
-                    i.min_dac_value,
-                    i.max_dac_value,
-                    i.firmware_version.major,
-                    i.firmware_version.minor
-                )
-            }
+        let status = match &self.last_status {
+            Some((at, st)) if at.elapsed() < Duration::from_millis(600) => st.clone(),
+            _ => self.query_status(),
+        };
+        let dev = match status {
+            Ok(i) => format!(
+                "cube: output={} rate={} ring_free={}/{} dac_value={}..{} fw={}",
+                i.output_enabled,
+                i.dac_rate,
+                i.ring_free,
+                i.ring_capacity,
+                i.min_dac_value,
+                i.max_dac_value,
+                i.firmware
+            ),
             Err(e) => format!("cube read-back failed: {e}"),
         };
         log::info!(
@@ -152,6 +159,32 @@ impl RealLaserCubeTransport {
             lit,
             if first.is_empty() { "none".to_string() } else { first.join(" ") }
         );
+    }
+}
+
+impl RealLaserCubeTransport {
+    /// Read-only: `refresh_device_info` issues only GET control transfers.
+    fn query_status(&mut self) -> Result<CubeStatus, String> {
+        let result = match self.stream.refresh_device_info() {
+            Ok(()) => {
+                let i = self.stream.info();
+                Ok(CubeStatus {
+                    output_enabled: i.output_enabled,
+                    dac_rate: i.current_rate,
+                    ring_free: i.ringbuffer_free_space,
+                    ring_capacity: i.ringbuffer_capacity,
+                    min_dac_value: i.min_dac_value,
+                    max_dac_value: i.max_dac_value,
+                    firmware: format!(
+                        "{}.{}",
+                        i.firmware_version.major, i.firmware_version.minor
+                    ),
+                })
+            }
+            Err(e) => Err(e.to_string()),
+        };
+        self.last_status = Some((Instant::now(), result.clone()));
+        result
     }
 }
 
@@ -216,6 +249,10 @@ impl LaserCubeTransport for RealLaserCubeTransport {
     fn stop(&mut self) -> Result<(), TransportError> {
         self.stream.stop().map_err(classify_usb_error)
     }
+
+    fn read_status(&mut self) -> Result<CubeStatus, TransportError> {
+        self.query_status().map_err(TransportError::Transient)
+    }
 }
 
 type TransportOpener =
@@ -241,6 +278,8 @@ pub struct VerifiedLaserCubeBackend {
     safety: SharedSafety,
     disconnected_flag: Arc<AtomicBool>,
     shared_error: Arc<Mutex<Option<String>>>,
+    /// Live monitor telemetry (read-only observer; never affects output).
+    live: LiveRecorder,
 }
 
 impl VerifiedLaserCubeBackend {
@@ -259,7 +298,13 @@ impl VerifiedLaserCubeBackend {
             safety,
             disconnected_flag,
             shared_error,
+            live: LiveRecorder::new(SharedLive::new(true)),
         }
+    }
+
+    /// Publish this backend's live telemetry into `live`.
+    pub fn set_live(&mut self, live: SharedLive) {
+        self.live = LiveRecorder::new(live);
     }
 
     fn for_usb_device(
@@ -278,6 +323,8 @@ impl VerifiedLaserCubeBackend {
     fn record_fault(&mut self, msg: String) -> DacError {
         log::error!("{msg}");
         self.safety.disarm();
+        self.live.live().record_error(&msg);
+        self.live.live().set_connected(false);
         if let Ok(mut slot) = self.shared_error.lock() {
             *slot = Some(msg.clone());
         }
@@ -298,7 +345,10 @@ impl VerifiedLaserCubeBackend {
         }
 
         match transport.read_output_enabled() {
-            Ok(false) => Ok(()),
+            Ok(false) => {
+                self.live.live().set_cube_output(false);
+                Ok(())
+            }
             Ok(true) => Err(self.record_fault(format!(
                 "LaserCube safety read-back mismatch during {context}: GET_OUTPUT (0x81) reported 1 after SET_OUTPUT(0)"
             ))),
@@ -311,7 +361,10 @@ impl VerifiedLaserCubeBackend {
     fn handle_transport_error(&mut self, err: TransportError) -> DacError {
         match err {
             TransportError::Fatal(msg) => self.record_fault(msg),
-            TransportError::Transient(msg) => DacError::disconnected(msg),
+            TransportError::Transient(msg) => {
+                self.live.live().record_error(&msg);
+                DacError::disconnected(msg)
+            }
         }
     }
 }
@@ -349,6 +402,9 @@ impl DacBackend for VerifiedLaserCubeBackend {
         // GET_OUTPUT (0x81) == 0 before allowing the session to proceed.
         // Never send SET_OUTPUT(1) on connect.
         self.disable_and_verify_zero("connect")?;
+        self.live.connected();
+        // The verification above just read 0x81 == 0.
+        self.live.live().set_cube_output(false);
         Ok(())
     }
 
@@ -356,6 +412,7 @@ impl DacBackend for VerifiedLaserCubeBackend {
         if let Some(mut transport) = self.transport.take() {
             let _ = transport.stop();
         }
+        self.live.live().set_connected(false);
         Ok(())
     }
 
@@ -415,8 +472,15 @@ impl FifoBackend for VerifiedLaserCubeBackend {
         let n = self.point_buffer.len();
         match transport.write_frame(&self.point_buffer, pps) {
             Ok(effective_pps) => {
-                self.estimator
-                    .record_send(Instant::now(), n as u64, effective_pps);
+                let now = Instant::now();
+                self.estimator.record_send(now, n as u64, effective_pps);
+                self.live.record_write(&self.point_buffer, now);
+                // Live monitor read-back: read-only, and a failure only
+                // records the error; it never touches output or the session.
+                if self.live.status_due(now) {
+                    let status = transport.read_status().map_err(|e| e.to_string());
+                    self.live.record_status(status, now);
+                }
                 Ok(WriteOutcome::Written)
             }
             Err(err) => Err(self.handle_transport_error(err)),
@@ -462,6 +526,7 @@ pub struct UsbOutputManager {
     shared_error: Arc<Mutex<Option<String>>>,
     session: Option<ActiveSession>,
     last_error: Option<String>,
+    live: SharedLive,
 }
 
 struct ActiveSession {
@@ -480,7 +545,13 @@ impl UsbOutputManager {
             shared_error: Arc::new(Mutex::new(None)),
             session: None,
             last_error: None,
+            live: SharedLive::new(allowed),
         }
+    }
+
+    /// Shared live-monitor telemetry (lock-free of the USB manager mutex).
+    pub fn live(&self) -> SharedLive {
+        self.live.clone()
     }
 
     fn current_error(&self) -> Option<String> {
@@ -539,6 +610,14 @@ impl UsbOutputManager {
     /// Discover and open the first connected LaserCube USB device in verified
     /// DISARMED state (`SET_OUTPUT(0)` + `GET_OUTPUT (0x81) == 0`).
     pub fn connect(&mut self, initial_pps: u32) -> Result<(), String> {
+        let result = self.connect_inner(initial_pps);
+        if let Err(e) = &result {
+            self.live.record_error(e);
+        }
+        result
+    }
+
+    fn connect_inner(&mut self, initial_pps: u32) -> Result<(), String> {
         if !self.allowed {
             let msg = "USB output is disabled (start with --allow-usb to enable)".to_string();
             self.last_error = Some(msg.clone());
@@ -589,9 +668,10 @@ impl UsbOutputManager {
         &mut self,
         device_id: String,
         device_name: String,
-        backend: VerifiedLaserCubeBackend,
+        mut backend: VerifiedLaserCubeBackend,
         initial_pps: u32,
     ) -> Result<(), String> {
+        backend.set_live(self.live.clone());
         let info = DacInfo {
             id: device_id.clone(),
             name: device_name.clone(),
@@ -653,6 +733,7 @@ impl UsbOutputManager {
             let _ = active.session.control().stop();
             let _ = active.session.join();
         }
+        self.live.set_connected(false);
     }
 
     /// Arm the USB session. In simulator mode (`--allow-usb` not passed) this
@@ -740,6 +821,13 @@ mod tests {
         ops: Vec<MockOp>,
         /// Every LaserCube USB sample written to the data endpoint, in order.
         samples: Vec<LaserCubeUsbSample>,
+        /// Simulated ring-buffer free space; changes on every status read
+        /// unless `ring_stuck`.
+        ring_free: u32,
+        ring_stuck: bool,
+        /// When true, status read-backs fail (output must be unaffected).
+        fail_status: bool,
+        status_reads: u32,
     }
 
     struct MockTransport {
@@ -754,6 +842,10 @@ mod tests {
                 fail_writes: false,
                 ops: Vec::new(),
                 samples: Vec::new(),
+                ring_free: 400,
+                ring_stuck: false,
+                fail_status: false,
+                status_reads: 0,
             }));
             (
                 Self {
@@ -819,6 +911,26 @@ mod tests {
             }
             s.ops.push(MockOp::Stop);
             Ok(())
+        }
+
+        fn read_status(&mut self) -> Result<CubeStatus, TransportError> {
+            let mut s = self.state.lock().unwrap();
+            s.status_reads += 1;
+            if s.fail_status {
+                return Err(TransportError::Transient("mock: status read failed".into()));
+            }
+            if !s.ring_stuck {
+                s.ring_free = (s.ring_free + 37) % 768;
+            }
+            Ok(CubeStatus {
+                output_enabled: s.output_enabled,
+                dac_rate: 25_000,
+                ring_free: s.ring_free,
+                ring_capacity: 768,
+                min_dac_value: 0,
+                max_dac_value: 4095,
+                firmware: "3.7".into(),
+            })
         }
     }
 
@@ -1278,6 +1390,100 @@ mod tests {
         let (total, lit) = written(&mock);
         state.blackout(None);
         assert!(lit > 0, "re-armed LASER ON wrote {total} samples, all black");
+    }
+
+    // --- Live monitor telemetry through the mock transport ---
+
+    use crate::live;
+
+    #[test]
+    fn live_telemetry_follows_the_mock_session() {
+        let state = AppState::new(true, 0);
+        assert_eq!(state.live.snapshot().verdict, live::V_NOT_CONNECTED);
+        let mock = connect_mock(&state);
+        let s = state.live.snapshot();
+        assert!(s.usb_connected);
+
+        // Connected, ARMED but not LASER ON: the session sends nothing and the
+        // connect-time 0x81 read-back says output is off at the cube.
+        state.safety.set_output_state(OutputState::Armed);
+        run_feeder(&state, 10);
+        let s = state.live.snapshot();
+        assert_eq!(s.cube_output_enabled, Some(false), "{s:?}");
+        assert_eq!(s.verdict, live::V_OUTPUT_OFF);
+        assert!(!s.fault);
+
+        laser_on_must_return(&state);
+        state.safety.set_dimmer(0.3);
+        run_feeder(&state, 70);
+        let s = state.live.snapshot();
+        assert_eq!(s.cube_output_enabled, Some(true));
+        assert!(s.peak_r.max(s.peak_g).max(s.peak_b) > 0, "{s:?}");
+        assert!(s.lit_fraction > 0.0);
+        assert_eq!(s.ring_capacity, Some(768));
+        assert_eq!(s.ring_draining, Some(true));
+        assert_eq!(s.dac_rate, Some(25_000));
+        assert!(s.samples_per_sec > 0.0, "{s:?}");
+        assert!(mock.lock().unwrap().status_reads >= 2);
+        assert_eq!(s.verdict, live::V_CONSUMING);
+        assert!(!s.fault);
+
+        // Blackout: SET_OUTPUT(0) is verified by a 0x81 read-back, which the
+        // live monitor reports straight away.
+        state.blackout(None);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while state.live.snapshot().cube_output_enabled != Some(false) {
+            assert!(Instant::now() < deadline, "blackout read-back never reached telemetry");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(state.live.snapshot().verdict, live::V_OUTPUT_OFF);
+
+        state.usb.lock().unwrap().disconnect();
+        let s = state.live.snapshot();
+        assert!(!s.usb_connected);
+        assert_eq!(s.verdict, live::V_NOT_CONNECTED);
+    }
+
+    #[test]
+    fn live_telemetry_flags_a_stuck_ring_buffer() {
+        let state = AppState::new(true, 0);
+        let mock = connect_mock(&state);
+        mock.lock().unwrap().ring_stuck = true;
+        state.safety.set_output_state(OutputState::Armed);
+        laser_on_must_return(&state);
+        state.safety.set_dimmer(0.3);
+        run_feeder(&state, 70);
+        let s = state.live.snapshot();
+        state.blackout(None);
+        assert_eq!(s.ring_draining, Some(false), "{s:?}");
+        assert_eq!(s.verdict, live::V_STUCK);
+        assert!(s.fault);
+    }
+
+    #[test]
+    fn failed_status_readback_only_records_the_error() {
+        let state = AppState::new(true, 0);
+        let mock = connect_mock(&state);
+        mock.lock().unwrap().fail_status = true;
+        state.safety.set_output_state(OutputState::Armed);
+        laser_on_must_return(&state);
+        state.safety.set_dimmer(0.3);
+        run_feeder(&state, 10); // let the arm sequence (clear ring, SET_OUTPUT(1)) finish
+        mock.lock().unwrap().ops.clear();
+        mock.lock().unwrap().samples.clear();
+        run_feeder(&state, 40);
+        let s = state.live.snapshot();
+        let (total, lit) = written(&mock);
+        let ops = mock.lock().unwrap().ops.clone();
+        let connected = state.usb.lock().unwrap().status().connected;
+        let output_state = state.safety.output_state();
+        state.blackout(None);
+        assert!(s.last_usb_error.as_deref().unwrap_or("").contains("status read failed"), "{s:?}");
+        assert!(s.last_usb_error_age_ms.is_some());
+        assert!(connected, "a failed read-back must not drop the session");
+        assert_eq!(output_state, OutputState::LaserOn, "a failed read-back must not disarm");
+        assert!(ops.is_empty(), "read-back failure sent commands: {ops:?}");
+        assert!(total > 0 && lit > 0, "output stopped: {total} samples, {lit} lit");
     }
 
     /// Engine-level guard: a frame sent after a blank one must be promoted.

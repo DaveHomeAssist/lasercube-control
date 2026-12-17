@@ -51,7 +51,35 @@
     text-transform: uppercase; letter-spacing: 0.16em; color: var(--muted);
   }
 
-  .shell { height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr); }
+  .shell { height: 100dvh; display: grid; grid-template-rows: auto auto minmax(0, 1fr); }
+
+  /* ---------- Live monitor: what the cube is doing right now ---------- */
+  .live {
+    display: flex; align-items: stretch; min-width: 0;
+    border-bottom: 1px solid var(--hair);
+    background: rgba(12, 14, 19, 0.82);
+  }
+  .live-verdict {
+    flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 10px;
+    padding: 6px 16px; border-right: 1px solid var(--hair);
+  }
+  .live-verdict b {
+    font-size: 17px; font-weight: 700; letter-spacing: 0.02em; line-height: 1.2; color: var(--ink);
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .live.fault .live-verdict b { color: var(--red); }
+  .live .cell { padding: 4px 12px; }
+  .live .cell .v { font-size: 13px; }
+  .live .cell .v.err { color: var(--red); }
+  .live .cell.c-lerr { max-width: 280px; }
+  .live .cell.c-lerr .v { overflow: hidden; text-overflow: ellipsis; }
+  .sw {
+    display: inline-block; width: 10px; height: 10px; border-radius: 2px;
+    border: 1px solid var(--hair-hi); vertical-align: -1px; margin: 0 3px 0 6px;
+  }
+  .sw:first-child { margin-left: 0; }
+  .live .meter { width: 90px; }
+
 
   /* ---------- Status bar: avionics strip ---------- */
   header.status {
@@ -424,8 +452,16 @@
     .cell.meter-cell { min-width: 120px; }
     .c-mask { display: none; }
   }
+  @media (max-width: 1180px) {
+    .live .c-lrate, .live .c-lerr { display: none; }
+  }
   @media (max-width: 720px) {
     :root { --pad: 10px; }
+    .live { flex-wrap: wrap; }
+    .live-verdict { flex-basis: 100%; border-right: 0; padding: 5px 10px; }
+    .live-verdict b { font-size: 13px; white-space: normal; }
+    .live .cell { padding: 3px 8px; }
+    .live .c-lsps, .live .c-lring { display: none; }
     header.status { flex-wrap: wrap; min-height: 0; }
     .brand { padding: 8px 10px; border-right: 0; flex: 1; }
     .brand-sub { display: none; }
@@ -507,6 +543,26 @@
       <span>FW 3.7 · RING 768</span>
     </div>
   </header>
+
+  <section class="live" id="live" aria-label="Live monitor">
+    <div class="live-verdict" title="Plain-English read of what the cube is doing. Key switch, E-stop and interlock are hardware-only and cannot be read over USB.">
+      <span class="label">Live</span>
+      <b id="lvVerdict" role="status" aria-live="polite">Waiting for telemetry</b>
+    </div>
+    <div class="cell"><span class="label">USB</span><span class="v" id="lvUsb">-</span></div>
+    <div class="cell" title="CMD_GET_OUTPUT (0x81) read back from the cube"><span class="label">Cube output</span><span class="v" id="lvOut">-</span></div>
+    <div class="cell" title="Highest R / G / B byte sent over the last second (0-255)"><span class="label">Peak RGB</span>
+      <span class="v"><span class="sw" id="lvSwR"></span><b id="lvR">0</b><span class="sw" id="lvSwG"></span><b id="lvG">0</b><span class="sw" id="lvSwB"></span><b id="lvB">0</b></span></div>
+    <div class="cell" title="Share of samples with any colour in the last USB write"><span class="label">Lit</span><span class="v" id="lvLit">-</span></div>
+    <div class="cell c-lring" title="Cube ring buffer: used samples / capacity, and whether the cube is consuming them">
+      <span class="label">Cube buffer</span>
+      <span class="v" id="lvRing">-</span>
+      <span class="meter" id="lvRingMeter" aria-hidden="true"><i></i></span>
+    </div>
+    <div class="cell c-lsps"><span class="label">Samples/s</span><span class="v" id="lvSps">-</span></div>
+    <div class="cell c-lrate"><span class="label">DAC rate</span><span class="v" id="lvRate">-</span></div>
+    <div class="cell c-lerr"><span class="label">Last USB error</span><span class="v" id="lvErr">none</span></div>
+  </section>
 
   <main>
     <section class="stage" aria-label="Post-filter beam preview">
@@ -1230,6 +1286,57 @@ async function poll() {
     render();
   } catch (_) {}
 }
+function renderLive(t) {
+  const el = id => document.getElementById(id);
+  document.getElementById('live').classList.toggle('fault', !!t.fault);
+  el('lvVerdict').textContent = t.verdict;
+  el('lvUsb').textContent = !t.usb_allowed ? 'SIM' : t.usb_connected ? 'Connected' : 'Not connected';
+  el('lvOut').textContent = t.cube_output_enabled == null ? '-' : t.cube_output_enabled ? 'ON' : 'OFF';
+  for (const [k, sw, rgb] of [['r', 'lvSwR', c => `rgb(${c},0,0)`], ['g', 'lvSwG', c => `rgb(0,${c},0)`], ['b', 'lvSwB', c => `rgb(0,0,${c})`]]) {
+    const v = t['peak_' + k];
+    el('lv' + k.toUpperCase()).textContent = v;
+    el(sw).style.background = rgb(v);
+  }
+  el('lvLit').textContent = t.last_frame_samples ? `${Math.round(t.lit_fraction * 100)}%` : '-';
+  if (t.ring_capacity) {
+    const used = t.ring_capacity - t.ring_free;
+    const drain = t.ring_draining == null ? '' : t.ring_draining ? ' · draining' : ' · STUCK';
+    el('lvRing').textContent = `${used}/${t.ring_capacity}${drain}`;
+    el('lvRingMeter').firstElementChild.style.width = `${Math.min(100, (100 * used) / t.ring_capacity)}%`;
+  } else {
+    el('lvRing').textContent = '-';
+    el('lvRingMeter').firstElementChild.style.width = '0%';
+  }
+  el('lvSps').textContent = t.samples_per_sec ? Math.round(t.samples_per_sec).toLocaleString() : '0';
+  el('lvRate').textContent = t.dac_rate == null ? '-' : t.dac_rate.toLocaleString();
+  const err = el('lvErr');
+  if (t.last_usb_error) {
+    const age = t.last_usb_error_age_ms == null ? '' : ` (${Math.round(t.last_usb_error_age_ms / 1000)}s ago)`;
+    err.textContent = t.last_usb_error + age;
+    err.title = t.last_usb_error;
+    err.classList.add('err');
+  } else {
+    err.textContent = 'none';
+    err.title = '';
+    err.classList.remove('err');
+  }
+}
+let liveBusy = false;
+async function pollLive() {
+  if (liveBusy) return;
+  liveBusy = true;
+  try {
+    const res = await fetch('/api/live');
+    renderLive(await res.json());
+  } catch (_) {
+    document.getElementById('lvVerdict').textContent = 'Console server not responding';
+    document.getElementById('live').classList.add('fault');
+  } finally {
+    liveBusy = false;
+  }
+}
+setInterval(pollLive, 500);
+pollLive();
 setInterval(() => { post('/api/heartbeat').catch(() => {}); }, 250);
 setInterval(poll, 50);
 poll();
