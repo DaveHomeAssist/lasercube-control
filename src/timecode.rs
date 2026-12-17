@@ -433,9 +433,9 @@ pub fn apply_timecode_actions(state: &AppState, actions: &[TimecodeAction]) {
     let now = crate::live::now_ms();
     for action in actions {
         match action {
-            TimecodeAction::FireCue { cue_id, .. } => {
+            TimecodeAction::FireCue { cue_id, crossfade_ms, .. } => {
                 state.inputs.lock().unwrap().timecode_last_signal_ms = Some(now);
-                state.trigger_cue_by(EventSource::Timecode, *cue_id);
+                state.trigger_cue_with_fade(EventSource::Timecode, *cue_id, *crossfade_ms);
             }
             TimecodeAction::Lost(msg) => {
                 state.inputs.lock().unwrap().timecode_last_loss = Some(msg.clone());

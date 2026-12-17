@@ -170,6 +170,8 @@ pub struct EngineInner {
     pub clip_started_at: Instant,
     /// T107 tap-tempo clock. Nothing reads it to change output yet.
     pub tempo: TapTempo,
+    /// T125 active Show-mode cue crossfade (`None` when cut or finished).
+    pub crossfade: Option<crate::crossfade::ActiveCrossfade>,
 }
 
 impl AppState {
@@ -221,6 +223,7 @@ impl AppState {
                 clip: None,
                 clip_started_at: now,
                 tempo: TapTempo::default(),
+                crossfade: None,
             }),
             events: Mutex::new(EventLog::new()),
             config_trail: Mutex::new(None),
@@ -529,6 +532,7 @@ impl AppState {
         if let Some(r) = reason {
             inner.last_event = Some(r.to_string());
         }
+        inner.crossfade = None;
     }
 
     pub fn set_operator_mode_by(&self, source: EventSource, mode: OperatorMode) {
@@ -718,14 +722,25 @@ impl AppState {
     }
 
     pub fn trigger_cue_by(&self, source: EventSource, cue_id: usize) {
+        self.trigger_cue_with_fade(source, cue_id, 0);
+    }
+
+    /// Trigger a Show cue pad with an optional crossfade duration in ms (`0` = instant cut).
+    pub fn trigger_cue_with_fade(&self, source: EventSource, cue_id: usize, fade_ms: u32) {
         let label = {
             let mut inner = self.inner.lock().unwrap();
             match inner.cues.iter().find(|c| c.id == cue_id).map(|c| (c.pattern, c.label.clone())) {
                 Some((pat, label)) => {
+                    let prev_pattern = inner.pattern;
                     inner.active_cue = cue_id;
                     inner.pattern = pat;
                     if pat == PatternKind::Clip {
                         inner.clip_started_at = Instant::now();
+                        inner.crossfade = None;
+                    } else if fade_ms > 0 && pat != prev_pattern {
+                        inner.crossfade = crate::crossfade::ActiveCrossfade::new(prev_pattern, fade_ms);
+                    } else {
+                        inner.crossfade = None;
                     }
                     Some(label)
                 }
@@ -733,6 +748,9 @@ impl AppState {
             }
         };
         match label {
+            Some(l) if fade_ms > 0 => {
+                self.log_event(source, "cue", format!("Cue {cue_id}: {l} (fade {fade_ms} ms)"))
+            }
             Some(l) => self.log_event(source, "cue", format!("Cue {cue_id}: {l}")),
             None => self.log_event(source, "cue", format!("Cue {cue_id} ignored: no such pad")),
         }
@@ -925,9 +943,9 @@ impl AppState {
         job
     }
 
-    fn current_raw_frame(&self) -> (Vec<LaserPoint>, u32) {
+    pub fn current_raw_frame(&self) -> (Vec<LaserPoint>, u32) {
         enum Src {
-            Pattern(PatternKind, f32, SceneModulation),
+            Pattern(PatternKind, f32, SceneModulation, Option<(PatternKind, f32)>),
             Clip(Arc<Clip>, f32),
             Framing(Vec<Polyline>, f32),
             BurnJob,
@@ -935,8 +953,19 @@ impl AppState {
         }
         // Copy what the frame needs under the lock, then build it unlocked.
         let (src, pps) = {
-            let inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock().unwrap();
+            let now = Instant::now();
             let phase = (inner.start_time.elapsed().as_secs_f32() * 0.25) % 1.0;
+            let fade_pair = match &inner.crossfade {
+                Some(cf) => match cf.alpha_at(now) {
+                    Some(alpha) => Some((cf.from_pattern, alpha)),
+                    None => {
+                        inner.crossfade = None;
+                        None
+                    }
+                },
+                None => None,
+            };
             let src = match inner.op_mode {
                 OperatorMode::Show => match (inner.pattern, &inner.clip) {
                     (PatternKind::Clip, Some(clip)) => {
@@ -947,7 +976,7 @@ impl AppState {
                         let mod_src = self.modulation.lock().unwrap();
                         let shaped = modulated_phase(mod_src.as_ref(), phase, now_ms);
                         let sm = mod_src.scene(now_ms);
-                        Src::Pattern(kind, shaped, sm)
+                        Src::Pattern(kind, shaped, sm, fade_pair)
                     }
                 },
                 OperatorMode::Burn => match inner.burn.status {
@@ -972,10 +1001,16 @@ impl AppState {
             (src, inner.pps)
         };
         let pts = match src {
-            Src::Pattern(kind, phase, sm) => {
-                let mut pts = generate_pattern(kind, phase);
-                apply_scene_geometry(&mut pts, sm);
-                pts
+            Src::Pattern(kind, phase, sm, fade_pair) => {
+                let mut incoming = generate_pattern(kind, phase);
+                apply_scene_geometry(&mut incoming, sm);
+                if let Some((from_kind, alpha)) = fade_pair {
+                    let mut outgoing = generate_pattern(from_kind, phase);
+                    apply_scene_geometry(&mut outgoing, sm);
+                    crate::crossfade::blend_frames(&outgoing, &incoming, alpha)
+                } else {
+                    incoming
+                }
             }
             Src::Clip(clip, elapsed) => clip.frame_at(elapsed),
             Src::Framing(polylines, cap) => compute_bounds(&polylines)
@@ -1350,6 +1385,8 @@ struct ModeUpdate {
 #[derive(Deserialize)]
 struct CueTrigger {
     id: usize,
+    #[serde(default)]
+    fade_ms: u32,
 }
 
 #[derive(Deserialize)]
@@ -1858,7 +1895,7 @@ pub(crate) fn handle_connection(
         }
         ("POST", "/api/cue") => {
             if let Ok(req) = serde_json::from_slice::<CueTrigger>(&body) {
-                state.trigger_cue_by(EventSource::Ui, req.id);
+                state.trigger_cue_with_fade(EventSource::Ui, req.id, req.fade_ms);
             }
             send_json(&mut stream, &build_state_response(state))
         }

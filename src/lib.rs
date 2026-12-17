@@ -3,6 +3,7 @@ pub mod burn;
 pub mod cam;
 pub mod clip;
 pub mod color_presets;
+pub mod crossfade;
 pub mod cues;
 pub mod dac_router;
 pub mod dmx;
