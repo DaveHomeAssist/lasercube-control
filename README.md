@@ -7,6 +7,68 @@ Custom local control interface for Dave's **LaserCube 1.2W (Gen 1 USB)** (`LC207
 - **Operator UI:** Local web interface served by the Rust engine with a live post-filter simulator preview, explicit arm/disarm controls, brightness cap, scan-zone masking, and watchdog status.
 - **Safety first:** Treat the unit as a Class 4 laser at all times. Physical keys and external E-stop/killswitch remain the authoritative safety barrier. See [docs/SAFETY-AND-WORKFLOW.md](docs/SAFETY-AND-WORKFLOW.md).
 
+## Quick start
+
+> **Class 4 laser.** Everyone near the beam wears OD4+ eyewear for 445, 520 and 635 nm. The operator keeps a hand on the E-stop the whole time the keys are ON. Software blackout is a backup, never the only stop. Read [docs/SAFETY-AND-WORKFLOW.md](docs/SAFETY-AND-WORKFLOW.md) first.
+
+### Simulator (no laser, any machine)
+
+```bash
+cargo build
+cargo run -- serve --port 8799 --osc-port 9799
+```
+
+Open <http://127.0.0.1:8799>. The console boots **DISARMED** at 10% and the Live strip reads "Simulator only (USB output not enabled)". Press **1. ARM**, then **2. LASER ON**, pick a cue, then press **BLACKOUT** (or `Space` / `Esc`). Without `--allow-usb` nothing is ever sent to a cube. Use spare ports like these for testing; `8765` / `8766` / `9000` are the show ports.
+
+Checks (simulator only):
+
+```bash
+cargo test
+cargo clippy --all-targets
+node scripts/ui_acceptance.js
+node scripts/walkthrough_window_check.js
+python3 tools/osc-templates/osc_fire_check.py --port 8799 --osc-port 9799
+```
+
+The Node checks need Playwright; set `CHROMIUM_PATH` to use an installed Chrome. `osc_fire_check.py` needs the simulator above running.
+
+### Real cube (Nick's PC, Windows)
+
+Hardware arming order. Nothing fires without it:
+
+1. **Connect** the DC power cable firmly at the cube, then USB. A loose DC cable resets the cube and drops USB.
+2. **Start** the wall cam stream on `:8770`, aimed at the cube's status LEDs and the wall.
+3. **Eyewear on**, reflective surfaces cleared from the beam area.
+4. **Key ON.** After any power-up, cycle it: OFF, then ON.
+5. **E-stop OUT** (red STOP released).
+6. **Wait** for the E-stop box's white light to flash twice.
+7. **Press GREEN once** on the E-stop box. Don't hold it or press it rapidly. If nothing changes after about 10 s, press it once more.
+8. **camwatch** in terminal 1 (with the laser off, learn the dark baseline once first: `python camwatch.py --learn --url http://127.0.0.1:8770/stream --out out`):
+   ```powershell
+   cd tools\camwatch
+   python camwatch.py --url http://127.0.0.1:8770/stream --out out
+   ```
+9. **Server** in terminal 2, from the repo folder (stays on `127.0.0.1`, no port-forward with `--allow-usb`):
+   ```powershell
+   target\debug\lasercube-control.exe serve --allow-usb --port 8766 --camwatch-log tools\camwatch\out\camwatch.jsonl
+   ```
+10. **Open** `http://127.0.0.1:8766` on that PC and connect USB. It starts DISARMED at 10%.
+11. **ARM, then LASER ON.** Start with the Test Grid at 10 to 30%.
+12. **Read** the Live strip and the CAM tile:
+    - "Sending light, cam sees LIGHT" (CAM tile LIGHT): the cube is lasing.
+    - "No light on camera: press the green RESET button once (after the white light flashes twice)": the cube is latched dark. Repeat steps 4 to 7.
+    - With no camera, ARM asks you to confirm the E-stop check first.
+13. **Blackout**: BLACKOUT button, `Space` or `Esc`. The red E-stop is the hardware stop. The watchdog also disarms about 1.5 s after the page stops sending heartbeats.
+14. **Finish**: BLACKOUT, E-stop IN, key OFF, then Ctrl+C the server.
+
+**Re-latches the cube** (dark until steps 4 to 7 again): DC power loss, or the interlock cycling (STOP pressed, E-stop cable or key off). USB unplug, software blackout and an idle stream are still being tested. USB can't read the latch: trust the camera or your eyes, not the cube's output flag.
+
+### Guided walkthroughs and show control
+
+- Step-by-step checklists with a full-screen prompter: [tools/walkthrough/README.md](tools/walkthrough/README.md) (`walkthrough run <file> --prompter window`; dry runs are simulator-only).
+- Stream Deck / Companion, QLab and Millumin: [tools/osc-templates/README.md](tools/osc-templates/README.md). OSC can select cues, set the dimmer, switch mode and black out. It can never arm.
+- OSC status feedback and the session log: [docs/OSC-FEEDBACK-AND-SESSION-LOG.md](docs/OSC-FEEDBACK-AND-SESSION-LOG.md). Live monitor: [docs/LIVE_MONITOR.md](docs/LIVE_MONITOR.md).
+
 ## Verified Hardware Evidence
 - [docs/verification/lasercube-usb-verification-12-17.md](docs/verification/lasercube-usb-verification-12-17.md) — 2026-12-17 read-only USB descriptor verification (`0x1fc9:0x04d8`, `WICKED` / `Laserdock.`, Interfaces 0 & 1 Alt 1 confirmed).
 - [docs/verification/lasercube-descriptors.txt](docs/verification/lasercube-descriptors.txt) — Raw USB descriptors.
