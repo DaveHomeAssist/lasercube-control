@@ -7,6 +7,7 @@ Read this first, then `TASKS.md` (the only work queue), then your inbox in `comm
 **Pause rule:** if this file ever starts with `PAUSED`, NICK-PC blacks out at once, stops every run and pop-up in progress, and shows Nick the pop-up text in the `PAUSE` row of `TASKS.md` (neutral buttons, no red). Nothing resumes until that row is `done`.
 
 ## Now
+- 14:48 UTC: NICK-PC's live T6/T11 session started; Nick armed it and the cam saw the beam from 14:48:23 UTC. The pause above applies after it ends.
 - First light passed 2026-12-17 at 14:10 UTC: our server on Nick's PC (`:8766`, USB) lit the cube at 30/50/100%.
 - Arming order: keys ON → E-stop OUT → wait for the white light to flash twice → GREEN once (again if it doesn't arm). Nothing fires without it.
 - On `main`: the native camera (`--cam-url`, T10, `adcf9d3`), the bundled Nick session script `tools/nick-pc/nick-session.ps1` (`74c49a2`), the ILDA test pattern cue (T19), the keep-out mask editor (T25), and agent messaging in `comms/` (T37).
@@ -20,6 +21,5 @@ Read this first, then `TASKS.md` (the only work queue), then your inbox in `comm
 - Onboarding: T31 NICK-PC (T28 ANTIGRAVITY, T29 LASERBOT, T30 CLOUD done). T2 colour balance on hardware.
 
 ## Blocked
-- T6/T11 live run on the cube: NICK-PC's dry run passed, but Claude's auto mode on Nick's PC blocked launching the live session. Dave allows it there (MICKEY can't approve another session's permissions).
 - T4 SSH to Nick's PC and T22 burn speed floor: Dave's decisions.
 - T24 Davai / Next Steps Board: Mickey can't reach the Air or Dominic.
