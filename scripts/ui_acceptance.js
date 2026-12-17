@@ -382,6 +382,31 @@ async function goLive(page) {
       await page.click('#btnGeoReset');
       s = await waitFor(page, s => s.safety.scale_x === 1 && s.safety.offset_y === 0, 1500);
       check('Reset Geometry restores 100% / 0', s.safety.scale_x === 1 && s.safety.offset_y === 0, `scale_x=${s.safety.scale_x} offset_y=${s.safety.offset_y}`);
+
+      // ---- T80: keystone wizard (drag corners on the preview, Reset) ----
+      await page.check('#ksEdit');
+      const box = await page.locator('#scope').boundingBox();
+      const at = (x, y) => [box.x + (x + 1) / 2 * box.width, box.y + (1 - (y + 1) / 2) * box.height];
+      const drag = async (from, to) => {
+        await page.mouse.move(...at(...from)); await page.mouse.down();
+        await page.mouse.move(...at(...to), { steps: 6 }); await page.mouse.up();
+      };
+      await drag([0.99, 0.99], [0.5, 0.5]);
+      s = await waitFor(page, s => s.safety.keystone, 1500);
+      const tr = s.safety.keystone && s.safety.keystone.tr;
+      check('Keystone: dragging the TR handle sets the corner in the engine',
+        tr && Math.abs(tr[0] - 0.5) < 0.03 && Math.abs(tr[1] - 0.5) < 0.03 && s.safety.keystone.bl[0] === -1, JSON.stringify(s.safety.keystone));
+      check('Keystone readout shows the corners', (await page.textContent('#ksRead')).includes('TR 0.5'), await page.textContent('#ksRead'));
+      await drag([0.5, 0.5], [-0.6, 0.6]);
+      await page.waitForFunction(() => document.getElementById('ksRead').textContent.startsWith('refused'), null, { timeout: 1500 }).catch(() => {});
+      s = await state(page);
+      check('Keystone: a concave quad is refused by the engine (no warp)', s.safety.keystone === null && (await page.textContent('#ksRead')).startsWith('refused'), JSON.stringify(s.safety.keystone));
+      await drag([0.99, 0.99], [0.7, 0.8]);
+      await waitFor(page, s => s.safety.keystone, 1500);
+      await page.click('#btnKsReset');
+      s = await waitFor(page, s => s.safety.keystone === null, 1500);
+      check('Reset Keystone clears to no warp', s.safety.keystone === null && (await page.textContent('#ksRead')).startsWith('off'));
+      await page.uncheck('#ksEdit');
       await api(page, 'POST', '/api/blackout');
     }
 

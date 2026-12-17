@@ -868,6 +868,13 @@
             <div class="btn-row" style="margin-top:6px">
               <button id="btnGeoReset" type="button">Reset Geometry</button>
             </div>
+            <div class="toggles" style="margin-top:8px">
+              <div class="toggle"><label><input id="ksEdit" type="checkbox" /> Keystone: drag corners on preview</label></div>
+            </div>
+            <div class="hint mono" id="ksRead" role="status">off</div>
+            <div class="btn-row" style="margin-top:4px">
+              <button id="btnKsReset" type="button">Reset Keystone</button>
+            </div>
           </details>
           <details id="maskDetails" style="margin-top:8px">
             <summary style="cursor:pointer;font-size:11px;letter-spacing:0.06em;text-transform:uppercase;color:var(--muted)">Keep-Out Masks (<span id="maskCount">0</span>/8)</summary>
@@ -1548,7 +1555,89 @@ function drawScope(s) {
   ctx.globalCompositeOperation = 'lighter';
   ctx.drawImage(beamLayer, 0, 0);
   ctx.globalCompositeOperation = 'source-over';
+
+  // 9. Keystone quad (T80): outline when set, handles while editing.
+  const ks = ksDrag ? ksDrag.k : s.safety.keystone;
+  const editing = document.getElementById('ksEdit').checked;
+  if (ks || editing) {
+    const k = ks || KS_IDENTITY;
+    const q = KS_KEYS.map(n => toPx(k[n][0], k[n][1]));
+    ctx.strokeStyle = 'rgba(120,200,255,0.75)';
+    ctx.setLineDash([6, 4]);
+    ctx.beginPath();
+    q.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.closePath(); ctx.stroke();
+    ctx.setLineDash([]);
+    if (editing) {
+      q.forEach(([x, y], i) => {
+        ctx.fillStyle = ksDrag && ksDrag.i === i ? 'rgba(120,200,255,0.95)' : 'rgba(120,200,255,0.45)';
+        ctx.beginPath(); ctx.arc(x, y, KS_HANDLE_PX, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = 'rgba(230,240,255,0.9)';
+        ctx.fillText(KS_KEYS[i].toUpperCase(), x + (i === 1 || i === 2 ? -48 : 22), y + (i < 2 ? 34 : -20));
+      });
+    }
+  }
 }
+
+// Keystone wizard (T80). Corners are output units (-1..1, +Y up), the same
+// space the preview draws. The engine checks every quad and drops a bad one
+// to no warp, so this UI never has the last word on what is safe.
+const KS_KEYS = ['tl', 'tr', 'br', 'bl'];
+const KS_IDENTITY = { tl: [-1, 1], tr: [1, 1], br: [1, -1], bl: [-1, -1] };
+const KS_HANDLE_PX = 18;
+let ksDrag = null;
+function ksText(k) {
+  if (!k) return 'off (no warp)';
+  return KS_KEYS.map(n => `${n.toUpperCase()} ${k[n][0].toFixed(2)},${k[n][1].toFixed(2)}`).join('  ');
+}
+function canvasPoint(e) {
+  const r = canvas.getBoundingClientRect();
+  const px = (e.clientX - r.left) / r.width * canvas.width;
+  const py = (e.clientY - r.top) / r.height * canvas.height;
+  return { px, py, x: px / canvas.width * 2 - 1, y: 1 - py / canvas.height * 2 };
+}
+async function pushKeystone(k) {
+  if (!state) return;
+  const mySeq = ++editSeq;
+  const next = await post('/api/config', { safety: { ...state.safety, keystone: k } });
+  if (mySeq !== editSeq) return;
+  state = next;
+  const read = document.getElementById('ksRead');
+  read.textContent = k && !next.safety.keystone
+    ? 'refused: corners crossed, concave or too small; no warp'
+    : ksText(next.safety.keystone);
+  render();
+}
+canvas.addEventListener('pointerdown', (e) => {
+  if (!document.getElementById('ksEdit').checked || !state) return;
+  const p = canvasPoint(e);
+  const k = JSON.parse(JSON.stringify(state.safety.keystone || KS_IDENTITY));
+  let best = -1, bestD = (KS_HANDLE_PX * 2.5) ** 2;
+  KS_KEYS.forEach((n, i) => {
+    const [hx, hy] = toPx(k[n][0], k[n][1]);
+    const d = (hx - p.px) ** 2 + (hy - p.py) ** 2;
+    if (d < bestD) { bestD = d; best = i; }
+  });
+  if (best < 0) return;
+  ksDrag = { i: best, k };
+  canvas.setPointerCapture(e.pointerId);
+  e.preventDefault();
+});
+canvas.addEventListener('pointermove', (e) => {
+  if (!ksDrag) return;
+  const p = canvasPoint(e);
+  ksDrag.k[KS_KEYS[ksDrag.i]] = [Math.max(-1, Math.min(1, p.x)), Math.max(-1, Math.min(1, p.y))];
+  document.getElementById('ksRead').textContent = ksText(ksDrag.k);
+  drawScope(state);
+});
+['pointerup', 'pointercancel'].forEach(t => canvas.addEventListener(t, () => {
+  if (!ksDrag) return;
+  const k = ksDrag.k;
+  ksDrag = null;
+  pushKeystone(k);
+}));
+document.getElementById('ksEdit').addEventListener('change', () => { if (state) drawScope(state); });
+document.getElementById('btnKsReset').addEventListener('click', () => pushKeystone(null));
 
 function decorate(s) {
   const st = s.output_state === 'laser_on' ? 'laser_on' : (s.output_state === 'armed' ? 'armed' : 'disarmed');
@@ -1574,6 +1663,10 @@ function decorate(s) {
   document.getElementById('wdStat').classList.toggle('tripped', !s.watchdog_ok);
   document.getElementById('zoneRead').textContent =
     `X ${s.safety.x_min.toFixed(2)}..${s.safety.x_max.toFixed(2)}  Y ${s.safety.y_min.toFixed(2)}..${s.safety.y_max.toFixed(2)}`;
+  {
+    const read = document.getElementById('ksRead');
+    if (!ksDrag && !read.textContent.startsWith('refused')) read.textContent = ksText(s.safety.keystone);
+  }
   if (s.burn) {
     const b = s.burn;
     const total = b.config.passes;
