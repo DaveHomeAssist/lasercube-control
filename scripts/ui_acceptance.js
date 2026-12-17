@@ -409,6 +409,48 @@ async function goLive(page) {
       await page.evaluate(() => { document.getElementById('cbDetails').open = false; });
     }
 
+    // ---- T48: keyboard shortcuts help ----
+    {
+      const shown = () => page.evaluate(() => getComputedStyle(document.getElementById('keysHelp')).display !== 'none');
+      await page.locator('#btnKeys').focus();
+      await page.keyboard.press('Enter');
+      check('Keys button opens the shortcuts list', await shown());
+      await page.keyboard.press('Shift+Slash');
+      check('? closes the shortcuts list', !(await shown()));
+      await page.keyboard.press('Shift+Slash');
+      check('? opens the shortcuts list', await shown());
+      const s0 = await goLive(page);
+      await page.keyboard.press('Escape');
+      const s1 = await waitFor(page, s => s.output_state === 'disarmed', 1000);
+      check('Esc blacks out with the shortcuts list open, and closes it',
+        s0.output_state === 'laser_on' && s1.output_state === 'disarmed' && !(await shown()), `${s0.output_state} -> ${s1.output_state}`);
+      await page.keyboard.press('Shift+Slash');
+      for (const [w, h] of [[1440, 900], [375, 812], [2560, 720]]) {
+        await page.setViewportSize({ width: w, height: h });
+        await sleep(200);
+        const m = await page.evaluate(() => {
+          const d = document.documentElement, k = document.getElementById('keysHelp').getBoundingClientRect();
+          const p = document.getElementById('btnBlackout').getBoundingClientRect();
+          const hit = document.elementFromPoint(p.left + p.width / 2, p.top + p.height / 2);
+          const b = document.getElementById('btnKeys').getBoundingClientRect();
+          return { scroll: d.scrollHeight > d.clientHeight || d.scrollWidth > d.clientWidth || d.scrollLeft > 0 || d.scrollTop > 0 || document.body.scrollLeft > 0,
+            inView: k.top >= 0 && k.bottom <= innerHeight && k.right <= innerWidth, panicOnTop: !!(hit && hit.closest('#btnBlackout')),
+            btn: Math.round(b.width) + 'x' + Math.round(b.height), btnVisible: b.width > 0 && b.right <= innerWidth,
+            pastEdge: [...document.querySelectorAll('body *')].filter(el => {
+              const q = el.getBoundingClientRect();
+              if (!q.width || q.right <= innerWidth + 1) return false;
+              for (let a = el.parentElement; a; a = a.parentElement) if (/auto|scroll/.test(getComputedStyle(a).overflowX)) return false;
+              return true;
+            }).map(el => (el.id || el.className || el.tagName).toString().slice(0, 24) + ':' + Math.round(el.getBoundingClientRect().right)).slice(0, 6),
+            blackoutRight: Math.round(p.right) };
+        });
+        check(`Shortcuts list fits, BLACKOUT stays on top, nothing past the right edge at ${w}x${h}`, !m.scroll && m.inView && m.panicOnTop && m.btnVisible && m.pastEdge.length === 0 && m.blackoutRight <= w, JSON.stringify(m));
+        if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/keys-${w}x${h}.png` });
+      }
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.keyboard.press('Shift+Slash');
+    }
+
     // ---- Viewport lock (no page scroll) with the new controls ----
     for (const [w, h] of [[1440, 900], [375, 812], [2560, 720]]) {
       await page.setViewportSize({ width: w, height: h });

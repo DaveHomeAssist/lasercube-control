@@ -52,6 +52,10 @@
   }
 
   .shell { height: 100dvh; display: grid; grid-template-rows: auto auto minmax(0, 1fr); }
+  /* One column the width of the window: a long header or live-strip value must
+     never widen the page and push BLACKOUT off the right edge. */
+  .shell { grid-template-columns: minmax(0, 1fr); }
+  .shell > header.status, .shell > .live { min-width: 0; overflow: hidden; }
 
   /* ---------- Live monitor: what the cube is doing right now ---------- */
   .live {
@@ -158,6 +162,21 @@
   .meter.over > i { background: repeating-linear-gradient(135deg, #fff 0 4px, #9aa5b5 4px 8px); }
   .unit.sim span:first-child { color: var(--amber); }
   .telemetry .v.warn b { color: var(--amber); }
+  /* Keyboard shortcuts help (T48). Sits over the preview only, never over BLACKOUT. */
+  .frame .corner.tr { right: 78px; }
+  .keys-btn { position: absolute; z-index: 6; top: 4px; right: 6px; height: 28px; min-width: 44px; padding: 0 10px; font-family: var(--cond); font-weight: 700; font-size: 12px; letter-spacing: 0.14em; }
+  #keysHelp {
+    position: absolute; z-index: 5; inset: 44px 12px auto 12px; max-height: calc(100% - 88px); overflow: auto;
+    display: none; padding: 14px 16px; border-radius: 4px;
+    background: rgba(8,10,14,0.96); border: 1px solid var(--hair-hi); box-shadow: 0 14px 40px rgba(0,0,0,0.6);
+  }
+  #keysHelp.show { display: block; }
+  #keysHelp h3 { margin: 0 0 8px; font-family: var(--cond); font-size: 13px; letter-spacing: 0.22em; text-transform: uppercase; color: var(--ink); }
+  #keysHelp dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 0; font-size: 13px; color: var(--ink-2); }
+  #keysHelp dt { white-space: nowrap; }
+  #keysHelp dd { margin: 0; }
+  #keysHelp .kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; margin-right: 3px; border: 1px solid var(--hair-hi); border-radius: 3px; font-family: var(--mono); font-size: 11px; color: var(--ink); text-align: center; }
+
   /* CAM tile: what the room camera sees. Never red: red is the live beam and blackout only. */
   .c-cam .v { display: flex; align-items: center; gap: 7px; }
   .camdot { width: 8px; height: 8px; border-radius: 50%; flex: none; border: 1px solid var(--muted); background: transparent; }
@@ -610,11 +629,22 @@
         <canvas id="scope" width="1024" height="1024" aria-label="Post-filter preview of the laser output"></canvas>
         <span class="corner tl">Preview · Post-Filter</span>
         <span class="corner tr">635 · 520 · 445 nm</span>
+        <button id="btnKeys" class="keys-btn" type="button" aria-controls="keysHelp" aria-expanded="false" aria-keyshortcuts="?" title="Keyboard shortcuts (?)">? Keys</button>
         <span class="corner bl">Keep-in zone</span>
         <span class="corner br" id="zoneRead">±0.50</span>
         <div id="eventMsg" role="status" aria-live="polite"></div>
         <div class="stage-msg"><b id="stageMsgHead">Disarmed</b><span id="stageMsgSub">Output blanked</span></div>
         <div class="live-tag" aria-hidden="true">LASER ON</div>
+        <div id="keysHelp" role="dialog" aria-label="Keyboard shortcuts">
+          <h3>Keyboard</h3>
+          <dl>
+            <dt><span class="kbd">Space</span><span class="kbd">Esc</span></dt><dd><b>BLACKOUT</b>, all output off. Esc works everywhere; Space types normally inside a text field.</dd>
+            <dt><span class="kbd">Tab</span><span class="kbd">⇧ Tab</span></dt><dd>Move between controls. The focused control has a ring.</dd>
+            <dt><span class="kbd">Enter</span></dt><dd>Press the focused button, or flip the focused toggle.</dd>
+            <dt><span class="kbd">←</span><span class="kbd">→</span></dt><dd>Adjust the focused slider.</dd>
+            <dt><span class="kbd">?</span></dt><dd>Show or hide this list.</dd>
+          </dl>
+        </div>
       </div>
     </section>
 
@@ -1116,8 +1146,22 @@ function isTextEntry(el) {
   if (el.tagName === 'TEXTAREA' || el.isContentEditable) return true;
   return el.tagName === 'INPUT' && /^(text|search|number|url|email|password)$/i.test(el.type || 'text');
 }
+// Keyboard help (T48): ? toggles it. Esc closes it AND still blacks out (below).
+function setKeysHelp(open) {
+  document.getElementById('keysHelp').classList.toggle('show', open);
+  document.getElementById('btnKeys').setAttribute('aria-expanded', String(open));
+}
+document.getElementById('btnKeys').addEventListener('click', () =>
+  setKeysHelp(!document.getElementById('keysHelp').classList.contains('show')));
+window.addEventListener('keydown', e => {
+  if (e.key === '?' && !isTextEntry(document.activeElement)) {
+    e.preventDefault();
+    setKeysHelp(!document.getElementById('keysHelp').classList.contains('show'));
+  }
+});
 window.addEventListener('keydown', e => {
   const isEsc = e.code === 'Escape' || e.key === 'Escape' || e.key === 'Esc';
+  if (isEsc) setKeysHelp(false);
   const isSpace = e.code === 'Space' || e.key === ' ';
   if (isEsc || (isSpace && !isTextEntry(document.activeElement))) {
     e.preventDefault(); e.stopPropagation(); blackout();
