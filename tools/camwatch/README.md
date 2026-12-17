@@ -6,7 +6,7 @@ whether laser light is visible:
 
 | Verdict | Meaning | `--once` exit |
 |---|---|---|
-| `DARK` | No laser light outside the masked hot spots | 0 |
+| `DARK` | No laser light outside the masked hot spots and the LED zone | 0 |
 | `LIGHT(beam)` / `LIGHT(dots)` / `LIGHT(flood)` | A beam fan or line, dots on surfaces, or green flooding the frame | 1 |
 | `CAMERA MOVED` | The view no longer matches the baseline (camera carried or bumped) | 2 |
 | `NO SIGNAL` | No frame (network, HTTP or decode error) or a black or blank frame | 2 |
@@ -66,8 +66,9 @@ Sample output:
 
 Fields: `light` strong laser-like pixels outside the mask (with the peak strength),
 `green` green-dominant pixels in the whole frame (LED glow included), `up` pixels that
-got greener than the baseline, `blob` largest light blob, `abs` largest green blob
-ignoring the mask, `cast` frame green cast (and change vs the baseline), `chg` share
+got greener than the baseline, `blob` largest light blob, `led` light set aside as LED
+light in the LED zone (with its peak; shown only when there is some), `abs` largest green
+blob ignoring the mask, `cast` frame green cast (and change vs the baseline), `chg` share
 of changed 8x9 blocks, `ncc` block correlation with the baseline, `mask` masked
 pixels, `Y` mean brightness.
 
@@ -84,6 +85,8 @@ pixels, `Y` mean brightness.
 | `--out DIR` | Output directory (default `tools/camwatch/out/`, git-ignored) |
 | `--baseline FILE`, `--no-baseline` | Baseline location (default `OUT/baseline.json`), or don't load/save one |
 | `--roi [NAME=]X,Y,W,H` | Focus on regions; see below |
+| `--ignore [NAME=]X,Y,W,H` | Light inside these boxes never counts (same coordinates as `--roi`), e.g. a lamp or a screen |
+| `--led-reach K` | LED zone size, K x sqrt(hot spot px) analysis px (default 0.6, about 32 px for the cube); 0 turns it off |
 | `--relearn-after N` | Opt-in: re-learn automatically after N settled CAMERA MOVED frames (default off) |
 | `--no-save` | Don't save frames |
 
@@ -94,7 +97,8 @@ Output in `OUT/`:
 - `frames/YYYYmmdd-HHMMSS_light.jpg` / `_camera_moved.jpg`: the full-resolution frame,
   saved when the verdict changes to LIGHT or CAMERA MOVED (`--once`: whenever it is one).
 - `baseline.json` and `baseline_mask.jpg`: the baseline, and a picture of it with the
-  mask in magenta and the glow ring tinted. Check this picture after learning.
+  mask in magenta, the glow ring tinted pink and the LED zone tinted blue. Check this
+  picture after learning: the beam's landing area should be outside the blue zone.
 
 ## ROIs
 
@@ -103,7 +107,11 @@ python3 camwatch.py --once --json --roi "cabinet=930,0,300,450" --roi "floor=900
 ```
 
 A ROI is `x,y,w,h` in source-frame pixels (`--frame-size`, default 1920x1080) or, when
-every value is 1 or less, in fractions of the frame. With ROIs, beams and dots count only
+every value is 1 or less, in fractions of the frame. `--ignore` boxes use the same form.
+Every frame is analysed at 320x180 whatever the camera sends, and boxes are converted to
+that grid, so they follow the frame rather than the pixel count: with the camera at
+1280x720, pass `--frame-size 1280x720` with pixel boxes, or use fractions. The LED zone is
+learned in the 320x180 grid and needs no setting. With ROIs, beams and dots count only
 inside them; flood and camera-move checks stay frame-wide. Every record gets a `rois`
 list with, per ROI: `box` (analysis grid), `px`, `masked_px`, `light_px`, `peak`,
 `green_px`, `mean_rgb`, `cast`, `luma`, and against the baseline `cast_delta`,
@@ -129,17 +137,33 @@ Each frame is decoded and scaled to 320x180
    Blobs with 75% or more of their pixels in the glow ring are LED-glow drift. Blobs whose
    peak strength is under 55 are scene noise (dark frames peak at 30 to 50; laser light at
    60 or more even when faint). `LIGHT` when the remaining pixels reach 8 plus the noise
-   seen while learning: `beam` for a blob of 40 px or more (or a long thin one), else `dots`.
-4. **Flood.** Frame green cast = mean G - (mean R + mean B) / 2. `LIGHT(flood)` at
+   seen while learning: `beam` for a blob of 40 px or more (or a long thin one: 12 px or
+   more, bounding box 4:1), else `dots`.
+4. **LED zone.** The cube's back-panel LEDs light up whatever is near them: the cube's
+   back face and the ottoman under it, a second LED that lights when the E-stop box is
+   armed, glints on cables, a hand reaching in. On 2026-12-17, with no laser lit, these read
+   `LIGHT(beam)` (one compact blob of 600 to 900 px, peak 65 to 107) and `LIGHT(dots)`
+   (glints of 11 to 19 px, peak 55 to 74). Around each hot spot of the mask the watcher keeps a
+   zone that reaches 0.6 x sqrt(hot spot px) (about 32 px, 190 px at 1080p, for the cube's
+   2900 px hot spot; about 6 px, like the glow ring, for a small speck). A blob is LED
+   light when 75% or more of it is in the zone, it is compact (not long and thin, and it
+   fills at least 25% of its bounding box, so fans and scattered dots never qualify) and it
+   is no bigger than the hot spot. LED light is logged as `led_px` / `led_peak` and does not
+   make a `LIGHT` verdict. The zone is a distance around the learned hot spot, so it follows
+   the cube when the camera is re-aimed and a fresh baseline is learned; `--led-reach`
+   changes it and `--ignore` adds fixed boxes. Temporal stability is deliberately not used
+   to drop light: a laser dot held still (a single-point or brightness-sweep pattern) is as
+   steady as an LED.
+5. **Flood.** Frame green cast = mean G - (mean R + mean B) / 2. `LIGHT(flood)` at
    +30 absolute (works with no baseline or a moved camera) or +12 above the baseline.
-5. **Camera moved.** Brightness on a 40x20 block grid is compared with the baseline:
+6. **Camera moved.** Brightness on a 40x20 block grid is compared with the baseline:
    `CAMERA MOVED` when the correlation drops below 0.6 **and** more than 45% of blocks
    changed (exposure-compensated with the median block ratio), or when a global shift
    search finds the whole view moved by 8 px or more (about 48 px at 1080p) and the
    shift explains the change. A person sitting at the left edge changes only the blocks
    they cover and does not shift the view, so they stay `DARK` up to about half the frame.
    Small jitter (under about 6 px) is absorbed by the mask growth and the glow ring.
-6. **No signal.** Fetch or decode failure, or a frame with mean brightness under 4 or
+7. **No signal.** Fetch or decode failure, or a frame with mean brightness under 4 or
    almost no contrast.
 
 All thresholds are options (`--strong`, `--light-px`, `--flood-cast`, `--moved-ncc`,
@@ -155,6 +179,26 @@ All thresholds are options (`--strong`, `--light-px`, `--flood-cast`, `--moved-n
   auto re-learn is off by default: when the camera settles in a new view the watcher keeps
   saying `CAMERA MOVED` and prints a hint to re-learn with the laser off.
 - Light hidden behind the masked area (the cube's back face, the floor spot) is not seen.
+- **Compact light inside the LED zone is not counted.** In the current view the zone covers
+  the cube, the ottoman top and a strip of floor just behind the cube (to about 190 px
+  around the cube's hot spot at 1080p, blue in `baseline_mask.jpg`). A laser dot landing
+  there reads `DARK` (its pixels show in `led_px`). Beams leaving the cube, a flood, and
+  dots on the cabinet and the floor further out still read `LIGHT`. Light that only adds
+  to the LED glow next to the cube (for example white test-pattern spill on the ottoman)
+  is not told apart from it. Aim the camera so the beam lands outside the zone.
+- **Green only.** Light counts when it is green or adds green against the baseline. Red,
+  blue and magenta laser light is not seen: in the 14:48 to 14:52 UTC test the
+  colour-balance phases lit the tower and cabinet magenta, and those frames read `DARK`
+  against a baseline of the same view (before T17 they read `LIGHT` only because of the
+  status LEDs). `lit_720p_magenta_tower_145144.jpg` is listed as a known gap by `--selftest`.
+- **Re-learn after the camera changes view.** At 14:34 UTC the camera came back at
+  1280x720, about 17 px higher in the 320x180 grid. The block check (ncc about 0.75) did
+  not call that a move, and the green and white status LEDs fell outside the old hot-spot
+  mask. Against a baseline learned in the new view they are masked and read `DARK` with or
+  without the LED zone. The LED zone covers them against the stale baseline too, but not
+  scene changes: from about 14:57 UTC a green object at the top-right edge of the frame
+  reads `LIGHT(dots)` (7 to 11 px, peak 55 to 64) until the baseline is re-learned or the
+  corner is ignored (`--frame-size 1280x720 --ignore "corner=1232,0,48,64"`).
 - Beam fans through clean air are often invisible to a webcam; the detector sees what
   the beam lights up (dots and lines on surfaces) or direct flare into the lens.
 
@@ -167,7 +211,9 @@ All thresholds are options (`--strong`, `--light-px`, `--flood-cast`, `--moved-n
   jitter all stay `DARK`; beam fan, dots and green flood read `LIGHT`; a 12 px bump and a
   large move read `CAMERA MOVED` (with the LED off the mask); moved plus flood still
   reads `LIGHT`; a black frame reads `NO SIGNAL`; baseline save/load; ROI focus and
-  per-ROI stats; MJPEG multipart parsing with and without `Content-Length`.
+  per-ROI stats; MJPEG multipart parsing with and without `Content-Length`; a second LED
+  lit beside the learned one stays `DARK` (and reads `LIGHT` with the LED zone off), while
+  a fan leaving the LED and dots just outside the zone read `LIGHT`.
 - **Real webcam fixtures** (`fixtures/`, see its README): baseline from four dark frames
   of the current view; two other dark frames (one the old pixel-count watcher called
   "lit") read `DARK`; the close-up flare reads `LIGHT(flood)`; the sideways fan and
@@ -175,3 +221,18 @@ All thresholds are options (`--strong`, `--light-px`, `--flood-cast`, `--moved-n
   onto a real dark frame at full and faint intensity read `LIGHT`; a person covering
   35% of the width and a 2 px jitter stay `DARK`; a 16 px bump reads `CAMERA MOVED`;
   without a baseline the LED glow reads `DARK` and the flood `LIGHT`.
+- **LED false positives (T17):** five frames the running watcher called `LIGHT` on
+  2026-12-17 with no laser lit (a hand by the LEDs, a glint on a cable, an arm over the
+  cube, the LED glow on the ottoman after the E-stop box was moved, both back-panel LEDs
+  lit after arming) read `DARK`, and read `LIGHT` again with the LED zone off; a real
+  12:54 UTC flood reads `LIGHT(flood)`; a fan and dots painted onto the LED-glow frame,
+  full and faint, read `LIGHT`; an `--ignore` box hides only its own light.
+- **1280x720 view (T17):** the watcher's 14:34:17 UTC frame after the camera restart
+  (full size, laser off, green and white status LEDs) reads `DARK` against the stale
+  baseline, and `LIGHT(beam)` with the LED zone off; green laser light on the tower and
+  cabinet at 14:48:30 reads `LIGHT`, with or without a baseline; boxes given in 1280x720
+  pixels, 1920x1080 pixels or fractions map to the same analysis pixels, and a box in
+  1280x720 pixels hides the green object at the top-right edge (15:00:22) while green light
+  on the tower still reads `LIGHT`. Two frames are printed as `GAP` and not counted: the
+  magenta 14:51:44 frame (true answer `LIGHT`) and the green-object frame without the box
+  (true answer `DARK`).

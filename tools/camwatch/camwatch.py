@@ -21,6 +21,11 @@ How it decides:
     outside the mask, pixels that got greener than the baseline ("green
     gain"), the frame-wide green cast, and a block-level comparison against
     the baseline that tells a moved camera from a lit room.
+  * Around each hot spot an LED zone (wider for bigger hot spots) holds the
+    light the cube's back-panel LEDs throw on nearby things: the surface under
+    the cube, a second LED that lights when the E-stop box is armed, glints on
+    cables, a hand reaching in. Compact blobs mostly inside it are logged as
+    led_px and do not make a LIGHT verdict; beams leaving the cube still do.
   * Exit codes for --once: 0 DARK, 1 LIGHT, 2 CAMERA MOVED or NO SIGNAL.
 """
 
@@ -40,7 +45,7 @@ import urllib.error
 import urllib.request
 import zlib
 from collections import deque
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from datetime import datetime, timezone
 
 DEFAULT_URL = "http://100.123.118.113:8770/stream"
@@ -83,6 +88,18 @@ class Cfg:
     near_frac: float = 0.75       # blobs mostly inside that ring are glow drift, not light
     light_px: int = 8             # strong light pixels above the baseline noise ceiling => LIGHT
     beam_px: int = 40             # a blob this big (or long and thin) is a beam, smaller ones are dots
+    beam_long_px: int = 12        # "long and thin": at least this many px ...
+    beam_elong: float = 4.0       # ... with a bounding box at least this elongated
+    # LED zone: the cube's back-panel LEDs light up whatever is near them (the cube's
+    # back face, the surface it stands on, cables, a hand reaching in). Around each
+    # learned hot spot, a zone reaching led_reach * sqrt(hot spot px) analysis px
+    # (about 32 px for the cube's 2900 px hot spot) holds that spill. A blob with
+    # led_frac of its pixels in the zone that is compact (not beam-shaped, bounding
+    # box at least led_fill full) and no bigger than the hot spot is LED light, not
+    # laser light. 0 turns the zone off.
+    led_reach: float = 0.6
+    led_frac: float = 0.75
+    led_fill: float = 0.25
     abs_blob_px: int = 3000       # no usable baseline: one green blob this big => LIGHT (LED glow reaches ~1800)
     # Frame-wide green cast = mean G - (mean R + mean B) / 2
     flood_cast: float = 30.0      # absolute cast => LIGHT (flood) even without a baseline
@@ -363,6 +380,16 @@ class Blob:
         w, h = self.x1 - self.x0 + 1, self.y1 - self.y0 + 1
         return max(w, h) / max(1, min(w, h))
 
+    @property
+    def fill(self) -> float:
+        """Share of the bounding box the blob covers (low for fans and scattered spots)."""
+        return self.area / ((self.x1 - self.x0 + 1) * (self.y1 - self.y0 + 1))
+
+
+def beam_shaped(area: int, elongation: float, cfg: "Cfg") -> bool:
+    """Long and thin: a beam or line, whatever its size."""
+    return area >= cfg.beam_long_px and elongation >= cfg.beam_elong
+
 
 def _nonzero(m: bytearray):
     """Indices of non-zero bytes, fast for sparse maps."""
@@ -435,6 +462,45 @@ def grow_mask(mask: bytearray, radius: int, cfg: Cfg) -> bytearray:
     return out
 
 
+def map_or(a: bytes, b: bytes) -> bytearray:
+    """Union of two 0/1 maps of the same size."""
+    return bytearray((int.from_bytes(a, "big") | int.from_bytes(b, "big")).to_bytes(len(a), "big"))
+
+
+def map_andnot(a: bytes, b: bytes) -> bytearray:
+    """Pixels set in a and not in b (0/1 maps of the same size)."""
+    return bytearray((int.from_bytes(a, "big") & ~int.from_bytes(b, "big")).to_bytes(len(a), "big"))
+
+
+def led_zone(mask: bytearray, cfg: Cfg) -> tuple[bytearray, list[dict]]:
+    """Zone around each hot spot of the mask where its LED light spills: every pixel
+    within led_reach * sqrt(spot px) (square distance) of the spot, the spot excluded.
+    A big glowing hot spot (the cube's back panel) gets a wide zone, a small one (a
+    green speck on the floor) about the width of the glow ring. Returns the zone and
+    a list of the hot spots with their reach."""
+    w, h = cfg.width, cfg.height
+    zone = bytearray(cfg.npx)
+    spots: list[dict] = []
+    if cfg.led_reach <= 0 or not any(mask):
+        return zone, spots
+    for c in find_blobs(mask, cfg):
+        reach = int(round(cfg.led_reach * math.sqrt(c.area)))
+        spots.append({"px": c.area, "reach": reach, "box": [c.x0, c.y0, c.x1, c.y1]})
+        if reach <= 0:
+            continue
+        # Growing the spot's edge pixels covers the whole grown spot (any point within
+        # the reach of an inner pixel is also within it of the last edge pixel on the way).
+        edge = bytearray(cfg.npx)
+        for p in c.pixels:
+            y, x = divmod(p, w)
+            if x in (0, w - 1) or y in (0, h - 1) or not all(
+                    mask[q] for q in (p - w - 1, p - w, p - w + 1, p - 1, p + 1,
+                                      p + w - 1, p + w, p + w + 1)):
+                edge[p] = 1
+        zone = map_or(zone, grow_mask(edge, reach, cfg))
+    return map_andnot(zone, mask), spots
+
+
 def frame_stats(rgb: bytes, cfg: Cfg) -> dict:
     r, g, b = channels(rgb)
     n = cfg.npx
@@ -482,10 +548,17 @@ class Baseline:
         self.small = block_means(lum, cfg, SHIFT_CELL, SHIFT_CELL)
         ring = grow_mask(self.mask, cfg.near_px, cfg)
         self.near = bytearray(1 if ring[i] and not self.mask[i] else 0 for i in range(cfg.npx))
+        # The LED zone is derived from the mask and the current options, never stored.
+        self.zone, self.led_spots = led_zone(self.mask, cfg)
+        self.led_max = max((s["px"] for s in self.led_spots), default=0)
 
     @property
     def mask_px(self) -> int:
         return sum(self.mask)
+
+    @property
+    def zone_px(self) -> int:
+        return sum(self.zone)
 
     @classmethod
     def build(cls, frames: list[bytes], cfg: Cfg, source: str = "") -> "Baseline":
@@ -538,6 +611,7 @@ class Baseline:
                 "cast": round(self.cast, 3), "luma": round(self.luma, 3),
                 "noise_max": self.noise_max, "noise_mean": round(self.noise_mean, 3),
                 "stability": round(self.stability, 4), "mask_px": self.mask_px,
+                "led_zone_px": self.zone_px,   # informational: recomputed from the mask on load
                 "warnings": self.warnings,
                 "rgb_zb64": _pack(self.rgb), "mask_zb64": _pack(self.mask)}
 
@@ -566,7 +640,8 @@ class Baseline:
         self.save_preview(os.path.splitext(path)[0] + "_mask.jpg")
 
     def save_preview(self, path: str) -> bool:
-        """Baseline image with the hot-spot mask in magenta and the glow ring tinted."""
+        """Baseline image with the hot-spot mask in magenta, the glow ring tinted pink
+        and the LED zone tinted blue."""
         img = bytearray(self.rgb)
         for i in range(self.cfg.npx):
             if self.mask[i]:
@@ -574,6 +649,8 @@ class Baseline:
             elif self.near[i]:
                 img[3 * i] = min(255, img[3 * i] + 70)
                 img[3 * i + 2] = min(255, img[3 * i + 2] + 70)
+            elif self.zone[i]:
+                img[3 * i + 2] = min(255, img[3 * i + 2] + 80)
         return write_jpeg(img, path, self.cfg)
 
     @classmethod
@@ -631,6 +708,17 @@ def parse_rois(specs: list[str] | None, frame_size: str, cfg: Cfg) -> list[Roi]:
     return rois
 
 
+def region_map(regions: list[Roi], cfg: Cfg) -> bytearray | None:
+    """0/1 map of the union of some boxes (None when there are none)."""
+    if not regions:
+        return None
+    out = bytearray(cfg.npx)
+    for ro in regions:
+        for y in range(ro.y0, ro.y1):
+            out[y * cfg.width + ro.x0:y * cfg.width + ro.x1] = b"\x01" * (ro.x1 - ro.x0)
+    return out
+
+
 def roi_stats(roi: Roi, cfg: Cfg, st: dict, gdom: bytearray, kept_map: bytearray | None,
               baseline: Baseline | None) -> dict:
     r, g, b, luma = st["r"], st["g"], st["b"], st["luma"]
@@ -670,15 +758,32 @@ def roi_stats(roi: Roi, cfg: Cfg, st: dict, gdom: bytearray, kept_map: bytearray
     return out
 
 
+def led_like(bl: Blob, baseline: Baseline, cfg: Cfg) -> bool:
+    """LED light, not laser light: a compact blob (not long and thin, not a sparse fan
+    or scatter) lying mostly in the LED zone around a learned hot spot and no bigger
+    than that hot spot. That is the back-panel LEDs' glow on the cube and the surface
+    under it, a second LED that lights when the E-stop box is armed, their glints on
+    cables and a hand reaching in. Beams leaving the cube and light on the cabinet or
+    floor further out still count."""
+    if not baseline.led_spots or bl.area > baseline.led_max:
+        return False
+    if beam_shaped(bl.area, bl.elongation, cfg) or bl.fill < cfg.led_fill:
+        return False
+    zone = baseline.zone
+    return sum(1 for p in bl.pixels if zone[p]) >= cfg.led_frac * bl.area
+
+
 def analyze(rgb: bytes, cfg: Cfg, baseline: Baseline | None = None,
-            rois: list[Roi] | None = None) -> dict:
+            rois: list[Roi] | None = None, ignore: bytearray | None = None) -> dict:
     """Measure one frame. Returns plain numbers (no verdict). With ROIs, light_px,
     max_blob, peak and elongation count only light inside the ROIs (focus);
-    light_px_all keeps the whole-frame count, and m['rois'] has per-ROI stats."""
+    light_px_all keeps the whole-frame count, and m['rois'] has per-ROI stats.
+    ignore is an optional 0/1 map (see region_map) of pixels whose light never counts."""
     st = frame_stats(rgb, cfg)
     r, g, b = st["r"], st["g"], st["b"]
     gdom = green_dom_map(r, g, b, cfg)
-    abs_blobs = [bl for bl in find_blobs(gdom, cfg) if bl.area >= cfg.min_blob]
+    gabs = gdom if ignore is None else map_andnot(gdom, ignore)
+    abs_blobs = [bl for bl in find_blobs(gabs, cfg) if bl.area >= cfg.min_blob]
     m = {
         "luma": round(st["luma_mean"], 2),
         "luma_std": round(st["luma_std"], 2),
@@ -689,16 +794,20 @@ def analyze(rgb: bytes, cfg: Cfg, baseline: Baseline | None = None,
         "baseline": baseline is not None,
     }
     m["blank"] = st["luma_mean"] < cfg.blank_luma or st["luma_std"] < cfg.blank_std
+    if ignore is not None:
+        m["ignore_px"] = sum(ignore)
     if baseline is None:
         m.update(light_px=0, green_up=0, blobs=0, max_blob=0, peak=0, drift_px=0, weak_px=0,
+                 led_px=0, led_blobs=0, led_peak=0,
                  elongation=0.0, ncc=None, changed=None, shift=None, shift_fit=None,
                  moved=False, cast_delta=None)
         if rois:
             m["rois"] = [roi_stats(ro, cfg, st, gdom, None, None) for ro in rois]
         return m
-    lm, ups = light_map(r, g, b, gdom, baseline.chan, baseline.mask, cfg)
-    kept, drift, weak = [], 0, 0
-    for bl in find_blobs(lm, cfg, baseline.mask, baseline.near):
+    mask = baseline.mask if ignore is None else map_or(baseline.mask, ignore)
+    lm, ups = light_map(r, g, b, gdom, baseline.chan, mask, cfg)
+    kept, drift, weak, led = [], 0, 0, []
+    for bl in find_blobs(lm, cfg, mask, baseline.near):
         if bl.area < cfg.min_blob:
             continue
         if bl.near >= cfg.near_frac * bl.area:
@@ -706,6 +815,9 @@ def analyze(rgb: bytes, cfg: Cfg, baseline: Baseline | None = None,
             continue
         if bl.peak < cfg.strong:
             weak += bl.area
+            continue
+        if led_like(bl, baseline, cfg):
+            led.append(bl)
             continue
         kept.append(bl)
     blocks = block_means(st["luma"], cfg)
@@ -723,6 +835,9 @@ def analyze(rgb: bytes, cfg: Cfg, baseline: Baseline | None = None,
         elongation=round(kept[0].elongation, 2) if kept else 0.0,
         drift_px=drift,
         weak_px=weak,
+        led_px=sum(bl.area for bl in led),     # strong light set aside as LED light (evidence)
+        led_blobs=len(led),
+        led_peak=max((bl.peak for bl in led), default=0),
         ncc=round(ncc, 4),
         changed=round(changed, 4),
         shift=[dx, dy],
@@ -731,10 +846,7 @@ def analyze(rgb: bytes, cfg: Cfg, baseline: Baseline | None = None,
         cast_delta=round(st["cast"] - baseline.cast, 2),
     )
     if rois:
-        in_roi = bytearray(cfg.npx)
-        for ro in rois:
-            for y in range(ro.y0, ro.y1):
-                in_roi[y * cfg.width + ro.x0:y * cfg.width + ro.x1] = b"\x01" * (ro.x1 - ro.x0)
+        in_roi = region_map(rois, cfg)
         kept_map = bytearray(cfg.npx)
         focus = []
         for bl in kept:
@@ -774,7 +886,7 @@ def judge(m: dict, cfg: Cfg, baseline: Baseline | None) -> tuple[str, str]:
     if flood_abs or m["cast_delta"] >= cfg.flood_delta:
         return LIGHT, "flood"
     if m["light_px"] >= cfg.light_px + baseline.noise_max:
-        if m["max_blob"] >= cfg.beam_px or (m["max_blob"] >= 12 and m["elongation"] >= 4):
+        if m["max_blob"] >= cfg.beam_px or beam_shaped(m["max_blob"], m["elongation"], cfg):
             return LIGHT, "beam"
         return LIGHT, "dots"
     return DARK, ""
@@ -799,6 +911,8 @@ def fmt_line(ts: str, verdict: str, detail: str, m: dict | None, bl: Baseline | 
     if bl is not None:
         parts.append(f"up={m['green_up']}")
         parts.append(f"blob={m['max_blob']}")
+        if m.get("led_px"):
+            parts.append(f"led={m['led_px']}/pk{m['led_peak']}")
     parts.append(f"abs={m['abs_blob']}")
     cast = f"cast={m['cast']:+.1f}"
     if m.get("cast_delta") is not None:
@@ -878,6 +992,10 @@ def describe_baseline(bl: Baseline, where: str) -> str:
     s = (f"baseline {where}: {bl.frames} frames, mask {bl.mask_px} px "
          f"({bl.mask_px / bl.cfg.npx:.2%}), noise<= {bl.noise_max} px, "
          f"cast {bl.cast:+.1f}, stability {bl.stability:.2f}")
+    if bl.zone_px:
+        big = max(bl.led_spots, key=lambda sp: sp["px"])
+        s += (f", LED zone {bl.zone_px} px ({bl.zone_px / bl.cfg.npx:.1%}; "
+              f"largest hot spot {big['px']} px, reach {big['reach']} px)")
     for w in bl.warnings:
         s += f"\n  warning: {w}"
     return s
@@ -903,7 +1021,7 @@ def run_once(args, cfg: Cfg) -> int:
         if args.json:
             print(json.dumps(r))
         return EXIT_CODES[NOSIG]
-    m = analyze(rgb, cfg, bl, args.rois)
+    m = analyze(rgb, cfg, bl, args.rois, args.ignore_map)
     verdict, detail = judge(m, cfg, bl)
     saved = rec.save(jpeg, verdict, time.time()) if verdict in (LIGHT, MOVED) else None
     print(fmt_line(ts, verdict, detail, m, bl), flush=True)
@@ -986,7 +1104,7 @@ def run_watch(args, cfg: Cfg) -> int:
         except FrameError as e:
             m, verdict, detail = None, NOSIG, str(e)
         else:
-            m = analyze(rgb, cfg, bl, args.rois)
+            m = analyze(rgb, cfg, bl, args.rois, args.ignore_map)
             verdict, detail = judge(m, cfg, bl)
         saved = None
         if verdict != prev and verdict in (LIGHT, MOVED):
@@ -1059,7 +1177,7 @@ def run_files(args, cfg: Cfg) -> int:
             print(f"{os.path.basename(p)}: {NOSIG} ({e})")
             code = 2
             continue
-        m = analyze(rgb, cfg, bl, args.rois)
+        m = analyze(rgb, cfg, bl, args.rois, args.ignore_map)
         verdict, detail = judge(m, cfg, bl)
         print(f"{os.path.basename(p)}: " + fmt_line("", verdict, detail, m, bl).strip())
         if args.json:
@@ -1116,20 +1234,25 @@ def synth_room(cfg: Cfg, seed: int, dx: int = 0, dy: int = 0, gain: float = 1.0,
             out[i + 1] = _clip((c[1] + n) * gain)
             out[i + 2] = _clip((c[2] + n) * gain)
     if led:
-        lx, ly = LED_POS[0] - dx, LED_POS[1] - dy
-        for yy in range(ly - 5, ly + 6):
-            for xx in range(lx - 5, lx + 6):
-                if not (0 <= xx < w and 0 <= yy < h):
-                    continue
-                d = math.hypot(xx - lx, yy - ly)
-                i = (yy * w + xx) * 3
-                if d <= 1.2:
-                    out[i:i + 3] = bytes((245, 255, 245))
-                elif d <= 3.2 + led_boost:
-                    out[i:i + 3] = bytes((40, 210, 70))
-                elif d <= 4.6 + led_boost:
-                    out[i:i + 3] = bytes((60, 150, 70))
+        draw_led(out, cfg, LED_POS[0] - dx, LED_POS[1] - dy, led_boost)
     return out
+
+
+def draw_led(img: bytearray, cfg: Cfg, lx: int, ly: int, boost: float = 0) -> None:
+    """A green LED: white-hot core, green glow around it."""
+    w, h = cfg.width, cfg.height
+    for yy in range(ly - 5, ly + 6):
+        for xx in range(lx - 5, lx + 6):
+            if not (0 <= xx < w and 0 <= yy < h):
+                continue
+            d = math.hypot(xx - lx, yy - ly)
+            i = (yy * w + xx) * 3
+            if d <= 1.2:
+                img[i:i + 3] = bytes((245, 255, 245))
+            elif d <= 3.2 + boost:
+                img[i:i + 3] = bytes((40, 210, 70))
+            elif d <= 4.6 + boost:
+                img[i:i + 3] = bytes((60, 150, 70))
 
 
 def add_green(img: bytearray, cfg: Cfg, x: int, y: int, amount: int = 140) -> None:
@@ -1253,10 +1376,42 @@ def selftest_synthetic(cfg: Cfg) -> list:
            ok_parse and v_in == LIGHT and v_out == DARK and per["fan"] > 100 and per["left"] == 0,
            f"fan roi -> {v_in} ({m_in['light_px']}px), left roi -> {v_out}, per-ROI light {per}")
 
+    # Boxes follow the frame, not the camera's pixel count: the same region given in
+    # 1280x720 pixels, 1920x1080 pixels or fractions lands on the same analysis pixels.
+    boxes = [parse_rois([spec], size, cfg)[0] for spec, size in
+             (("c=720,120,240,240", "1280x720"), ("c=1080,180,360,360", "1920x1080"),
+              ("c=0.5625,0.1667,0.1875,0.3333", "1920x1080"))]
+    corners = {(b.x0, b.y0, b.x1, b.y1) for b in boxes}
+    _check(res, "--roi/--ignore boxes scale with frame", len(corners) == 1,
+           f"1280x720, 1920x1080 and fraction boxes -> {sorted(corners)}")
+
     img = synth_room(cfg, seed=95)
     draw_dots(img, cfg, [(60, 150), (250, 140), (200, 165)])
     v, d, m = verdict_of(img)
     _check(res, "dots on floor detected", v == LIGHT, info(v, d, m))
+
+    # A second LED lights up beside the learned one (the E-stop "armed" LED on the
+    # cube's back panel): LED light, not laser light. With the LED zone off it is
+    # the old false "beam".
+    img = synth_room(cfg, seed=88)
+    draw_led(img, cfg, lx, ly + 13)
+    v, d, m = verdict_of(img)
+    cfg0 = replace(cfg, led_reach=0.0)
+    bl0 = Baseline.build(base_frames, cfg0, source="synthetic")
+    m0 = analyze(bytes(img), cfg0, bl0)
+    v0 = judge(m0, cfg0, bl0)[0]
+    _check(res, "second LED by the cube stays DARK", v == DARK and m["led_px"] > 0 and v0 == LIGHT,
+           info(v, d, m) + f" led={m['led_px']} (zone off: {v0})")
+
+    img = synth_room(cfg, seed=87)
+    draw_fan(img, cfg, lx, ly, rays=7, length=100, spread=60, heading=-90, start=8)
+    v, d, m = verdict_of(img)
+    _check(res, "beam fan leaving the LED detected", v == LIGHT and d == "beam", info(v, d, m))
+
+    img = synth_room(cfg, seed=86)
+    draw_dots(img, cfg, [(lx, ly - 25), (lx + 30, ly)])
+    v, d, m = verdict_of(img)
+    _check(res, "dots just outside LED zone detected", v == LIGHT, info(v, d, m))
 
     v, d, m = verdict_of(flood(synth_room(cfg, seed=94)))
     _check(res, "green flood detected", v == LIGHT and d == "flood", info(v, d, m))
@@ -1297,6 +1452,30 @@ FIXTURE_CASES = [
     ("lit_flood_closeup.jpg", LIGHT, "flood"),  # beam straight into the lens
     ("lit_fan_sideways.jpg", MOVED, None),     # other view: cannot be judged against this baseline
     ("lit_fan_moving.jpg", MOVED, None),       # camera being carried, beam streak in view
+    ("lit_flood_1254.jpg", LIGHT, "flood"),    # 12:54:06 UTC, LaserOS flood into the lens
+    # LED light the running watcher called LIGHT with no laser lit (T17). UTC times.
+    ("dark_hand_glint.jpg", DARK, None),       # 13:41:45 hand by the LEDs, green on a finger (was dots)
+    ("dark_glint_cable.jpg", DARK, None),      # 13:42:35 LED glint on a cable (was dots, 13:42-13:49)
+    ("dark_hand_ledglow.jpg", DARK, None),     # 14:08:59 arm over the cube moving the E-stop (was beam)
+    ("dark_ledglow_estop_moved.jpg", DARK, None),  # 14:09:14 E-stop moved: LED glow on the ottoman (was beam)
+    ("dark_ledglow_armed.jpg", DARK, None),    # 14:12:25 after blackout, both back-panel LEDs lit (was beam)
+    # The camera came back at 1280x720 in a new view at 14:34:17 UTC (the view the
+    # stale baseline above still covers). Full-size frame: decoding scales it to 320x180.
+    ("dark_720p_leds_143417.jpg", DARK, None),  # 14:34:17 laser off, green+white status LEDs (was beam)
+    ("lit_720p_tower_green_144830.jpg", LIGHT, None),  # 14:48:30 brightness sweep, green on tower+cabinet
+]
+# The fixtures above that read LIGHT before the LED zone existed.
+LED_FIXTURES = ["dark_hand_glint.jpg", "dark_glint_cable.jpg", "dark_hand_ledglow.jpg",
+                "dark_ledglow_estop_moved.jpg", "dark_ledglow_armed.jpg", "dark_720p_leds_143417.jpg"]
+# Frames camwatch still gets wrong against the fixture baseline. Reported by --selftest,
+# not counted as failures, so each gap stays visible until it is closed.
+KNOWN_GAPS = [
+    # (file, true verdict, why it is wrong)
+    ("lit_720p_magenta_tower_145144.jpg", LIGHT,
+     "magenta laser light (14:51:44 UTC test); camwatch only looks for green"),
+    ("dark_720p_green_corner_150022.jpg", DARK,
+     "green object new at the top-right edge (15:00:22 UTC, laser off), unknown to the "
+     "stale baseline; re-learn, or --ignore it"),
 ]
 
 
@@ -1310,7 +1489,7 @@ def selftest_fixtures(cfg: Cfg) -> list:
         print("fixtures: SKIP (no fixtures directory)")
         return res
     print(f"real webcam fixtures ({fdir}):")
-    names = FIXTURE_BASELINE + [c[0] for c in FIXTURE_CASES]
+    names = FIXTURE_BASELINE + [c[0] for c in FIXTURE_CASES] + [g[0] for g in KNOWN_GAPS]
     dec = {}
     for name in names:
         p = os.path.join(fdir, name)
@@ -1324,20 +1503,52 @@ def selftest_fixtures(cfg: Cfg) -> list:
     bl = Baseline.build(base, cfg, source="fixtures")
     _check(res, "baseline from real dark frames", not bl.warnings and bl.mask_px > 0,
            f"mask={bl.mask_px}px ({bl.mask_px / cfg.npx:.1%}) noise<={bl.noise_max} "
-           f"stability={bl.stability:.2f}")
+           f"stability={bl.stability:.2f} LED zone={bl.zone_px}px "
+           f"reach={max((sp['reach'] for sp in bl.led_spots), default=0)}px")
 
-    def run(name, rgb, base):
-        m = analyze(bytes(rgb), cfg, base)
-        v, d = judge(m, cfg, base)
-        light = f"light={m['light_px']} up={m['green_up']} " if base is not None else ""
+    def run(name, rgb, base, c=cfg, ignore=None):
+        m = analyze(bytes(rgb), c, base, ignore=ignore)
+        v, d = judge(m, c, base)
+        light = f"light={m['light_px']}/pk{m['peak']} up={m['green_up']} " if base is not None else ""
+        led = f"led={m['led_px']}/pk{m['led_peak']} " if m["led_px"] else ""
         ncc = f" ncc={m['ncc']:.2f}" if m["ncc"] is not None else ""
-        return v, d, f"-> {v}{f'({d})' if d else ''} {light}abs={m['abs_blob']} cast={m['cast']:+.1f}{ncc}"
+        return v, d, (f"-> {v}{f'({d})' if d else ''} {light}{led}abs={m['abs_blob']} "
+                      f"cast={m['cast']:+.1f}{ncc}")
 
     for name, want, want_detail in FIXTURE_CASES:
         if name not in dec:
             continue
         v, d, info = run(name, dec[name], bl)
         _check(res, name, v == want and (want_detail is None or d == want_detail), info)
+    for name, want, why in KNOWN_GAPS:
+        if name in dec:
+            v, d, info = run(name, dec[name], bl)
+            print(f"  {'GAP ' if v != want else 'OK  '}  {name:<34} {info} (truth: {want}; {why})",
+                  flush=True)
+
+    # The same LED frames with the LED zone turned off: the old false LIGHT, so these
+    # fixtures keep exercising the bug they were added for.
+    led_names = [n for n in LED_FIXTURES if n in dec]
+    if led_names:
+        cfg0 = replace(cfg, led_reach=0.0)
+        bl0 = Baseline.build(base, cfg0, source="fixtures")
+        old = {n: run(n, dec[n], bl0, cfg0)[:2] for n in led_names}
+        _check(res, "LED frames with the zone off", all(v == LIGHT for v, _ in old.values()),
+               "-> " + ", ".join(f"{v}({d})" for v, d in old.values()) + " (the T17 false positives)")
+
+    if "dark_ledglow_armed.jpg" in dec:
+        # Laser light painted onto a real LED-glow frame: a fan leaving the cube and
+        # dots on the cabinet and floor must still count next to the ignored LED glow.
+        for label, amount in (("", 110), (" faint", 55)):
+            img = bytearray(dec["dark_ledglow_armed.jpg"])
+            draw_fan(img, cfg, 160, 92, rays=6, length=75, spread=50, heading=-80,
+                     amount=amount, start=12)
+            v, d, info = run("fan", img, bl)
+            _check(res, f"painted fan{label} by LED glow", v == LIGHT and d == "beam", info)
+            img = bytearray(dec["dark_ledglow_armed.jpg"])
+            draw_dots(img, cfg, [(185, 40), (232, 92), (205, 70)], amount=amount + 30)
+            v, d, info = run("dots", img, bl)
+            _check(res, f"painted dots{label} by LED glow", v == LIGHT and d == "dots", info)
 
     if "dark_led_e.jpg" in dec:
         # Laser light painted onto a real dark frame, where the beam would land
@@ -1362,10 +1573,32 @@ def selftest_fixtures(cfg: Cfg) -> list:
         v, d, info = run("bump", shift_image(e, cfg, 16, 8), bl)
         _check(res, "16px bump of real frame", v == MOVED, info)
 
+        # --ignore: light inside an ignored box never counts; elsewhere it still does.
+        img = bytearray(e)
+        draw_dots(img, cfg, [(185, 40), (232, 92), (205, 70)], amount=140)
+        cab = parse_rois(["cabinet=1080,200,360,380"], "1920x1080", cfg)
+        far = parse_rois(["left=0,0,0.25,1"], "1920x1080", cfg)
+        v1, _, info1 = run("ignored", img, bl, ignore=region_map(cab, cfg))
+        v2, d2, _ = run("not ignored", img, bl, ignore=region_map(far, cfg))
+        v3, _, _ = run("flood ignored box", flood(bytearray(e)), bl, ignore=region_map(cab, cfg))
+        _check(res, "--ignore box hides only its light", v1 == DARK and v2 == LIGHT and v3 == LIGHT,
+               f"dots in box {info1}; box elsewhere -> {v2}({d2}); flood -> {v3}")
+
+    if "dark_720p_green_corner_150022.jpg" in dec and "lit_720p_tower_green_144830.jpg" in dec:
+        # A box in the 1280x720 camera's own pixels hides the green object at the edge,
+        # and leaves green laser light on the tower counted.
+        corner = region_map(parse_rois(["corner=1232,0,48,64"], "1280x720", cfg), cfg)
+        v1, _, info1 = run("corner", dec["dark_720p_green_corner_150022.jpg"], bl, ignore=corner)
+        v2, d2, _ = run("tower", dec["lit_720p_tower_green_144830.jpg"], bl, ignore=corner)
+        _check(res, "--ignore in 1280x720 pixels", v1 == DARK and v2 == LIGHT,
+               f"green corner {info1}; tower light -> {v2}({d2})")
+
     # Without any baseline only floods and very large green areas count, so the
     # always-on LED glow on its own must read DARK.
     for name, want in (("dark_led_a.jpg", DARK), ("dark_led_e.jpg", DARK),
-                       ("lit_flood_closeup.jpg", LIGHT)):
+                       ("dark_ledglow_armed.jpg", DARK), ("dark_720p_leds_143417.jpg", DARK),
+                       ("lit_flood_closeup.jpg", LIGHT), ("lit_flood_1254.jpg", LIGHT),
+                       ("lit_720p_tower_green_144830.jpg", LIGHT)):
         if name in dec:
             v, d, info = run(name, dec[name], None)
             _check(res, f"{name} without baseline", v == want, info)
@@ -1419,8 +1652,12 @@ def build_parser() -> argparse.ArgumentParser:
                         "(see --frame-size) or 0-1 fractions. Beams and dots then count only "
                         "inside the ROIs; flood and camera-move stay frame-wide. Per-ROI stats "
                         "go into the JSON record and log")
+    p.add_argument("--ignore", action="append", metavar="[NAME=]X,Y,W,H",
+                   help="region whose light never counts (repeat, or separate with ';'; same "
+                        "coordinates as --roi), e.g. a lamp or screen in view. The LED zone "
+                        "around the cube's learned hot spot is automatic (see --led-reach)")
     p.add_argument("--frame-size", default="1920x1080",
-                   help="source frame size that ROI pixel coordinates refer to (default 1920x1080)")
+                   help="source frame size that ROI and ignore coordinates refer to (default 1920x1080)")
     t = p.add_argument_group("thresholds (see README)")
     for f in fields(Cfg):
         if f.name in ("width", "height", "block_w", "block_h"):
@@ -1437,8 +1674,9 @@ def main(argv=None) -> int:
     args.out = os.path.abspath(os.path.expanduser(args.out))
     try:
         args.rois = parse_rois(args.roi, args.frame_size, cfg)
+        args.ignore_map = region_map(parse_rois(args.ignore, args.frame_size, cfg), cfg)
     except ValueError as e:
-        build_parser().error(str(e))
+        build_parser().error(str(e).replace("--roi", "--roi/--ignore"))
     if args.baseline is None:
         args.baseline = os.path.join(args.out, "baseline.json")
     if args.selftest:
