@@ -349,6 +349,7 @@ impl VerifiedLaserCubeBackend {
         match transport.read_output_enabled() {
             Ok(false) => {
                 self.live.live().set_cube_output(false);
+                self.live.live().output_blanked();
                 Ok(())
             }
             Ok(true) => Err(self.record_fault(format!(
@@ -761,6 +762,8 @@ impl UsbOutputManager {
 
     pub fn disarm(&mut self) {
         self.safety.disarm();
+        // The filter blanks from here on: clear the lit picture at once (T65).
+        self.live.output_blanked();
         if let Some(active) = &self.session {
             active.session.send_frame(blank_frame());
             let _ = active.session.control().disarm();
@@ -1504,6 +1507,40 @@ mod tests {
         state.usb.lock().unwrap().disconnect();
         run_feeder(&state, 10);
         assert!(calls.lock().unwrap().is_empty(), "an operator disconnect was undone");
+    }
+
+    #[test]
+    fn live_shows_output_off_and_nothing_lit_within_200ms_of_blackout() {
+        // T65: /api/live kept the last lit frame and output=on after a blackout.
+        for osc in [false, true] {
+            let state = AppState::new(true, 0);
+            let _mock = connect_mock(&state);
+            live_on(&state);
+            run_feeder(&state, 10);
+            let before = state.live_snapshot();
+            assert_eq!(before.cube_output_enabled, Some(true), "{before:?}");
+            assert!(before.last_frame_lit > 0);
+            let src = if osc { crate::events::EventSource::Osc } else { crate::events::EventSource::Ui };
+            let t0 = Instant::now();
+            state.blackout_by(src, None);
+            // No feeder ticks: the read-back on disarm alone must update the monitor.
+            loop {
+                let live = state.live_snapshot();
+                if live.cube_output_enabled == Some(false) && live.last_frame_lit == 0 && live.peak_g == 0 {
+                    break;
+                }
+                assert!(
+                    t0.elapsed() < Duration::from_millis(200),
+                    "osc={osc}: /api/live still shows output={:?} lit={} peak_g={} after {:?}",
+                    live.cube_output_enabled,
+                    live.last_frame_lit,
+                    live.peak_g,
+                    t0.elapsed()
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            state.usb.lock().unwrap().disconnect();
+        }
     }
 
     #[test]

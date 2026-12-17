@@ -454,6 +454,17 @@ impl SharedLive {
         self.update(|t| t.cube_output_enabled = Some(enabled));
     }
 
+    /// T65: the engine blanked or disarmed output. From this instant the
+    /// safety filter sends only blanked samples, so stop showing the last lit
+    /// frame. `cube_output_enabled` is left to the `0x81` read-back.
+    pub fn output_blanked(&self) {
+        self.update(|t| {
+            t.last_frame_lit = 0;
+            t.lit_fraction = 0.0;
+            (t.peak_r, t.peak_g, t.peak_b) = (0, 0, 0);
+        });
+    }
+
     pub fn record_error(&self, msg: &str) {
         self.update(|t| {
             t.last_usb_error = Some(msg.to_string());
