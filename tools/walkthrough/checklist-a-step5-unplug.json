@@ -1,0 +1,45 @@
+{
+  "name": "checklist-a-step5-unplug",
+  "title": "LaserCube USB unplug test",
+  "description": "Gate 2 Checklist A step 5, keys OFF the whole time. Arm the Test Grid, pull the USB cable, confirm the engine auto-disarms and refuses LASER ON with no device, replug and confirm it does not re-arm, then reconnect by hand and confirm 0x81 reads 0 again.",
+  "operator": "Nick",
+  "allows_live": false,
+  "limits": { "first_cap_max": 0.10, "cap_max": 0.10 },
+  "params": { "cap": 0.10 },
+  "steps": [
+    { "do": "stage", "name": "PREFLIGHT" },
+    { "do": "ask", "cue": "riser_wobble", "stop": "keys/E-stop not in safe state at start",
+      "text": "Hi Nick. This is the USB unplug test (Checklist A step 5). The keys stay OFF and the E-stop stays pressed in for the WHOLE test. No light will come out.\nAnswer NO at any time to stop.\n\nAre both keys OFF, the E-stop pressed in, and the Micro-USB cable plugged in?" },
+
+    { "do": "start_server" },
+    { "do": "expect", "what": "connected, DISARMED", "state": { "usb_connected": true, "output_state": "disarmed" } },
+    { "do": "expect_log", "when": "hardware", "what": "connect verified output off", "pattern": "GET_OUTPUT 0x81 verified 0" },
+
+    { "do": "stage", "name": "UNPLUG" },
+    { "do": "ask", "cue": "arming_riser", "stop": "not ready to arm",
+      "text": "NEXT: the software arms the Test Grid at {cap%}% (keys are OFF, so nothing comes out).\nReady?" },
+    { "do": "laser_on", "cap": "{cap}" },
+    { "do": "ask", "cue": "airhorn_sub", "stop": "unplug not done",
+      "set_physical": { "usb": "unplugged" },
+      "text": "UNPLUG: pull the Micro-USB cable out of the LaserCube NOW, then click YES." },
+    { "do": "expect", "when": ["hardware", "manual"], "what": "auto-disarmed and disconnected after unplug", "wait_ms": 5000,
+      "state": { "usb_connected": false, "output_state": "disarmed" } },
+    { "do": "try_laser_on", "when": ["hardware", "manual"] },
+    { "do": "expect", "when": ["hardware", "manual"], "what": "LASER ON refused with no device", "state": { "output_state": "disarmed" } },
+    { "do": "log", "unless": ["hardware", "manual"], "msg": "no physical unplug in this run: blackout stands in for it" },
+    { "do": "blackout", "unless": ["hardware", "manual"], "why": "stand-in for unplug", "sfx": false },
+
+    { "do": "stage", "name": "REPLUG" },
+    { "do": "ask", "stop": "replug not done",
+      "set_physical": { "usb": "plugged" },
+      "text": "Plug the Micro-USB cable back into the LaserCube now, then click YES." },
+    { "do": "wait", "ms": 3000 },
+    { "do": "expect", "what": "still DISARMED after replug (no auto re-arm)", "state": { "output_state": "disarmed" } },
+    { "do": "post", "when": ["hardware", "manual"], "path": "/api/usb/connect" },
+    { "do": "wait", "when": ["hardware", "manual"], "ms": 2000 },
+    { "do": "expect", "when": ["hardware", "manual"], "what": "reconnected by hand, DISARMED", "state": { "usb_connected": true, "output_state": "disarmed" } },
+    { "do": "expect_log", "when": ["hardware", "manual"], "what": "reconnect verified output off", "pattern": "GET_OUTPUT 0x81 verified 0", "min_count": 2 },
+
+    { "do": "finish_pass", "text": "UNPLUG TEST COMPLETE. The engine disarmed on unplug and stayed disarmed on replug. Thank you, Nick!" }
+  ]
+}

@@ -1,0 +1,120 @@
+# Operator walkthroughs
+
+Guided, one-action-at-a-time walkthroughs for the operator at the unit (Nick), run by
+`lasercube-control walkthrough`. Each walkthrough is a JSON step file. The runner owns
+all the safety behaviour, so a step file cannot weaken it.
+
+| File | What it is | LIVE allowed |
+|---|---|---|
+| `checklist-b-first-light.json` | Gate 2 Checklist B: first light at 10% or less, every kill path, zones, brightness ramp | Yes |
+| `checklist-a-step5-unplug.json` | Gate 2 Checklist A step 5: USB unplug auto-disarm, no re-arm on replug | No (keys OFF only) |
+| `ask.ps1` | Windows pop-up + SFX helper the runner calls for each prompt | n/a |
+
+## Run it
+
+```powershell
+# Build once (Nick's PC, from the repo):
+cargo build
+
+# See every prompt in order, with its status header and the time estimate (runs nothing):
+target\debug\lasercube-control.exe walkthrough plan tools\walkthrough\checklist-b-first-light.json --live --hardware
+
+# Dry run against the real cube, KEYS OFF, pop-ups for Nick:
+target\debug\lasercube-control.exe walkthrough run tools\walkthrough\checklist-b-first-light.json --hardware --sfx-dir "C:\path\to\nick-dubstep-sfx"
+
+# Dry run with no pop-ups (auto Yes), and one that answers No at pop-up 9 to test the stop path:
+target\debug\lasercube-control.exe walkthrough run tools\walkthrough\checklist-b-first-light.json --hardware --auto-confirm
+target\debug\lasercube-control.exe walkthrough run tools\walkthrough\checklist-b-first-light.json --hardware --auto-confirm --auto-no-at 9
+
+# LIVE (needs Dave's go and Nick at the unit with eyewear):
+target\debug\lasercube-control.exe walkthrough run tools\walkthrough\checklist-b-first-light.json --live --hardware --sfx-dir "C:\path\to\nick-dubstep-sfx"
+```
+
+Options: `--set ramp=0.10,0.15,0.20` overrides a parameter, `--answer-timeout-sec` (default 180),
+`--port` / `--osc-port` (default 8766 / 9001; 8765 is refused), `--mute-sfx`,
+`--prompter terminal` (default off Windows), `--evidence <dir>`. Without `--hardware` the
+server runs as the simulator. Exit code: 0 passed, 2 stopped, 1 refused or error.
+
+Evidence goes to `verification/<date>-<name>-<dry|live>-<sim|usb>-<HHMMSS>Z/`:
+`plan.txt`, `timeline.txt`, `serve-log.txt`, `serve-stdout.txt`, `result.json`.
+
+## What the runner always does
+
+| Rule | How |
+|---|---|
+| Any No, a 180 s timeout, an unexpected state, a failed API call | Instant blackout, USB disconnect, server stopped, final "keys OFF, E-stop in" pop-up |
+| Watchdog stays quiet unless tested | Heartbeat every 250 ms while waiting; only `watchdog_test` stops it |
+| Ctrl-C, panic, early exit | Blackout + server stop from the signal handler and `Drop` |
+| Status header on every pop-up | LIVE or DRY RUN, keys / E-stop / USB cable now and what this step changes, cube USB + software state read from `/api/state` at that moment, light expected YES/NO, stage, pop-up N of M, minutes left |
+| Dry runs never assume keys ON | Steps that turn keys ON must be `"when": "live"`; validation refuses anything else, and the dry header always shows KEYS OFF / E-STOP PRESSED IN |
+| Brightness | First LASER ON at most 10%, never above 50% (hard limits; a file can only be stricter) |
+| `--auto-confirm` | Dry runs only; refused with `--live` |
+| `--live` | Needs `--hardware` and a file with `"allows_live": true` |
+| Never drives a server it did not start | Refuses if something already answers on the port |
+| Config changes | Read back from the server and checked before the next step |
+
+## Step file format
+
+```json
+{ "name": "...", "title": "...", "description": "...", "operator": "Nick",
+  "allows_live": true,
+  "limits": { "first_cap_max": 0.10, "cap_max": 0.50 },
+  "params": { "ramp": [0.10, 0.15, 0.20, 0.25] },
+  "steps": [ { "do": "..." } ] }
+```
+
+Every step may add `"when"` / `"unless"` (tags, all must hold: `live`, `dry`, `hardware`,
+`sim`, `auto`, `manual`) and `"est_sec"` (time estimate; defaults: ask 20 s, tell 10 s).
+Strings take templates: `{ramp[0]}`, `{cap}`, `{cap%}` (as a whole percent), `{max(ramp)%}`.
+A string that is exactly one template keeps its number type.
+
+| `do` | Fields | Effect |
+|---|---|---|
+| `stage` | `name` | Stage label shown in every header from here on |
+| `ask` | `text`, `stop`, `cue`, `dry_text`, `set_physical` | Yes/No pop-up; No ends the run with `stop` as the reason |
+| `tell` | `text`, `cue`, `dry_text` | OK-only pop-up |
+| `start_server` / `stop_server` | | `serve` on the run's port (`--allow-usb` only with `--hardware`) |
+| `expect` | `what`, `state {output_state, usb_connected, brightness_cap}`, `wait_ms` | Fails the run unless the state matches (`usb_connected` is skipped in the simulator) |
+| `expect_log` | `what`, `pattern`, `min_count` | Server log must contain the pattern |
+| `laser_on` | `cap`, `cue_id` (1 = Test Grid) | Cue, cap, ARM, LASER ON, then verified |
+| `try_laser_on` | | ARM + LASER ON with no expectation (to prove a refusal) |
+| `set_safety` | `changes` | Safety config fields, read back |
+| `save_safety` / `restore_safety` | `name` / `from`, `keys` | Snapshot and restore safety fields |
+| `blackout` | `why`, `sfx` | Blackout and log the state |
+| `post` | `path`, `body` | Any `/api/` POST except arming |
+| `wait` | `ms` | Wait with heartbeats |
+| `watchdog_test` | `cue`, `max_wait_ms` | Stop heartbeats, time the watchdog disarm |
+| `record` | `path` | Log a state value, e.g. `telemetry.zone_clipped_points` |
+| `sfx` / `log` | `cue` / `msg` | |
+| `for_each` | `var`, `in` (list param), `skip`, `steps` | Repeat steps per list item |
+| `finish_pass` | `text` | Must be last: blackout, disconnect, stop, final pop-up |
+
+`set_physical` takes any of `keys` (`off`/`on`), `estop` (`pressed`/`released`),
+`usb` (`plugged`/`unplugged`) and is applied once the operator answers Yes.
+
+SFX cues: `riser_wobble`, `halftime_groove`, `bass_cannon`, `airhorn_sub`, `arming_riser`,
+`pass_chord`, `pass_chime`, `vinyl_brake`, `reactor_down`, `first_light_drop`, `none`.
+
+## Window contract (for a richer window than the MessageBox)
+
+The runner talks to the operator only through the `Prompter` interface
+(`src/walkthrough/prompt.rs`). A new window, such as the hybrid preview in
+`prototypes/nick-walkthrough/`, plugs in there without changing step files or safety logic.
+
+**Input, one prompt at a time** (`PromptView`, also written to `ask-view.json` in the evidence folder):
+
+| Field | Example |
+|---|---|
+| `mode`, `banner` | `LIVE`, `LIVE TEST - REAL LASER LIGHT POSSIBLE` |
+| `rim` | `safe` / `armed` / `live` (state border; red only for a LIVE beam) |
+| `stage`, `popup_no`, `popup_total`, `minutes_left` | `KILL SWITCHES`, 10, 32, 7 |
+| `keys`, `estop`, `usb_cable` | `ON`, `RELEASED, HAND ON IT`, `PLUGGED IN` |
+| `change` | `E-STOP PRESSED IN` (what this step asks for) or null |
+| `cube_usb`, `software`, `brightness_pct`, `light_expected` | `CONNECTED`, `LASER ON`, 10, true |
+| `text`, `ok_only`, `cue` | the one action, OK-only or Yes/No, SFX key |
+| `body` | header + text as plain text |
+
+**Output:** exactly one answer, `Yes`, `No` or `OK` (today: written to `ask-ans.txt`).
+The window must not arm anything itself. Its NO / BLACKOUT may also post `/api/blackout`
+directly (always accepted), but the runner blacks out on No either way. Timeouts,
+heartbeats and every other safety rule stay in the runner.

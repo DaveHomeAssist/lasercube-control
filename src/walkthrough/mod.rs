@@ -1,0 +1,210 @@
+//! Guided operator walkthroughs: data-driven step files run with built-in safety.
+//!
+//! See `tools/walkthrough/README.md` for the step file format and how to run one.
+
+pub mod http;
+pub mod prompt;
+pub mod runner;
+pub mod spec;
+pub mod view;
+
+use clap::{Args, Subcommand, ValueEnum};
+use prompt::{AutoPrompter, PopupPrompter, Prompter, TerminalPrompter};
+use runner::{Outcome, Runner, Settings};
+use spec::RunMode;
+use std::path::PathBuf;
+use std::time::Duration;
+
+#[derive(Subcommand)]
+pub enum WalkCmd {
+    /// Run a walkthrough (DRY RUN unless --live)
+    Run(RunArgs),
+    /// Print every prompt in order with its status header and the time estimate
+    Plan(ModeArgs),
+    /// Check a step file in every mode without running anything
+    Validate {
+        file: PathBuf,
+    },
+}
+
+#[derive(Args, Clone)]
+pub struct ModeArgs {
+    /// Walkthrough step file (JSON)
+    pub file: PathBuf,
+    /// LIVE run: keys may go ON and real laser light is possible. Needs --hardware.
+    #[arg(long)]
+    pub live: bool,
+    /// Start the server with --allow-usb (the real cube). Default is the simulator.
+    #[arg(long)]
+    pub hardware: bool,
+    /// DRY RUN only: answer Yes to every prompt with no pop-ups
+    #[arg(long)]
+    pub auto_confirm: bool,
+    /// Override a parameter, e.g. --set ramp=0.10,0.15,0.20
+    #[arg(long = "set", value_name = "NAME=VALUE")]
+    pub sets: Vec<String>,
+}
+
+#[derive(Copy, Clone, PartialEq, Eq, ValueEnum)]
+pub enum PromptKind {
+    /// Windows top-most pop-ups with SFX (default on Windows)
+    Popup,
+    /// Questions in this terminal (default elsewhere)
+    Terminal,
+}
+
+#[derive(Args)]
+pub struct RunArgs {
+    #[command(flatten)]
+    pub mode: ModeArgs,
+    /// With --auto-confirm: answer No at this pop-up number (tests the stop path)
+    #[arg(long)]
+    pub auto_no_at: Option<usize>,
+    /// With --auto-confirm: how long each auto answer waits (heartbeats keep running)
+    #[arg(long, default_value_t = 600)]
+    pub auto_delay_ms: u64,
+    /// No answer within this many seconds counts as No (blackout)
+    #[arg(long, default_value_t = 180)]
+    pub answer_timeout_sec: u64,
+    /// HTTP port for the server this run starts (never the 8765 default)
+    #[arg(long, default_value_t = 8766)]
+    pub port: u16,
+    #[arg(long, default_value_t = 9001)]
+    pub osc_port: u16,
+    /// Evidence folder (default verification/<date>-<name>-<mode>-<time>Z)
+    #[arg(long)]
+    pub evidence: Option<PathBuf>,
+    #[arg(long, value_enum)]
+    pub prompter: Option<PromptKind>,
+    /// Folder of the SFX WAV files (see ask.ps1 for names)
+    #[arg(long)]
+    pub sfx_dir: Option<PathBuf>,
+    #[arg(long)]
+    pub mute_sfx: bool,
+}
+
+fn overrides(sets: &[String]) -> Result<Vec<(String, serde_json::Value)>, String> {
+    sets.iter().map(|s| spec::parse_override(s)).collect()
+}
+
+fn load(m: &ModeArgs) -> Result<(spec::Walkthrough, RunMode), String> {
+    let text = std::fs::read_to_string(&m.file).map_err(|e| format!("{}: {e}", m.file.display()))?;
+    let mode = RunMode { live: m.live, hardware: m.hardware, auto: m.auto_confirm };
+    Ok((spec::load(&text, &overrides(&m.sets)?, mode)?, mode))
+}
+
+/// Returns the process exit code: 0 passed, 2 stopped, 1 error.
+pub fn run_cli(cmd: WalkCmd) -> i32 {
+    match cmd {
+        WalkCmd::Validate { file } => {
+            let text = match std::fs::read_to_string(&file) {
+                Ok(t) => t,
+                Err(e) => {
+                    eprintln!("{}: {e}", file.display());
+                    return 1;
+                }
+            };
+            let mut code = 0;
+            for live in [false, true] {
+                for hardware in [false, true] {
+                    for auto in [false, true] {
+                        if live && (!hardware || auto) {
+                            continue; // never valid
+                        }
+                        let mode = RunMode { live, hardware, auto };
+                        match spec::load(&text, &[], mode) {
+                            Ok(wt) => println!("ok    {mode:?}: {} pop-ups, about {:.0} min", wt.prompt_count() + 1, (wt.est_total_sec() / 60.0).ceil()),
+                            Err(e) if live && e.contains("keys-OFF") => println!("n/a   {mode:?}: {e}"),
+                            Err(e) => {
+                                println!("ERROR {mode:?}: {e}");
+                                code = 1;
+                            }
+                        }
+                    }
+                }
+            }
+            code
+        }
+        WalkCmd::Plan(m) => match load(&m) {
+            Ok((wt, mode)) => {
+                print!("{}", runner::plan_text(&wt, mode));
+                0
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                1
+            }
+        },
+        WalkCmd::Run(a) => run(a),
+    }
+}
+
+fn run(a: RunArgs) -> i32 {
+    let (wt, mode) = match load(&a.mode) {
+        Ok(x) => x,
+        Err(e) => {
+            eprintln!("{e}");
+            return 1;
+        }
+    };
+    if a.auto_no_at.is_some() && !mode.auto {
+        eprintln!("--auto-no-at needs --auto-confirm");
+        return 1;
+    }
+    if a.port == 8765 {
+        eprintln!("--port 8765 is the everyday engine port; walkthroughs run their own server on a spare port");
+        return 1;
+    }
+    let server_bin = match std::env::current_exe() {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("cannot find this program's path: {e}");
+            return 1;
+        }
+    };
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let evidence = a.evidence.clone().unwrap_or_else(|| runner::default_evidence(&cwd, &wt.name, mode));
+    let file_dir = a.mode.file.parent().map(PathBuf::from).unwrap_or_default();
+    let prompter: Box<dyn Prompter> = if mode.auto {
+        Box::new(AutoPrompter::new(Duration::from_millis(a.auto_delay_ms), a.auto_no_at))
+    } else {
+        let kind = a.prompter.unwrap_or(if cfg!(windows) { PromptKind::Popup } else { PromptKind::Terminal });
+        match kind {
+            PromptKind::Terminal => Box::new(TerminalPrompter::new(a.mute_sfx)),
+            PromptKind::Popup => {
+                if let Err(e) = std::fs::create_dir_all(&evidence) {
+                    eprintln!("evidence folder: {e}");
+                    return 1;
+                }
+                Box::new(PopupPrompter::new(file_dir.join("ask.ps1"), a.sfx_dir.clone(), evidence.clone(), a.mute_sfx))
+            }
+        }
+    };
+
+    // Ctrl-C (or closing the console) blacks out and stops the server before exiting.
+    let _ = ctrlc::set_handler(|| {
+        runner::emergency_stop();
+        eprintln!("\nInterrupted: blacked out and stopped the server. Turn BOTH keys OFF and press the E-stop in.");
+        std::process::exit(130);
+    });
+
+    let settings = Settings {
+        mode,
+        port: a.port,
+        osc_port: a.osc_port,
+        server_bin,
+        answer_timeout: Duration::from_secs(a.answer_timeout_sec),
+        evidence,
+    };
+    let runner = match Runner::new(wt, settings, prompter) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("{e}");
+            return 1;
+        }
+    };
+    match runner.run() {
+        Outcome::Passed => 0,
+        Outcome::Stopped(_) => 2,
+    }
+}

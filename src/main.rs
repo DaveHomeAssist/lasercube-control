@@ -11,6 +11,7 @@ mod safety;
 mod server;
 mod svg_path;
 mod usb_output;
+mod walkthrough;
 
 use clap::{Parser, Subcommand};
 
@@ -46,6 +47,11 @@ enum Command {
         #[arg(long = "allow-host", value_name = "HOST:PORT")]
         allow_host: Vec<String>,
     },
+    /// Guided operator walkthroughs from step files (DRY RUN unless --live; see tools/walkthrough/)
+    Walkthrough {
+        #[command(subcommand)]
+        cmd: walkthrough::WalkCmd,
+    },
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -61,5 +67,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             osc_feedback,
             allow_host,
         } => server::run_server(port, osc_port, allow_usb, &osc_feedback, &allow_host),
+        Command::Walkthrough { cmd } => std::process::exit(walkthrough::run_cli(cmd)),
     }
 }
