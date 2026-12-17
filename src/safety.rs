@@ -11,6 +11,7 @@
 
 use laser_dac::{LaserPoint, OutputFilter, OutputFilterContext, OutputResetReason};
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, RwLock, TryLockError};
 
@@ -307,6 +308,8 @@ pub fn keystone_warp(m: &[f32; 8], x: f32, y: f32) -> (f32, f32) {
 
 /// Maximum allowed blanking or per-channel colour timing shift (samples, +/-32 = +/-1.28 ms @ 25 kpps).
 pub const TIMING_SHIFT_LIMIT: i16 = 32;
+/// Delay-line history depth across chunks (covers max `blanking_shift + channel_shift`).
+const TIMING_HISTORY_CAP: usize = (TIMING_SHIFT_LIMIT as usize) * 2;
 
 /// 25 kpps galvo timing offsets (T40): shifts blanking and per-channel R/G/B
 /// colour timing relative to X/Y scanner positions after the safety chain's
@@ -341,11 +344,19 @@ impl PathTiming {
         self.blanking_shift == 0 && self.r_shift == 0 && self.g_shift == 0 && self.b_shift == 0
     }
 
-    /// Apply blanking and per-channel RGB shifts to `points` in place.
-    /// `zone_blocked[i] == true` forces index `i` to stay blanked so timing
-    /// shifts can never leak light into keep-out masks or outside the keep-in box.
-    pub fn apply_slice(&self, points: &mut [LaserPoint], zone_blocked: &[bool]) {
+    /// Apply blanking and per-channel RGB shifts to `points` in place, carrying
+    /// positive-delay samples across chunk boundaries via `history`.
+    /// `blocked[i] == true` forces index `i` to stay blanked so timing shifts
+    /// can never relight points blanked by keep-in zones, keep-out masks, or
+    /// the static-beam dwell guard.
+    pub fn apply_slice(
+        &self,
+        points: &mut [LaserPoint],
+        blocked: &[bool],
+        history: &mut VecDeque<(u16, u16, u16)>,
+    ) {
         if self.is_identity() || points.is_empty() {
+            history.clear();
             return;
         }
         let n = points.len();
@@ -364,12 +375,23 @@ impl PathTiming {
             })
             .collect();
 
+        let hist_len = history.len();
         let pick = |dst: usize, shift: i16| -> Option<(u16, u16, u16)> {
             let idx = dst as isize - shift as isize;
-            if idx >= 0 && (idx as usize) < n {
-                Some(src[idx as usize])
+            if idx >= 0 {
+                let u = idx as usize;
+                if u < n {
+                    Some(src[u])
+                } else {
+                    None
+                }
             } else {
-                None
+                let back = (-idx) as usize;
+                if back <= hist_len {
+                    Some(history[hist_len - back])
+                } else {
+                    None
+                }
             }
         };
 
@@ -378,7 +400,7 @@ impl PathTiming {
         let b_off = self.blanking_shift.saturating_add(self.b_shift);
 
         for (i, p) in points.iter_mut().enumerate() {
-            if zone_blocked.get(i).copied().unwrap_or(false) {
+            if blocked.get(i).copied().unwrap_or(false) {
                 p.r = 0;
                 p.g = 0;
                 p.b = 0;
@@ -392,6 +414,15 @@ impl PathTiming {
             p.g = g;
             p.b = b;
             p.intensity = if r == 0 && g == 0 && b == 0 { 0 } else { 65535 };
+        }
+
+        // Retain the tail of `src` as the cross-chunk delay line for the next chunk.
+        let keep_start = n.saturating_sub(TIMING_HISTORY_CAP);
+        for &sample in &src[keep_start..] {
+            history.push_back(sample);
+        }
+        while history.len() > TIMING_HISTORY_CAP {
+            history.pop_front();
         }
     }
 }
@@ -685,6 +716,9 @@ pub struct SafetyFilter {
     cfg_gen: u64,
     dwell_anchor: Option<(f32, f32)>,
     dwell_points: u32,
+    /// Cross-chunk per-channel colour delay line for `PathTiming` (cleared on
+    /// `reset()` and whenever output leaves `LaserOn`).
+    timing_history: VecDeque<(u16, u16, u16)>,
 }
 
 impl SafetyFilter {
@@ -699,6 +733,7 @@ impl SafetyFilter {
             cfg_gen,
             dwell_anchor: None,
             dwell_points: 0,
+            timing_history: VecDeque::with_capacity(TIMING_HISTORY_CAP),
         }
     }
 
@@ -737,6 +772,7 @@ impl SafetyFilter {
         if !laser_on {
             self.dwell_anchor = None;
             self.dwell_points = 0;
+            self.timing_history.clear();
             for p in points.iter_mut() {
                 *p = LaserPoint::blanked(0.0, 0.0);
             }
@@ -769,8 +805,14 @@ impl SafetyFilter {
         let mut clipped = 0u64;
         let mut keep_out_hits = 0u64;
         let mut dwell_blanked = 0u64;
+        let track_blocked = !cfg.path_timing.is_identity();
+        let mut blocked = if track_blocked {
+            vec![false; points.len()]
+        } else {
+            Vec::new()
+        };
 
-        for p in points.iter_mut() {
+        for (i, p) in points.iter_mut().enumerate() {
             // 1. Geometry transform: flip, scale, offset
             let mut x = p.x * cfg.scale_x + cfg.offset_x;
             let mut y = p.y * cfg.scale_y + cfg.offset_y;
@@ -797,6 +839,9 @@ impl SafetyFilter {
                     clipped += 1;
                 }
                 *p = LaserPoint::blanked(cx, cy);
+                if track_blocked {
+                    blocked[i] = true;
+                }
                 if !(show_guard && parked(self.dwell_anchor, cx, cy)) {
                     self.dwell_anchor = None;
                     self.dwell_points = 0;
@@ -810,6 +855,9 @@ impl SafetyFilter {
                     keep_out_hits += 1;
                 }
                 *p = LaserPoint::blanked(p.x, p.y);
+                if track_blocked {
+                    blocked[i] = true;
+                }
                 if !(show_guard && parked(self.dwell_anchor, p.x, p.y)) {
                     self.dwell_anchor = None;
                     self.dwell_points = 0;
@@ -843,6 +891,9 @@ impl SafetyFilter {
                             self.dwell_points = self.dwell_points.saturating_add(1);
                             if self.dwell_points > max_dwell_pts {
                                 *p = LaserPoint::blanked(p.x, p.y);
+                                if track_blocked {
+                                    blocked[i] = true;
+                                }
                                 dwell_blanked += 1;
                             }
                         } else {
@@ -885,18 +936,12 @@ impl SafetyFilter {
             }
             self.dwell_anchor = None;
             self.dwell_points = 0;
+            self.timing_history.clear();
         } else if !cfg.path_timing.is_identity() {
-            let zone_blocked: Vec<bool> = points
-                .iter()
-                .map(|p| {
-                    p.x < cfg.x_min
-                        || p.x > cfg.x_max
-                        || p.y < cfg.y_min
-                        || p.y > cfg.y_max
-                        || cfg.keep_out_masks.iter().any(|m| m.contains(p.x, p.y))
-                })
-                .collect();
-            cfg.path_timing.apply_slice(points, &zone_blocked);
+            cfg.path_timing
+                .apply_slice(points, &blocked, &mut self.timing_history);
+        } else {
+            self.timing_history.clear();
         }
     }
 }
@@ -905,6 +950,7 @@ impl OutputFilter for SafetyFilter {
     fn reset(&mut self, _reason: OutputResetReason) {
         self.dwell_anchor = None;
         self.dwell_points = 0;
+        self.timing_history.clear();
     }
 
     fn filter(&mut self, points: &mut [LaserPoint], ctx: &OutputFilterContext) {
@@ -1689,6 +1735,101 @@ mod tests {
         assert_eq!(clean.r_shift, -TIMING_SHIFT_LIMIT);
         assert_eq!(clean.g_shift, TIMING_SHIFT_LIMIT);
         assert_eq!(clean.b_shift, -TIMING_SHIFT_LIMIT);
+    }
+
+    #[test]
+    fn path_timing_never_relights_dwell_blanked_points() {
+        let cfg = SafetyConfig {
+            brightness_cap: 1.0,
+            dwell_guard_enabled: true,
+            dwell_max_ms: 10.0, // 250 pts at 25 kpps
+            path_timing: PathTiming {
+                blanking_shift: 4,
+                r_shift: 0,
+                g_shift: 0,
+                b_shift: 0,
+            },
+            ..SafetyConfig::default()
+        };
+        let shared = SharedSafety::new(cfg);
+        shared.set_output_state(OutputState::LaserOn);
+        let mut filter = SafetyFilter::new(shared);
+
+        // 400 lit points parked at (0.0, 0.0): indices 0..250 allowed, 250..400 dwell-blanked.
+        // With blanking_shift = 4, indices 250..254 would be relit if dwell-blanked indices
+        // were not marked blocked.
+        let mut pts: Vec<LaserPoint> = (0..400).map(|_| white(0.0, 0.0)).collect();
+        filter.apply(&mut pts, 25_000);
+
+        assert!(
+            pts[250..].iter().all(|p| !is_lit(p)),
+            "PathTiming must never relight dwell-blanked indices"
+        );
+    }
+
+    #[test]
+    fn path_timing_delay_line_carries_across_chunks_and_clears_on_disarm_and_reset() {
+        let cfg = SafetyConfig {
+            brightness_cap: 1.0,
+            dwell_guard_enabled: false,
+            path_timing: PathTiming {
+                blanking_shift: 3,
+                r_shift: 1,
+                g_shift: 0,
+                b_shift: 0,
+            },
+            ..SafetyConfig::default()
+        };
+        let shared = SharedSafety::new(cfg);
+        shared.set_output_state(OutputState::LaserOn);
+        let mut filter = SafetyFilter::new(shared.clone());
+
+        // Chunk 1: 6 points, last 3 are lit white.
+        let mut c1: Vec<LaserPoint> = (0..6)
+            .map(|i| {
+                if i >= 3 {
+                    white(0.0, 0.0)
+                } else {
+                    LaserPoint::blanked(0.0, 0.0)
+                }
+            })
+            .collect();
+        filter.apply(&mut c1, 25_000);
+
+        // Chunk 2: 6 blank points; delay line must carry the 3 green/blue tail samples
+        // into indices 0..3 and the 4-shifted red into indices 1..4 (no dropped tail colours).
+        let mut c2: Vec<LaserPoint> = (0..6).map(|_| LaserPoint::blanked(0.0, 0.0)).collect();
+        filter.apply(&mut c2, 25_000);
+        assert_eq!((c2[0].r, c2[0].g, c2[0].b), (0, 65535, 65535));
+        assert_eq!((c2[1].r, c2[1].g, c2[1].b), (65535, 65535, 65535));
+        assert_eq!((c2[2].r, c2[2].g, c2[2].b), (65535, 65535, 65535));
+        assert_eq!((c2[3].r, c2[3].g, c2[3].b), (65535, 0, 0));
+        assert!(!is_lit(&c2[4]));
+
+        // Leaving LaserOn must clear the delay line to black.
+        let mut c3 = vec![white(0.0, 0.0); 5];
+        filter.apply(&mut c3, 25_000);
+        shared.set_output_state(OutputState::Disarmed);
+        let mut dark = vec![LaserPoint::blanked(0.0, 0.0); 4];
+        filter.apply(&mut dark, 25_000);
+        shared.set_output_state(OutputState::LaserOn);
+        let mut after_disarm = vec![LaserPoint::blanked(0.0, 0.0); 6];
+        filter.apply(&mut after_disarm, 25_000);
+        assert!(
+            after_disarm.iter().all(|p| !is_lit(p)),
+            "delay line must be cleared to black when leaving LaserOn"
+        );
+
+        // OutputFilter::reset() must also clear the delay line to black.
+        let mut c4 = vec![white(0.0, 0.0); 5];
+        filter.apply(&mut c4, 25_000);
+        filter.reset(OutputResetReason::Disarm);
+        let mut after_reset = vec![LaserPoint::blanked(0.0, 0.0); 6];
+        filter.apply(&mut after_reset, 25_000);
+        assert!(
+            after_reset.iter().all(|p| !is_lit(p)),
+            "delay line must be cleared to black in reset()"
+        );
     }
 }
 
