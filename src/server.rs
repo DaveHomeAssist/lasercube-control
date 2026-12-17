@@ -1772,6 +1772,17 @@ fn build_state_response(state: &AppState) -> StateResponse {
 
     let point_count = raw.len().max(1);
     let est_fps = frame_rate_hz(pps, point_count);
+    // Planned Burn pass time for the job estimate (T99). Taken before `inner`
+    // is locked below, because `burn_job()` locks it too.
+    let burn_has_path = {
+        let inner = state.inner.lock().unwrap();
+        inner.op_mode == OperatorMode::Burn && !inner.burn_polylines.is_empty()
+    };
+    let burn_pass_secs = if burn_has_path {
+        state.burn_job().len() as f32 / pps.max(1) as f32
+    } else {
+        0.0
+    };
 
     let stride = raw.len().div_ceil(MAX_PREVIEW_POINTS).max(1);
     let preview = raw
@@ -1838,7 +1849,7 @@ fn build_state_response(state: &AppState) -> StateResponse {
         pps,
         safety: state.safety.config(),
         telemetry: state.safety.telemetry(),
-        burn: inner.burn.snapshot(),
+        burn: inner.burn.snapshot_with(burn_pass_secs),
         clip: inner.clip.as_ref().map(|c| c.snapshot()),
         clip_frame: inner
             .clip

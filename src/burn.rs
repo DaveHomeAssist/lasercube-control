@@ -90,6 +90,17 @@ pub struct BurnSnapshot {
     /// Progress through the current pass (`0.0..=1.0`).
     pub pass_progress: f32,
     pub cooldown_left_secs: f32,
+    /// Whole-job estimate (T99): passes x one pass + the cooldowns between
+    /// them. `None` until a path is loaded.
+    pub estimate_secs: Option<f32>,
+    /// Time left while a job runs or cools down (lit time only, like passes).
+    pub remaining_secs: Option<f32>,
+}
+
+/// Whole-job time for `passes` passes of `pass_secs` with `cooldown_secs` between them.
+pub fn estimate_job_secs(pass_secs: f32, passes: u32, cooldown_secs: f32) -> f32 {
+    let n = passes.max(1) as f32;
+    n * pass_secs.max(0.0) + (n - 1.0) * cooldown_secs.max(0.0)
 }
 
 pub struct BurnController {
@@ -255,7 +266,29 @@ impl BurnController {
     }
 
     pub fn snapshot(&self) -> BurnSnapshot {
+        self.snapshot_with(self.pass_secs)
+    }
+
+    /// Time left in the job for a pass of `pass_secs`, or `None` when no job runs.
+    pub fn remaining_secs(&self, pass_secs: f32) -> Option<f32> {
+        let total = self.config.passes.max(1);
+        let cool = self.config.cooldown_secs.max(0.0);
+        let after = total.saturating_sub(self.current_pass) as f32;
+        let rest = after * (pass_secs + cool);
+        match self.status {
+            BurnStatus::Running => Some((pass_secs - self.pass_lit_secs).max(0.0) + rest),
+            BurnStatus::Cooldown => Some(self.cooldown_left_secs.max(0.0) + pass_secs + (after - 1.0).max(0.0) * (pass_secs + cool)),
+            _ => None,
+        }
+    }
+
+    /// Snapshot with the planned pass time from the caller (known before a
+    /// job starts, so the estimate shows while framing).
+    pub fn snapshot_with(&self, pass_secs: f32) -> BurnSnapshot {
+        let has_path = pass_secs > 0.0;
         BurnSnapshot {
+            estimate_secs: has_path.then(|| estimate_job_secs(pass_secs, self.config.passes, self.config.cooldown_secs)),
+            remaining_secs: if has_path { self.remaining_secs(pass_secs) } else { None },
             gate_confirmed: self.gate_confirmed,
             status: self.status,
             config: self.config.clone(),
@@ -405,5 +438,35 @@ mod tests {
         b.started_at = Some(Instant::now() - std::time::Duration::from_secs(120));
         assert!(b.check_watchdog_expired());
         assert_eq!(b.status, BurnStatus::Aborted);
+    }
+
+    #[test]
+    fn job_estimate_and_remaining_follow_passes_and_cooldowns() {
+        assert_eq!(estimate_job_secs(4.0, 3, 2.0), 3.0 * 4.0 + 2.0 * 2.0);
+        assert_eq!(estimate_job_secs(4.0, 1, 9.0), 4.0, "one pass has no cooldown");
+        let mut b = BurnController { gate_confirmed: true, ..Default::default() };
+        b.config.passes = 3;
+        b.config.cooldown_secs = 2.0;
+        assert_eq!(b.snapshot_with(0.0).estimate_secs, None, "no path loaded");
+        let s = b.snapshot_with(4.0);
+        assert_eq!((s.estimate_secs, s.remaining_secs), (Some(16.0), None), "idle: estimate only");
+        b.start_framing().unwrap();
+        b.tick(3.0, true, 0.0);
+        b.start_burn().unwrap();
+        assert_eq!(b.remaining_secs(4.0), Some(16.0));
+        b.tick(1.0, true, 4.0);
+        assert_eq!(b.remaining_secs(4.0), Some(15.0));
+        b.tick(1.0, false, 4.0);
+        assert_eq!(b.remaining_secs(4.0), Some(15.0), "dark time does not count");
+        b.tick(3.0, true, 4.0); // pass 1 done -> cooldown
+        assert_eq!(b.status, BurnStatus::Cooldown);
+        assert_eq!(b.remaining_secs(4.0), Some(2.0 + 4.0 + 6.0));
+        b.tick(2.0, true, 4.0); // pass 2 starts
+        assert_eq!(b.remaining_secs(4.0), Some(4.0 + 6.0));
+        b.tick(4.0, true, 4.0);
+        b.tick(2.0, true, 4.0);
+        b.tick(4.0, true, 4.0);
+        assert_eq!(b.status, BurnStatus::Completed);
+        assert_eq!(b.remaining_secs(4.0), None);
     }
 }
