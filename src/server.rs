@@ -10,7 +10,8 @@ use crate::safety::{
     is_lit, OutputState, SafetyConfig, SafetyFilter, SafetyTelemetrySnapshot, SharedSafety,
 };
 use crate::svg_path::{
-    build_framing_preview, compute_bounds, parse_svg_polylines, resample_constant_velocity,
+    build_framing_preview, compute_bounds, parse_svg_polylines, planned_speed,
+    resample_constant_velocity,
     Polyline,
 };
 use crate::usb_output::{UsbOutputManager, UsbStatusSnapshot};
@@ -247,6 +248,7 @@ impl AppState {
     /// Blackout without writing to the session log (the caller logs it).
     fn blackout_quiet(&self, reason: Option<&str>) {
         self.safety.disarm();
+        self.safety.set_burn_motion(None);
         if let Ok(mut usb) = self.usb.lock() {
             usb.disarm();
         }
@@ -426,6 +428,11 @@ impl AppState {
                     _ => Src::Blank,
                 },
             };
+            // The dwell guard becomes the Burn stall guard only while this
+            // frame is a running burn job; everything else keeps the Show limit.
+            let motion = matches!(src, Src::BurnJob)
+                .then(|| planned_speed(inner.burn.config.speed_units_per_sec, inner.pps));
+            self.safety.set_burn_motion(motion);
             (src, inner.pps)
         };
         let pts = match src {
@@ -458,6 +465,9 @@ impl AppState {
             let dt = now.duration_since(inner.burn_tick_at).as_secs_f32();
             inner.burn_tick_at = now;
             let event = inner.burn.tick(dt, laser_on, pass_secs);
+            if inner.burn.status != BurnStatus::Running || inner.op_mode != OperatorMode::Burn {
+                self.safety.set_burn_motion(None);
+            }
             if let Some(e) = &event {
                 inner.last_event = Some(e.clone());
             }
@@ -1241,6 +1251,50 @@ mod tests {
     use super::*;
 
     const PORT: u16 = 8765;
+
+    fn lit_fraction_of_burn_job(state: &AppState, speed: f32) -> f32 {
+        {
+            let mut inner = state.inner.lock().unwrap();
+            inner.op_mode = OperatorMode::Burn;
+            inner.burn.gate_confirmed = true;
+            inner.burn.config.speed_units_per_sec = speed;
+            inner.burn.status = BurnStatus::Running;
+            inner.burn.current_pass = 1;
+        }
+        let (mut raw, pps) = state.current_raw_frame();
+        let planned = raw.iter().filter(|p| is_lit(p)).count();
+        let mut filter = SafetyFilter::new(state.safety.clone());
+        filter.apply(&mut raw, pps);
+        raw.iter().filter(|p| is_lit(p)).count() as f32 / planned as f32
+    }
+
+    /// Gate 3 gap: the dwell guard blanked 34-83 % of a burn at normal
+    /// speeds. With the Burn stall guard every planned lit point stays lit,
+    /// and the Show guard is untouched once the job stops.
+    #[test]
+    fn running_burn_job_is_not_blanked_by_the_dwell_guard() {
+        for speed in [0.15_f32, 0.5, 1.0, 2.0] {
+            let state = AppState::new(false, 0);
+            go_live(&state);
+            let lit = lit_fraction_of_burn_job(&state, speed);
+            assert!(lit >= 0.999, "speed {speed}: only {:.1}% lit", lit * 100.0);
+            assert!(state.safety.burn_motion().is_some());
+        }
+
+        // Same slow path outside a running job (Show limit) is still blanked.
+        let state = AppState::new(false, 0);
+        go_live(&state);
+        lit_fraction_of_burn_job(&state, 0.15);
+        state.blackout_by(EventSource::Ui, None);
+        assert_eq!(state.safety.burn_motion(), None, "blackout clears burn motion");
+        let job = state.burn_job();
+        state.safety.set_output_state(OutputState::LaserOn);
+        let mut pts = job.as_ref().clone();
+        SafetyFilter::new(state.safety.clone()).apply(&mut pts, 25_000);
+        let lit = pts.iter().filter(|p| is_lit(p)).count() as f32
+            / job.iter().filter(|p| is_lit(p)).count() as f32;
+        assert!(lit < 0.5, "Show guard must still blank a crawling beam, lit {lit}");
+    }
 
     fn go_live(state: &AppState) {
         state.touch_heartbeat();

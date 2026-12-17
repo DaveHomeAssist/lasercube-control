@@ -161,6 +161,18 @@ pub fn build_framing_preview(bounds: Bounds, intensity_cap: f32) -> Vec<LaserPoi
     pts
 }
 
+/// Distance between consecutive planner points (normalized units).
+fn planned_step(speed_units_per_sec: f32, pps: u32) -> f32 {
+    (speed_units_per_sec.clamp(0.01, 2.0) / pps.max(1000) as f32).max(1e-5)
+}
+
+/// The beam speed the planner actually emits (units/s) for a requested
+/// speed at `pps`. The 1e-5 step floor makes this higher than the request
+/// at low speeds (for example 0.25 units/s at 25 kpps for any request below that).
+pub fn planned_speed(speed_units_per_sec: f32, pps: u32) -> f32 {
+    planned_step(speed_units_per_sec, pps) * pps.max(1000) as f32
+}
+
 /// Constant-velocity vector path resampler for Burn / Engraving Mode.
 /// `speed_units_per_sec`: normalized laser units/second (e.g., `0.15` = traverses 15% of field/s).
 /// `blue_only`: if true, emits only 445 nm Blue channel (`r=0, g=0, b=65535`).
@@ -170,7 +182,7 @@ pub fn resample_constant_velocity(
     speed_units_per_sec: f32,
     blue_only: bool,
 ) -> Vec<LaserPoint> {
-    let step = (speed_units_per_sec.clamp(0.01, 2.0) / pps.max(1000) as f32).max(1e-5);
+    let step = planned_step(speed_units_per_sec, pps);
     let mut out = Vec::new();
     let mut last_pos = (0.0f32, 0.0f32);
 

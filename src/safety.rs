@@ -5,16 +5,23 @@
 //! - Geometry transform: X/Y flip, scale, and offset
 //! - Keep-in safety zone AND arbitrary keep-out blanking masks
 //! - Master dimmer (0–100%, default 10%)
-//! - Show-mode static-beam dwell guard
+//! - Static-beam dwell guard (Show: fixed 10 ms; running Burn job: stall guard
+//!   scaled to the planned vector speed, see `BURN_STALL_FACTOR`)
 //! - 25 kpps default scan-rate cap for Gen 1 AT-25K galvos
 
 use laser_dac::{LaserPoint, OutputFilter, OutputFilterContext, OutputResetReason};
 use serde::{Deserialize, Serialize};
-use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, RwLock};
 
 pub const DEFAULT_MAX_PPS: u32 = 25_000;
 pub const MIN_PPS: u32 = 1_000;
+
+/// While a Burn job runs, the beam is meant to move slowly, so the dwell
+/// guard becomes a stall guard: it blanks once the beam has stayed inside
+/// `dwell_radius` for longer than this many times the planned time to cross
+/// that radius at the job's vector speed. Never looser than `dwell_max_ms`.
+pub const BURN_STALL_FACTOR: f32 = 1.5;
 
 /// 3-state output machine: only `LaserOn` emits non-blanked points.
 #[repr(u8)]
@@ -174,6 +181,9 @@ pub struct SharedSafety {
     zone_clipped_points: Arc<AtomicU64>,
     keep_out_blanked_points: Arc<AtomicU64>,
     dwell_blanked_points: Arc<AtomicU64>,
+    /// Planned vector speed (f32 bits, units/s) of the running Burn job, or 0
+    /// when no job is running. Selects the stall guard in the dwell check.
+    burn_speed_bits: Arc<AtomicU32>,
 }
 
 impl Default for SharedSafety {
@@ -191,6 +201,24 @@ impl SharedSafety {
             zone_clipped_points: Arc::new(AtomicU64::new(0)),
             keep_out_blanked_points: Arc::new(AtomicU64::new(0)),
             dwell_blanked_points: Arc::new(AtomicU64::new(0)),
+            burn_speed_bits: Arc::new(AtomicU32::new(0)),
+        }
+    }
+
+    /// Tell the filter a Burn job is running at this planned speed
+    /// (`Some`), or that none is (`None`, the Show dwell guard).
+    pub fn set_burn_motion(&self, planned_speed: Option<f32>) {
+        let bits = match planned_speed {
+            Some(v) if v.is_finite() && v > 0.0 => v.to_bits(),
+            _ => 0,
+        };
+        self.burn_speed_bits.store(bits, Ordering::SeqCst);
+    }
+
+    pub fn burn_motion(&self) -> Option<f32> {
+        match self.burn_speed_bits.load(Ordering::SeqCst) {
+            0 => None,
+            bits => Some(f32::from_bits(bits)),
         }
     }
 
@@ -290,7 +318,16 @@ impl SafetyFilter {
             return;
         }
 
-        let max_dwell_pts = ((cfg.dwell_max_ms / 1000.0) * pps.max(MIN_PPS) as f32).ceil() as u32;
+        // Show: the configured limit (default 10 ms). Running Burn job: a stall
+        // guard at BURN_STALL_FACTOR x the planned time to cross the radius,
+        // never shorter than the Show limit.
+        let dwell_ms = match self.shared.burn_motion() {
+            Some(v) => cfg
+                .dwell_max_ms
+                .max(BURN_STALL_FACTOR * cfg.dwell_radius / v * 1000.0),
+            None => cfg.dwell_max_ms,
+        };
+        let max_dwell_pts = ((dwell_ms / 1000.0) * pps.max(MIN_PPS) as f32).ceil() as u32;
         let r2 = cfg.dwell_radius * cfg.dwell_radius;
         let mut clipped = 0u64;
         let mut keep_out_hits = 0u64;
@@ -494,6 +531,96 @@ mod tests {
         assert!(pts[10..15].iter().all(|p| !is_lit(p)));
         assert!(is_lit(&pts[15]));
         assert_eq!(shared.telemetry().dwell_blanked_points, 5);
+    }
+
+    /// Points moving along +X at `speed` units/s, sampled at `pps`.
+    fn sweep(x0: f32, speed: f32, secs: f32, pps: u32) -> Vec<LaserPoint> {
+        let n = (secs * pps as f32) as usize;
+        (0..n)
+            .map(|i| white(x0 + speed * i as f32 / pps as f32, 0.0))
+            .collect()
+    }
+
+    fn lit_count(pts: &[LaserPoint]) -> usize {
+        pts.iter().filter(|p| is_lit(p)).count()
+    }
+
+    fn burn_shared() -> SharedSafety {
+        let shared = SharedSafety::new(SafetyConfig {
+            brightness_cap: 1.0,
+            ..SafetyConfig::default()
+        });
+        shared.set_output_state(OutputState::LaserOn);
+        shared
+    }
+
+    #[test]
+    fn show_mode_dwell_guard_is_unchanged_for_slow_beams() {
+        // No burn job: a beam crawling at 0.15 units/s is a dwell hazard and
+        // most of it must still be blanked by the default 10 ms guard.
+        let shared = burn_shared();
+        let mut filter = SafetyFilter::new(shared.clone());
+        let mut pts = sweep(-0.3, 0.15, 1.0, 25_000);
+        filter.apply(&mut pts, 25_000);
+        let lit = lit_count(&pts) as f32 / pts.len() as f32;
+        assert!(lit < 0.15, "show guard must still blank a slow beam, lit={lit}");
+        assert_eq!(SafetyConfig::default().dwell_max_ms, 10.0);
+        assert_eq!(SafetyConfig::default().dwell_radius, 0.015);
+        assert!(SafetyConfig::default().dwell_guard_enabled);
+    }
+
+    #[test]
+    fn burn_stall_guard_keeps_planned_motion_lit() {
+        for speed in [0.25_f32, 0.5, 1.0, 2.0] {
+            let shared = burn_shared();
+            shared.set_burn_motion(Some(speed));
+            let mut filter = SafetyFilter::new(shared.clone());
+            let mut pts = sweep(-0.5, speed, 0.5_f32.min(0.9 / speed), 25_000);
+            filter.apply(&mut pts, 25_000);
+            assert_eq!(lit_count(&pts), pts.len(), "speed {speed}: planned motion blanked");
+            assert_eq!(shared.telemetry().dwell_blanked_points, 0);
+        }
+    }
+
+    #[test]
+    fn burn_stall_guard_blanks_a_stopped_beam() {
+        let shared = burn_shared();
+        shared.set_burn_motion(Some(0.25));
+        let mut filter = SafetyFilter::new(shared.clone());
+        // 0.4 s parked on one spot during a burn at 0.25 units/s.
+        let mut pts: Vec<LaserPoint> = (0..10_000).map(|_| white(0.1, 0.1)).collect();
+        filter.apply(&mut pts, 25_000);
+        // Allowed: 1.5 x 0.015 / 0.25 = 90 ms = 2250 points at 25 kpps.
+        assert_eq!(lit_count(&pts), 2250);
+        assert!(pts[2250..].iter().all(|p| !is_lit(p)));
+    }
+
+    #[test]
+    fn burn_stall_guard_blanks_a_beam_slower_than_planned() {
+        let shared = burn_shared();
+        shared.set_burn_motion(Some(0.5));
+        let mut filter = SafetyFilter::new(shared.clone());
+        // Moving at a quarter of the planned speed: 120 ms per radius vs 45 ms allowed.
+        let mut pts = sweep(-0.5, 0.125, 0.5, 25_000);
+        filter.apply(&mut pts, 25_000);
+        let lit = lit_count(&pts) as f32 / pts.len() as f32;
+        assert!(lit < 0.5, "stalling burn must be partly blanked, lit={lit}");
+    }
+
+    #[test]
+    fn burn_stall_guard_is_never_looser_than_show_limit_and_clears() {
+        let shared = burn_shared();
+        shared.set_burn_motion(Some(1000.0));
+        assert_eq!(shared.burn_motion(), Some(1000.0));
+        let mut filter = SafetyFilter::new(shared.clone());
+        let mut pts: Vec<LaserPoint> = (0..1000).map(|_| white(0.0, 0.0)).collect();
+        filter.apply(&mut pts, 25_000);
+        assert_eq!(lit_count(&pts), 250, "floor is the 10 ms Show limit");
+
+        shared.set_burn_motion(None);
+        assert_eq!(shared.burn_motion(), None);
+        shared.set_burn_motion(Some(f32::NAN));
+        assert_eq!(shared.burn_motion(), None);
     }
 
     #[test]
