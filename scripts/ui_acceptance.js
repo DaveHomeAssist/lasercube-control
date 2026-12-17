@@ -409,6 +409,19 @@ async function goLive(page) {
       await page.evaluate(() => { document.getElementById('cbDetails').open = false; });
     }
 
+    // ---- T49: telemetry sparklines ----
+    {
+      await page.waitForTimeout(1600);
+      const sp = await page.evaluate(() => ['sparkPts', 'sparkFps'].map(id => {
+        const pl = document.querySelector(`#${id} polyline`).getAttribute('points').trim();
+        const r = document.getElementById(id).getBoundingClientRect();
+        const c = document.getElementById(id).parentElement.getBoundingClientRect();
+        return { id, n: pl ? pl.split(' ').length : 0, h: Math.round(r.height), inCell: r.left >= c.left && r.right <= c.right + 0.5, stroke: getComputedStyle(document.querySelector(`#${id} polyline`)).stroke };
+      }));
+      check('Pts/Frame and FPS sparklines fill from the polled state, inside their cells', sp.every(x => x.n >= 2 && x.inCell), JSON.stringify(sp));
+      check('Sparklines are not red', sp.every(x => !/rgb\(255, 31, 45\)/.test(x.stroke)), sp.map(x => x.stroke).join(' '));
+    }
+
     // ---- T48: keyboard shortcuts help ----
     {
       const shown = () => page.evaluate(() => getComputedStyle(document.getElementById('keysHelp')).display !== 'none');
