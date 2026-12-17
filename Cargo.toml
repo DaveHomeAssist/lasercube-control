@@ -8,6 +8,7 @@ description = "Safety-first local control interface and offline simulator for La
 [dependencies]
 laser-dac = { version = "0.14.2", default-features = false, features = ["lasercube-usb"] }
 clap = { version = "4", features = ["derive"] }
+cpal = "0.15"
 ctrlc = "3.4"
 env_logger = "0.11"
 jpeg-decoder = "0.3"

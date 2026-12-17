@@ -117,6 +117,10 @@ jobs:
             <true/>
             <key>NSLocalNetworkUsageDescription</key>
             <string>LaserCube Control uses the local network to receive optional Art-Net, sACN, and OSC lighting control messages.</string>
+            <key>NSMicrophoneUsageDescription</key>
+            <string>LaserCube Control uses optional microphone or audio interface input for audio-reactive brightness modulation.</string>
+            <key>NSAudioCaptureUsageDescription</key>
+            <string>LaserCube Control uses optional system audio capture for audio-reactive brightness modulation.</string>
           </dict>
           </plist>
           EOF

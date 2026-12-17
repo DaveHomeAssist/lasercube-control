@@ -30,6 +30,8 @@ pub enum EventSource {
     Dmx,
     /// A MIDI controller (midir).
     Midi,
+    /// Audio-reactive input (cpal).
+    Audio,
     /// The engine itself (startup, USB, shutdown).
     Engine,
     /// A safety watchdog (UI heartbeat or burn job).

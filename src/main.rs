@@ -56,6 +56,12 @@ enum Command {
         /// Optional MIDI input port name (or substring) for v1.5 MIDI learn and clock (off by default).
         #[arg(long = "midi-port", value_name = "NAME")]
         midi_port: Option<String>,
+        /// Enable v1.5 audio-reactive input via cpal (off by default; can only dim, never arms).
+        #[arg(long = "audio", default_value_t = false)]
+        audio: bool,
+        /// Optional audio input device name (or substring) when `--audio` is enabled.
+        #[arg(long = "audio-device", value_name = "NAME")]
+        audio_device: Option<String>,
     },
     /// Set, clear or show the structured PAUSE state (PAUSE.json: paused, set_at, set_by; no reason)
     Pause {
@@ -95,6 +101,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             dmx_address,
             dmx_bind,
             midi_port,
+            audio,
+            audio_device,
         } => {
             let dmx_cfg = match dmx {
                 Some(protocol) => {
@@ -124,6 +132,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 cam_url,
                 dmx_cfg,
                 midi_port,
+                audio,
+                audio_device,
             )
         }
         Command::Walkthrough { cmd } => std::process::exit(walkthrough::run_cli(cmd)),

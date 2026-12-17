@@ -77,6 +77,8 @@ pub struct AppState {
     pub modulation: Box<dyn ModulationSource>,
     /// v1.5 MIDI learn engine (T103; off unless `--midi-port` is passed).
     pub midi: Arc<Mutex<crate::midi::MidiEngine>>,
+    /// v1.5 Audio-reactive telemetry (T110; off unless `--audio` is passed).
+    pub audio: crate::audio::SharedAudio,
     /// How long lit data has been flowing, for the E-stop latch check.
     pub lit_clock: LitClock,
     pub inner: Mutex<EngineInner>,
@@ -184,6 +186,7 @@ impl AppState {
             camera,
             modulation: Box::new(NoModulation),
             midi: Arc::new(Mutex::new(crate::midi::MidiEngine::default())),
+            audio: crate::audio::SharedAudio::default(),
             lit_clock: LitClock::default(),
             inner: Mutex::new(EngineInner {
                 op_mode: OperatorMode::Show,
@@ -1068,6 +1071,8 @@ pub fn run_server(
     cam_url: Option<String>,
     dmx: Option<crate::dmx::DmxConfig>,
     midi_port: Option<String>,
+    audio_enabled: bool,
+    audio_device: Option<String>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let extra_hosts: Arc<[String]> = validate_allow_hosts(allow_usb, allow_host)?.into();
     let feedback_targets = resolve_targets(osc_feedback, osc_port)?;
@@ -1140,6 +1145,13 @@ pub fn run_server(
     }
     if let Some(port_name) = midi_port {
         crate::midi::spawn_midi_listener(state.clone(), state.midi.clone(), port_name);
+    }
+
+    if audio_enabled {
+        if let Err(e) = crate::audio::spawn_audio_capture(state.clone(), audio_device) {
+            log::warn!("Audio capture disabled: {e}");
+            state.log_event(EventSource::Audio, "audio", format!("Audio capture failed to start: {e}"));
+        }
     }
 
     // UDP OSC receiver thread.
@@ -2319,7 +2331,7 @@ mod tests {
     #[test]
     fn run_server_refuses_allow_host_with_allow_usb_before_binding() {
         // Fails during argument validation: no USB connect, no socket bind.
-        let err = run_server(0, 0, true, &[], &["100.123.118.113:8765".to_string()], None, None, None, None).unwrap_err();
+        let err = run_server(0, 0, true, &[], &["100.123.118.113:8765".to_string()], None, None, None, None, false, None).unwrap_err();
         assert!(err.to_string().contains("cannot be combined with --allow-usb"), "{err}");
     }
 

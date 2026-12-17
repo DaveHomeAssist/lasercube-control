@@ -1,3 +1,4 @@
+pub mod audio;
 pub mod burn;
 pub mod cam;
 pub mod clip;

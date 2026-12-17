@@ -621,6 +621,9 @@ pub struct SharedSafety {
     /// External MIDI intensity multiplier (f32 bits in `0.0..=1.0`; 1.0 when MIDI is off).
     /// Always multiplied with `brightness_cap`, so MIDI can never exceed the master dimmer.
     midi_gain_bits: Arc<AtomicU32>,
+    /// External audio-reactive gain multiplier (f32 bits in `0.0..=1.0`; 1.0 when audio is off).
+    /// Always multiplied with `brightness_cap`, so audio can only dim and never brighten.
+    audio_gain_bits: Arc<AtomicU32>,
 }
 
 impl Default for SharedSafety {
@@ -644,6 +647,7 @@ impl SharedSafety {
             burn_speed_bits: Arc::new(AtomicU32::new(0)),
             dmx_gain_bits: Arc::new(AtomicU32::new(1.0_f32.to_bits())),
             midi_gain_bits: Arc::new(AtomicU32::new(1.0_f32.to_bits())),
+            audio_gain_bits: Arc::new(AtomicU32::new(1.0_f32.to_bits())),
         }
     }
 
@@ -772,6 +776,18 @@ impl SharedSafety {
         sanitize_brightness(f32::from_bits(self.midi_gain_bits.load(Ordering::SeqCst)))
     }
 
+    /// Set the external audio-reactive gain multiplier (`0.0..=1.0`, NaN -> `0.0`).
+    /// Never modifies `SafetyConfig` and never exceeds `brightness_cap`.
+    pub fn set_audio_gain(&self, gain: f32) {
+        let g = sanitize_brightness(gain);
+        self.audio_gain_bits.store(g.to_bits(), Ordering::SeqCst);
+    }
+
+    /// External audio-reactive gain multiplier (`0.0..=1.0`, default `1.0` when audio is off).
+    pub fn audio_gain(&self) -> f32 {
+        sanitize_brightness(f32::from_bits(self.audio_gain_bits.load(Ordering::SeqCst)))
+    }
+
     pub fn telemetry(&self) -> SafetyTelemetrySnapshot {
         let st = self.output_state();
         SafetyTelemetrySnapshot {
@@ -844,10 +860,12 @@ impl SafetyFilter {
     pub fn apply(&mut self, points: &mut [LaserPoint], pps: u32) {
         let laser_on = self.shared.is_laser_on();
         let config_current = self.refresh_config();
-        // Lock-free, read once per chunk: a dimmer, DMX gain or MIDI gain change
-        // lands on the next chunk without pausing the stream.
-        let brightness =
-            self.shared.brightness_cap() * self.shared.dmx_gain() * self.shared.midi_gain();
+        // Lock-free, read once per chunk: a dimmer, DMX, MIDI, or audio gain
+        // change lands on the next chunk without pausing the stream.
+        let brightness = self.shared.brightness_cap()
+            * self.shared.dmx_gain()
+            * self.shared.midi_gain()
+            * self.shared.audio_gain();
         let cfg = &self.cfg;
 
         self.shared
