@@ -1,16 +1,41 @@
 # TASKS.md
 
-Shared task queue for `lasercube-control`.
-Read `STATUS.md` first. When you finish a task, set its status to `done`, append a line to `STATUS.md`, and pick up the next `todo` task you own without waiting to be asked.
+The only work queue for `lasercube-control`. Work is never handed out by relay message: if it isn't a row here, it isn't assigned.
 
-| id | task | owner | status | branch |
-|---|---|---|---|---|
-| T1 | Brightness threshold sweep `100% -> 10%` on hardware (`DESKTOP-OAURU90`); Python isn't installed there, so it runs a PowerShell sweep and Mickey matches the step times against its own camwatch log | Nick's PC | doing | `main` |
-| T2 | Color balance (`min` / `max` / `gamma`) hardware verification on cube | Nick's PC | todo | `main` |
-| T3 | Position fixed webcam aimed at a target in the beam path | Nick (physical) | todo | - |
-| T4 | Enable SSH over Tailscale to Nick's PC (`DESKTOP-OAURU90`) | Dave decision | blocked | - |
-| T5 | Add `STATUS.md` and `TASKS.md` and update `AGENTS.md` / `HANDOFF.md` startup rule | Antigravity | done | `docs/status-tasks` |
-| T6 | One bundled hands-on session for Nick: arm (GREEN), sweep, re-latch trigger tests (blackout, session end, idle, USB replug), E-stop test with light on, Checklist B; keep testing everything software-side while armed | Nick's PC | doing | `main` |
-| T7 | Runner step file `tools/walkthrough/live-session-v1.json` for T6: one gate, GREEN arm, sweep 100% -> 10%, v1 feature pass, re-latch probes, E-stop test, Checklist B; camera verdict from `/api/live` as the pass check; simulator-validated | Walkthrough runner thread | doing | `main` |
-| T8 | Camera latch detector: `EmissionSensor` trait, `latched` verdict in `/api/live`, UI banner, manual E-stop check at ARM without a camera, GREEN-once wording | Research thread (laserbot) | done | `main` |
-| T9 | Docs: research note `docs/research/dark-output-and-estop-latch.md` (causes ruled out, US latch triggers, other software) and ROADMAP Gate 2B wording | Research thread (laserbot) | done | `main` |
+**How to use it:** read `STATUS.md`, then this file. Take the oldest `todo` row you own, set it to `doing`, commit, then `git pull --rebase` and push. When it meets its acceptance check, fill in the evidence, set it to `done`, update `STATUS.md` (now / next / blocked), commit, pull with rebase and push. Then take your next row without waiting to be asked. If you can't push, Taildrop a git bundle to Mickey; MICKEY lands it.
+
+**Owners and what they own (one owner per port, file or device):**
+- **NICK-PC**: the Claude on DESKTOP-OAURU90. Owns the cube over USB, the `:8766` server and the `:8770` camera stream.
+- **MICKEY**: the orchestrator on Mickey, plus Antigravity working on Mickey. Owns landing bundles on `main`, `tools/camwatch`, recordings, and the branches it assigns to Antigravity.
+- **CLOUD**: Project threads. Owns simulator-only code and docs.
+- **NICK-HANDS**: Nick's hands. Always exactly one bundled `nick-gate` session (Yes now / Snooze 5 / Snooze 30), never one test at a time.
+- **DAVE**: decisions only.
+
+**Rules:** Dave has approved every brightness and power level, so never ask about levels. Never ask Dave or Nick anything a read-back, the camera or the repo can answer. MICKEY writes camwatch light/dark results, with UTC times, into the matching row's evidence.
+
+| id | title | owner | status | acceptance check | evidence |
+|---|---|---|---|---|---|
+| T1 | Brightness sweep, green 100% → 10% in 10% steps, 3 s each, output held on, blackout at the end (PowerShell; no Python on Nick's PC) | NICK-PC | doing | Each step has a UTC time, the `/api/live` verdict and the peak bytes; MICKEY adds camwatch lit/dark per step | |
+| T2 | Colour balance on hardware: `min` 0.2 on all channels at 10% and 20%, then back to defaults | NICK-PC | todo | Lit at 10% and 20% with the floor applied (peak bytes ≥ the floor); defaults byte-identical afterwards; UTC + verdict per step | |
+| T3 | Fixed webcam aimed at a target in the beam path | NICK-HANDS | done | Folded into T11 | Moved into the T11 bundle, 12-17 |
+| T4 | SSH over Tailscale to Nick's PC (key auth; a tunnel keeps the localhost-only USB rule) | DAVE | todo | Dave's yes or no | |
+| T5 | `STATUS.md` + `TASKS.md` + startup rule in `AGENTS.md` / `HANDOFF.md` | MICKEY | done | Files on `main` | `81fad76`, `a9f6e62` |
+| T6 | Automated session while armed and lit: T1 sweep, T2 colour balance, hands-free re-latch probes (blackout, session end, idle/underrun, `SET_OUTPUT` 0→1), v1 feature pass. Runs between the T11 arm step and the T11 hands steps | NICK-PC | doing | One combined table: step, UTC, `/api/live` verdict, peak bytes, lit/latched; final blackout | |
+| T7 | Runner step file `tools/walkthrough/live-session-v1.json` for T6/T11; camera verdict from `/api/live` as the pass check | CLOUD | doing | Simulator-validated (`walkthrough validate` + simulator run pass) | |
+| T8 | Camera latch detector: `EmissionSensor` trait, `latched` verdict, UI banner, manual E-stop check at ARM, GREEN-once wording | CLOUD | done | On `main`, tests pass | `5336530` |
+| T9 | Research note `docs/research/dark-output-and-estop-latch.md` and ROADMAP Gate 2B wording | CLOUD | done | On `main` | `dd415c5` |
+| T10 | Native MJPEG camera in the server: `--cam-url` → an `EmissionSensor` implementation, so Nick's PC needs no Python (branch `feat/cam-native`, Antigravity) | MICKEY | doing | Fixture verdicts match `camwatch.py`; `/api/live` shows `cam` with `--cam-url`; tests + clippy clean; never touches the output path | |
+| T11 | ONE bundled Nick session (`nick-gate`): keys ON, E-stop OUT, wait for the white light to flash twice, then GREEN once (again if it doesn't arm) → NICK-PC runs T6 hands-free → USB replug → E-stop pressed with light on → rest of Checklist B (burn framing) → aim the webcam at a fixed target in the beam path | NICK-HANDS | todo | Gate answered; each hands step marked DONE with a UTC time; camwatch sees the beam target | |
+| T12 | Webcam `:8770` at 1280×720, ≥ 10 fps, JPEG quality ~70, same `/stream` URL (today: 1920×1080 at ~1.9 fps, a server-side limit, not bandwidth) | NICK-PC | todo | MICKEY measures ≥ 10 fps over 10 s | |
+| T13 | Taildrop `lc-test-start-<UTC>.txt` to Mickey when a test begins and `lc-test-stop-<UTC>.txt` after the final blackout | NICK-PC | todo | Mickey's `rec.log` shows `REC START (Nick's PC: test start)` | |
+| T14 | Land Taildrop bundles from `~/Downloads` on `main` (rebase, cargo test, clippy, push) | MICKEY | doing | Each bundle's commits are on `origin/main` within 5 min of arriving | `02570bc` (green-button bundle) |
+| T15 | Auto-record the cam during tests (30 s pre-roll, per-frame UTC `.csv`), clips copied to iCloud Drive `LaserCube Recordings`; add the recorder to the repo as `tools/camrec/` | MICKEY | doing | A clip of the T11 session in iCloud Drive; recorder on `main` | Test clip 14:25:50 UTC saved and copied |
+| T16 | Match T1/T6 step times against the camwatch log; write lit/dark per step into T1 and T6 evidence | MICKEY | todo | Every T1/T6 step has a camwatch verdict | |
+| T17 | camwatch: stop the back-panel LEDs and Nick's hand reading as `beam` (peaks 65–102), using today's frames | MICKEY | todo | Dark frames 13:20–14:09 UTC read DARK; lit frames 12:54, 13:00 and 14:10 read LIGHT | |
+| T18 | Gate 3 simulator acceptance re-run on current `main` (Rust tests, UI checks, walkthrough window checks) | CLOUD | todo | All pass; results in `docs/verification/gate3-rerun-<date>/` | |
+| T19 | v1.0: ILDA test pattern cue (circle-in-square linearity and corner check), simulator-tested | CLOUD | todo | Cue renders in the simulator; unit test on point count and bounds | |
+| T20 | v1.0: per-diode colour calibration presets on top of `color_balance` (R/G/B max trim, threshold, gamma; 1.2W ≈ 200/300/700 mW). Start after T10 lands (shares `src/main.rs` and `src/ui/index.html`) | CLOUD | todo | Presets load in the UI; defaults byte-identical; tests pass | |
+| T21 | P1: hard runtime brightness ceiling while lit | DAVE | done | Dave's decision | 12-17: Dave approved all brightness and power levels, so no ceiling |
+| T22 | P2: burn speed floor (`0.25` units/s clamp vs honoring the `0.15` default) | DAVE | todo | Dave's decision recorded in `docs/decisions/P1-P2-options.md` | |
+| T23 | Identify the unknown process probing `:8766` on Nick's PC without a `Host` header | NICK-PC | todo | Process name and PID from `Get-NetTCPConnection` / `Get-Process`, written here | |
+| T24 | Davai `working/current-context.md` and Next Steps Board entries for 12-17 first light | MICKEY | blocked | Entries pushed | Mickey can't reach the Air or Dominic (its Tailscale sees only Nick's PC and `illixir`) |

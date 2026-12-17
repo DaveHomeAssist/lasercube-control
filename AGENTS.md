@@ -1,6 +1,6 @@
 # AGENTS.md: LaserCube 1.2W (Gen 1 USB) Control Interface
 
-> **Start here:** Read `STATUS.md` first. When you finish a task, mark it `done` in `TASKS.md`, append a one-line entry to the `STATUS.md` Log, and take the next `todo` task you own without waiting to be asked.
+> **Start here:** Read `STATUS.md`, then `TASKS.md`, the only work queue. Take the oldest `todo` row you own and set it to `doing`. When it passes its acceptance check, fill in the evidence, set it to `done`, update `STATUS.md` (now / next / blocked), then pull with rebase and push. Then take your next row without waiting to be asked.
 
 Last updated: 2026-12-17
 Status: Offline v1 Simulator Development (Gates 1 & 2 complete; Gate 3 in progress; live emission unverified)
