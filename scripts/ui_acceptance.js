@@ -516,6 +516,20 @@ async function goLive(page) {
       check('Clearing PAUSED re-enables ARM', !(await page.evaluate(() => document.getElementById('btnArm').disabled)));
     }
 
+    // ---- T72: relatch note after a hard BLACKOUT ----
+    {
+      const note = 'Hard BLACKOUT sent SET_OUTPUT(0). A US cube may stay dark until the green RESET is pressed again.';
+      await patchJson(page, '**/api/live', j => { j.relatch_risk = note; return j; });
+      await sleep(1200);
+      const r = await page.evaluate(() => ({ cls: document.getElementById('live').classList.contains('relatch'),
+        text: document.getElementById('lvVerdict').textContent, color: getComputedStyle(document.getElementById('lvVerdict')).color,
+        arm: document.getElementById('btnArm').disabled }));
+      check('Relatch note shows in amber after a hard BLACKOUT and blocks nothing', r.cls && r.text.includes('green RESET') && !/255, 31, 45/.test(r.color) && !r.arm, r.text.slice(0, 50));
+      await page.unroute('**/api/live');
+      await sleep(1200);
+      check('Relatch note clears when /api/live drops it', !(await page.evaluate(() => document.getElementById('live').classList.contains('relatch'))));
+    }
+
     // ---- T48: keyboard shortcuts help ----
     {
       const shown = () => page.evaluate(() => getComputedStyle(document.getElementById('keysHelp')).display !== 'none');

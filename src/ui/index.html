@@ -79,6 +79,8 @@
   .live.paused .live-verdict b { color: var(--amber); }
   @media (max-width: 720px) { .live.paused .live-verdict b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; } }
   .live.paused .live-verdict .label { color: var(--amber); }
+  .live.relatch .live-verdict b { color: var(--amber); }
+  .live.relatch { box-shadow: inset 0 -2px 0 var(--amber); }
   #maskList .mask-cell { min-width: 0; width: 100%; }
   #maskList .mask-del { padding: 2px 0; }
   /* Manual E-stop check at ARM (USB mode with no fresh camera). */
@@ -1839,6 +1841,10 @@ function renderLive(t) {
   document.getElementById('live').classList.toggle('paused', !!pausedReason);
   el('lvVerdict').textContent = pausedReason ? pausedReason.replace(/^PAUSED[:\s-]*/, 'PAUSED: ') : t.verdict;
   el('lvVerdict').title = pausedReason || '';
+  // T72: relatch note after a hard BLACKOUT on a USB cube (advisory, amber, blocks nothing).
+  const rl = !pausedReason && t.relatch_risk ? t.relatch_risk : '';
+  document.getElementById('live').classList.toggle('relatch', !!rl);
+  if (rl) { el('lvVerdict').textContent = 'Check: ' + rl; el('lvVerdict').title = rl; }
   if (wasPaused !== pausedReason && state) render(); else syncPauseArm();
   el('lvUsb').textContent = !t.usb_allowed ? 'SIM' : t.usb_connected ? 'Connected' : 'Not connected';
   el('lvOut').textContent = t.cube_output_enabled == null ? '-' : t.cube_output_enabled ? 'ON' : 'OFF';
