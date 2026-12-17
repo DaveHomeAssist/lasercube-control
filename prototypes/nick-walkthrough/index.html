@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>LaserCube · First Light Walkthrough (Preview)</title>
+<link rel="icon" href="data:,">
+<!--
+  PREVIEW ONLY. This page walks Nick through Gate 2 Checklist B (First Light)
+  one action at a time. It never arms or turns on the laser: arming stays the
+  operator console's two steps (ARM, then LASER ON).
+
+  The engine state shown here is simulated from what Nick confirms. The one
+  real action is NO / BLACKOUT: besides blacking out the preview it sends
+  POST /api/disarm to the engine on 127.0.0.1:8765, which the engine always
+  accepts (stopping output is the safe direction). Nothing else is sent.
+
+  Optional sound: put Nick's dubstep WAVs next to this file and name them in
+  SFX_FILES below (for example blackout: 'bass-drop.wav'). Any cue left empty
+  uses a short synthesized sound. M mutes.
+-->
+<style>
+  :root {
+    --bg: #07080b;
+    --glass: rgba(16, 19, 26, 0.62);
+    --hair: rgba(196, 210, 232, 0.09);
+    --hair-hi: rgba(196, 210, 232, 0.18);
+    --ink: #e3e9f2;
+    --ink-2: #aab4c3;
+    --muted: #6f7988;
+    --safe: #8eb3c8;
+    --amber: #ffb020;
+    --red: #ff1f2d;
+    --red-deep: #c4000f;
+    --cond: "Avenir Next Condensed", "DIN Condensed", "Bahnschrift", "Roboto Condensed", "Arial Narrow", system-ui, sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+    --t: 150ms;
+    --rim: var(--safe);
+  }
+  body[data-state="armed"] { --rim: var(--amber); }
+  body[data-state="live"] { --rim: var(--red); }
+
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; overflow: hidden; }
+  body {
+    background:
+      repeating-linear-gradient(0deg, rgba(255,255,255,0.016) 0 1px, transparent 1px 3px),
+      linear-gradient(rgba(196,210,232,0.025) 1px, transparent 1px) 0 0 / 48px 48px,
+      linear-gradient(90deg, rgba(196,210,232,0.025) 1px, transparent 1px) 0 0 / 48px 48px,
+      var(--bg);
+    color: var(--ink);
+    font-family: var(--cond);
+    -webkit-font-smoothing: antialiased;
+  }
+  button { font: inherit; color: inherit; }
+  :focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+
+  /* The whole window is the state signal: readable from across the room. */
+  .shell {
+    height: 100dvh;
+    display: grid;
+    grid-template-rows: auto auto minmax(0, 1fr) auto auto;
+    gap: clamp(8px, 1.4vh, 16px);
+    padding: clamp(10px, 1.8vh, 22px) clamp(10px, 1.8vw, 28px);
+    border: 6px solid var(--rim);
+    box-shadow: inset 0 0 40px color-mix(in srgb, var(--rim) 22%, transparent);
+    transition: border-color 180ms var(--ease), box-shadow 180ms var(--ease);
+  }
+  body[data-state="live"] .shell { animation: livePulse 1.6s ease-in-out infinite; }
+  @keyframes livePulse {
+    50% { box-shadow: inset 0 0 70px color-mix(in srgb, var(--red) 40%, transparent); }
+  }
+
+  /* top: state word + stage progress */
+  .top { display: flex; align-items: stretch; gap: clamp(8px, 1.2vw, 16px); min-width: 0; }
+  .state {
+    flex: none; display: flex; flex-direction: column; justify-content: center;
+    padding: 6px clamp(12px, 1.6vw, 22px); border-radius: 4px;
+    border: 2px solid var(--rim);
+    color: var(--rim);
+    min-width: clamp(150px, 18vw, 300px);
+    transition: color var(--t) var(--ease), border-color var(--t) var(--ease), background var(--t) var(--ease);
+  }
+  body[data-state="armed"] .state { background: var(--amber); color: #0a0b0e; }
+  body[data-state="live"] .state { background: var(--red); color: #fff; box-shadow: 0 0 24px rgba(255,31,45,0.45); }
+  .state .k { font-size: clamp(10px, 1.2vh, 12px); font-weight: 700; letter-spacing: 0.24em; opacity: 0.8; }
+  .state .v { font-size: clamp(26px, 4.6vh, 48px); font-weight: 800; letter-spacing: 0.08em; line-height: 1; }
+  .preview-tag {
+    font-size: clamp(9px, 1.1vh, 11px); letter-spacing: 0.2em; font-weight: 700; color: var(--muted);
+    align-self: center; text-align: right; max-width: 22ch; line-height: 1.3;
+  }
+
+  .stages { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+  .stage {
+    position: relative; overflow: hidden;
+    border: 1px solid var(--hair-hi); border-radius: 3px; background: rgba(0,0,0,0.35);
+    padding: 6px 10px; display: flex; flex-direction: column; justify-content: space-between; min-width: 0;
+  }
+  .stage .n { font-family: var(--mono); font-size: clamp(10px, 1.2vh, 12px); color: var(--muted); }
+  .stage .name {
+    font-size: clamp(11px, 1.7vh, 17px); font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink-2);
+  }
+  /* waveform-style fill: one tick per step */
+  .ticks { display: flex; gap: 2px; height: 6px; margin-top: 4px; }
+  .ticks i { flex: 1; background: rgba(196,210,232,0.12); border-radius: 1px; transition: background var(--t) var(--ease); }
+  .ticks i.done { background: var(--ink-2); }
+  .ticks i.now { background: var(--ink); box-shadow: 0 0 6px rgba(227,233,242,0.6); }
+  .stage.current { border-color: var(--ink); background: rgba(196,210,232,0.08); }
+  .stage.current .name { color: var(--ink); }
+  .stage.cleared .name { color: var(--ink-2); }
+
+  .stage-strip { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; color: var(--muted); }
+  .stage-strip b { color: var(--ink-2); font-size: clamp(12px, 1.8vh, 18px); letter-spacing: 0.2em; text-transform: uppercase; }
+  .stage-strip span { font-family: var(--mono); font-size: clamp(11px, 1.5vh, 14px); }
+
+  /* centre: one oversized instruction card + badge rail */
+  .middle { min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: clamp(8px, 1.2vw, 16px); }
+  .card {
+    min-height: 0; overflow: hidden;
+    border: 1px solid var(--hair-hi); border-radius: 6px;
+    background: linear-gradient(180deg, rgba(20,24,32,0.75), rgba(10,12,17,0.75));
+    backdrop-filter: blur(12px);
+    padding: clamp(14px, 3vh, 40px) clamp(16px, 3vw, 48px);
+    display: flex; flex-direction: column; justify-content: center; gap: clamp(8px, 1.8vh, 20px);
+  }
+  .card .step-no { font-family: var(--mono); font-size: clamp(12px, 1.8vh, 18px); color: var(--muted); letter-spacing: 0.06em; }
+  .card h1 {
+    margin: 0; font-size: clamp(30px, min(8.4vh, 6.4vw), 104px); line-height: 0.98;
+    font-weight: 800; letter-spacing: 0.03em; text-transform: uppercase; text-wrap: balance;
+  }
+  .card .detail { margin: 0; font-family: var(--cond); font-size: clamp(15px, min(2.6vh, 2.2vw), 28px); color: var(--ink-2); line-height: 1.25; max-width: 48ch; }
+  .card .expect {
+    display: flex; gap: 12px; align-items: baseline;
+    font-size: clamp(14px, min(2.4vh, 2vw), 24px); line-height: 1.25;
+    border-left: 3px solid var(--ink-2); padding-left: 12px;
+  }
+  .card .expect b { flex: none; font-size: 0.7em; letter-spacing: 0.2em; color: var(--muted); padding-top: 0.2em; }
+  .card .quip { font-size: clamp(12px, 1.6vh, 15px); color: var(--muted); letter-spacing: 0.08em; font-style: italic; }
+  .card.enter { animation: cardIn 180ms var(--ease); }
+  @keyframes cardIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+  .badges {
+    min-height: 0; overflow: hidden;
+    display: flex; flex-direction: column; gap: 6px; width: clamp(150px, 15vw, 220px);
+  }
+  .badges h2 { margin: 0 0 2px; font-size: 11px; letter-spacing: 0.22em; color: var(--muted); font-weight: 700; }
+  .badge {
+    display: flex; align-items: center; gap: 10px;
+    border: 1px solid var(--hair); border-radius: 4px; padding: 8px 10px;
+    color: var(--muted); background: rgba(0,0,0,0.3);
+    font-size: clamp(11px, 1.5vh, 14px); font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase;
+    transition: color var(--t) var(--ease), border-color var(--t) var(--ease), box-shadow var(--t) var(--ease);
+  }
+  .badge svg { flex: none; width: 22px; height: 22px; }
+  .badge.got { color: var(--ink); border-color: rgba(220,232,250,0.6); box-shadow: 0 0 14px rgba(196,210,232,0.14); }
+  .badge.pop { animation: pop 420ms var(--ease); }
+  @keyframes pop { 30% { transform: scale(1.06); } }
+
+  /* the pads */
+  .pads { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(8px, 1.2vw, 16px); }
+  .pad {
+    min-height: clamp(64px, 13vh, 150px); border-radius: 6px; cursor: pointer;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+    font-weight: 800; letter-spacing: 0.2em; text-transform: uppercase;
+    font-size: clamp(18px, min(4vh, 3vw), 40px);
+    transition: transform 120ms var(--ease), filter var(--t) var(--ease), background var(--t) var(--ease);
+  }
+  .pad:active { transform: translateY(1px); }
+  .pad small { font-family: var(--mono); font-weight: 400; font-size: clamp(10px, 1.3vh, 13px); letter-spacing: 0.08em; opacity: 0.8; text-transform: none; }
+  .pad-yes {
+    background: linear-gradient(180deg, rgba(196,210,232,0.16), rgba(196,210,232,0.06));
+    border: 2px solid rgba(220,232,250,0.55); color: var(--ink);
+  }
+  .pad-yes:hover { background: linear-gradient(180deg, rgba(196,210,232,0.24), rgba(196,210,232,0.1)); }
+  .pad-no {
+    background: linear-gradient(180deg, #ff2a37, var(--red-deep));
+    border: 2px solid #ff5a63; color: #fff;
+    box-shadow: 0 0 0 1px rgba(0,0,0,0.6), 0 6px 22px rgba(255,31,45,0.28);
+  }
+  .pad-no:hover { filter: brightness(1.08); }
+
+  /* telemetry deck */
+  .deck {
+    display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 1px;
+    background: var(--hair); border: 1px solid var(--hair); border-radius: 4px; overflow: hidden;
+  }
+  .cell { background: #0b0d12; padding: 6px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .cell .label { font-size: 10px; font-weight: 700; letter-spacing: 0.2em; color: var(--muted); }
+  .cell .v { font-family: var(--mono); font-variant-numeric: tabular-nums slashed-zero; font-size: clamp(13px, 1.9vh, 18px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ramp { display: flex; gap: 3px; margin-top: 3px; }
+  .ramp i { flex: 1; height: 8px; border-radius: 1px; background: rgba(196,210,232,0.1); position: relative; }
+  .ramp i.on { background: var(--ink-2); }
+  .ramp-labels { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 9px; color: var(--muted); }
+  .hb { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--safe); margin-right: 8px; vertical-align: middle; animation: breathe 2.4s ease-in-out infinite; }
+  @keyframes breathe { 50% { opacity: 0.35; } }
+  .controls-hint { font-size: 11px; color: var(--muted); letter-spacing: 0.12em; display: flex; gap: 14px; justify-content: flex-end; align-items: center; flex-wrap: wrap; }
+  .kbd { font-family: var(--mono); padding: 1px 5px; border: 1px solid var(--hair-hi); border-radius: 2px; color: var(--ink-2); }
+  .mute { min-height: 44px; min-width: 44px; padding: 0 12px; background: transparent; border: 1px solid var(--hair-hi); border-radius: 3px; cursor: pointer; letter-spacing: 0.14em; font-size: 11px; font-weight: 700; color: var(--ink-2); }
+
+  /* blackout / finished overlay sits on the card only, never over the pads */
+  .card.halt { border-color: rgba(255,90,99,0.7); }
+  .card .resume { align-self: flex-start; min-height: 52px; padding: 0 22px; border-radius: 4px; border: 2px solid rgba(220,232,250,0.55); background: rgba(196,210,232,0.1); cursor: pointer; font-weight: 800; letter-spacing: 0.18em; text-transform: uppercase; font-size: clamp(14px, 2vh, 20px); }
+
+  /* phone: stack, badges become a row of dots */
+  @media (max-width: 760px) {
+    .shell { border-width: 5px; gap: 8px; padding: 8px; }
+    .top { flex-wrap: wrap; }
+    .state { min-width: 0; flex: 1; }
+    .preview-tag { display: none; }
+    .stages { flex-basis: 100%; order: 2; }
+    .stage { padding: 4px 6px; }
+    .stage .name { font-size: 9px; letter-spacing: 0.06em; }
+    .stage .n { display: none; }
+    .middle { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+    .badges { width: auto; flex-direction: row; overflow: hidden; }
+    .badges h2 { display: none; }
+    .badge { flex: 1; justify-content: center; padding: 6px 2px; }
+    .badge span { display: none; }
+    .card h1 { font-size: clamp(26px, 8.6vw, 44px); }
+    .card .detail { font-size: 15px; }
+    .card .expect { font-size: 14px; }
+    .card .quip { display: none; }
+    .pads { grid-template-columns: 1fr 1fr; }
+    .pad { min-height: 72px; font-size: 17px; letter-spacing: 0.12em; }
+    .deck { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .deck .c-ramp { display: none; }
+    .controls-hint .keys { display: none; }
+  }
+  /* 32:9: instruction left, pads as a tall column right */
+  @media (min-aspect-ratio: 21/9) and (min-width: 1800px) {
+    .shell { grid-template-columns: minmax(0, 1fr) 520px; grid-template-rows: auto auto minmax(0, 1fr) auto; }
+    .top, .stage-strip { grid-column: 1 / -1; }
+    .middle { grid-column: 1; grid-row: 3 / span 2; }
+    .pads { grid-column: 2; grid-row: 3; grid-template-columns: 1fr; }
+    .pad { min-height: 0; }
+    .deck { grid-column: 2; grid-row: 4; grid-template-columns: 1fr 1fr; }
+    .controls-hint { grid-column: 1 / -1; }
+    .card h1 { font-size: clamp(60px, 13vh, 150px); }
+    .card .detail { font-size: clamp(20px, 4vh, 36px); max-width: 60ch; }
+    .card .expect { font-size: clamp(18px, 3.6vh, 32px); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition-duration: 0ms !important; }
+  }
+</style>
+</head>
+<body data-state="safe">
+<div class="shell">
+  <header class="top">
+    <div class="state" role="status" aria-live="assertive" aria-label="Laser state">
+      <span class="k">LASER</span>
+      <span class="v" id="stateWord">SAFE</span>
+    </div>
+    <nav class="stages" id="stages" aria-label="Walkthrough stages"></nav>
+    <div class="preview-tag">PREVIEW · SIMULATED STATE · NEVER ARMS THE LASER</div>
+  </header>
+
+  <div class="stage-strip"><b id="stageName">Preflight</b><span id="progress">Step 1 / 20</span></div>
+
+  <section class="middle">
+    <article class="card" id="card" aria-live="polite"></article>
+    <aside class="badges" id="badges" aria-label="Badges earned"><h2>BADGES</h2></aside>
+  </section>
+
+  <div class="pads">
+    <button class="pad pad-yes" id="btnYes">Yes · Confirmed<small>Enter</small></button>
+    <button class="pad pad-no" id="btnNo" aria-keyshortcuts="Space Escape N">No · Blackout<small>Space / Esc</small></button>
+  </div>
+
+  <footer class="deck">
+    <div class="cell"><span class="label">STATE</span><span class="v" id="tState">DISARMED</span></div>
+    <div class="cell"><span class="label">CAP %</span><span class="v" id="tCap">10%</span></div>
+    <div class="cell c-ramp"><span class="label">RAMP</span>
+      <div class="ramp" id="ramp"><i></i><i></i><i></i><i></i></div>
+      <div class="ramp-labels"><span>10</span><span>15</span><span>20</span><span>25</span></div>
+    </div>
+    <div class="cell"><span class="label">CLIPPED PTS</span><span class="v" id="tClip">0</span></div>
+    <div class="cell"><span class="label">HEARTBEAT</span><span class="v"><span class="hb"></span><span id="tHb">OK</span></span></div>
+  </footer>
+  <div class="controls-hint">
+    <span class="keys"><span class="kbd">Enter</span> yes · <span class="kbd">Space</span>/<span class="kbd">Esc</span> blackout · <span class="kbd">M</span> mute · <span class="kbd">R</span> restart</span>
+    <span id="realNote">Blackout also sends POST /api/disarm to 127.0.0.1:8765</span>
+    <button class="mute" id="btnMute" aria-pressed="false">SOUND ON</button>
+  </div>
+</div>
+
+<script>
+// state after = what the console should show once Nick has done the step.
+// 'safe' = DISARMED, 'armed' = ARMED (blanked), 'live' = LASER ON.
+const STAGES = ['Preflight', 'First Light', 'Kill Switches', 'Zones', 'Ramp'];
+const BADGES = [
+  { id: 'eyes', name: 'Eyewear Locked', stage: 0, icon: '<path d="M2 11c3-4 17-4 20 0M3 11a3.5 3.5 0 0 0 7 0M14 11a3.5 3.5 0 0 0 7 0M10 11h4"/>' },
+  { id: 'light', name: 'First Light', stage: 1, icon: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6"/><circle cx="12" cy="12" r="2.5"/>' },
+  { id: 'kill', name: 'Kill-Switch Ninja', stage: 2, icon: '<circle cx="12" cy="12" r="8"/><path d="M12 7v6"/>' },
+  { id: 'horizon', name: 'Horizon Guard', stage: 3, icon: '<path d="M3 15h18M6 15l3-6 3 4 3-7 3 9"/>' },
+  { id: 'cert', name: 'Set Certified', stage: 4, icon: '<path d="M5 12l4 4 10-10"/>' },
+];
+const STEPS = [
+  // PREFLIGHT
+  { s: 0, h: 'Eyewear on', d: 'Everyone in the room puts on OD4+ glasses rated for 635, 520 and 445 nm.', x: 'Every pair of eyes is covered.', after: 'safe', cap: 10, q: 'No glasses, no drop.' },
+  { s: 0, h: 'Clear the beam path', d: 'Mirrors, glass and anything shiny out of the way. Aim at a matte wall, above head height.', x: 'Nothing reflective between the cube and the wall.', after: 'safe', cap: 10 },
+  { s: 0, h: 'Press E-stop in. Keys off.', d: 'Hand stays on the E-stop from here on.', x: 'E-stop pushed in, both keys OFF.', after: 'safe', cap: 10, q: 'Your hand lives on that button tonight.' },
+  { s: 0, h: 'Check the console', d: 'Console says DISARMED. Dimmer 10% or less. Cue 1, Test Grid.', x: 'DISARMED · 10% · Test Grid.', after: 'safe', cap: 10 },
+  // FIRST LIGHT
+  { s: 1, h: 'Keys on. Release E-stop.', d: 'Software is still DISARMED, so this must stay dark.', x: 'ZERO light from the cube.', after: 'safe', cap: 10, q: 'Silence before the drop.' },
+  { s: 1, h: 'Console: press 1. ARM', d: 'Step one of two. Output stays blanked.', x: 'Console turns amber. Still no light.', after: 'armed', cap: 10 },
+  { s: 1, h: 'Console: press 2. LASER ON', d: 'Step two. 10% moving test grid.', x: 'A dim moving grid on the wall. Nothing else.', after: 'live', cap: 10, q: 'There it is.' },
+  // KILL SWITCHES
+  { s: 2, h: 'Press the E-stop', d: 'Hit it like you mean it.', x: 'Light cuts instantly.', after: 'live-estop', cap: 10, q: 'Cut the beam like a hard deck stop.' },
+  { s: 2, h: 'Disarm, then release E-stop', d: 'Press BLACKOUT on the console, then pull the E-stop back out.', x: 'Console DISARMED. Light stays off.', after: 'safe', cap: 10 },
+  { s: 2, h: 'Re-arm: ARM, then LASER ON', d: 'Back to the 10% test grid.', x: 'Moving grid on the wall.', after: 'live', cap: 10 },
+  { s: 2, h: 'Press Space on the console', d: 'The keyboard blackout.', x: 'Light blanks instantly. Console DISARMED.', after: 'safe', cap: 10 },
+  { s: 2, h: 'Re-arm: ARM, then LASER ON', d: 'Grid back on the wall.', x: 'Moving grid on the wall.', after: 'live', cap: 10 },
+  { s: 2, h: 'Unplug the USB cable', d: 'Pull the Micro-USB out of the cube.', x: 'Light blanks instantly. Plug back in: stays DISARMED.', after: 'safe', cap: 10, q: 'Unplug = mute. Always.' },
+  { s: 2, h: 'Re-arm: ARM, then LASER ON', d: 'One more kill path to prove.', x: 'Moving grid on the wall.', after: 'live', cap: 10 },
+  { s: 2, h: 'Close the console tab', d: 'Close the browser tab running the console.', x: 'Light blanks within 1.5 seconds.', after: 'safe', cap: 10 },
+  // ZONES
+  { s: 3, h: 'Re-open console, go live', d: 'ARM, then LASER ON. 10% test grid.', x: 'Moving grid on the wall.', after: 'live', cap: 10 },
+  { s: 3, h: 'Check the zone edges', d: 'The grid should stop at the keep-in box you set in the simulator.', x: 'No light outside the box on the wall.', after: 'live', cap: 10, clip: true },
+  { s: 3, h: 'Check the horizon floor', d: 'Nothing below the floor line. Look at head height and below.', x: 'Beam never drops below the line.', after: 'live', cap: 10, clip: true, q: 'Crowd stays in the dark. Literally.' },
+  // RAMP
+  { s: 4, h: 'Console: dimmer to 15%', d: 'One small step. Watch the wall and the cube.', x: 'Brighter grid. No hot spots, no reflections.', after: 'live', cap: 15 },
+  { s: 4, h: 'Console: dimmer to 20%', d: 'Same checks.', x: 'Brighter grid. No hot spots, no reflections.', after: 'live', cap: 20 },
+  { s: 4, h: 'Console: dimmer to 25%', d: 'Last step for tonight.', x: 'Clean grid. Nothing unexpected.', after: 'live', cap: 25, q: 'Build-up complete.' },
+  { s: 4, h: 'Blackout. Keys off.', d: 'Press BLACKOUT on the console, then turn both keys OFF.', x: 'DISARMED, keys OFF, room dark.', after: 'safe', cap: 25 },
+];
+
+const $ = id => document.getElementById(id);
+let i = 0;
+let halted = false;
+let finished = false;
+let sim = { state: 'safe', cap: 10, clip: 0 };
+const earned = new Set();
+
+// ---------- sound ----------
+// Fill in with WAV file names from this folder; empty entries use synthesized cues.
+const SFX_FILES = { step: '', stage: '', armed: '', live: '', blackout: '', done: '' };
+let muted = false;
+let actx = null;
+const wavs = {};
+Object.entries(SFX_FILES).forEach(([n, file]) => {
+  if (!file) return;
+  const a = new Audio(file);
+  a.preload = 'auto';
+  a.addEventListener('canplaythrough', () => { wavs[n] = a; }, { once: true });
+});
+function synth(kind) {
+  actx ||= new (window.AudioContext || window.webkitAudioContext)();
+  const t = actx.currentTime;
+  const o = actx.createOscillator(), g = actx.createGain();
+  o.connect(g); g.connect(actx.destination);
+  const env = (peak, dur) => { g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + dur); o.start(t); o.stop(t + dur + 0.02); };
+  if (kind === 'blackout') { o.type = 'sawtooth'; o.frequency.setValueAtTime(220, t); o.frequency.exponentialRampToValueAtTime(30, t + 0.5); env(0.35, 0.55); }
+  else if (kind === 'live') { o.type = 'square'; o.frequency.setValueAtTime(110, t); o.frequency.exponentialRampToValueAtTime(880, t + 0.35); env(0.12, 0.4); }
+  else if (kind === 'armed') { o.type = 'triangle'; o.frequency.setValueAtTime(330, t); o.frequency.linearRampToValueAtTime(440, t + 0.2); env(0.18, 0.25); }
+  else if (kind === 'stage' || kind === 'done') { o.type = 'sine'; o.frequency.setValueAtTime(55, t); o.frequency.exponentialRampToValueAtTime(40, t + 0.6); env(0.5, 0.7); }
+  else { o.type = 'sine'; o.frequency.setValueAtTime(880, t); env(0.08, 0.08); }
+}
+function sfx(kind) {
+  if (muted) return;
+  try {
+    if (wavs[kind]) { const a = wavs[kind].cloneNode(); a.play().catch(() => synth(kind)); }
+    else synth(kind);
+  } catch (_) {}
+}
+
+// ---------- render ----------
+const stageSteps = STAGES.map((_, s) => STEPS.map((st, k) => [st, k]).filter(([st]) => st.s === s).map(([, k]) => k));
+function buildStatic() {
+  $('stages').innerHTML = STAGES.map((name, s) =>
+    `<div class="stage" id="stage${s}"><span class="n">0${s + 1}</span><span class="name">${name}</span>` +
+    `<span class="ticks">${stageSteps[s].map(k => `<i data-k="${k}"></i>`).join('')}</span></div>`).join('');
+  $('badges').insertAdjacentHTML('beforeend', BADGES.map(b =>
+    `<div class="badge" id="badge-${b.id}" title="${b.name}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${b.icon}</svg><span>${b.name}</span></div>`).join(''));
+}
+
+function setState(st) {
+  // 'live-estop' = the console still says LASER ON but the E-stop has cut the light.
+  sim.state = st;
+  // E-stop in with the console still LASER ON is not safe: releasing it brings light back.
+  const look = (st === 'live' || st === 'live-estop') ? 'live' : st === 'armed' ? 'armed' : 'safe';
+  if (document.body.dataset.state !== look) {
+    document.body.dataset.state = look;
+    if (look === 'live') sfx('live'); else if (look === 'armed') sfx('armed');
+  }
+  $('stateWord').textContent = st === 'live' ? `LIVE ${sim.cap}%` : st === 'armed' ? 'ARMED' : st === 'live-estop' ? 'E-STOP' : 'SAFE';
+  $('tState').textContent = st === 'live' ? 'LASER ON' : st === 'armed' ? 'ARMED' : st === 'live-estop' ? 'LASER ON · E-STOP IN' : 'DISARMED';
+}
+
+function render() {
+  const card = $('card');
+  card.classList.remove('enter'); void card.offsetWidth; card.classList.add('enter');
+  card.classList.toggle('halt', halted);
+  STAGES.forEach((_, s) => {
+    const el = $('stage' + s);
+    const cur = !finished && STEPS[i].s === s;
+    el.classList.toggle('current', cur);
+    el.classList.toggle('cleared', finished || stageSteps[s].every(k => k < i));
+    el.querySelectorAll('i').forEach(t => {
+      const k = +t.dataset.k;
+      t.className = (finished || k < i) ? 'done' : (k === i ? 'now' : '');
+    });
+  });
+  $('tCap').textContent = sim.cap + '%';
+  document.querySelectorAll('#ramp i').forEach((r, n) => r.classList.toggle('on', sim.cap >= [10, 15, 20, 25][n]));
+  $('tClip').textContent = sim.clip;
+  $('btnYes').disabled = halted || finished;
+
+  if (finished) {
+    $('stageName').textContent = 'Complete';
+    $('progress').textContent = `${STEPS.length} / ${STEPS.length}`;
+    card.innerHTML = `<div class="step-no">GATE 2 · CHECKLIST B</div><h1>Set certified</h1>
+      <p class="detail">Every kill path, zone and ramp step confirmed. Record it in the Gate 2 checklist before any show.</p>
+      <button class="resume" id="btnRestart">Start over</button>`;
+    $('btnRestart').onclick = restart;
+    return;
+  }
+  const st = STEPS[i];
+  $('stageName').textContent = STAGES[st.s];
+  $('progress').textContent = `Step ${i + 1} / ${STEPS.length}`;
+  if (halted) {
+    card.innerHTML = `<div class="step-no">STEP ${i + 1} PAUSED</div><h1>Blacked out</h1>
+      <p class="detail">Output is off. Check the console says DISARMED and the room is dark before carrying on.</p>
+      <div class="expect"><b>NEXT</b><span>Restart the ${STAGES[st.s]} stage from its first step.</span></div>
+      <button class="resume" id="btnResume">Restart ${STAGES[st.s]}</button>`;
+    $('btnResume').onclick = resume;
+    return;
+  }
+  card.innerHTML = `<div class="step-no">STEP ${i + 1} · ${STAGES[st.s].toUpperCase()}</div>
+    <h1>${st.h}</h1><p class="detail">${st.d}</p>
+    <div class="expect"><b>EXPECT</b><span>${st.x}</span></div>
+    ${st.q ? `<div class="quip">${st.q}</div>` : ''}`;
+}
+
+// ---------- actions ----------
+function yes() {
+  if (halted || finished) return;
+  const st = STEPS[i];
+  sim.cap = st.cap;
+  if (st.clip) sim.clip += 120 + Math.floor(Math.random() * 80);
+  setState(st.after);
+  const lastOfStage = i === STEPS.length - 1 || STEPS[i + 1].s !== st.s;
+  if (lastOfStage) {
+    const b = BADGES.find(x => x.stage === st.s);
+    if (b && !earned.has(b.id)) {
+      earned.add(b.id);
+      const el = $('badge-' + b.id);
+      el.classList.add('got', 'pop');
+      setTimeout(() => el.classList.remove('pop'), 500);
+    }
+  }
+  if (i === STEPS.length - 1) { finished = true; sfx('done'); }
+  else { sfx(lastOfStage ? 'stage' : 'step'); i++; }
+  setState(sim.state);
+  render();
+}
+
+function blackout() {
+  // Real, safe-direction request: the engine always accepts /api/disarm.
+  const note = $('realNote');
+  fetch('http://127.0.0.1:8765/api/disarm', { method: 'POST', mode: 'no-cors', body: '{}' })
+    .then(() => { note.textContent = 'Blackout sent to engine on :8765'; })
+    .catch(() => { note.textContent = 'Engine on :8765 not reachable: use the console BLACKOUT too'; });
+  sfx('blackout');
+  halted = !finished;
+  setState('safe');
+  render();
+}
+
+function resume() {
+  halted = false;
+  i = stageSteps[STEPS[i].s][0];
+  setState('safe');
+  render();
+  $('btnYes').focus();
+}
+
+function restart() {
+  i = 0; halted = false; finished = false;
+  sim = { state: 'safe', cap: 10, clip: 0 };
+  earned.clear();
+  document.querySelectorAll('.badge').forEach(b => b.classList.remove('got'));
+  setState('safe');
+  render();
+  $('btnYes').focus();
+}
+
+$('btnYes').onclick = yes;
+$('btnNo').onclick = blackout;
+$('btnMute').onclick = () => {
+  muted = !muted;
+  $('btnMute').textContent = muted ? 'SOUND OFF' : 'SOUND ON';
+  $('btnMute').setAttribute('aria-pressed', String(muted));
+};
+document.addEventListener('keydown', e => {
+  if (e.repeat) return;
+  if (e.key === ' ' || e.key === 'Escape' || e.key === 'n' || e.key === 'N') { e.preventDefault(); blackout(); }
+  else if (e.key === 'Enter' && document.activeElement === document.body) { e.preventDefault(); yes(); }
+  else if (e.key === 'm' || e.key === 'M') $('btnMute').click();
+  else if (e.key === 'r' || e.key === 'R') restart();
+});
+
+buildStatic();
+setState('safe');
+render();
+</script>
+</body>
+</html>
