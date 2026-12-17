@@ -30,7 +30,7 @@ Build a **safety-first, cross-platform Class 4 laser show and engraving controll
 - **Reusable Operator Walkthrough Runner (`src/walkthrough/*`, `tools/walkthrough/`):** Step-file runner (`walkthrough run / plan / validate`), CDJ-style fullscreen console prompter (`--prompter window`), and non-blocking dubstep SFX cues.
 
 ### Remaining to Close v0.9
-- **Gate 2B (First Light):** Hardware emission is proven healthy via LaserOS `0.18.6` (`2026-12-17`, see `docs/verification/gate2b-12-17/NOTES.md`). **Active blocker:** black-samples bug in our server-to-USB path (every USB sample written as `r=g=b=0`; fix in progress on branch `fix/black-samples`, not yet landed). Land the fix, complete Checklist B on Nick's PC, and archive verification evidence.
+- **Gate 2B (First Light):** Hardware emission is proven healthy via LaserOS `0.18.6` (cam `12:54 UTC`). Landed on `main` (`772e757`): black-samples fix (`65f99b6`), live monitor `GET /api/live` (`feba10f`), `nick-gate.ps1` snooze pop-up (`30a006c`), dimmer-stall fix (`62f9a39`), and `tools/camwatch` beam detector (`772e757`). At `~13:20 UTC`, `:8766` (USB) at `10%` showed no light (leading hypothesis: diode lasing threshold at green byte `26/255`); `30%` (byte `77`) and `50%` (byte `128`) repeats are pending on Nick's PC (see `docs/verification/gate2b-12-17/NOTES.md`).
 - Re-run **Checklist A** on latest `main`, switch Nick's PC to the reusable runner, and rebuild the `8765` simulator with `--allow-host`.
 - Resolve open decisions (see `docs/decisions/P1-P2-options.md`):
   - **P1 (before shows):** Hard runtime brightness ceiling while the laser is on (preventing OSC from jumping to 100%).
