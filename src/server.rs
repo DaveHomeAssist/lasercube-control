@@ -50,7 +50,7 @@ pub struct AppState {
     pub usb: Mutex<UsbOutputManager>,
     /// Live monitor telemetry, readable without the `usb` lock.
     pub live: SharedLive,
-    /// Optional camera evidence for `/api/live` (camwatch log, or none).
+    /// Optional camera evidence for `/api/live` (`--cam-url`, `--camwatch-log`, or none).
     pub camera: Box<dyn EmissionSensor>,
     /// How long lit data has been flowing, for the E-stop latch check.
     pub lit_clock: LitClock,
@@ -116,13 +116,13 @@ pub struct EngineInner {
 impl AppState {
     #[cfg(test)]
     pub fn new(allow_usb: bool, osc_port: u16) -> Arc<Self> {
-        Self::with_camwatch_log(allow_usb, osc_port, None)
+        Self::with_camera(allow_usb, osc_port, Box::new(NoCamera))
     }
 
-    pub fn with_camwatch_log(
+    pub fn with_camera(
         allow_usb: bool,
         osc_port: u16,
-        camwatch_log: Option<PathBuf>,
+        camera: Box<dyn EmissionSensor>,
     ) -> Arc<Self> {
         let now = Instant::now();
         let safety = SharedSafety::default();
@@ -135,10 +135,7 @@ impl AppState {
             osc_port,
             usb: Mutex::new(usb),
             live,
-            camera: match camwatch_log {
-                Some(path) => Box::new(CamwatchLog { path }),
-                None => Box::new(NoCamera),
-            },
+            camera,
             lit_clock: LitClock::default(),
             inner: Mutex::new(EngineInner {
                 op_mode: OperatorMode::Show,
@@ -773,10 +770,18 @@ pub fn run_server(
     osc_feedback: &[String],
     allow_host: &[String],
     camwatch_log: Option<PathBuf>,
+    cam_url: Option<String>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let extra_hosts: Arc<[String]> = validate_allow_hosts(allow_usb, allow_host)?.into();
     let feedback_targets = resolve_targets(osc_feedback, osc_port)?;
-    let state = AppState::with_camwatch_log(allow_usb, osc_port, camwatch_log);
+    let camera: Box<dyn EmissionSensor> = if let Some(url) = cam_url {
+        Box::new(crate::cam::MjpegCamera::spawn(url))
+    } else if let Some(path) = camwatch_log {
+        Box::new(CamwatchLog { path })
+    } else {
+        Box::new(NoCamera)
+    };
+    let state = AppState::with_camera(allow_usb, osc_port, camera);
     *state.osc_feedback.lock().unwrap() = feedback_targets.iter().map(|a| a.to_string()).collect();
     state.log_event(
         EventSource::Engine,
@@ -1789,7 +1794,7 @@ mod tests {
     #[test]
     fn run_server_refuses_allow_host_with_allow_usb_before_binding() {
         // Fails during argument validation: no USB connect, no socket bind.
-        let err = run_server(0, 0, true, &[], &["100.123.118.113:8765".to_string()], None).unwrap_err();
+        let err = run_server(0, 0, true, &[], &["100.123.118.113:8765".to_string()], None, None).unwrap_err();
         assert!(err.to_string().contains("cannot be combined with --allow-usb"), "{err}");
     }
 
