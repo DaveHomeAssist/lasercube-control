@@ -175,6 +175,15 @@ impl LaserCubeTransport for FakeCubeTransport {
             lit,
             pps,
         });
+        drop(s);
+        // T124: pace like the real cube, which NAK-blocks once its ring is full
+        // (samples / pps seconds per frame). Without this the session thread
+        // spins millions of writes a second while holding this mutex, and on
+        // Windows (unfair locks) the test thread could not read the counters
+        // inside its 2 s waits. Sleep outside the lock.
+        if pps > 0 && !samples.is_empty() {
+            std::thread::sleep(Duration::from_secs_f64(samples.len() as f64 / pps as f64).max(Duration::from_millis(1)));
+        }
         Ok(pps)
     }
 
