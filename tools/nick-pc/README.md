@@ -54,3 +54,21 @@ The first line is `Done`, or `Error: ...` (exit code 1) if it could not run. Eac
 
 Testing: `-SnapshotPng C:\temp\gate.png` writes `gate-1-gate.png`, `gate-2-gate-again.png` and `gate-3-steps.png` without waiting or playing a sound, then exits. `-FastSnoozeForTest` turns the 5 and 30 min snoozes into 5 and 30 seconds.
 
+
+
+## Update Nick's PC in one command (update.ps1)
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\nickt\Code\lasercube-control\tools\nick-pc\update.ps1
+```
+
+| Step | What it does |
+|---|---|
+| Safety check | Refuses (exit 1, touches nothing) if any `--allow-usb` engine or walkthrough is running, any other lasercube-control process is open, or the engine on 8765 has USB allowed |
+| Pull | `main` only, clean tracked files only, `git merge --ff-only origin/main` |
+| Stop old simulator | `POST /api/blackout`, then stops the `serve` on 8765 (Windows locks the exe while it runs) |
+| Build + test | `cargo build --release`, `cargo test` (logs in `logs\update-build.txt`, `logs\update-tests.txt`) |
+| Restart | `target\release\lasercube-control.exe serve --port 8765 --osc-port 9000 --allow-host 100.123.118.113:8765`, hidden, logs in `logs\serve-8765-*.txt`; confirms `allow_usb=false` and DISARMED, otherwise blacks out and stops it |
+| Summary | Commit, pull result, build, tests, simulator, and every PAUSED line (STATUS.md or a PAUSED file) |
+
+It never arms, never sends anything but `/api/blackout`, and never passes `--allow-usb`. If the build or tests fail, the simulator still comes back (on the old binary if the build failed) and the script exits 1 naming the step. Options: `-SkipTests`, `-NoRestart`, `-Port`, `-OscPort`, `-AllowHost`. It does not change the logon autostart item.
