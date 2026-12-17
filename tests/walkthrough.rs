@@ -469,7 +469,7 @@ fn mini_cam_run(tag: &str, port: u16, pick: fn(&str) -> &'static str) -> (i32, S
 
 #[test]
 fn camera_light_passes_and_records_no_relatch() {
-    let (code, tl, ev) = mini_cam_run("cam-light", 18_861, |_| "LIGHT(beam)");
+    let (code, tl, ev) = mini_cam_run("cam-light", 18_921, |_| "LIGHT(beam)");
     assert_eq!(code, 0, "{tl}");
     assert!(tl.contains("--camwatch-log"), "{tl}");
     assert!(tl.contains("ok: cam LIGHT: light at 10%"), "{tl}");
@@ -479,7 +479,7 @@ fn camera_light_passes_and_records_no_relatch() {
 
 #[test]
 fn camera_dark_when_light_expected_blacks_out_and_stops() {
-    let (code, tl, _) = mini_cam_run("cam-dark", 18_871, |_| "DARK");
+    let (code, tl, _) = mini_cam_run("cam-dark", 18_931, |_| "DARK");
     assert_eq!(code, 2, "{tl}");
     assert!(tl.contains("UNEXPECTED: cam wanted LIGHT, saw DARK"), "{tl}");
     let bad = tl.lines().position(|l| l.contains("UNEXPECTED: cam")).unwrap();
@@ -492,7 +492,7 @@ fn camera_dark_when_light_expected_blacks_out_and_stops() {
 #[test]
 fn camera_relatch_dark_runs_the_green_gate_then_needs_light() {
     // Light until the probe's LASER ON, dark for the probe, light again once the re-arm gate was answered.
-    let (code, tl, ev) = mini_cam_run("cam-relatch", 18_881, |tl| {
+    let (code, tl, ev) = mini_cam_run("cam-relatch", 18_941, |tl| {
         let probes = tl.matches("LASER ON at 10%").count();
         if probes == 2 && !tl.contains("RE-LATCHED") {
             "DARK"
