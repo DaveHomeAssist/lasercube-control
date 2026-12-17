@@ -87,4 +87,13 @@ Host with attached hardware: `DESKTOP-OAURU90` (Windows, libusbK, Nick's house)
 
 ### Recommendation
 - **Live mode (`--allow-usb`):** Adopt **Option A** — never forward the live-mode port onto the tailnet; run live sessions locally on `DESKTOP-OAURU90` (with RustDesk if needed and Nick at the E-stop). Keep logon autostart strictly simulator-only.
-- **Simulator-only remote viewing from Mickey:** Use RustDesk or an SSH local port-forward (`127.0.0.1:8765`) so the strict `Host` guard stays unchanged — or, if direct browser access to `http://100.123.118.113:8765` is wanted, approve Option C's simulator-only `--allow-host` flag (rejected whenever `--allow-usb` is present).
+- **Simulator-only remote viewing from Mickey:** Dave approved **Option C** (2026-12-17). Use `--allow-host` (below) for direct browser access to `http://100.123.118.113:8765`, or RustDesk / an SSH local port-forward (`127.0.0.1:8765`) with no extra flag.
+
+### Implemented — `serve --allow-host <HOST:PORT>` (simulator only)
+- **Usage:** `lasercube-control serve --allow-host 100.123.118.113:8765` (repeatable). Each entry is added to the `Host` and `Origin` allowlist next to `127.0.0.1:<port>` and `localhost:<port>`. Entries must be bare `HOST:PORT` (no scheme, no path, port 1 to 65535); they are lowercased.
+- **Hard reject with live mode:** `serve --allow-usb --allow-host ...` exits at startup with an error before any USB connect or socket bind. It is never silently ignored. Live mode stays `127.0.0.1` / `localhost` only (Option A still applies to `--allow-usb`).
+- **Unchanged:** defaults (no flag means no extra hosts), the `127.0.0.1` bind, the `Origin` + `application/json` rules for POSTs, and the panic stop (`POST /api/disarm`, `POST /api/blackout` always accepted).
+- **Logged:** the engine prints the extra hosts at startup and writes a `security` event to the session log.
+- **Not a network boundary:** `Host` / `Origin` checks only stop *browsers* (CSRF, DNS rebinding). Any non-browser client on the tailnet can set `Host: 100.123.118.113:8765` itself. The **Windows firewall rule (TCP 8765 inbound from `100.100.121.19` only)** remains the real boundary, so keep it in place whenever the port-forward exists.
+- **Tests:** `allow_host_with_allow_usb_is_a_hard_startup_error`, `run_server_refuses_allow_host_with_allow_usb_before_binding`, `allow_host_entries_are_validated_and_normalised`, `allowed_forward_host_can_view_and_drive_the_simulator`, `forward_host_is_rejected_without_allow_host`, `allow_host_does_not_open_other_hosts_or_cross_site_posts` (`src/server.rs`).
+- **Rollout:** rebuilding the 8765 logon autostart on `DESKTOP-OAURU90` with this flag happens after Nick's Checklist B first light, not before.

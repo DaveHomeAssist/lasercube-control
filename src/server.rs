@@ -694,7 +694,9 @@ pub fn run_server(
     osc_port: u16,
     allow_usb: bool,
     osc_feedback: &[String],
+    allow_host: &[String],
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let extra_hosts: Arc<[String]> = validate_allow_hosts(allow_usb, allow_host)?.into();
     let feedback_targets = resolve_targets(osc_feedback, osc_port)?;
     let state = AppState::new(allow_usb, osc_port);
     *state.osc_feedback.lock().unwrap() = feedback_targets.iter().map(|a| a.to_string()).collect();
@@ -714,6 +716,13 @@ pub fn run_server(
             }
         ),
     );
+    if !extra_hosts.is_empty() {
+        state.log_event(
+            EventSource::Engine,
+            "security",
+            format!("Simulator-only --allow-host: also accepting Host/Origin {}", extra_hosts.join(", ")),
+        );
+    }
 
     if allow_usb {
         let mut usb = state.usb.lock().unwrap();
@@ -794,19 +803,61 @@ pub fn run_server(
         "Mode: {} | OSC: udp://127.0.0.1:{osc_port} | State: DISARMED",
         if allow_usb { "USB-ENABLED" } else { "SIMULATOR-ONLY" }
     );
+    if !extra_hosts.is_empty() {
+        println!(
+            "Extra allowed hosts (simulator only): {}; keep the firewall rule in place",
+            extra_hosts.join(", ")
+        );
+    }
 
     for stream in listener.incoming() {
         match stream {
             Ok(stream) => {
                 let s = state.clone();
+                let hosts = extra_hosts.clone();
                 std::thread::spawn(move || {
-                    let _ = handle_connection(stream, &s, port);
+                    let _ = handle_connection(stream, &s, port, &hosts);
                 });
             }
             Err(e) => log::error!("Accept error: {e}"),
         }
     }
     Ok(())
+}
+
+/// Validate `--allow-host` entries and return them normalised (lowercase `host:port`).
+///
+/// Extra hosts exist only so the *simulator* can be viewed through a port-forward
+/// (e.g. `100.123.118.113:8765` on Nick's PC). Combining them with `--allow-usb` is a
+/// hard startup error, never a silent ignore: live mode stays 127.0.0.1/localhost only.
+pub fn validate_allow_hosts(allow_usb: bool, hosts: &[String]) -> Result<Vec<String>, String> {
+    if hosts.is_empty() {
+        return Ok(Vec::new());
+    }
+    if allow_usb {
+        return Err(format!(
+            "--allow-host ({}) is simulator-only and cannot be combined with --allow-usb. \
+             Live USB mode accepts only 127.0.0.1/localhost; drive it locally or over RustDesk.",
+            hosts.join(", ")
+        ));
+    }
+    hosts
+        .iter()
+        .map(|raw| {
+            let h = raw.trim().to_ascii_lowercase();
+            let bad = || {
+                format!("--allow-host {raw:?} must be HOST:PORT (e.g. 100.123.118.113:8765), no scheme or path")
+            };
+            if h.is_empty() || h.contains("://") || h.contains('/') || h.chars().any(char::is_whitespace) {
+                return Err(bad());
+            }
+            let (name, port) = h.rsplit_once(':').ok_or_else(bad)?;
+            if name.is_empty() || name.ends_with(':') || !port.parse::<u16>().is_ok_and(|p| p != 0) {
+                return Err(bad());
+            }
+            Ok(h)
+        })
+        .collect()
 }
 
 /// The request headers the API guard needs.
@@ -827,6 +878,9 @@ struct RequestHeaders {
 /// (a cross-site page cannot send `application/json` without a CORS preflight,
 /// which this server never approves).
 ///
+/// `extra_hosts` (from `--allow-host`, simulator only) are accepted alongside the
+/// local hosts. They are always empty when `--allow-usb` is set.
+///
 /// The panic stop (`POST /api/disarm`) is always accepted: stopping output is the
 /// safe direction, and it must never fail on a header detail.
 fn check_request(
@@ -834,16 +888,18 @@ fn check_request(
     path: &str,
     headers: &RequestHeaders,
     port: u16,
+    extra_hosts: &[String],
 ) -> Result<(), (&'static str, &'static str)> {
     if method == "POST" && (path == "/api/disarm" || path == "/api/blackout") {
         return Ok(());
     }
 
-    let local_hosts = [format!("127.0.0.1:{port}"), format!("localhost:{port}")];
+    let mut allowed_hosts = vec![format!("127.0.0.1:{port}"), format!("localhost:{port}")];
+    allowed_hosts.extend(extra_hosts.iter().cloned());
     let host_ok = headers
         .host
         .as_deref()
-        .is_some_and(|h| local_hosts.iter().any(|l| l.eq_ignore_ascii_case(h)));
+        .is_some_and(|h| allowed_hosts.iter().any(|l| l.eq_ignore_ascii_case(h)));
     if !host_ok {
         return Err((
             "403 Forbidden",
@@ -853,7 +909,7 @@ fn check_request(
 
     if method == "POST" {
         let origin_ok = headers.origin.as_deref().is_some_and(|o| {
-            local_hosts
+            allowed_hosts
                 .iter()
                 .any(|l| o.eq_ignore_ascii_case(&format!("http://{l}")))
         });
@@ -882,7 +938,12 @@ fn check_request(
     Ok(())
 }
 
-fn handle_connection(mut stream: TcpStream, state: &AppState, port: u16) -> std::io::Result<()> {
+fn handle_connection(
+    mut stream: TcpStream,
+    state: &AppState,
+    port: u16,
+    extra_hosts: &[String],
+) -> std::io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
     let mut reader = BufReader::new(stream.try_clone()?);
 
@@ -925,7 +986,7 @@ fn handle_connection(mut stream: TcpStream, state: &AppState, port: u16) -> std:
         reader.read_exact(&mut body)?;
     }
 
-    if let Err((status, reason)) = check_request(method, path, &headers, port) {
+    if let Err((status, reason)) = check_request(method, path, &headers, port, extra_hosts) {
         log::warn!(
             "Rejected {method} {path} (Host {:?}, Origin {:?}): {reason}",
             headers.host,
@@ -1482,14 +1543,14 @@ mod tests {
     #[test]
     fn operator_ui_posts_are_allowed() {
         for path in ["/api/config", "/api/unlock", "/api/arm", "/api/heartbeat", "/api/usb/connect"] {
-            assert!(check_request("POST", path, &ui_post(), PORT).is_ok(), "{path}");
+            assert!(check_request("POST", path, &ui_post(), PORT, &[]).is_ok(), "{path}");
         }
         let localhost = headers(
             Some("localhost:8765"),
             Some("http://localhost:8765"),
             Some("application/json; charset=utf-8"),
         );
-        assert!(check_request("POST", "/api/arm", &localhost, PORT).is_ok());
+        assert!(check_request("POST", "/api/arm", &localhost, PORT, &[]).is_ok());
     }
 
     #[test]
@@ -1500,18 +1561,18 @@ mod tests {
             Some("text/plain"),
         );
         for path in ["/api/config", "/api/unlock", "/api/arm", "/api/heartbeat"] {
-            let err = check_request("POST", path, &other_site, PORT).unwrap_err();
+            let err = check_request("POST", path, &other_site, PORT, &[]).unwrap_err();
             assert_eq!(err.0, "403 Forbidden", "{path}");
         }
         let null_origin = headers(Some("127.0.0.1:8765"), Some("null"), Some("application/json"));
-        assert!(check_request("POST", "/api/arm", &null_origin, PORT).is_err());
+        assert!(check_request("POST", "/api/arm", &null_origin, PORT, &[]).is_err());
     }
 
     #[test]
     fn posts_without_origin_are_rejected() {
         let no_origin = headers(Some("127.0.0.1:8765"), None, Some("application/json"));
         assert_eq!(
-            check_request("POST", "/api/unlock", &no_origin, PORT).unwrap_err().0,
+            check_request("POST", "/api/unlock", &no_origin, PORT, &[]).unwrap_err().0,
             "403 Forbidden"
         );
     }
@@ -1524,28 +1585,28 @@ mod tests {
             Some("text/plain;charset=UTF-8"),
         );
         assert_eq!(
-            check_request("POST", "/api/arm", &form, PORT).unwrap_err().0,
+            check_request("POST", "/api/arm", &form, PORT, &[]).unwrap_err().0,
             "415 Unsupported Media Type"
         );
         let missing = headers(Some("127.0.0.1:8765"), Some("http://127.0.0.1:8765"), None);
-        assert!(check_request("POST", "/api/arm", &missing, PORT).is_err());
+        assert!(check_request("POST", "/api/arm", &missing, PORT, &[]).is_err());
     }
 
     #[test]
     fn dns_rebinding_hosts_are_rejected() {
         let rebound = headers(Some("evil.example:8765"), None, None);
-        assert!(check_request("GET", "/api/state", &rebound, PORT).is_err());
-        assert!(check_request("GET", "/", &rebound, PORT).is_err());
+        assert!(check_request("GET", "/api/state", &rebound, PORT, &[]).is_err());
+        assert!(check_request("GET", "/", &rebound, PORT, &[]).is_err());
         let wrong_port = headers(Some("127.0.0.1:9999"), None, None);
-        assert!(check_request("GET", "/api/state", &wrong_port, PORT).is_err());
-        assert!(check_request("GET", "/api/state", &RequestHeaders::default(), PORT).is_err());
+        assert!(check_request("GET", "/api/state", &wrong_port, PORT, &[]).is_err());
+        assert!(check_request("GET", "/api/state", &RequestHeaders::default(), PORT, &[]).is_err());
     }
 
     #[test]
     fn same_host_gets_are_allowed_without_origin() {
         let get = headers(Some("127.0.0.1:8765"), None, None);
-        assert!(check_request("GET", "/", &get, PORT).is_ok());
-        assert!(check_request("GET", "/api/state", &get, PORT).is_ok());
+        assert!(check_request("GET", "/", &get, PORT, &[]).is_ok());
+        assert!(check_request("GET", "/api/state", &get, PORT, &[]).is_ok());
     }
 
     fn messages(state: &AppState) -> Vec<(EventSource, &'static str, String)> {
@@ -1623,10 +1684,86 @@ mod tests {
         assert_eq!(query_param("/api/events", "since"), None);
     }
 
+    fn forward_hosts() -> Vec<String> {
+        validate_allow_hosts(false, &["100.123.118.113:8765".to_string()]).unwrap()
+    }
+
+    #[test]
+    fn allow_host_with_allow_usb_is_a_hard_startup_error() {
+        let err = validate_allow_hosts(true, &["100.123.118.113:8765".to_string()]).unwrap_err();
+        assert!(err.contains("--allow-usb"), "{err}");
+        assert!(err.contains("simulator-only"), "{err}");
+        // Without --allow-host, USB mode is unaffected.
+        assert_eq!(validate_allow_hosts(true, &[]).unwrap(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn run_server_refuses_allow_host_with_allow_usb_before_binding() {
+        // Fails during argument validation: no USB connect, no socket bind.
+        let err = run_server(0, 0, true, &[], &["100.123.118.113:8765".to_string()]).unwrap_err();
+        assert!(err.to_string().contains("cannot be combined with --allow-usb"), "{err}");
+    }
+
+    #[test]
+    fn allow_host_entries_are_validated_and_normalised() {
+        let ok = validate_allow_hosts(
+            false,
+            &["100.123.118.113:8765".into(), " Nick-PC.tailnet.ts.net:8765 ".into(), "[fd7a::1]:8765".into()],
+        )
+        .unwrap();
+        assert_eq!(ok, ["100.123.118.113:8765", "nick-pc.tailnet.ts.net:8765", "[fd7a::1]:8765"]);
+        for bad in ["100.123.118.113", "http://100.123.118.113:8765", "host:8765/x", ":8765", "host:0", "host:99999", "a b:8765", ""] {
+            assert!(validate_allow_hosts(false, &[bad.to_string()]).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn allowed_forward_host_can_view_and_drive_the_simulator() {
+        let hosts = forward_hosts();
+        let get = headers(Some("100.123.118.113:8765"), None, None);
+        assert!(check_request("GET", "/", &get, PORT, &hosts).is_ok());
+        assert!(check_request("GET", "/api/state", &get, PORT, &hosts).is_ok());
+        let post = headers(
+            Some("100.123.118.113:8765"),
+            Some("http://100.123.118.113:8765"),
+            Some("application/json"),
+        );
+        assert!(check_request("POST", "/api/arm", &post, PORT, &hosts).is_ok());
+        // Localhost keeps working alongside the extra host.
+        assert!(check_request("POST", "/api/arm", &ui_post(), PORT, &hosts).is_ok());
+    }
+
+    #[test]
+    fn forward_host_is_rejected_without_allow_host() {
+        let get = headers(Some("100.123.118.113:8765"), None, None);
+        assert_eq!(check_request("GET", "/", &get, PORT, &[]).unwrap_err().0, "403 Forbidden");
+    }
+
+    #[test]
+    fn allow_host_does_not_open_other_hosts_or_cross_site_posts() {
+        let hosts = forward_hosts();
+        let other = headers(Some("100.64.0.9:8765"), None, None);
+        assert!(check_request("GET", "/api/state", &other, PORT, &hosts).is_err());
+        let wrong_port = headers(Some("100.123.118.113:9999"), None, None);
+        assert!(check_request("GET", "/api/state", &wrong_port, PORT, &hosts).is_err());
+        let cross_site = headers(
+            Some("100.123.118.113:8765"),
+            Some("https://example.com"),
+            Some("application/json"),
+        );
+        assert!(check_request("POST", "/api/arm", &cross_site, PORT, &hosts).is_err());
+        let https_origin = headers(
+            Some("100.123.118.113:8765"),
+            Some("https://100.123.118.113:8765"),
+            Some("application/json"),
+        );
+        assert!(check_request("POST", "/api/arm", &https_origin, PORT, &hosts).is_err());
+    }
+
     #[test]
     fn panic_stop_is_always_accepted() {
         let anything = headers(Some("evil.example"), Some("https://example.com"), Some("text/plain"));
-        assert!(check_request("POST", "/api/disarm", &anything, PORT).is_ok());
-        assert!(check_request("POST", "/api/disarm", &RequestHeaders::default(), PORT).is_ok());
+        assert!(check_request("POST", "/api/disarm", &anything, PORT, &[]).is_ok());
+        assert!(check_request("POST", "/api/disarm", &RequestHeaders::default(), PORT, &[]).is_ok());
     }
 }

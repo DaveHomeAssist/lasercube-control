@@ -40,6 +40,11 @@ enum Command {
         /// e.g. Companion's Generic OSC feedback port. Repeat for several targets. Off unless given.
         #[arg(long = "osc-feedback", value_name = "HOST:PORT")]
         osc_feedback: Vec<String>,
+        /// Simulator only: also accept this HOST:PORT in the Host/Origin guard, e.g. a Windows
+        /// port-forward address. Repeatable. Refused at startup together with --allow-usb.
+        /// The firewall stays the real boundary: Host/Origin checks do not stop non-browser clients.
+        #[arg(long = "allow-host", value_name = "HOST:PORT")]
+        allow_host: Vec<String>,
     },
 }
 
@@ -54,6 +59,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             osc_port,
             allow_usb,
             osc_feedback,
-        } => server::run_server(port, osc_port, allow_usb, &osc_feedback),
+            allow_host,
+        } => server::run_server(port, osc_port, allow_usb, &osc_feedback, &allow_host),
     }
 }
