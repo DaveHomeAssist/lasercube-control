@@ -186,6 +186,12 @@ fn lost_timecode_holds_current_cue_and_logs_it() {
 #[cfg(unix)]
 #[test]
 fn mtc_virtual_midir_port_fires_show_cues_and_loss_holds_cue() {
+    // T136: Linux needs an ALSA sequencer for virtual MIDI ports. Cloud
+    // containers have no /dev/snd, so skip there (loudly) instead of failing.
+    if cfg!(target_os = "linux") && !std::path::Path::new("/dev/snd/seq").exists() {
+        eprintln!("SKIPPED mtc_virtual_midir_port_fires_show_cues_and_loss_holds_cue: no ALSA sequencer (/dev/snd/seq missing)");
+        return;
+    }
     use lasercube_control::cues::default_cue_pads;
     use lasercube_control::events::EventSource;
     use lasercube_control::safety::SafetyConfig;
