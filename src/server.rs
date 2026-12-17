@@ -91,6 +91,8 @@ pub struct EngineInner {
     /// points), built outside the lock and shared by reference.
     pub burn_job: Option<(BurnJobKey, Arc<Vec<LaserPoint>>)>,
     pub start_time: Instant,
+    /// When the feeder last advanced the burn timers.
+    pub burn_tick_at: Instant,
     pub last_event: Option<String>,
     pub osc_listening: bool,
 }
@@ -117,6 +119,7 @@ impl AppState {
                 svg_generation: 0,
                 burn_job: None,
                 start_time: now,
+                burn_tick_at: now,
                 last_event: None,
                 osc_listening: false,
             }),
@@ -266,9 +269,9 @@ impl AppState {
         {
             let mut inner = self.inner.lock().unwrap();
             inner.op_mode = mode;
-            if mode == OperatorMode::Show {
-                inner.burn.reset_idle();
-            }
+            // Any mode switch ends the burn job and clears the safety gate and
+            // the framing, so re-entering Burn always starts from a fresh gate.
+            inner.burn.reset_gate();
         }
         let mut msg = format!("Mode: {:?} (auto-disarmed)", mode);
         if prior != OutputState::Disarmed {
@@ -436,6 +439,37 @@ impl AppState {
         (pts, pps)
     }
 
+    /// Advance the burn controller by the wall time since the last tick.
+    pub fn tick_burn(&self) {
+        let (running, pps) = {
+            let inner = self.inner.lock().unwrap();
+            (inner.burn.status == BurnStatus::Running, inner.pps)
+        };
+        // One pass = one full traverse of the planned path at the current PPS.
+        let pass_secs = if running {
+            self.burn_job().len() as f32 / pps.max(1) as f32
+        } else {
+            0.0
+        };
+        let laser_on = self.safety.is_laser_on();
+        let event = {
+            let mut inner = self.inner.lock().unwrap();
+            let now = Instant::now();
+            let dt = now.duration_since(inner.burn_tick_at).as_secs_f32();
+            inner.burn_tick_at = now;
+            let event = inner.burn.tick(dt, laser_on, pass_secs);
+            if let Some(e) = &event {
+                inner.last_event = Some(e.clone());
+            }
+            event
+        };
+        // The event log is locked on its own, never under `inner`.
+        if let Some(e) = event {
+            log::info!("Burn: {e}");
+            self.log_event(EventSource::Engine, "burn", e);
+        }
+    }
+
     /// One pass of the background feeder: watchdogs first, then output.
     pub fn feeder_tick(&self) {
         // 1. Heartbeat watchdog: lock-free, always first.
@@ -448,13 +482,16 @@ impl AppState {
             self.blackout_by(EventSource::Engine, Some(&reason));
         }
 
-        // 3. Burn job watchdog.
+        // 3. Burn framing / pass / cooldown progression.
+        self.tick_burn();
+
+        // 4. Burn job watchdog.
         let burn_expired = self.inner.lock().unwrap().burn.check_watchdog_expired();
         if burn_expired {
             self.blackout_by(EventSource::Watchdog, Some("Burn job watchdog expired — auto-blackout"));
         }
 
-        // 4. Output.
+        // 5. Output.
         if self.allow_usb {
             let (pts, _) = self.current_raw_frame();
             let usb = self.usb.lock().unwrap();
@@ -903,6 +940,15 @@ fn handle_connection(mut stream: TcpStream, state: &AppState, port: u16) -> std:
                             notes.push(format!("SVG loaded: {} paths", pls.len()));
                             inner.burn_polylines = pls;
                             inner.svg_generation += 1;
+                            // New artwork: earlier framing no longer applies,
+                            // and a job in progress must not switch paths.
+                            inner.burn.invalidate_framing();
+                            if inner.burn.is_job_active() {
+                                inner.burn.reset_idle();
+                                notes.push("SVG changed: burn job stopped".into());
+                                inner.last_event =
+                                    Some("SVG changed: burn job stopped".to_string());
+                            }
                         }
                         Err(e) => {
                             notes.push(format!("SVG rejected: {e}"));
@@ -912,20 +958,20 @@ fn handle_connection(mut stream: TcpStream, state: &AppState, port: u16) -> std:
                 }
                 if let Some(act) = req.action {
                     match act.as_str() {
-                        "framing" if inner.burn.gate_confirmed => {
-                            inner.burn.status = BurnStatus::FramingPreview;
-                            inner.burn.started_at = Some(Instant::now());
-                            notes.push("Burn framing preview started".into());
-                        }
-                        "start" if inner.burn.gate_confirmed => {
-                            inner.burn.status = BurnStatus::Running;
-                            inner.burn.current_pass = 1;
-                            inner.burn.started_at = Some(Instant::now());
-                            notes.push("Burn job started".into());
-                        }
-                        "framing" | "start" => {
-                            notes.push(format!("Burn {act} refused: safety gate not confirmed"));
-                        }
+                        "framing" => match inner.burn.start_framing() {
+                            Ok(()) => notes.push("Burn framing preview started".into()),
+                            Err(e) => {
+                                notes.push(e.clone());
+                                inner.last_event = Some(e);
+                            }
+                        },
+                        "start" => match inner.burn.start_burn() {
+                            Ok(()) => notes.push("Burn job started (pass 1)".into()),
+                            Err(e) => {
+                                notes.push(e.clone());
+                                inner.last_event = Some(e);
+                            }
+                        },
                         "stop" => {
                             inner.burn.reset_idle();
                             notes.push("Burn job stopped".into());

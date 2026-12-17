@@ -62,6 +62,9 @@ impl BurnConfig {
     }
 }
 
+/// Lit framing time required before Start Burn is accepted.
+pub const MIN_FRAMING_SECS: f32 = 2.0;
+
 #[derive(Clone, Debug, Serialize)]
 pub struct BurnSnapshot {
     pub gate_confirmed: bool,
@@ -69,6 +72,14 @@ pub struct BurnSnapshot {
     pub config: BurnConfig,
     pub current_pass: u32,
     pub elapsed_secs: f32,
+    /// Seconds the framing outline has been shown with LASER ON.
+    pub framing_secs: f32,
+    pub framing_required_secs: f32,
+    /// True once Start Burn will be accepted.
+    pub framing_ready: bool,
+    /// Progress through the current pass (`0.0..=1.0`).
+    pub pass_progress: f32,
+    pub cooldown_left_secs: f32,
 }
 
 pub struct BurnController {
@@ -77,6 +88,10 @@ pub struct BurnController {
     pub config: BurnConfig,
     pub current_pass: u32,
     pub started_at: Option<Instant>,
+    framing_lit_secs: f32,
+    pass_lit_secs: f32,
+    pass_secs: f32,
+    cooldown_left_secs: f32,
 }
 
 impl Default for BurnController {
@@ -87,6 +102,10 @@ impl Default for BurnController {
             config: BurnConfig::default(),
             current_pass: 0,
             started_at: None,
+            framing_lit_secs: 0.0,
+            pass_lit_secs: 0.0,
+            pass_secs: 0.0,
+            cooldown_left_secs: 0.0,
         }
     }
 }
@@ -95,17 +114,126 @@ impl BurnController {
     pub fn abort(&mut self) {
         self.status = BurnStatus::Aborted;
         self.started_at = None;
+        self.framing_lit_secs = 0.0;
     }
 
     pub fn reset_idle(&mut self) {
         self.status = BurnStatus::Idle;
         self.current_pass = 0;
         self.started_at = None;
+        self.framing_lit_secs = 0.0;
+        self.pass_lit_secs = 0.0;
+        self.cooldown_left_secs = 0.0;
+    }
+
+    /// Back to Idle with the safety gate cleared (mode switch).
+    pub fn reset_gate(&mut self) {
+        self.reset_idle();
+        self.gate_confirmed = false;
+    }
+
+    pub fn is_job_active(&self) -> bool {
+        matches!(self.status, BurnStatus::Running | BurnStatus::Cooldown)
+    }
+
+    /// Start the low-power framing outline. Needs the gate, and never
+    /// interrupts a running job (Stop it first).
+    pub fn start_framing(&mut self) -> Result<(), String> {
+        if !self.gate_confirmed {
+            return Err("Framing refused: confirm the Burn safety gate first".into());
+        }
+        if self.is_job_active() {
+            return Err("Framing refused: a burn job is running (Stop it first)".into());
+        }
+        self.status = BurnStatus::FramingPreview;
+        self.started_at = Some(Instant::now());
+        self.framing_lit_secs = 0.0;
+        Ok(())
+    }
+
+    /// The artwork changed: any framing already shown no longer matches it.
+    pub fn invalidate_framing(&mut self) {
+        self.framing_lit_secs = 0.0;
+    }
+
+    pub fn framing_ready(&self) -> bool {
+        self.gate_confirmed
+            && self.status == BurnStatus::FramingPreview
+            && self.framing_lit_secs >= MIN_FRAMING_SECS
+    }
+
+    /// Start pass 1. Only accepted straight from a framing preview that has
+    /// been visible (LASER ON) for at least `MIN_FRAMING_SECS`.
+    pub fn start_burn(&mut self) -> Result<(), String> {
+        if !self.gate_confirmed {
+            return Err("Start refused: confirm the Burn safety gate first".into());
+        }
+        if !self.framing_ready() {
+            return Err(format!(
+                "Start refused: run the Framing preview with LASER ON for at least {MIN_FRAMING_SECS:.0} s first"
+            ));
+        }
+        self.status = BurnStatus::Running;
+        self.current_pass = 1;
+        self.pass_lit_secs = 0.0;
+        self.cooldown_left_secs = 0.0;
+        self.started_at = Some(Instant::now());
+        Ok(())
+    }
+
+    /// Advance framing, pass and cooldown timers by `dt` seconds.
+    ///
+    /// `pass_secs` is how long one full traverse of the planned path takes at
+    /// the current PPS. Framing and pass time only count while `laser_on`, so a
+    /// pass is complete only once the whole path was actually emitted.
+    /// Returns an operator event when the job changes phase.
+    pub fn tick(&mut self, dt: f32, laser_on: bool, pass_secs: f32) -> Option<String> {
+        let dt = dt.max(0.0);
+        self.pass_secs = pass_secs.max(0.0);
+        match self.status {
+            BurnStatus::FramingPreview if laser_on => {
+                self.framing_lit_secs += dt;
+                None
+            }
+            BurnStatus::Running => {
+                if laser_on {
+                    self.pass_lit_secs += dt;
+                }
+                if self.pass_lit_secs < self.pass_secs {
+                    return None;
+                }
+                let total = self.config.passes.max(1);
+                if self.current_pass < total {
+                    self.status = BurnStatus::Cooldown;
+                    self.cooldown_left_secs = self.config.cooldown_secs;
+                    Some(format!(
+                        "Pass {}/{} complete, cooling down {:.1} s",
+                        self.current_pass, total, self.config.cooldown_secs
+                    ))
+                } else {
+                    self.status = BurnStatus::Completed;
+                    self.started_at = None;
+                    Some(format!("Burn complete ({total} pass{})", if total == 1 { "" } else { "es" }))
+                }
+            }
+            BurnStatus::Cooldown => {
+                self.cooldown_left_secs -= dt;
+                if self.cooldown_left_secs > 0.0 {
+                    return None;
+                }
+                self.cooldown_left_secs = 0.0;
+                self.current_pass += 1;
+                self.pass_lit_secs = 0.0;
+                self.status = BurnStatus::Running;
+                Some(format!("Pass {}/{} started", self.current_pass, self.config.passes.max(1)))
+            }
+            _ => None,
+        }
     }
 
     /// Returns true if the hard job watchdog timer has expired.
     pub fn check_watchdog_expired(&mut self) -> bool {
-        if matches!(self.status, BurnStatus::Running | BurnStatus::Cooldown) {
+        if self.is_job_active() {
             if let Some(t0) = self.started_at {
                 if t0.elapsed().as_secs_f32() >= self.config.max_job_secs {
                     self.abort();
@@ -123,6 +251,149 @@ impl BurnController {
             config: self.config.clone(),
             current_pass: self.current_pass,
             elapsed_secs: self.started_at.map(|t| t.elapsed().as_secs_f32()).unwrap_or(0.0),
+            framing_secs: self.framing_lit_secs,
+            framing_required_secs: MIN_FRAMING_SECS,
+            framing_ready: self.framing_ready(),
+            pass_progress: match self.status {
+                BurnStatus::Running if self.pass_secs > 0.0 => {
+                    (self.pass_lit_secs / self.pass_secs).clamp(0.0, 1.0)
+                }
+                BurnStatus::Cooldown | BurnStatus::Completed => 1.0,
+                _ => 0.0,
+            },
+            cooldown_left_secs: self.cooldown_left_secs,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn gated() -> BurnController {
+        BurnController {
+            gate_confirmed: true,
+            ..BurnController::default()
+        }
+    }
+
+    fn frame_for(b: &mut BurnController, secs: f32, laser_on: bool) {
+        let steps = (secs / 0.016).ceil() as usize;
+        for _ in 0..steps {
+            b.tick(0.016, laser_on, 0.0);
+        }
+    }
+
+    #[test]
+    fn start_burn_requires_a_lit_framing_preview() {
+        let mut b = BurnController::default();
+        assert!(b.start_framing().is_err(), "no gate, no framing");
+        assert!(b.start_burn().is_err(), "no gate, no burn");
+
+        let mut b = gated();
+        assert!(b.start_burn().is_err(), "gate alone must not start a burn");
+        assert_eq!(b.status, BurnStatus::Idle);
+
+        b.start_framing().unwrap();
+        frame_for(&mut b, MIN_FRAMING_SECS + 1.0, false);
+        assert!(b.start_burn().is_err(), "framing while blanked does not count");
+
+        frame_for(&mut b, MIN_FRAMING_SECS * 0.5, true);
+        assert!(b.start_burn().is_err(), "framing too short");
+
+        frame_for(&mut b, MIN_FRAMING_SECS * 0.6, true);
+        assert!(b.framing_ready());
+        b.start_burn().unwrap();
+        assert_eq!(b.status, BurnStatus::Running);
+        assert_eq!(b.current_pass, 1);
+    }
+
+    #[test]
+    fn framing_is_lost_on_artwork_change_abort_and_gate_reset() {
+        let mut b = gated();
+        b.start_framing().unwrap();
+        frame_for(&mut b, MIN_FRAMING_SECS + 0.1, true);
+        b.invalidate_framing();
+        assert!(b.start_burn().is_err(), "new SVG needs new framing");
+
+        frame_for(&mut b, MIN_FRAMING_SECS + 0.1, true);
+        b.abort();
+        assert!(b.start_burn().is_err(), "blackout aborts framing");
+
+        b.start_framing().unwrap();
+        frame_for(&mut b, MIN_FRAMING_SECS + 0.1, true);
+        b.reset_gate();
+        assert!(!b.gate_confirmed);
+        assert!(b.start_burn().is_err(), "mode switch clears gate and framing");
+    }
+
+    #[test]
+    fn multi_pass_with_cooldown_advances_and_completes() {
+        let mut b = gated();
+        b.config = BurnConfig {
+            passes: 3,
+            cooldown_secs: 0.5,
+            ..BurnConfig::default()
+        }
+        .sanitized();
+        b.start_framing().unwrap();
+        frame_for(&mut b, MIN_FRAMING_SECS + 0.1, true);
+        b.start_burn().unwrap();
+
+        let pass_secs = 1.0;
+        let mut events = Vec::new();
+        let mut seen = vec![(b.status, b.current_pass)];
+        for _ in 0..1000 {
+            if let Some(e) = b.tick(0.016, true, pass_secs) {
+                events.push(e);
+            }
+            let cur = (b.status, b.current_pass);
+            if seen.last() != Some(&cur) {
+                seen.push(cur);
+            }
+            if b.status == BurnStatus::Completed {
+                break;
+            }
+        }
+        assert_eq!(
+            seen,
+            vec![
+                (BurnStatus::Running, 1),
+                (BurnStatus::Cooldown, 1),
+                (BurnStatus::Running, 2),
+                (BurnStatus::Cooldown, 2),
+                (BurnStatus::Running, 3),
+                (BurnStatus::Completed, 3),
+            ]
+        );
+        assert_eq!(events.len(), 5);
+        assert!(events.last().unwrap().contains("complete"));
+    }
+
+    #[test]
+    fn pass_time_only_counts_while_laser_on() {
+        let mut b = gated();
+        b.start_framing().unwrap();
+        frame_for(&mut b, MIN_FRAMING_SECS + 0.1, true);
+        b.start_burn().unwrap();
+        for _ in 0..200 {
+            b.tick(0.016, false, 1.0);
+        }
+        assert_eq!(b.status, BurnStatus::Running);
+        assert_eq!(b.snapshot().pass_progress, 0.0);
+        for _ in 0..70 {
+            b.tick(0.016, true, 1.0);
+        }
+        assert_eq!(b.status, BurnStatus::Completed, "single pass completes");
+    }
+
+    #[test]
+    fn job_watchdog_covers_cooldown() {
+        let mut b = gated();
+        b.config.passes = 2;
+        b.status = BurnStatus::Cooldown;
+        b.started_at = Some(Instant::now() - std::time::Duration::from_secs(120));
+        assert!(b.check_watchdog_expired());
+        assert_eq!(b.status, BurnStatus::Aborted);
     }
 }

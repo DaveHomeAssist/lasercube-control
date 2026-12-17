@@ -100,6 +100,74 @@ async function goLive(page) {
     }
     await api(page, 'POST', '/api/mode', { op_mode: 'show' });
 
+    // ---- Gap 2: framing is mandatory before Start Burn ----
+    await page.click('#tabBurn');
+    await waitFor(page, s => s.op_mode === 'burn');
+    await page.click('#burnGate');
+    let s = await waitFor(page, s => s.burn.gate_confirmed);
+    check('Start Burn button disabled with gate on but no framing', await page.isDisabled('#btnBurnStart'));
+    s = await api(page, 'POST', '/api/burn', { action: 'start' });
+    check('API start refused without framing', s.burn.status === 'idle', `status=${s.burn.status} event="${s.last_event}"`);
+    await page.click('#btnFramePrev');
+    await sleep(2500);
+    s = await state(page);
+    check('Framing while DISARMED does not unlock Start', !s.burn.framing_ready && await page.isDisabled('#btnBurnStart'),
+      `framing_secs=${s.burn.framing_secs.toFixed(2)}`);
+    await page.click('#btnArm');
+    await page.click('#btnLaserOn');
+    s = await waitFor(page, s => s.burn.framing_ready, 4000);
+    check('Framing with LASER ON for 2 s unlocks Start', s.burn.framing_ready && !(await page.isDisabled('#btnBurnStart')),
+      `framing_secs=${s.burn.framing_secs.toFixed(2)}`);
+
+    // ---- Gap 5: multi-pass + cooldown advance and complete ----
+    await page.evaluate(() => {
+      const set = (id, v) => { const el = document.getElementById(id); el.value = String(v); el.dispatchEvent(new Event('input')); };
+      set('burnSpd', 100); set('burnPasses', 2); set('burnCool', 1); set('burnMaxJob', 60);
+    });
+    s = await waitFor(page, s => s.burn.config.passes === 2 && s.burn.config.cooldown_secs === 0.5);
+    check('UI sends passes and cooldown', s.burn.config.passes === 2 && s.burn.config.cooldown_secs === 0.5,
+      `passes=${s.burn.config.passes} cooldown=${s.burn.config.cooldown_secs}`);
+    s = await waitFor(page, s => s.burn.framing_ready, 3000);
+    await page.click('#btnBurnStart');
+    const phases = [];
+    const t0 = Date.now();
+    while (Date.now() - t0 < 20000) {
+      s = await state(page);
+      const ph = `${s.burn.status}:${s.burn.current_pass}`;
+      if (phases[phases.length - 1] !== ph) phases.push(ph);
+      if (['completed', 'aborted'].includes(s.burn.status) || s.output_state !== 'laser_on') break;
+      await sleep(40);
+    }
+    const want = ['running:1', 'cooldown:1', 'running:2', 'completed:2'];
+    check('Passes run 1 -> cooldown -> 2 -> completed', JSON.stringify(phases) === JSON.stringify(want),
+      `${phases.join(' > ')} in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+    const label = await page.textContent('#burnStatus');
+    check('Job status shows completed passes', /completed · 2\/2 passes/.test(label), label);
+
+    // ---- Gap 3 (black box): watchdog under a slow, heavy burn ----
+    await page.evaluate(() => {
+      const set = (id, v) => { const el = document.getElementById(id); el.value = String(v); el.dispatchEvent(new Event('input')); };
+      set('burnSpd', 5); set('burnPasses', 1);
+    });
+    await waitFor(page, s => Math.abs(s.burn.config.speed_units_per_sec - 0.05) < 1e-6);
+    await api(page, 'POST', '/api/burn', { action: 'framing' });
+    s = await waitFor(page, s => s.burn.framing_ready, 4000);
+    await api(page, 'POST', '/api/burn', { action: 'start' });
+    s = await waitFor(page, s => s.burn.status === 'running', 3000);
+    check('Slow burn running', s.burn.status === 'running' && s.output_state === 'laser_on', `points=${s.point_count}`);
+    // Kill the page's heartbeats, keep polling /api/state from a second page.
+    const probe = await browser.newPage();
+    await probe.goto(BASE + '/api/state');
+    await page.close();
+    const tClose = Date.now();
+    let st = 'laser_on';
+    while (Date.now() - tClose < 4000) {
+      st = (await state(probe)).output_state;
+      if (st === 'disarmed') break;
+    }
+    const dt = Date.now() - tClose;
+    check('Watchdog disarms within 1.5 s (+ poll) during a heavy burn', st === 'disarmed' && dt <= 1650, `${dt} ms`);
+
     exitCode = results.every(r => r.ok) ? 0 : 1;
   } catch (e) {
     console.error(e);

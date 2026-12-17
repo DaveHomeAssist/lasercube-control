@@ -551,6 +551,18 @@
             <div class="row"><label for="burnSpd">Vector Speed (units/s)</label><span class="mono" id="burnSpdVal">0.15</span></div>
             <input id="burnSpd" type="range" min="2" max="100" value="15" />
           </div>
+          <div class="field">
+            <div class="row"><label for="burnPasses">Passes</label><span class="mono" id="burnPassesVal">1</span></div>
+            <input id="burnPasses" type="range" min="1" max="20" value="1" />
+          </div>
+          <div class="field">
+            <div class="row"><label for="burnCool">Cooldown (s)</label><span class="mono" id="burnCoolVal">3.0</span></div>
+            <input id="burnCool" type="range" min="1" max="120" value="6" />
+          </div>
+          <div class="field">
+            <div class="row"><label for="burnMaxJob">Job Watchdog (s)</label><span class="mono" id="burnMaxJobVal">60</span></div>
+            <input id="burnMaxJob" type="range" min="5" max="300" step="5" value="60" />
+          </div>
           <div class="btn-row">
             <button id="btnFramePrev" disabled>Framing (&le;5%)</button>
             <button id="btnBurnStart" class="btn-burn" disabled>Start Burn</button>
@@ -560,7 +572,9 @@
           <div class="btn-row">
             <button id="btnLoadSvg">Load SVG Path</button>
           </div>
-          <div class="row" style="margin-top:6px"><span class="label">Job</span><span class="burn-status" id="burnStatus">idle</span></div>
+          <div class="row" style="margin-top:6px"><span class="label">Framing</span><span class="burn-status" id="burnFraming">required before Start</span></div>
+          <div class="row"><span class="label">Job</span><span class="burn-status" id="burnStatus">idle</span></div>
+          <div class="meter" id="burnMeter" aria-label="Pass progress"><i style="width:0%"></i></div>
         </div>
 
         <!-- SAFETY & GEOMETRY -->
@@ -705,6 +719,18 @@ function syncControls(s) {
   put('flipY', s.safety.flip_y);
   put('camMask', (s.safety.keep_out_masks || []).length > 0);
   put('dwellGuard', s.safety.dwell_guard_enabled);
+  if (s.burn) {
+    const c = s.burn.config;
+    put('burnSpd', Math.round(c.speed_units_per_sec * 100));
+    put('burnPasses', c.passes);
+    put('burnCool', Math.round(c.cooldown_secs * 2));
+    put('burnMaxJob', Math.round(c.max_job_secs));
+    if (document.activeElement !== document.getElementById('burnSpec')) put('burnSpec', c.spectrum);
+    document.getElementById('burnSpdVal').textContent = c.speed_units_per_sec.toFixed(2);
+    document.getElementById('burnPassesVal').textContent = c.passes;
+    document.getElementById('burnCoolVal').textContent = c.cooldown_secs.toFixed(1);
+    document.getElementById('burnMaxJobVal').textContent = Math.round(c.max_job_secs);
+  }
 
   document.getElementById('dimVal').textContent = Math.round(s.safety.brightness_cap * 100) + '%';
   document.getElementById('ppsVal').textContent = s.pps;
@@ -738,15 +764,32 @@ document.getElementById('tabBurn').onclick = async () => { state = await post('/
 document.getElementById('burnGate').onchange = async () => {
   state = await post('/api/burn', { gate_confirmed: document.getElementById('burnGate').checked }); render();
 };
-document.getElementById('burnSpd').oninput = async () => {
-  const spd = Number(document.getElementById('burnSpd').value) / 100;
-  document.getElementById('burnSpdVal').textContent = spd.toFixed(2);
-  state = await post('/api/burn', { config: {
+function readBurnConfig() {
+  const v = id => Number(document.getElementById(id).value);
+  return {
     spectrum: document.getElementById('burnSpec').value,
-    speed_units_per_sec: spd, passes: 1, cooldown_secs: 3.0, max_job_secs: 60.0, framing_power_cap: 0.05
-  }}); render();
-};
-document.getElementById('burnSpec').onchange = document.getElementById('burnSpd').oninput;
+    speed_units_per_sec: v('burnSpd') / 100,
+    passes: v('burnPasses'),
+    cooldown_secs: v('burnCool') / 2,
+    max_job_secs: v('burnMaxJob'),
+    framing_power_cap: state && state.burn ? state.burn.config.framing_power_cap : 0.05
+  };
+}
+async function pushBurnConfig() {
+  const mySeq = ++editSeq;
+  const cfg = readBurnConfig();
+  document.getElementById('burnSpdVal').textContent = cfg.speed_units_per_sec.toFixed(2);
+  document.getElementById('burnPassesVal').textContent = cfg.passes;
+  document.getElementById('burnCoolVal').textContent = cfg.cooldown_secs.toFixed(1);
+  document.getElementById('burnMaxJobVal').textContent = cfg.max_job_secs;
+  const next = await post('/api/burn', { config: cfg });
+  if (mySeq !== editSeq) return;
+  state = next; render();
+}
+['burnSpd', 'burnPasses', 'burnCool', 'burnMaxJob'].forEach(id => {
+  document.getElementById(id).addEventListener('input', pushBurnConfig);
+});
+document.getElementById('burnSpec').addEventListener('change', pushBurnConfig);
 document.getElementById('btnFramePrev').onclick = async () => { state = await post('/api/burn', { action: 'framing' }); render(); };
 document.getElementById('btnBurnStart').onclick = async () => { state = await post('/api/burn', { action: 'start' }); render(); };
 document.getElementById('btnBurnStop').onclick = async () => { state = await post('/api/burn', { action: 'stop' }); render(); };
@@ -972,8 +1015,20 @@ function decorate(s) {
     `X ${s.safety.x_min.toFixed(2)}..${s.safety.x_max.toFixed(2)}  Y ${s.safety.y_min.toFixed(2)}..${s.safety.y_max.toFixed(2)}`;
   if (s.burn) {
     const b = s.burn;
-    document.getElementById('burnStatus').textContent =
-      String(b.status).replace(/_/g, ' ') + (b.status === 'idle' ? '' : ` · pass ${b.current_pass} · ${Number(b.elapsed_secs || 0).toFixed(1)} s`);
+    const total = b.config.passes;
+    let txt = String(b.status).replace(/_/g, ' ');
+    if (b.status === 'running') txt += ` · pass ${b.current_pass}/${total} · ${Math.round(b.pass_progress * 100)}% · ${Number(b.elapsed_secs || 0).toFixed(1)} s`;
+    else if (b.status === 'cooldown') txt += ` · after pass ${b.current_pass}/${total} · ${b.cooldown_left_secs.toFixed(1)} s left`;
+    else if (b.status === 'completed') txt += ` · ${total}/${total} passes`;
+    document.getElementById('burnStatus').textContent = txt;
+    document.getElementById('burnFraming').textContent = b.framing_ready
+      ? 'done · Start Burn enabled'
+      : b.status === 'framing_preview'
+        ? `${b.framing_secs.toFixed(1)} / ${b.framing_required_secs.toFixed(0)} s with LASER ON`
+        : 'required before Start';
+    const prog = b.status === 'running' || b.status === 'cooldown' || b.status === 'completed'
+      ? ((b.current_pass - 1) + b.pass_progress) / Math.max(1, total) : 0;
+    document.getElementById('burnMeter').firstElementChild.style.width = (Math.min(1, prog) * 100).toFixed(1) + '%';
   }
 }
 
@@ -1020,7 +1075,7 @@ function render() {
   document.getElementById('panelBurn').style.display = isBurn ? 'flex' : 'none';
   document.getElementById('burnGate').checked = s.burn.gate_confirmed;
   document.getElementById('btnFramePrev').disabled = !s.burn.gate_confirmed;
-  document.getElementById('btnBurnStart').disabled = !s.burn.gate_confirmed;
+  document.getElementById('btnBurnStart').disabled = !s.burn.framing_ready;
 
   tick('hudPts', s.point_count, 0);
   tick('hudPps', s.pps, 0);
