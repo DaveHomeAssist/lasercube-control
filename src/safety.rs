@@ -211,6 +211,15 @@ impl SharedSafety {
         self.output_state() != OutputState::Disarmed
     }
 
+    /// Atomically move from `from` to `to`; returns false (and changes
+    /// nothing) if the current state is not `from`.
+    pub fn transition(&self, from: OutputState, to: OutputState) -> bool {
+        self.state
+            .compare_exchange(from as u8, to as u8, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+    }
+
+    #[cfg(test)]
     pub fn set_armed(&self, on: bool) {
         self.set_output_state(if on {
             OutputState::LaserOn

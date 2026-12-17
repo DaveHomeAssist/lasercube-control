@@ -577,18 +577,25 @@ impl UsbOutputManager {
         }
     }
 
+    /// Arm the USB session. In simulator mode (`--allow-usb` not passed) this
+    /// is a no-op. With USB allowed, arming fails unless a live, verified
+    /// session exists, so LASER ON can never report success with no device
+    /// (for example after an auto-disconnect cleared the session).
     pub fn arm(&mut self) -> Result<(), String> {
-        if let Some(active) = &self.session {
-            if !active.session.metrics().connected() || active.session.is_finished() {
-                return Err("Cannot arm USB: device is disconnected".to_string());
-            }
-            active
-                .session
-                .control()
-                .arm()
-                .map_err(|e| format!("Failed to arm USB session: {e}"))?;
+        if !self.allowed {
+            return Ok(());
         }
-        Ok(())
+        let Some(active) = &self.session else {
+            return Err("Cannot arm USB: no LaserCube connected".to_string());
+        };
+        if !active.session.metrics().connected() || active.session.is_finished() {
+            return Err("Cannot arm USB: device is disconnected".to_string());
+        }
+        active
+            .session
+            .control()
+            .arm()
+            .map_err(|e| format!("Failed to arm USB session: {e}"))
     }
 
     pub fn disarm(&mut self) {
@@ -643,6 +650,8 @@ mod tests {
         /// When true, SET_OUTPUT(0) fails to clear the simulated firmware register
         /// so GET_OUTPUT (0x81) still reads back 1.
         stuck_output_high: bool,
+        /// When true, every data write fails fatally (simulated unplug).
+        fail_writes: bool,
         ops: Vec<MockOp>,
     }
 
@@ -655,6 +664,7 @@ mod tests {
             let state = Arc::new(Mutex::new(MockState {
                 output_enabled: initial_output_enabled,
                 stuck_output_high,
+                fail_writes: false,
                 ops: Vec::new(),
             }));
             (
@@ -699,6 +709,11 @@ mod tests {
             _samples: &[LaserCubeUsbSample],
             pps: u32,
         ) -> Result<u32, TransportError> {
+            if self.state.lock().unwrap().fail_writes {
+                return Err(TransportError::Fatal(
+                    "mock: LaserCube unplugged mid-write".to_string(),
+                ));
+            }
             Ok(pps.min(64_000))
         }
 
@@ -906,5 +921,137 @@ mod tests {
 
         mgr.disconnect();
         assert!(!mgr.status().connected);
+    }
+
+    // --- LASER ON arm-failure path (server::AppState::laser_on) ---
+
+    use crate::safety::OutputState;
+    use crate::server::AppState;
+    use std::sync::mpsc;
+
+    /// Runs `AppState::laser_on` on another thread and fails the test if it
+    /// does not return promptly (the pre-fix code self-deadlocked here).
+    fn laser_on_must_return(state: &Arc<AppState>) {
+        let (tx, rx) = mpsc::channel();
+        let s = state.clone();
+        std::thread::spawn(move || {
+            s.laser_on();
+            let _ = tx.send(());
+        });
+        rx.recv_timeout(Duration::from_secs(3))
+            .expect("LASER ON hung: arm-failure path deadlocked on the USB mutex");
+        // The USB and engine locks must be free again so the watchdog,
+        // blackout and disconnect can still run.
+        let usb_free = state.usb.try_lock().is_ok();
+        let engine_free = state.inner.try_lock().is_ok();
+        assert!(usb_free, "USB mutex still held after LASER ON");
+        assert!(engine_free, "engine mutex still held after LASER ON");
+    }
+
+    fn last_event(state: &AppState) -> String {
+        let inner = state.inner.lock().unwrap();
+        inner.last_event.clone().unwrap_or_default()
+    }
+
+    fn connect_mock(state: &AppState) -> Arc<Mutex<MockState>> {
+        let (transport, mock) = MockTransport::new(true, false);
+        let mut usb = state.usb.lock().unwrap();
+        let backend = VerifiedLaserCubeBackend::with_opener(
+            Box::new(move || Ok(Box::new(transport) as Box<dyn LaserCubeTransport>)),
+            state.safety.clone(),
+            usb.disconnected_flag.clone(),
+            usb.shared_error.clone(),
+        );
+        usb.connect_with_backend("mock-lc".into(), "Mock LaserCube".into(), backend, 25_000)
+            .expect("mock connect");
+        assert!(usb.status().connected);
+        mock
+    }
+
+    #[test]
+    fn laser_on_after_usb_fault_blacks_out_without_deadlock() {
+        let state = AppState::new(true, 0);
+        let mock = connect_mock(&state);
+
+        // Go live, then simulate an unplug: the session's next data write fails
+        // fatally, which records the fault, disarms safety and ends the
+        // session. There is no feeder thread in this test, so the dead session
+        // is never cleared, which holds open the ~16 ms window the Gate 3 run
+        // hit (operator re-arms and presses LASER ON before the feeder runs).
+        state.safety.set_output_state(OutputState::LaserOn);
+        let armed = state.usb.lock().unwrap().arm();
+        armed.expect("arm live mock session");
+        mock.lock().unwrap().fail_writes = true;
+        state
+            .usb
+            .lock()
+            .unwrap()
+            .send_frame(vec![LaserPoint::blanked(0.0, 0.0); 64]);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while state.usb.lock().unwrap().status().connected {
+            assert!(Instant::now() < deadline, "mock session never dropped");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+        let flagged = state.usb.lock().unwrap().disconnected_flag.clone();
+        assert!(flagged.load(Ordering::SeqCst));
+        mock.lock().unwrap().ops.clear();
+
+        state.safety.set_output_state(OutputState::Armed);
+        laser_on_must_return(&state);
+
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+        let event = last_event(&state);
+        assert!(event.contains("Cannot arm USB"), "last_event: {event}");
+        assert!(
+            !mock.lock().unwrap().ops.contains(&MockOp::SetOutput(1)),
+            "a failed LASER ON must never send SET_OUTPUT(1)"
+        );
+    }
+
+    #[test]
+    fn laser_on_after_auto_disconnect_fails_with_no_device() {
+        let state = AppState::new(true, 0);
+        let _mock = connect_mock(&state);
+        // What the feeder does after a fault: drop the session entirely.
+        state.usb.lock().unwrap().disconnect();
+        assert!(!state.usb.lock().unwrap().status().connected);
+
+        state.safety.set_output_state(OutputState::Armed);
+        laser_on_must_return(&state);
+
+        assert_eq!(
+            state.safety.output_state(),
+            OutputState::Disarmed,
+            "LASER ON must not succeed with no USB device"
+        );
+        let event = last_event(&state);
+        assert!(event.contains("no LaserCube"), "last_event: {event}");
+    }
+
+    #[test]
+    fn laser_on_with_live_mock_session_goes_live() {
+        let state = AppState::new(true, 0);
+        let _mock = connect_mock(&state);
+        state.safety.set_output_state(OutputState::Armed);
+        laser_on_must_return(&state);
+        assert_eq!(state.safety.output_state(), OutputState::LaserOn);
+        state.blackout(None);
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+    }
+
+    #[test]
+    fn laser_on_in_simulator_mode_still_works_without_device() {
+        let state = AppState::new(false, 0);
+        state.safety.set_output_state(OutputState::Armed);
+        laser_on_must_return(&state);
+        assert_eq!(state.safety.output_state(), OutputState::LaserOn);
+    }
+
+    #[test]
+    fn laser_on_is_ignored_unless_armed() {
+        let state = AppState::new(false, 0);
+        laser_on_must_return(&state);
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed);
     }
 }

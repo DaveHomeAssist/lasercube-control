@@ -108,6 +108,41 @@ impl AppState {
         }
     }
 
+    /// Step 2 of the two-step arm: ARMED -> LASER_ON.
+    ///
+    /// No-op unless the output is ARMED. If the USB layer refuses to arm (no
+    /// device, device dropped, read-back fault), the whole system blacks out.
+    pub fn laser_on(&self) {
+        if self.safety.output_state() != OutputState::Armed {
+            return;
+        }
+        {
+            let mut inner = self.inner.lock().unwrap();
+            inner.last_heartbeat = Instant::now();
+            inner.last_event = None;
+        }
+        // Bind the result in its own statement so the USB mutex guard is
+        // dropped before `blackout()`, which takes the same (non re-entrant)
+        // lock. Matching directly on `self.usb.lock().unwrap().arm()` keeps the
+        // guard alive through the match arms and deadlocks the arm handler,
+        // the feeder/watchdog thread and every later blackout.
+        let armed = self.usb.lock().unwrap().arm();
+        match armed {
+            Ok(()) => {
+                // Only go live if nothing disarmed us while the USB arm ran
+                // (watchdog, blackout, disconnect). Otherwise make sure the
+                // hardware is put back to SET_OUTPUT(0).
+                if !self
+                    .safety
+                    .transition(OutputState::Armed, OutputState::LaserOn)
+                {
+                    self.blackout(Some("LASER ON aborted: disarmed while arming"));
+                }
+            }
+            Err(e) => self.blackout(Some(&e)),
+        }
+    }
+
     pub fn trigger_cue(&self, cue_id: usize) {
         let mut inner = self.inner.lock().unwrap();
         if let Some(pat) = inner.cues.iter().find(|c| c.id == cue_id).map(|c| c.pattern) {
@@ -481,14 +516,7 @@ fn handle_connection(mut stream: TcpStream, state: &AppState, port: u16) -> std:
         }
         ("POST", "/api/laser_on") => {
             // Step 2: ARMED -> LASER_ON
-            if state.safety.output_state() == OutputState::Armed {
-                state.inner.lock().unwrap().last_heartbeat = Instant::now();
-                state.inner.lock().unwrap().last_event = None;
-                match state.usb.lock().unwrap().arm() {
-                    Ok(()) => state.safety.set_output_state(OutputState::LaserOn),
-                    Err(e) => state.blackout(Some(&e)),
-                }
-            }
+            state.laser_on();
             send_json(&mut stream, &build_state_response(state))
         }
         ("POST", "/api/blackout") | ("POST", "/api/disarm") => {

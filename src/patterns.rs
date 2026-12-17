@@ -43,6 +43,7 @@ fn blank_jump(out: &mut Vec<LaserPoint>, tx: f32, ty: f32) {
     out.push(LaserPoint::blanked(tx, ty));
 }
 
+#[allow(clippy::too_many_arguments)]
 fn lit_line(
     out: &mut Vec<LaserPoint>,
     x0: f32,
