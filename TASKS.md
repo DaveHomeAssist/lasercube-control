@@ -33,7 +33,7 @@ The only work queue for `lasercube-control`. Work is never handed out by relay m
 | T16 | Match T1/T6 step times against the camwatch log; write lit/dark per step into T1 and T6 evidence | MICKEY | todo | Every T1/T6 step has a camwatch verdict | |
 | T17 | camwatch: stop the back-panel LEDs and Nick's hand reading as `beam` (peaks 65–102), using today's frames (branch `fix/camwatch-led`) | MICKEY | doing | Dark frames 13:20–14:09 UTC read DARK; lit frames 12:54, 13:00 and 14:10 read LIGHT | |
 | T18 | Gate 3 simulator acceptance re-run on current `main` (Rust tests, UI checks, walkthrough window checks) | CLOUD | doing | All pass; results in `docs/verification/gate3-rerun-<date>/` | |
-| T19 | v1.0: ILDA test pattern cue (circle-in-square linearity and corner check), simulator-tested | CLOUD | todo | Cue renders in the simulator; unit test on point count and bounds | |
+| T19 | v1.0: ILDA test pattern cue (circle-in-square linearity and corner check), simulator-tested | CLOUD | doing | Cue renders in the simulator; unit test on point count and bounds | |
 | T20 | v1.0: per-diode colour calibration presets on top of `color_balance` (R/G/B max trim, threshold, gamma; 1.2W ≈ 200/300/700 mW). Start after T10 lands (shares `src/main.rs` and `src/ui/index.html`) | CLOUD | todo | Presets load in the UI; defaults byte-identical; tests pass | |
 | T21 | P1: hard runtime brightness ceiling while lit | DAVE | done | Dave's decision | 12-17: Dave approved all brightness and power levels, so no ceiling |
 | T22 | P2: burn speed floor (`0.25` units/s clamp vs honoring the `0.15` default) | DAVE | todo | Dave's decision recorded in `docs/decisions/P1-P2-options.md` | |
