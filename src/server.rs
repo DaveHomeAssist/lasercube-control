@@ -92,6 +92,8 @@ pub struct AppState {
     /// Unix ms of the last hard blackout that sent SET_OUTPUT(0) to a connected
     /// cube (0 = none since start). Drives `relatch_risk` in `/api/live` (T59).
     pub last_hard_off_ms: AtomicU64,
+    /// Where to look for the PAUSED flag; `None` = the working directory (tests set a temp dir).
+    pub pause_dir: Mutex<Option<PathBuf>>,
     /// T47: retry USB after a fault (always DISARMED). Starts at
     /// `reconnect::USB_AUTO_RECONNECT` (false = manual reconnect only).
     pub usb_auto_reconnect: AtomicBool,
@@ -200,6 +202,7 @@ impl AppState {
             frame_build_us_last: AtomicU64::new(0),
             frame_build_us_max: AtomicU64::new(0),
             last_hard_off_ms: AtomicU64::new(0),
+            pause_dir: Mutex::new(None),
             usb_auto_reconnect: AtomicBool::new(USB_AUTO_RECONNECT),
             reconnect: Mutex::new(ReconnectPolicy::default()),
             usb_connector: Mutex::new(Box::new(|usb: &mut UsbOutputManager, pps| usb.connect(pps))),
@@ -602,8 +605,32 @@ impl AppState {
         snap.latched = latched;
         snap.relatch_risk = self.relatch_risk(&snap, now);
         // PAUSED is about the real cube: the simulator stays usable (same rule as the runner, T68).
-        snap.paused = if self.allow_usb { crate::pause::pause_reason() } else { None };
+        snap.paused = self.paused_reason();
         snap
+    }
+
+    /// The PAUSED reason when USB output is on (the simulator is never paused).
+    pub fn paused_reason(&self) -> Option<String> {
+        if !self.allow_usb {
+            return None;
+        }
+        match self.pause_dir.lock().unwrap().as_deref() {
+            Some(dir) => crate::pause::pause_reason_in(dir),
+            None => crate::pause::pause_reason(),
+        }
+    }
+
+    /// Server-side PAUSED guard: refuse anything that would arm or light a
+    /// paused cube, whoever calls the API. Logged once per refusal.
+    pub fn refuse_if_paused(&self, action: &str) -> Result<(), String> {
+        match self.paused_reason() {
+            Some(reason) => {
+                let msg = format!("{action} refused: {reason}");
+                self.log_event(EventSource::Ui, "state", msg.clone());
+                Err(msg)
+            }
+            None => Ok(()),
+        }
     }
 
     /// The relatch note, until a fresh camera frame taken after the last hard
@@ -1391,6 +1418,11 @@ pub(crate) fn handle_connection(
         ("POST", "/api/arm_step") => {
             // Step 1: DISARMED -> ARMED (still blanked)
             let prior = state.safety.output_state();
+            if prior == OutputState::Disarmed {
+                if let Err(e) = state.refuse_if_paused("ARM") {
+                    return send_locked(&mut stream, &e);
+                }
+            }
             state.touch_heartbeat();
             state.safety.set_output_state(OutputState::Armed);
             let msg = match prior {
@@ -1402,6 +1434,9 @@ pub(crate) fn handle_connection(
         }
         ("POST", "/api/laser_on") => {
             // Step 2: ARMED -> LASER_ON
+            if let Err(e) = state.refuse_if_paused("LASER ON") {
+                return send_locked(&mut stream, &e);
+            }
             state.laser_on_by(EventSource::Ui);
             send_json(&mut stream, &build_state_response(state))
         }
@@ -1792,6 +1827,12 @@ fn build_state_response(state: &AppState) -> StateResponse {
 fn send_json<T: Serialize>(stream: &mut TcpStream, value: &T) -> std::io::Result<()> {
     let json = serde_json::to_vec(value).unwrap_or_default();
     send_response(stream, "200 OK", "application/json", &json)
+}
+
+/// 423 Locked with a JSON reason: the cube is PAUSED.
+fn send_locked(stream: &mut TcpStream, reason: &str) -> std::io::Result<()> {
+    let body = serde_json::to_vec(&serde_json::json!({ "error": reason, "paused": true })).unwrap_or_default();
+    send_response(stream, "423 Locked", "application/json", &body)
 }
 
 fn send_response(
@@ -2408,5 +2449,25 @@ mod tests {
         for d in [0.0, 0.05, 0.10, 0.12, 0.5, 1.0] {
             assert_eq!(framing_green_byte(0.12, d), peak_green(d), "dimmer {d}");
         }
+    }
+    #[test]
+    fn paused_cube_refuses_arm_and_laser_on_but_simulator_does_not() {
+        let dir = std::env::temp_dir().join(format!("lc-paused-guard-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("PAUSED"), "fan noise\n").unwrap();
+        let usb = AppState::new(true, 0);
+        *usb.pause_dir.lock().unwrap() = Some(dir.clone());
+        let e = usb.refuse_if_paused("ARM").unwrap_err();
+        assert!(e.contains("PAUSED: fan noise"), "{e}");
+        assert!(usb.refuse_if_paused("LASER ON").is_err());
+        assert_eq!(usb.live_snapshot().paused.as_deref(), Some("PAUSED: fan noise"));
+        // Simulator: never paused.
+        let sim = AppState::new(false, 0);
+        *sim.pause_dir.lock().unwrap() = Some(dir.clone());
+        assert!(sim.refuse_if_paused("ARM").is_ok());
+        // Cleared flag: allowed again.
+        std::fs::remove_file(dir.join("PAUSED")).unwrap();
+        assert!(usb.refuse_if_paused("ARM").is_ok());
     }
 }
