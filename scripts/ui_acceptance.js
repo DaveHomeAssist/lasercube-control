@@ -112,6 +112,20 @@ async function goLive(page) {
       check('Colour-floor badge clears when the floor returns to 0', await badgeHidden());
       check('Header FLOOR pill clears when the floor returns to 0', await page.evaluate(() => document.getElementById('floorPill').hidden));
 
+      // ---- T83: amber FLICKER pill follows /api/state.flicker_warn ----
+      {
+        const pps0 = (await state(page)).pps;
+        const pill = () => page.evaluate(() => ({ hidden: document.getElementById('flickerPill').hidden, cls: document.getElementById('flickerPill').className }));
+        check('FLICKER pill hidden at 25 kpps', (await pill()).hidden && !(await state(page)).flicker_warn);
+        await api(page, 'POST', '/api/config', { pps: 1000 });
+        await page.waitForFunction(() => !document.getElementById('flickerPill').hidden, null, { timeout: 3000 }).catch(() => {});
+        const p1 = await pill(); const s1 = await state(page);
+        check('FLICKER pill shows (amber) when est_fps < 20 Hz', !p1.hidden && s1.flicker_warn && /pill-flicker/.test(p1.cls), `est_fps=${s1.est_fps} pps=${s1.pps}`);
+        await api(page, 'POST', '/api/config', { pps: pps0 });
+        await page.waitForFunction(() => document.getElementById('flickerPill').hidden, null, { timeout: 3000 }).catch(() => {});
+        check('FLICKER pill clears when pps returns', (await pill()).hidden);
+      }
+
       const oscOk = await page.evaluate(() => document.getElementById('oscStat').textContent);
       check('OSC cell shows the port when listening', oscOk.startsWith(String(OSC_PORT)), oscOk);
 
