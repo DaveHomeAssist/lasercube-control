@@ -206,6 +206,31 @@
     transition: opacity 180ms var(--ease);
   }
   .stage-msg b { display: block; font-size: 15px; color: var(--safe); letter-spacing: 0.3em; margin-bottom: 3px; }
+  /* CAM tile: what the room camera sees. Never red: red is the live beam and blackout only. */
+  .c-cam .v { display: flex; align-items: center; gap: 7px; }
+  .camdot { width: 8px; height: 8px; border-radius: 50%; flex: none; border: 1px solid var(--muted); background: transparent; }
+  .c-cam[data-cam="light"] .camdot { background: var(--ink); border-color: var(--ink); box-shadow: 0 0 8px rgba(227,233,242,0.7); }
+  .c-cam[data-cam="dark"] .camdot { background: #000; border-color: var(--ink-2); }
+  .c-cam[data-cam="nocam"] .v { color: var(--muted); }
+  body[data-state="laser_on"] .c-cam[data-cam="dark"] { background: var(--ink); }
+  body[data-state="laser_on"] .c-cam[data-cam="dark"] .label,
+  body[data-state="laser_on"] .c-cam[data-cam="dark"] .v { color: #0a0b0e; }
+
+  /* Output ON but the camera sees nothing: the hardware interlock needs re-arming. */
+  #camBanner {
+    position: absolute; z-index: 4; left: 12px; right: 12px; top: 44px;
+    display: none; align-items: center; gap: 14px;
+    padding: 14px 18px; border-radius: 4px;
+    background: var(--ink); color: #0a0b0e;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.6);
+    font-family: var(--cond); font-weight: 800; font-size: clamp(15px, 1.9vh, 22px);
+    letter-spacing: 0.04em; line-height: 1.2;
+  }
+  #camBanner.show { display: flex; animation: bannerIn 160ms var(--ease); }
+  #camBanner .k { flex: none; font-size: 11px; letter-spacing: 0.22em; padding: 4px 8px; border: 1.5px solid #0a0b0e; border-radius: 2px; }
+  #camBanner .green { display: inline-block; width: 0.8em; height: 0.8em; border-radius: 50%; background: #1fbf4a; border: 1.5px solid #0a0b0e; vertical-align: -0.05em; margin-right: 0.25em; }
+  @keyframes bannerIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+
   .live-tag {
     position: absolute; z-index: 3; top: 10px; left: 50%; transform: translateX(-50%);
     display: none; padding: 4px 12px; border-radius: 2px;
@@ -480,7 +505,10 @@
     .cell.meter-cell { min-width: 0; }
     .c-osc { order: 1; }
     .c-pts { order: 2; grid-column: span 2; }
-    .c-ring, .c-wd { order: 2; }
+    .c-wd, .c-cam { order: 2; }
+    .c-ring { display: none; }
+    #camBanner { top: 40px; left: 8px; right: 8px; padding: 10px 12px; gap: 10px; font-size: 14px; }
+    #camBanner .k { display: none; }
     .c-mask, .c-zone { display: none; }
     .corner.tl, .corner.tr, .corner.bl { display: none; }
     .stage-msg { font-size: 10px; letter-spacing: 0.18em; padding: 6px 10px; }
@@ -534,6 +562,9 @@
         <span class="meter" aria-hidden="true"><i></i></span>
       </div>
       <div class="cell c-wd"><span class="label">Watchdog</span><span class="v"><span class="hb" id="hbDot" aria-hidden="true"></span><b id="wdStat">OK</b></span></div>
+      <div class="cell c-cam" id="camTile" data-cam="nocam" title="Room camera (camwatch). LIGHT = beam seen, DARK = nothing seen, NO CAM = no fresh camera reading.">
+        <span class="label">Cam</span><span class="v"><span class="camdot" aria-hidden="true"></span><b id="camStat" role="status" aria-live="polite">NO CAM</b></span>
+      </div>
       <div class="cell c-osc"><span class="label">OSC</span><span class="v"><b id="oscStat">9000</b></span></div>
       <div class="cell c-zone"><span class="label">Zone / Dwell</span><span class="v"><b id="hudClip">0</b><small>/</small> <b id="hudDwell">0</b></span></div>
       <div class="cell c-mask"><span class="label">Mask Blk</span><span class="v"><b id="hudMask">0</b></span></div>
@@ -576,6 +607,10 @@
         <div id="eventMsg" role="status" aria-live="polite"></div>
         <div class="stage-msg"><b id="stageMsgHead">Disarmed</b><span id="stageMsgSub">Output blanked</span></div>
         <div class="live-tag" aria-hidden="true">LASER ON</div>
+        <div id="camBanner" role="alert">
+          <span class="k">CAM DARK</span>
+          <span>Press the <span class="green" aria-hidden="true"></span>GREEN button on the E-stop box once (after the white light flashes twice)</span>
+        </div>
       </div>
     </section>
 
@@ -1147,6 +1182,7 @@ function drawScope(s) {
 function decorate(s) {
   const st = s.output_state === 'laser_on' ? 'laser_on' : (s.output_state === 'armed' ? 'armed' : 'disarmed');
   if (document.body.dataset.state !== st) document.body.dataset.state = st;
+  renderCam();
 
   const head = document.getElementById('stageMsgHead');
   const sub = document.getElementById('stageMsgSub');
@@ -1339,8 +1375,30 @@ async function poll() {
     render();
   } catch (_) {}
 }
+// Room camera verdict from /api/live: LIGHT, DARK or NO CAM (not configured, stale or no signal).
+let camVerdict = 'nocam';
+function camOf(t) {
+  const c = t && t.cam;
+  if (!c || c.stale) return 'nocam';
+  if (/^LIGHT/.test(c.verdict)) return 'light';
+  if (c.verdict === 'DARK') return 'dark';
+  return 'nocam';
+}
+function renderCam() {
+  const tile = document.getElementById('camTile');
+  if (tile.dataset.cam !== camVerdict) tile.dataset.cam = camVerdict;
+  document.getElementById('camStat').textContent = camVerdict === 'light' ? 'LIGHT' : camVerdict === 'dark' ? 'DARK' : 'NO CAM';
+  const on = document.body.dataset.state === 'laser_on';
+  document.getElementById('camBanner').classList.toggle('show', on && camVerdict === 'dark');
+}
 function renderLive(t) {
   const el = id => document.getElementById(id);
+  camVerdict = camOf(t);
+  const c0 = t.cam;
+  document.getElementById('camTile').title = c0
+    ? `Room camera: ${c0.verdict}${c0.detail ? ' (' + c0.detail + ')' : ''}${c0.stale ? ', stale ' + c0.age_s.toFixed(1) + ' s' : ''}`
+    : 'Room camera: not configured (start the engine with --camwatch-log)';
+  renderCam();
   document.getElementById('live').classList.toggle('fault', !!t.fault);
   el('lvVerdict').textContent = t.verdict;
   el('lvUsb').textContent = !t.usb_allowed ? 'SIM' : t.usb_connected ? 'Connected' : 'Not connected';

@@ -162,6 +162,76 @@ async function goLive(page) {
       void info;
     }
 
+    // ---- CAM tile + GREEN-button banner (camera verdict from /api/live) ----
+    {
+      let cam = null; // what the stubbed /api/live reports; null = no --camwatch-log
+      await page.route('**/api/live', async route => {
+        const res = await route.fetch();
+        const body = await res.json();
+        if (cam) body.cam = cam; else delete body.cam;
+        await route.fulfill({ response: res, json: body });
+      });
+      const camUi = () => page.evaluate(() => ({
+        tile: document.getElementById('camStat').textContent,
+        banner: getComputedStyle(document.getElementById('camBanner')).display !== 'none',
+        text: document.getElementById('camBanner').textContent.replace(/\s+/g, ' ').trim(),
+        bannerBg: getComputedStyle(document.getElementById('camBanner')).backgroundColor,
+        tileBg: getComputedStyle(document.getElementById('camTile')).backgroundColor,
+      }));
+      const settle = () => sleep(700);
+      const fresh = v => ({ verdict: v, detail: '', peak: v === 'DARK' ? 3 : 180, ts: new Date().toISOString(), age_s: 0.4, stale: false });
+
+      await api(page, 'POST', '/api/blackout');
+      await settle();
+      let u = await camUi();
+      check('CAM tile shows NO CAM without --camwatch-log', u.tile === 'NO CAM' && !u.banner, u.tile);
+
+      cam = fresh('LIGHT'); await settle(); u = await camUi();
+      check('CAM tile shows LIGHT', u.tile === 'LIGHT' && !u.banner, u.tile);
+
+      cam = fresh('DARK'); await settle(); u = await camUi();
+      check('CAM DARK while DISARMED shows no banner', u.tile === 'DARK' && !u.banner, u.tile);
+
+      await goLive(page); await settle(); u = await camUi();
+      check('Output ON + CAM DARK shows the GREEN button banner',
+        u.banner && u.text.includes('Press the GREEN button on the E-stop box once (after the white light flashes twice)'), u.text);
+      const isRed = c => /rgb\(255, 31, 45\)|rgb\(196, 0, 15\)/.test(c);
+      check('Banner and CAM tile are not red (red = beam + blackout only)', !isRed(u.bannerBg) && !isRed(u.tileBg), `${u.bannerBg} / ${u.tileBg}`);
+      for (const [w, h] of [[1440, 900], [375, 812], [2560, 720]]) {
+        await page.setViewportSize({ width: w, height: h });
+        await sleep(200);
+        const m = await page.evaluate(() => {
+          const d = document.documentElement;
+          const b = document.getElementById('camBanner').getBoundingClientRect();
+          const p = document.getElementById('btnBlackout').getBoundingClientRect();
+          const hit = document.elementFromPoint(p.left + p.width / 2, p.top + p.height / 2);
+          return { scroll: d.scrollHeight > d.clientHeight || d.scrollWidth > d.clientWidth,
+            bannerInView: b.top >= 0 && b.bottom <= innerHeight && b.right <= innerWidth,
+            panicOnTop: !!(hit && hit.closest('#btnBlackout')),
+            tileVisible: document.getElementById('camTile').offsetParent !== null };
+        });
+        check(`Banner fits with no page scroll at ${w}x${h}`, !m.scroll && m.bannerInView && m.panicOnTop && m.tileVisible, JSON.stringify(m));
+        if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/cam-dark-live-${w}x${h}.png` });
+      }
+      await page.setViewportSize({ width: 1440, height: 900 });
+
+      cam = fresh('LIGHT'); await settle(); u = await camUi();
+      check('Banner clears when the cam sees LIGHT', u.tile === 'LIGHT' && !u.banner);
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/cam-light-live-1440x900.png` });
+
+      cam = { ...fresh('DARK'), stale: true, age_s: 9.2 }; await settle(); u = await camUi();
+      check('Stale camera reads NO CAM and shows no banner', u.tile === 'NO CAM' && !u.banner, u.tile);
+
+      cam = fresh('DARK'); await settle();
+      await page.keyboard.press('Escape');
+      await waitFor(page, s => s.output_state === 'disarmed', 1000);
+      await sleep(200); u = await camUi();
+      check('Blackout hides the banner', !u.banner);
+
+      cam = null;
+      await page.unroute('**/api/live');
+    }
+
     // ---- Viewport lock (no page scroll) with the new controls ----
     for (const [w, h] of [[1440, 900], [375, 812], [2560, 720]]) {
       await page.setViewportSize({ width: w, height: h });
