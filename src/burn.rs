@@ -49,6 +49,12 @@ pub struct BurnConfig {
     /// Framing outline level as an absolute fraction of full output (T64),
     /// never brighter than the master dimmer.
     pub framing_power_cap: f32,
+    /// Hatch-fill scan line spacing in field units (T106). `0` = outlines only.
+    #[serde(default)]
+    pub hatch_spacing: f32,
+    /// Hatch-fill scan line angle in degrees (T106).
+    #[serde(default)]
+    pub hatch_angle_deg: f32,
 }
 
 impl Default for BurnConfig {
@@ -60,6 +66,8 @@ impl Default for BurnConfig {
             cooldown_secs: 3.0,
             max_job_secs: 60.0,
             framing_power_cap: FRAMING_LEVEL_DEFAULT,
+            hatch_spacing: 0.0,
+            hatch_angle_deg: 0.0,
         }
     }
 }
@@ -71,6 +79,17 @@ impl BurnConfig {
         self.cooldown_secs = self.cooldown_secs.clamp(0.5, 60.0);
         self.max_job_secs = self.max_job_secs.clamp(5.0, 300.0);
         self.framing_power_cap = self.framing_power_cap.clamp(FRAMING_LEVEL_MIN, FRAMING_LEVEL_MAX);
+        // T106: 0 (or junk) = fill off; otherwise 0.002..=0.2 field units.
+        self.hatch_spacing = if self.hatch_spacing.is_finite() && self.hatch_spacing > 0.0 {
+            self.hatch_spacing.clamp(0.002, 0.2)
+        } else {
+            0.0
+        };
+        self.hatch_angle_deg = if self.hatch_angle_deg.is_finite() {
+            self.hatch_angle_deg.clamp(-90.0, 90.0)
+        } else {
+            0.0
+        };
         self
     }
 }
@@ -390,6 +409,20 @@ impl BurnController {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hatch_settings_are_sanitized() {
+        let c = BurnConfig { hatch_spacing: 5.0, hatch_angle_deg: 400.0, ..BurnConfig::default() }.sanitized();
+        assert_eq!((c.hatch_spacing, c.hatch_angle_deg), (0.2, 90.0));
+        let c = BurnConfig { hatch_spacing: -1.0, hatch_angle_deg: f32::NAN, ..BurnConfig::default() }.sanitized();
+        assert_eq!((c.hatch_spacing, c.hatch_angle_deg), (0.0, 0.0));
+        let c = BurnConfig { hatch_spacing: 0.0001, ..BurnConfig::default() }.sanitized();
+        assert_eq!(c.hatch_spacing, 0.002);
+        // Old saved configs without the fields still load with fill off.
+        let old = r#"{"spectrum":"blue_only445nm","speed_units_per_sec":0.15,"passes":1,"cooldown_secs":3.0,"max_job_secs":60.0,"framing_power_cap":0.12}"#;
+        let c: BurnConfig = serde_json::from_str(old).unwrap();
+        assert_eq!(c.hatch_spacing, 0.0);
+    }
 
     fn gated() -> BurnController {
         BurnController {

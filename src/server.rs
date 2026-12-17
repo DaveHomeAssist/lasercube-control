@@ -14,7 +14,7 @@ use crate::safety::{
     is_lit, OutputState, SafetyConfig, SafetyFilter, SafetyTelemetrySnapshot, SharedSafety,
 };
 use crate::svg_path::{
-    build_framing_preview, compute_bounds, parse_svg_polylines, planned_speed,
+    build_framing_preview, burn_paths, compute_bounds, parse_svg_polylines, planned_speed,
     resample_constant_velocity,
     Polyline,
 };
@@ -124,6 +124,8 @@ pub struct BurnJobKey {
     speed_bits: u32,
     pps: u32,
     blue_only: bool,
+    hatch_spacing_bits: u32,
+    hatch_angle_bits: u32,
 }
 
 pub struct EngineInner {
@@ -708,13 +710,20 @@ impl AppState {
                 speed_bits: inner.burn.config.speed_units_per_sec.to_bits(),
                 pps: inner.pps,
                 blue_only: inner.burn.config.spectrum == BeamSpectrum::BlueOnly445nm,
+                hatch_spacing_bits: inner.burn.config.hatch_spacing.to_bits(),
+                hatch_angle_bits: inner.burn.config.hatch_angle_deg.to_bits(),
             };
             if let Some((k, job)) = &inner.burn_job {
                 if *k == key {
                     return job.clone();
                 }
             }
-            (key, inner.burn_polylines.clone(), inner.burn.config.speed_units_per_sec)
+            let cfg = &inner.burn.config;
+            (
+                key,
+                burn_paths(&inner.burn_polylines, cfg.hatch_spacing, cfg.hatch_angle_deg),
+                cfg.speed_units_per_sec,
+            )
         };
         let job = Arc::new(resample_constant_velocity(
             &polylines,

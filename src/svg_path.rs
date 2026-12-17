@@ -233,6 +233,105 @@ pub fn resample_constant_velocity(
     out
 }
 
+/// Most scan lines one hatch fill may add (T106). Finer spacing is widened
+/// to stay under this, so a tiny spacing can't build a huge job.
+pub const HATCH_MAX_LINES: usize = 2000;
+
+fn is_closed(pl: &Polyline) -> bool {
+    pl.points.len() >= 4 && {
+        let a = pl.points[0];
+        let b = pl.points[pl.points.len() - 1];
+        (a.0 - b.0).abs() < 1e-5 && (a.1 - b.1).abs() < 1e-5
+    }
+}
+
+/// Even-odd point-in-polygon test over every closed polyline.
+pub fn inside_even_odd(polylines: &[Polyline], p: (f32, f32)) -> bool {
+    let mut inside = false;
+    for pl in polylines.iter().filter(|pl| is_closed(pl)) {
+        for e in pl.points.windows(2) {
+            let ((x0, y0), (x1, y1)) = (e[0], e[1]);
+            if (y0 > p.1) != (y1 > p.1) {
+                let x = x0 + (p.1 - y0) * (x1 - x0) / (y1 - y0);
+                if p.0 < x {
+                    inside = !inside;
+                }
+            }
+        }
+    }
+    inside
+}
+
+/// Hatch-fill planner (T106): parallel scan lines `spacing` apart at
+/// `angle_deg`, clipped to the closed polylines with the even-odd rule (a
+/// hole stays empty). Open polylines are ignored. Lines alternate direction
+/// so the beam snakes instead of flying back. Returns no lines when
+/// `spacing <= 0`. The fill uses the colour of the first closed shape.
+pub fn hatch_fill(polylines: &[Polyline], spacing: f32, angle_deg: f32) -> Vec<Polyline> {
+    if spacing.is_nan() || spacing <= 0.0 || !angle_deg.is_finite() {
+        return Vec::new();
+    }
+    let closed: Vec<&Polyline> = polylines.iter().filter(|pl| is_closed(pl)).collect();
+    let Some(first) = closed.first() else {
+        return Vec::new();
+    };
+    let color = first.color;
+    let (sin, cos) = angle_deg.to_radians().sin_cos();
+    // Rotate by -angle so the scan lines are horizontal.
+    let rot = |(x, y): (f32, f32)| (x * cos + y * sin, -x * sin + y * cos);
+    let unrot = |(u, v): (f32, f32)| (u * cos - v * sin, u * sin + v * cos);
+    let edges: Vec<((f32, f32), (f32, f32))> = closed
+        .iter()
+        .flat_map(|pl| pl.points.windows(2).map(|e| (rot(e[0]), rot(e[1]))))
+        .collect();
+    let (mut v_min, mut v_max) = (f32::INFINITY, f32::NEG_INFINITY);
+    for (a, b) in &edges {
+        v_min = v_min.min(a.1).min(b.1);
+        v_max = v_max.max(a.1).max(b.1);
+    }
+    let height = v_max - v_min;
+    if height.is_nan() || height <= 0.0 {
+        return Vec::new();
+    }
+    let spacing = spacing.max(height / HATCH_MAX_LINES as f32);
+    let mut out = Vec::new();
+    let mut v = v_min + spacing * 0.5;
+    let mut flip = false;
+    while v < v_max {
+        let mut xs: Vec<f32> = edges
+            .iter()
+            .filter(|(a, b)| (a.1 > v) != (b.1 > v))
+            .map(|(a, b)| a.0 + (v - a.1) * (b.0 - a.0) / (b.1 - a.1))
+            .collect();
+        xs.sort_by(|a, b| a.total_cmp(b));
+        let mut spans: Vec<(f32, f32)> = xs
+            .chunks_exact(2)
+            .filter(|c| c[1] - c[0] > 1e-6)
+            .map(|c| (c[0], c[1]))
+            .collect();
+        if flip {
+            spans.reverse();
+        }
+        for (u0, u1) in spans {
+            let (a, b) = if flip { (u1, u0) } else { (u0, u1) };
+            out.push(Polyline {
+                points: vec![unrot((a, v)), unrot((b, v))],
+                color,
+            });
+        }
+        flip = !flip;
+        v += spacing;
+    }
+    out
+}
+
+/// Paths a burn job traces: the hatch fill first (when on), then the outlines.
+pub fn burn_paths(polylines: &[Polyline], hatch_spacing: f32, hatch_angle_deg: f32) -> Vec<Polyline> {
+    let mut out = hatch_fill(polylines, hatch_spacing, hatch_angle_deg);
+    out.extend(polylines.iter().cloned());
+    out
+}
+
 fn attr_str(tag: &str, name: &str) -> Option<String> {
     for quote in ['"', '\''] {
         let pat = format!("{name}={quote}");
@@ -364,6 +463,67 @@ fn parse_path_d(d: &str) -> Vec<Vec<(f32, f32)>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn square(h: f32) -> Polyline {
+        Polyline {
+            points: vec![(-h, -h), (h, -h), (h, h), (-h, h), (-h, -h)],
+            color: (0, 0, 65535),
+        }
+    }
+
+    #[test]
+    fn hatch_fills_a_square_with_evenly_spaced_lines() {
+        let lines = hatch_fill(&[square(0.5)], 0.1, 0.0);
+        assert_eq!(lines.len(), 10);
+        for (i, l) in lines.iter().enumerate() {
+            let y = -0.5 + 0.05 + 0.1 * i as f32;
+            assert!((l.points[0].1 - y).abs() < 1e-4 && (l.points[1].1 - y).abs() < 1e-4);
+            let len = (l.points[1].0 - l.points[0].0).abs();
+            assert!((len - 1.0).abs() < 1e-4, "line {i} spans the square");
+        }
+        // Serpentine: consecutive lines run in opposite directions.
+        assert!(lines[0].points[0].0 < lines[0].points[1].0);
+        assert!(lines[1].points[0].0 > lines[1].points[1].0);
+    }
+
+    #[test]
+    fn hatch_leaves_a_hole_empty_and_stays_inside_the_shape() {
+        let shapes = [square(0.5), square(0.2)];
+        for angle in [0.0, 30.0, 45.0, -60.0, 90.0] {
+            let lines = hatch_fill(&shapes, 0.02, angle);
+            assert!(!lines.is_empty());
+            for l in &lines {
+                let (a, b) = (l.points[0], l.points[1]);
+                for t in [0.1f32, 0.5, 0.9] {
+                    let p = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+                    assert!(inside_even_odd(&shapes, p), "angle {angle}: {p:?} outside the fill");
+                    assert!(
+                        p.0.abs() >= 0.2 - 1e-3 || p.1.abs() >= 0.2 - 1e-3,
+                        "angle {angle}: {p:?} lit inside the hole"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn hatch_off_or_open_paths_change_nothing() {
+        let shapes = vec![square(0.5)];
+        let base = resample_constant_velocity(&shapes, 25_000, 0.15, true);
+        let off = resample_constant_velocity(&burn_paths(&shapes, 0.0, 45.0), 25_000, 0.15, true);
+        assert_eq!(base.len(), off.len());
+        assert!(base.iter().zip(&off).all(|(a, b)| a.x == b.x && a.y == b.y && a.b == b.b));
+        let open = Polyline { points: vec![(-0.5, 0.0), (0.5, 0.0), (0.5, 0.5)], color: (0, 0, 1) };
+        assert!(hatch_fill(&[open], 0.05, 0.0).is_empty());
+        assert!(hatch_fill(&shapes, f32::NAN, 0.0).is_empty());
+    }
+
+    #[test]
+    fn hatch_line_count_is_capped() {
+        let lines = hatch_fill(&[square(1.0)], 1e-6, 0.0);
+        assert!(lines.len() <= HATCH_MAX_LINES);
+        assert!(lines.len() > HATCH_MAX_LINES / 2);
+    }
 
     #[test]
     fn parses_svg_and_resamples_constant_velocity_blue_only() {
