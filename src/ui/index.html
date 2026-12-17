@@ -789,7 +789,7 @@
             <input id="burnMaxJob" type="range" min="5" max="300" step="5" value="60" />
           </div>
           <div class="btn-row">
-            <button id="btnFramePrev" disabled>Framing (&le;5%)</button>
+            <button id="btnFramePrev" disabled>Framing (12%)</button>
             <button id="btnBurnStart" class="btn-burn" disabled>Start Burn</button>
             <button id="btnBurnStop">Stop</button>
           </div>
@@ -798,6 +798,7 @@
             <button id="btnLoadSvg">Load SVG Path</button>
           </div>
           <div class="row" style="margin-top:6px"><span class="label">Framing</span><span class="burn-status" id="burnFraming">required before Start</span></div>
+          <div class="row"><span class="label">Framing level</span><span class="mono" id="burnFramingByte" title="Green byte the outline sends at the current dimmer (outline never exceeds the dimmer)">--</span></div>
           <div class="row"><span class="label">Job</span><span class="burn-status" id="burnStatus">idle</span></div>
           <div class="meter" id="burnMeter" aria-label="Pass progress"><i style="width:0%"></i></div>
         </div>
@@ -887,6 +888,11 @@
             <button id="btnShowSave" type="button">Save Show…</button>
             <button id="btnShowLoad" type="button">Load Show…</button>
           </div>
+          <form id="showSaveForm" class="btn-row" style="display:none">
+            <input id="showName" type="text" maxlength="80" value="LaserCube show" aria-label="Show name" />
+            <button id="btnShowSaveGo" type="submit">Save</button>
+            <button id="btnShowSaveCancel" type="button">Cancel</button>
+          </form>
           <div class="hint mono" id="showStatus" role="status">Loading a show blacks out; re-arm on purpose.</div>
         </div>
 
@@ -1293,7 +1299,7 @@ function readBurnConfig() {
     passes: v('burnPasses'),
     cooldown_secs: v('burnCool') / 2,
     max_job_secs: v('burnMaxJob'),
-    framing_power_cap: state && state.burn ? state.burn.config.framing_power_cap : 0.05
+    framing_power_cap: state && state.burn ? state.burn.config.framing_power_cap : 0.12
   };
 }
 async function pushBurnConfig() {
@@ -1576,6 +1582,12 @@ function decorate(s) {
     else if (b.status === 'cooldown') txt += ` · after pass ${b.current_pass}/${total} · ${b.cooldown_left_secs.toFixed(1)} s left`;
     else if (b.status === 'completed') txt += ` · ${total}/${total} passes`;
     document.getElementById('burnStatus').textContent = txt;
+    const lvl = Math.round((b.config.framing_power_cap || 0) * 100);
+    const fb = document.getElementById('btnFramePrev');
+    if (fb.textContent !== `Framing (${lvl}%)`) fb.textContent = `Framing (${lvl}%)`;
+    const gb = s.framing_green_byte;
+    document.getElementById('burnFramingByte').textContent = typeof gb === 'number'
+      ? `${lvl}% · G ${gb}/255${gb === 0 ? ' · dimmer is 0' : ''}` : '--';
     document.getElementById('burnFraming').textContent = b.framing_ready
       ? 'done · Start Burn enabled'
       : b.status === 'framing_preview'
@@ -1766,10 +1778,21 @@ document.getElementById('btnLogExport').onclick = () => {
 };
 
 // Show files (.lcc): the engine builds and checks the document; loading blacks out.
-document.getElementById('btnShowSave').onclick = async () => {
+// Inline name field: a blocking prompt() would stall the heartbeat and trip
+// the watchdog on an armed cube (T78).
+const showSaveForm = document.getElementById('showSaveForm');
+document.getElementById('btnShowSave').onclick = () => {
+  showSaveForm.style.display = '';
+  const inp = document.getElementById('showName');
+  inp.focus(); inp.select();
+};
+document.getElementById('btnShowSaveCancel').onclick = () => { showSaveForm.style.display = 'none'; };
+showSaveForm.onsubmit = async (ev) => {
+  ev.preventDefault();
   const status = document.getElementById('showStatus');
-  const name = (prompt('Show name', 'LaserCube show') || '').trim();
-  if (!name) return;
+  const name = document.getElementById('showName').value.trim();
+  if (!name) { status.textContent = 'Type a show name first'; return; }
+  showSaveForm.style.display = 'none';
   try {
     const res = await fetch('/api/show?name=' + encodeURIComponent(name));
     if (!res.ok) throw new Error(res.status);

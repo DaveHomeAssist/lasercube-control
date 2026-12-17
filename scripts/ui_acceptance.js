@@ -590,6 +590,14 @@ async function goLive(page) {
     check('Start Burn button disabled with gate on but no framing', await page.isDisabled('#btnBurnStart'));
     s = await api(page, 'POST', '/api/burn', { action: 'start' });
     check('API start refused without framing', s.burn.status === 'idle', `status=${s.burn.status} event="${s.last_event}"`);
+    {
+      const st = await state(page);
+      const lbl = await page.textContent('#btnFramePrev');
+      const byteTxt = await page.textContent('#burnFramingByte');
+      const lvl = Math.round(st.burn.config.framing_power_cap * 100);
+      check('Framing button shows the real level and the green byte',
+        lbl === `Framing (${lvl}%)` && byteTxt.includes(`G ${st.framing_green_byte}/255`), `${lbl} | ${byteTxt}`);
+    }
     await page.click('#btnFramePrev');
     await sleep(2500);
     s = await state(page);

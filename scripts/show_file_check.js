@@ -45,8 +45,12 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     await api('POST', '/api/config', { safety: cfg });
     await api('POST', '/api/cue', { id: 3 });
 
-    page.once('dialog', d => d.accept('Club night'));
-    const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#btnShowSave')]);
+    let dialogs = 0;
+    page.on('dialog', d => { dialogs++; d.dismiss(); });
+    await page.click('#btnShowSave');
+    await page.fill('#showName', 'Club night');
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#btnShowSaveGo')]);
+    check('save uses the inline name field, no blocking dialog', dialogs === 0, `dialogs=${dialogs}`);
     const file = path.join(os.tmpdir(), `lc-show-${PORT}.lcc`);
     await dl.saveAs(file);
     const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
