@@ -12,7 +12,7 @@
 use laser_dac::{LaserPoint, OutputFilter, OutputFilterContext, OutputResetReason};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, RwLock, TryLockError};
 
 pub const DEFAULT_MAX_PPS: u32 = 25_000;
 pub const MIN_PPS: u32 = 1_000;
@@ -123,9 +123,19 @@ impl Default for SafetyConfig {
     }
 }
 
+/// Master dimmer clamp: `0.0..=1.0`, and anything that is not a finite number
+/// (an OSC float can be NaN) is treated as 0 (dark), never as full power.
+pub fn sanitize_brightness(v: f32) -> f32 {
+    if v.is_finite() {
+        v.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
 impl SafetyConfig {
     pub fn sanitized(mut self) -> Self {
-        self.brightness_cap = self.brightness_cap.clamp(0.0, 1.0);
+        self.brightness_cap = sanitize_brightness(self.brightness_cap);
         self.scale_x = self.scale_x.clamp(0.1, 1.5);
         self.scale_y = self.scale_y.clamp(0.1, 1.5);
         self.offset_x = self.offset_x.clamp(-0.8, 0.8);
@@ -177,6 +187,14 @@ pub struct SafetyTelemetrySnapshot {
 pub struct SharedSafety {
     state: Arc<AtomicU8>,
     config: Arc<RwLock<SafetyConfig>>,
+    /// Master dimmer (f32 bits, already sanitized). The output filter reads it
+    /// lock-free on every chunk, so a dimmer change lands on the next chunk and
+    /// never makes the streaming thread wait on the config lock. Always equal
+    /// to `config.brightness_cap`: both are written together under the lock.
+    brightness_bits: Arc<AtomicU32>,
+    /// Bumped after a `set_config` that changed anything besides the dimmer,
+    /// so the output filter refreshes its geometry/zone snapshot only then.
+    config_gen: Arc<AtomicU64>,
     total_points: Arc<AtomicU64>,
     zone_clipped_points: Arc<AtomicU64>,
     keep_out_blanked_points: Arc<AtomicU64>,
@@ -194,9 +212,12 @@ impl Default for SharedSafety {
 
 impl SharedSafety {
     pub fn new(config: SafetyConfig) -> Self {
+        let config = config.sanitized();
         Self {
             state: Arc::new(AtomicU8::new(OutputState::Disarmed as u8)),
-            config: Arc::new(RwLock::new(config.sanitized())),
+            brightness_bits: Arc::new(AtomicU32::new(config.brightness_cap.to_bits())),
+            config_gen: Arc::new(AtomicU64::new(0)),
+            config: Arc::new(RwLock::new(config)),
             total_points: Arc::new(AtomicU64::new(0)),
             zone_clipped_points: Arc::new(AtomicU64::new(0)),
             keep_out_blanked_points: Arc::new(AtomicU64::new(0)),
@@ -260,17 +281,50 @@ impl SharedSafety {
         self.set_output_state(OutputState::Disarmed);
     }
 
+    /// Tests: hold the config write lock, as a config writer that gets
+    /// preempted mid-write would.
+    #[cfg(test)]
+    pub fn hold_config_lock(&self) -> std::sync::RwLockWriteGuard<'_, SafetyConfig> {
+        self.config.write().unwrap()
+    }
+
     pub fn config(&self) -> SafetyConfig {
         self.config.read().unwrap().clone()
     }
 
+    /// Replace the whole config. Takes effect on the next output chunk; the
+    /// stream is never paused, re-armed or re-buffered for it.
     pub fn set_config(&self, config: SafetyConfig) {
-        *self.config.write().unwrap() = config.sanitized();
+        let config = config.sanitized();
+        let mut probe = config.clone();
+        let geometry_changed = {
+            let mut cfg = self.config.write().unwrap();
+            self.brightness_bits
+                .store(config.brightness_cap.to_bits(), Ordering::SeqCst);
+            probe.brightness_cap = cfg.brightness_cap;
+            let changed = probe != *cfg;
+            *cfg = config;
+            changed
+        };
+        if geometry_changed {
+            self.config_gen.fetch_add(1, Ordering::SeqCst);
+        }
     }
 
+    /// Change only the master dimmer (UI slider, OSC `/lasercube/dimmer`,
+    /// walkthrough brightness steps). Takes effect on the next output chunk.
     pub fn set_dimmer(&self, dimmer: f32) {
+        let dimmer = sanitize_brightness(dimmer);
         let mut cfg = self.config.write().unwrap();
-        cfg.brightness_cap = dimmer.clamp(0.0, 1.0);
+        self.brightness_bits.store(dimmer.to_bits(), Ordering::SeqCst);
+        cfg.brightness_cap = dimmer;
+    }
+
+    /// The master dimmer the output filter applies (lock-free).
+    pub fn brightness_cap(&self) -> f32 {
+        // Stored values are always sanitized; clamp again so a corrupted value
+        // can only ever dim, never brighten.
+        sanitize_brightness(f32::from_bits(self.brightness_bits.load(Ordering::SeqCst)))
     }
 
     pub fn telemetry(&self) -> SafetyTelemetrySnapshot {
@@ -288,22 +342,57 @@ impl SharedSafety {
 
 pub struct SafetyFilter {
     shared: SharedSafety,
+    /// Snapshot of the geometry / zone / dwell config, refreshed when
+    /// `config_gen` moves. The master dimmer is not taken from here: it is
+    /// read from `SharedSafety::brightness_cap` on every chunk.
+    cfg: SafetyConfig,
+    cfg_gen: u64,
     dwell_anchor: Option<(f32, f32)>,
     dwell_points: u32,
 }
 
 impl SafetyFilter {
     pub fn new(shared: SharedSafety) -> Self {
+        // Generation first: a write landing in between only makes the next
+        // chunk refresh again.
+        let cfg_gen = shared.config_gen.load(Ordering::SeqCst);
+        let cfg = shared.config();
         Self {
             shared,
+            cfg,
+            cfg_gen,
             dwell_anchor: None,
             dwell_points: 0,
         }
     }
 
+    /// Pick up a committed geometry/zone change without ever blocking the
+    /// streaming thread. Returns false when a newer config has been committed
+    /// but another writer holds the lock right now: the caller then sends this
+    /// chunk dark rather than lit under the older zones, and retries on the
+    /// next chunk.
+    fn refresh_config(&mut self) -> bool {
+        let gen = self.shared.config_gen.load(Ordering::SeqCst);
+        if gen == self.cfg_gen {
+            return true;
+        }
+        let fresh = match self.shared.config.try_read() {
+            Ok(guard) => guard.clone(),
+            Err(TryLockError::Poisoned(p)) => p.into_inner().clone(),
+            Err(TryLockError::WouldBlock) => return false,
+        };
+        self.cfg = fresh;
+        self.cfg_gen = gen;
+        true
+    }
+
     pub fn apply(&mut self, points: &mut [LaserPoint], pps: u32) {
         let laser_on = self.shared.is_laser_on();
-        let cfg = self.shared.config();
+        let config_current = self.refresh_config();
+        // Lock-free, read once per chunk: a dimmer change lands on the next
+        // chunk without pausing the stream.
+        let brightness = self.shared.brightness_cap();
+        let cfg = &self.cfg;
 
         self.shared
             .total_points
@@ -374,7 +463,7 @@ impl SafetyFilter {
 
             // 4. Master dimmer
             if is_lit(p) {
-                let scaled = ((p.intensity as f32) * cfg.brightness_cap).round() as u16;
+                let scaled = ((p.intensity as f32) * brightness).round() as u16;
                 p.intensity = scaled;
                 if scaled == 0 {
                     p.r = 0;
@@ -425,6 +514,16 @@ impl SafetyFilter {
             self.shared
                 .dwell_blanked_points
                 .fetch_add(dwell_blanked, Ordering::Relaxed);
+        }
+
+        // A newer geometry/zone config exists that could not be read without
+        // waiting: keep the scanners moving on the same path, but dark.
+        if !config_current {
+            for p in points.iter_mut() {
+                *p = LaserPoint::blanked(p.x, p.y);
+            }
+            self.dwell_anchor = None;
+            self.dwell_points = 0;
         }
     }
 }
@@ -510,6 +609,117 @@ mod tests {
         filter.apply(&mut pts, 25_000);
         assert!((pts[0].x + 0.25).abs() < 1e-4);
         assert!((pts[0].intensity as i32 - 6554).abs() <= 1);
+    }
+
+    #[test]
+    fn dimmer_changes_apply_on_the_next_chunk() {
+        let shared = SharedSafety::new(SafetyConfig {
+            brightness_cap: 1.0,
+            ..SafetyConfig::default()
+        });
+        shared.set_output_state(OutputState::LaserOn);
+        let mut filter = SafetyFilter::new(shared.clone());
+        let chunk = |filter: &mut SafetyFilter| {
+            let mut pts = vec![white(0.0, 0.0), white(0.2, 0.2)];
+            filter.apply(&mut pts, 25_000);
+            pts[1].intensity
+        };
+        assert_eq!(chunk(&mut filter), 65535);
+        shared.set_dimmer(0.25);
+        assert_eq!(chunk(&mut filter), 16384);
+        // Whole-config posts (UI, walkthrough) dim live as well, up or down.
+        shared.set_config(SafetyConfig {
+            brightness_cap: 0.10,
+            ..shared.config()
+        });
+        assert_eq!(chunk(&mut filter), 6554);
+        assert_eq!(shared.config().brightness_cap, 0.10);
+        assert_eq!(shared.brightness_cap(), 0.10);
+        // Geometry changes are picked up too (flip X).
+        shared.set_config(SafetyConfig {
+            flip_x: true,
+            ..shared.config()
+        });
+        let mut pts = vec![white(0.2, 0.1)];
+        filter.apply(&mut pts, 25_000);
+        assert!((pts[0].x + 0.2).abs() < 1e-4);
+        assert_eq!(pts[0].intensity, 6554);
+    }
+
+    #[test]
+    fn output_filter_never_waits_on_the_config_lock() {
+        let shared = SharedSafety::new(SafetyConfig {
+            brightness_cap: 1.0,
+            ..SafetyConfig::default()
+        });
+        shared.set_output_state(OutputState::LaserOn);
+        // Run one chunk on another thread; fail if it waits on the lock.
+        let chunk = |filter: SafetyFilter, x: f32| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let worker = std::thread::spawn(move || {
+                let mut filter = filter;
+                let mut pts = vec![white(0.0, 0.0), white(x, 0.1)];
+                filter.apply(&mut pts, 25_000);
+                let _ = tx.send(pts[1]);
+                filter
+            });
+            let got = rx.recv_timeout(std::time::Duration::from_secs(1));
+            (got, worker)
+        };
+        let filter = SafetyFilter::new(shared.clone());
+
+        // A dimmer writer stalls holding the lock (preempted on a busy PC,
+        // say) right after it stored the new value: the chunk still goes out,
+        // at the new brightness.
+        let guard = shared.hold_config_lock();
+        shared.brightness_bits.store(0.5f32.to_bits(), Ordering::SeqCst);
+        let (got, worker) = chunk(filter, 0.2);
+        drop(guard);
+        let filter = worker.join().unwrap();
+        let p = got.expect("the output filter blocked on the config lock");
+        assert_eq!(p.intensity, 32768, "the new dimmer applies on the very next chunk");
+
+        // A zone change is committed, then another writer stalls holding the
+        // lock: the chunk goes out dark (never lit under the older zones) and
+        // the stream does not wait.
+        shared.set_config(SafetyConfig {
+            flip_x: true,
+            ..shared.config()
+        });
+        let guard = shared.hold_config_lock();
+        let (got, worker) = chunk(filter, 0.2);
+        drop(guard);
+        let filter = worker.join().unwrap();
+        let p = got.expect("the output filter blocked on the config lock");
+        assert!(!is_lit(&p), "lit under a superseded config: {p:?}");
+
+        // Lock free again: the new zones apply, lit.
+        let (got, worker) = chunk(filter, 0.2);
+        worker.join().unwrap();
+        let p = got.expect("chunk");
+        assert!(is_lit(&p));
+        assert!((p.x + 0.2).abs() < 1e-4, "flip_x not applied: {p:?}");
+    }
+
+    #[test]
+    fn dimmer_is_clamped_and_never_brighter_than_full() {
+        let shared = SharedSafety::default();
+        shared.set_output_state(OutputState::LaserOn);
+        let mut filter = SafetyFilter::new(shared.clone());
+        for (asked, want) in [(5.0, 1.0), (-1.0, 0.0), (f32::NAN, 0.0), (f32::INFINITY, 0.0), (0.3, 0.3)] {
+            shared.set_dimmer(asked);
+            assert_eq!(shared.brightness_cap(), want, "set_dimmer({asked})");
+            assert_eq!(shared.config().brightness_cap, want, "set_dimmer({asked})");
+            shared.set_config(SafetyConfig {
+                brightness_cap: asked,
+                ..SafetyConfig::default()
+            });
+            assert_eq!(shared.brightness_cap(), want, "set_config({asked})");
+            let mut pts = vec![white(0.0, 0.0), white(0.2, 0.2)];
+            filter.apply(&mut pts, 25_000);
+            let cap = (65535.0 * want).round() as u16;
+            assert!(pts.iter().all(|p| p.intensity <= cap), "set_config({asked})");
+        }
     }
 
     #[test]

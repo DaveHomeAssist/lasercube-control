@@ -828,6 +828,19 @@ mod tests {
         /// When true, status read-backs fail (output must be unaffected).
         fail_status: bool,
         status_reads: u32,
+        /// When true, `write_frame` blocks for `samples / pps`, like the real
+        /// cube's bulk endpoint, which only accepts data as the ring drains.
+        pace: bool,
+        /// Every data write: completion time, sample count and the highest
+        /// R/G/B byte in it.
+        writes: Vec<MockWrite>,
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    struct MockWrite {
+        at: Instant,
+        samples: usize,
+        peak: u8,
     }
 
     struct MockTransport {
@@ -846,6 +859,8 @@ mod tests {
                 ring_stuck: false,
                 fail_status: false,
                 status_reads: 0,
+                pace: false,
+                writes: Vec::new(),
             }));
             (
                 Self {
@@ -889,14 +904,30 @@ mod tests {
             samples: &[LaserCubeUsbSample],
             pps: u32,
         ) -> Result<u32, TransportError> {
-            let mut s = self.state.lock().unwrap();
-            if s.fail_writes {
-                return Err(TransportError::Fatal(
-                    "mock: LaserCube unplugged mid-write".to_string(),
+            let pace = {
+                let s = self.state.lock().unwrap();
+                if s.fail_writes {
+                    return Err(TransportError::Fatal(
+                        "mock: LaserCube unplugged mid-write".to_string(),
+                    ));
+                }
+                s.pace
+            };
+            let rate = pps.min(64_000);
+            if pace {
+                std::thread::sleep(Duration::from_secs_f64(
+                    samples.len() as f64 / rate.max(1) as f64,
                 ));
             }
+            let peak = samples
+                .iter()
+                .map(|x| x.red().max(x.green()).max(x.blue()))
+                .max()
+                .unwrap_or(0);
+            let mut s = self.state.lock().unwrap();
             s.samples.extend_from_slice(samples);
-            Ok(pps.min(64_000))
+            s.writes.push(MockWrite { at: Instant::now(), samples: samples.len(), peak });
+            Ok(rate)
         }
 
         fn clear_ringbuffer(&mut self) -> Result<(), TransportError> {
@@ -1503,4 +1534,183 @@ mod tests {
         state.blackout(None);
         assert!(lit > 0, "single frame after connect wrote {total} samples, all black");
     }
+
+    // --- Brightness changes mid-stream (dimmer-stall regression) ---
+
+    /// Highest R/G/B byte the cube receives for a full-scale lit point at `cap`.
+    fn peak_byte_at(cap: f32) -> u8 {
+        let intensity = (65535.0 * cap).round() as u16;
+        LaserCubeUsbSample::from(&LaserPoint::new(0.0, 0.0, 65535, 65535, 65535, intensity)).red()
+    }
+
+    /// Serve the real operator HTTP API for `state` on an ephemeral port.
+    fn serve_http(state: &Arc<AppState>) -> u16 {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().unwrap().port();
+        let s = state.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let s = s.clone();
+                std::thread::spawn(move || {
+                    let _ = crate::server::handle_connection(stream, &s, port, &[]);
+                });
+            }
+        });
+        port
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum DimmerVia {
+        /// Walkthrough `set_safety`: read state, POST `{ "safety": ... }`.
+        Walkthrough,
+        /// Operator UI slider: POST `{ "pps": ..., "safety": ... }`.
+        Ui,
+        /// OSC `/lasercube/dimmer`.
+        Osc,
+        /// UI post whose config writer then stalls for 1 s holding the
+        /// safety config lock (a preempted thread on a busy PC).
+        UiThenStalledWriter,
+    }
+
+    /// Dimmer changes while LASER ON must apply live: USB chunks keep landing
+    /// back to back (the cube's 768-sample ring never runs dry), the session is
+    /// never disarmed, re-armed or cleared, no blank frame is inserted, and
+    /// each new brightness reaches the samples within two chunks without ever
+    /// exceeding the cap in force.
+    #[test]
+    fn brightness_changes_apply_live_without_stalling_usb_output() {
+        use crate::walkthrough::http::{at, Api};
+        use serde_json::json;
+
+        let state = AppState::new(true, 0);
+        let mock = connect_mock(&state);
+        // Real cube pacing: a 512-point chunk takes ~20 ms to drain at 25 kpps.
+        mock.lock().unwrap().pace = true;
+        let api = Api::new(serve_http(&state));
+        state.inner.lock().unwrap().pattern = crate::patterns::PatternKind::TestGrid;
+        state.safety.set_dimmer(0.10);
+        state.safety.set_output_state(OutputState::Armed);
+        laser_on_must_return(&state);
+
+        // The live engine: 60 Hz feeder plus a UI heartbeat.
+        let stop = Arc::new(AtomicBool::new(false));
+        let feeder = {
+            let (s, stop) = (state.clone(), stop.clone());
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::SeqCst) {
+                    s.touch_heartbeat();
+                    s.feeder_tick();
+                    std::thread::sleep(Duration::from_millis(16));
+                }
+            })
+        };
+        std::thread::sleep(Duration::from_millis(300)); // arm sequence done, stream steady
+        let ops_before = mock.lock().unwrap().ops.len();
+
+        let t0 = Instant::now();
+        let mut marks: Vec<(Instant, f32)> = vec![(t0, 0.10)];
+        let steps = [
+            (0.15, DimmerVia::Walkthrough),
+            (0.20, DimmerVia::Ui),
+            (0.30, DimmerVia::Walkthrough),
+            (0.05, DimmerVia::Osc),
+            (0.25, DimmerVia::UiThenStalledWriter),
+            (0.10, DimmerVia::Ui),
+        ];
+        for (cap, via) in steps {
+            std::thread::sleep(Duration::from_millis(250));
+            let post = |with_pps: bool| {
+                let st = api.state().expect("GET /api/state");
+                let mut cfg = at(&st, "safety").cloned().expect("safety");
+                cfg["brightness_cap"] = json!(cap);
+                let body = if with_pps {
+                    json!({ "pps": at(&st, "pps").cloned().unwrap(), "safety": cfg })
+                } else {
+                    json!({ "safety": cfg })
+                };
+                let back = api.post("/api/config", &body).expect("POST /api/config");
+                let got = at(&back, "safety.brightness_cap").and_then(|v| v.as_f64());
+                assert!((got.unwrap() - cap as f64).abs() < 1e-6, "{via:?} {cap}: read back {got:?}");
+            };
+            match via {
+                DimmerVia::Walkthrough => post(false),
+                DimmerVia::Ui => post(true),
+                DimmerVia::Osc => state.safety.set_dimmer(cap),
+                DimmerVia::UiThenStalledWriter => {
+                    post(true);
+                    marks.push((Instant::now(), cap));
+                    let _held = state.safety.hold_config_lock();
+                    std::thread::sleep(Duration::from_millis(1000));
+                    continue;
+                }
+            }
+            marks.push((Instant::now(), cap));
+        }
+        std::thread::sleep(Duration::from_millis(250));
+        let t_end = Instant::now();
+        stop.store(true, Ordering::SeqCst);
+        feeder.join().unwrap();
+        let (writes, ops) = {
+            let m = mock.lock().unwrap();
+            let w: Vec<MockWrite> = m.writes.iter().copied().filter(|w| w.at >= t0 && w.at <= t_end).collect();
+            (w, m.ops[ops_before..].to_vec())
+        };
+        let still_on = state.safety.output_state();
+        let connected = state.usb.lock().unwrap().status().connected;
+        state.blackout(None);
+
+        assert!(connected, "the USB session dropped");
+        assert_eq!(still_on, OutputState::LaserOn, "a dimmer change left LASER ON");
+        assert!(ops.is_empty(), "a dimmer change touched the session: {ops:?}");
+
+        // 1. No stall: chunks keep landing about every 20 ms. A 1 s stall (the
+        //    hardware symptom) is far outside the margin for test scheduling.
+        let mut prev = t0;
+        let mut worst = (Duration::ZERO, t0);
+        for w in writes.iter().map(|w| w.at).chain([t_end]) {
+            if w - prev > worst.0 {
+                worst = (w - prev, prev);
+            }
+            prev = w;
+        }
+        assert!(
+            worst.0 < Duration::from_millis(250),
+            "USB output stalled for {:?} starting {:?} into the dimmer steps",
+            worst.0,
+            worst.1 - t0
+        );
+        let sent: usize = writes.iter().map(|w| w.samples).sum();
+        assert!(sent > 0);
+
+        // 2. No blank frame inserted: every chunk carries light.
+        assert!(
+            writes.iter().all(|w| w.peak > 0),
+            "a dark chunk was sent while LASER ON: {:?}",
+            writes.iter().filter(|w| w.peak == 0).count()
+        );
+
+        // 3. Each brightness reaches the samples within two chunks (the chunk
+        //    in flight may still carry the previous value), and no chunk is
+        //    ever brighter than the cap in force.
+        for (i, &(at_i, cap)) in marks.iter().enumerate() {
+            let until = marks.get(i + 1).map(|m| m.0).unwrap_or(t_end);
+            let prior = if i == 0 { cap } else { marks[i - 1].1 };
+            let window: Vec<&MockWrite> = writes.iter().filter(|w| w.at > at_i && w.at <= until).collect();
+            let ceiling = peak_byte_at(cap.max(prior));
+            assert!(
+                window.iter().all(|w| w.peak <= ceiling),
+                "above the cap after the change to {cap}: {:?}",
+                window.iter().map(|w| w.peak).collect::<Vec<_>>()
+            );
+            let settled = &window[window.len().min(2)..];
+            assert!(!settled.is_empty(), "no chunks written after the change to {cap}");
+            let want = peak_byte_at(cap);
+            assert!(
+                settled.iter().all(|w| w.peak == want),
+                "dimmer {cap}: want peak byte {want}, chunks had {:?}",
+                settled.iter().map(|w| w.peak).collect::<Vec<_>>()
+            );
+        }
+    }
 }
+

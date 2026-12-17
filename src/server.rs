@@ -202,6 +202,31 @@ impl AppState {
     }
 
 
+    /// `POST /api/config`: safety config (dimmer, zones, flips, ...), pattern
+    /// and scan rate.
+    ///
+    /// The safety config, the dimmer included, is shared state the output
+    /// filter reads per chunk, so it applies live: the USB session is never
+    /// paused, re-armed or re-buffered for it. The session itself is touched
+    /// only when the scan rate really changes (the UI sends `pps` with every
+    /// dimmer move).
+    fn apply_config_update(&self, source: EventSource, update: ConfigUpdate) {
+        let before = self.config_before();
+        if let Some(cfg) = update.safety {
+            self.safety.set_config(cfg);
+        }
+        {
+            let mut inner = self.inner.lock().unwrap();
+            if let Some(p) = update.pattern {
+                inner.pattern = p;
+            }
+            if let Some(pps) = update.pps.filter(|&pps| pps != inner.pps) {
+                inner.pps = self.usb.lock().unwrap().set_pps(pps);
+            }
+        }
+        self.log_config_change(source, before);
+    }
+
     fn now_ms(&self) -> u64 {
         self.epoch.elapsed().as_millis() as u64
     }
@@ -944,7 +969,8 @@ fn check_request(
     Ok(())
 }
 
-fn handle_connection(
+/// `pub(crate)` so tests can drive the real HTTP routes over loopback.
+pub(crate) fn handle_connection(
     mut stream: TcpStream,
     state: &AppState,
     port: u16,
@@ -1027,19 +1053,7 @@ fn handle_connection(
         }
         ("POST", "/api/config") => {
             if let Ok(update) = serde_json::from_slice::<ConfigUpdate>(&body) {
-                let before = state.config_before();
-                if let Some(cfg) = update.safety {
-                    state.safety.set_config(cfg);
-                }
-                let mut inner = state.inner.lock().unwrap();
-                if let Some(p) = update.pattern {
-                    inner.pattern = p;
-                }
-                if let Some(pps) = update.pps {
-                    inner.pps = state.usb.lock().unwrap().set_pps(pps);
-                }
-                drop(inner);
-                state.log_config_change(EventSource::Ui, before);
+                state.apply_config_update(EventSource::Ui, update);
             }
             send_json(&mut stream, &build_state_response(state))
         }
