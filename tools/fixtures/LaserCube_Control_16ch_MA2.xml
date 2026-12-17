@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="utf-8"?>
+<MA xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns="http://schemas.malighting.de/grandma2/xml/MA" xsi:schemaLocation="http://schemas.malighting.de/grandma2/xml/MA http://schemas.malighting.de/grandma2/xml/3.9.60/MA.xsd" major_vers="3" minor_vers="9" stream_vers="60">
+  <Info datetime="2026-12-17T16:00:00" showfile="lasercube-control" />
+  <FixtureType index="0" name="LaserCube Control 16ch" mode="16ch">
+    <InfoItems>
+      <Info type="Revision" date="2026-12-17T16:00:00">v1.5 16-channel safety-first DMX profile (T111). Never arms; intensity scales under the operator master dimmer.</Info>
+    </InfoItems>
+    <short_name>LaserCube16</short_name>
+    <manufacturer>DaveHomeAssist</manufacturer>
+    <short_manufacturer>DaveHA</short_manufacturer>
+    <Modules index="0">
+      <Module index="0" name="Main Module" class="None" beamtype="Wash" beam_angle="30" beam_intensity="10000">
+        <ChannelType index="0" attribute="CONTROL" feature="CONTROL" preset="CONTROL" coarse="1" default="0" snap="true">
+          <ChannelFunction index="0" name="Dark" from="0" to="12.2" min_dmx_24="0" max_dmx_24="2031615" subattribute="CONTROL" attribute="CONTROL" feature="CONTROL" preset="CONTROL"/>
+          <ChannelFunction index="1" name="DMX Output Allowed" from="12.5" to="87.5" min_dmx_24="2097152" max_dmx_24="14680063" subattribute="CONTROL" attribute="CONTROL" feature="CONTROL" preset="CONTROL"/>
+          <ChannelFunction index="2" name="Blackout + Disarm Hold 1s" from="87.8" to="100" min_dmx_24="14745600" max_dmx_24="16777215" subattribute="CONTROL" attribute="CONTROL" feature="CONTROL" preset="CONTROL"/>
+        </ChannelType>
+        <ChannelType index="1" attribute="DIM" feature="DIMMER" preset="DIMMER" coarse="2" default="0" highlight_value="100">
+          <ChannelFunction index="0" name="Intensity Gain" from="0" to="100" min_dmx_24="0" max_dmx_24="16777215" subattribute="DIM" attribute="DIM" feature="DIMMER" preset="DIMMER"/>
+        </ChannelType>
+        <ChannelType index="2" attribute="MACRO" feature="CONTROL" preset="CONTROL" coarse="3" default="0" snap="true">
+          <ChannelFunction index="0" name="Cue Select" from="0" to="100" min_dmx_24="0" max_dmx_24="16777215" subattribute="MACRO" attribute="MACRO" feature="CONTROL" preset="CONTROL">
+            <ChannelSet index="0" name="No Change" from_dmx="0" to_dmx="9"/>
+            <ChannelSet index="1" name="Cue 1 Test Grid" from_dmx="10" to_dmx="19"/>
+            <ChannelSet index="2" name="Cue 2 RGB Circle" from_dmx="20" to_dmx="29"/>
+            <ChannelSet index="3" name="Cue 3 Horizon Fan" from_dmx="30" to_dmx="39"/>
+            <ChannelSet index="4" name="Cue 4 Tunnel" from_dmx="40" to_dmx="49"/>
+            <ChannelSet index="5" name="Cue 5 Liquid Sheet" from_dmx="50" to_dmx="59"/>
+            <ChannelSet index="6" name="Cue 6 Hex Polygon" from_dmx="60" to_dmx="69"/>
+            <ChannelSet index="7" name="Cue 7 RGB Bars" from_dmx="70" to_dmx="79"/>
+            <ChannelSet index="8" name="Cue 8 LASER Text" from_dmx="80" to_dmx="89"/>
+            <ChannelSet index="9" name="Cue 9 Blank Park" from_dmx="90" to_dmx="99"/>
+            <ChannelSet index="10" name="Cue 10 Clip Player" from_dmx="100" to_dmx="109"/>
+            <ChannelSet index="11" name="Cue 11 ILDA Test" from_dmx="110" to_dmx="119"/>
+            <ChannelSet index="12" name="Reserved" from_dmx="120" to_dmx="255"/>
+          </ChannelFunction>
+        </ChannelType>
+        <ChannelType index="3" attribute="SHUTTER" feature="SHUTTER" preset="BEAM" coarse="4" default="0" snap="true">
+          <ChannelFunction index="0" name="Open" from="0" to="3.5" min_dmx_24="0" max_dmx_24="589823" subattribute="SHUTTER" attribute="SHUTTER" feature="SHUTTER" preset="BEAM"/>
+          <ChannelFunction index="1" name="Strobe Slow-Fast" from="3.9" to="97.6" min_dmx_24="655360" max_dmx_24="16383999" subattribute="STROBE" attribute="SHUTTER" feature="SHUTTER" preset="BEAM"/>
+          <ChannelFunction index="2" name="Open High" from="98.0" to="100" min_dmx_24="16449536" max_dmx_24="16777215" subattribute="SHUTTER" attribute="SHUTTER" feature="SHUTTER" preset="BEAM"/>
+        </ChannelType>
+        <ChannelType index="4" attribute="COLORMACRO" feature="COLORALL" preset="COLOR" coarse="5" default="0" snap="true">
+          <ChannelFunction index="0" name="Colour Mode" from="0" to="100" min_dmx_24="0" max_dmx_24="16777215" subattribute="COLORMACRO" attribute="COLORMACRO" feature="COLORALL" preset="COLOR">
+            <ChannelSet index="0" name="Cue Default" from_dmx="0" to_dmx="9"/>
+            <ChannelSet index="1" name="White" from_dmx="10" to_dmx="19"/>
+            <ChannelSet index="2" name="Red" from_dmx="20" to_dmx="29"/>
+            <ChannelSet index="3" name="Green" from_dmx="30" to_dmx="39"/>
+            <ChannelSet index="4" name="Blue" from_dmx="40" to_dmx="49"/>
+            <ChannelSet index="5" name="Cyan" from_dmx="50" to_dmx="59"/>
+            <ChannelSet index="6" name="Magenta" from_dmx="60" to_dmx="69"/>
+            <ChannelSet index="7" name="Yellow" from_dmx="70" to_dmx="79"/>
+            <ChannelSet index="8" name="RGB Ch 6-8" from_dmx="80" to_dmx="255"/>
+          </ChannelFunction>
+        </ChannelType>
+        <ChannelType index="5" attribute="COLORRGB1" feature="COLORRGB" preset="COLOR" coarse="6" default="255" highlight_value="100">
+          <ChannelFunction index="0" name="Red Tint" from="0" to="100" min_dmx_24="0" max_dmx_24="16777215" subattribute="COLORRGB1" attribute="COLORRGB1" feature="COLORRGB" preset="COLOR"/>
+        </ChannelType>
+        <ChannelType index="6" attribute="COLORRGB2" feature="COLORRGB" preset="COLOR" coarse="7" default="255" highlight_value="100">
+          <ChannelFunction index="0" name="Green Tint" from="0" to="100" min_dmx_24="0" max_dmx_24="16777215" subattribute="COLORRGB2" attribute="COLORRGB2" feature="COLORRGB" preset="COLOR"/>
+        </ChannelType>
+        <ChannelType index="7" attribute="COLORRGB3" feature="COLORRGB" preset="COLOR" coarse="8" default="255" highlight_value="100">
+          <ChannelFunction index="0" name="Blue Tint" from="0" to="100" min_dmx_24="0" max_dmx_24="16777215" subattribute="COLORRGB3" attribute="COLORRGB3" feature="COLORRGB" preset="COLOR"/>
+        </ChannelType>
+        <ChannelType index="8" attribute="ZOOM" feature="FOCUS" preset="FOCUS" coarse="9" default="255">
+          <ChannelFunction index="0" name="Size" from="0" to="100" min_dmx_24="0" max_dmx_24="16777215" subattribute="ZOOM" attribute="ZOOM" feature="FOCUS" preset="FOCUS"/>
+        </ChannelType>
+        <ChannelType index="9" attribute="PAN" feature="POSITION" preset="POSITION" coarse="10" default="128">
+          <ChannelFunction index="0" name="X Position" from="-100" to="100" min_dmx_24="0" max_dmx_24="16777215" subattribute="PAN" attribute="PAN" feature="POSITION" preset="POSITION"/>
+        </ChannelType>
+        <ChannelType index="10" attribute="TILT" feature="POSITION" preset="POSITION" coarse="11" default="128">
+          <ChannelFunction index="0" name="Y Position" from="-100" to="100" min_dmx_24="0" max_dmx_24="16777215" subattribute="TILT" attribute="TILT" feature="POSITION" preset="POSITION"/>
+        </ChannelType>
+        <ChannelType index="11" attribute="GOBO1_POS" feature="GOBO1" preset="GOBO" coarse="12" default="0">
+          <ChannelFunction index="0" name="Static Angle 0-358" from="0" to="358" min_dmx_24="0" max_dmx_24="8388607" subattribute="GOBO1_POS" attribute="GOBO1_POS" feature="GOBO1" preset="GOBO"/>
+          <ChannelFunction index="1" name="Spin CCW" from="0" to="100" min_dmx_24="8454144" max_dmx_24="12582911" subattribute="GOBO1_ROT" attribute="GOBO1_POS" feature="GOBO1" preset="GOBO"/>
+          <ChannelFunction index="2" name="Spin CW" from="0" to="100" min_dmx_24="12648448" max_dmx_24="16777215" subattribute="GOBO1_ROT" attribute="GOBO1_POS" feature="GOBO1" preset="GOBO"/>
+        </ChannelType>
+        <ChannelType index="12" attribute="EFFECTSPEED" feature="CONTROL" preset="CONTROL" coarse="13" default="128">
+          <ChannelFunction index="0" name="Speed" from="0" to="400" min_dmx_24="0" max_dmx_24="16777215" subattribute="EFFECTSPEED" attribute="EFFECTSPEED" feature="CONTROL" preset="CONTROL"/>
+        </ChannelType>
+        <ChannelType index="13" attribute="CONTROL2" feature="CONTROL" preset="CONTROL" coarse="14" default="0" snap="true">
+          <ChannelFunction index="0" name="Audio Mode" from="0" to="100" min_dmx_24="0" max_dmx_24="16777215" subattribute="CONTROL2" attribute="CONTROL2" feature="CONTROL" preset="CONTROL">
+            <ChannelSet index="0" name="Off" from_dmx="0" to_dmx="9"/>
+            <ChannelSet index="1" name="Audio Gain" from_dmx="10" to_dmx="49"/>
+            <ChannelSet index="2" name="Beat-Step Cues" from_dmx="50" to_dmx="89"/>
+            <ChannelSet index="3" name="Reserved" from_dmx="90" to_dmx="255"/>
+          </ChannelFunction>
+        </ChannelType>
+        <ChannelType index="14" attribute="DUMMY1" feature="CONTROL" preset="CONTROL" coarse="15" default="0"/>
+        <ChannelType index="15" attribute="DUMMY2" feature="CONTROL" preset="CONTROL" coarse="16" default="0"/>
+      </Module>
+    </Modules>
+    <Instances index="1">
+      <Instance index="0" module_index="0" patch="1"/>
+    </Instances>
+  </FixtureType>
+</MA>

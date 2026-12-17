@@ -1,0 +1,203 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<GDTF DataVersion="1.2">
+  <FixtureType CanHaveChildren="No" Description="LaserCube Control 16-channel safety-first DMX profile (v1.5, Art-Net and sACN). Never arms; intensity scales under the operator master dimmer." FixtureTypeID="7E2C3E4A-8D1B-4C95-A4F1-6B9D2E8F1020" LongName="LaserCube Control 16ch" Manufacturer="DaveHomeAssist" Name="LaserCube Control 16ch" RefFT="" ShortName="LaserCube16" Thumbnail="">
+    <AttributeDefinitions>
+      <ActivationGroups>
+        <ActivationGroup Name="ColorRGB"/>
+        <ActivationGroup Name="PanTilt"/>
+      </ActivationGroups>
+      <FeatureGroups>
+        <FeatureGroup Name="Dimmer" Pretty="Dimmer">
+          <Feature Name="Dimmer"/>
+        </FeatureGroup>
+        <FeatureGroup Name="Beam" Pretty="Beam">
+          <Feature Name="Beam"/>
+        </FeatureGroup>
+        <FeatureGroup Name="Color" Pretty="Color">
+          <Feature Name="RGB"/>
+          <Feature Name="Color"/>
+        </FeatureGroup>
+        <FeatureGroup Name="Position" Pretty="Position">
+          <Feature Name="PanTilt"/>
+        </FeatureGroup>
+        <FeatureGroup Name="Gobo" Pretty="Gobo">
+          <Feature Name="Gobo"/>
+        </FeatureGroup>
+        <FeatureGroup Name="Control" Pretty="Control">
+          <Feature Name="Control"/>
+        </FeatureGroup>
+      </FeatureGroups>
+      <Attributes>
+        <Attribute Feature="Control.Control" Name="Control1" PhysicalUnit="None" Pretty="Enable/Control"/>
+        <Attribute Feature="Dimmer.Dimmer" Name="Dimmer" PhysicalUnit="None" Pretty="Intensity"/>
+        <Attribute Feature="Control.Control" Name="Macro1" PhysicalUnit="None" Pretty="Cue Select"/>
+        <Attribute Feature="Beam.Beam" Name="Shutter1" PhysicalUnit="None" Pretty="Shutter/Strobe"/>
+        <Attribute Feature="Color.Color" Name="ColorMacro1" PhysicalUnit="None" Pretty="Colour Mode"/>
+        <Attribute ActivationGroup="ColorRGB" Feature="Color.RGB" Name="ColorAdd_R" PhysicalUnit="ColorComponent" Pretty="R"/>
+        <Attribute ActivationGroup="ColorRGB" Feature="Color.RGB" Name="ColorAdd_G" PhysicalUnit="ColorComponent" Pretty="G"/>
+        <Attribute ActivationGroup="ColorRGB" Feature="Color.RGB" Name="ColorAdd_B" PhysicalUnit="ColorComponent" Pretty="B"/>
+        <Attribute Feature="Beam.Beam" Name="Zoom" PhysicalUnit="None" Pretty="Size"/>
+        <Attribute ActivationGroup="PanTilt" Feature="Position.PanTilt" Name="Pan" PhysicalUnit="None" Pretty="X Pos"/>
+        <Attribute ActivationGroup="PanTilt" Feature="Position.PanTilt" Name="Tilt" PhysicalUnit="None" Pretty="Y Pos"/>
+        <Attribute Feature="Gobo.Gobo" Name="Gobo1PosRotate" PhysicalUnit="Angle" Pretty="Rotation"/>
+        <Attribute Feature="Control.Control" Name="Effect1Rate" PhysicalUnit="None" Pretty="Speed"/>
+        <Attribute Feature="Control.Control" Name="Control2" PhysicalUnit="None" Pretty="Audio Mode"/>
+        <Attribute Feature="Control.Control" Name="NoFeature" PhysicalUnit="None" Pretty="Reserved"/>
+      </Attributes>
+    </AttributeDefinitions>
+    <Wheels/>
+    <PhysicalDescriptions>
+      <ColorSpace Mode="sRGB"/>
+      <Filters/>
+      <Emitters/>
+      <DMXProfiles/>
+      <CRIs/>
+      <Connectors/>
+      <Properties>
+        <OperatingTemperature High="40.000000" Low="0.000000"/>
+        <Weight Value="1.200000"/>
+        <LegHeight Value="0.000000"/>
+      </Properties>
+    </PhysicalDescriptions>
+    <Models>
+      <Model File="" Height="0.110000" Length="0.110000" Name="Body" PrimitiveType="Cube" Width="0.110000"/>
+    </Models>
+    <Geometries>
+      <Geometry Model="Body" Name="Body" Position="{1.000000,0.000000,0.000000,0.000000}{0.000000,1.000000,0.000000,0.000000}{0.000000,0.000000,1.000000,0.000000}{0,0,0,1}"/>
+    </Geometries>
+    <DMXModes>
+      <DMXMode Description="16-channel safety-first laser control mode" Geometry="Body" Name="16ch">
+        <DMXChannels>
+          <DMXChannel DMXBreak="1" Geometry="Body" Highlight="None" InitialFunction="Body_Control1.Control1.Dark" Offset="1">
+            <LogicalChannel Attribute="Control1" DMXChangeTimeLimit="0.000000" Master="None" MibFade="0.000000" Snap="Yes">
+              <ChannelFunction Attribute="Control1" CustomName="Dark (Stays Armed)" DMXFrom="0/1" Default="0/1" Max="1.000000" Min="0.000000" Name="Dark" OriginalAttribute="" PhysicalFrom="0.000000" PhysicalTo="0.000000" RealAcceleration="0.000000" RealFade="0.000000">
+                <ChannelSet DMXFrom="0/1" Name="Dark 0-31" WheelSlotIndex="0"/>
+              </ChannelFunction>
+              <ChannelFunction Attribute="Control1" CustomName="DMX Output Allowed" DMXFrom="32/1" Default="32/1" Max="1.000000" Min="0.000000" Name="Enable" OriginalAttribute="" PhysicalFrom="1.000000" PhysicalTo="1.000000" RealAcceleration="0.000000" RealFade="0.000000">
+                <ChannelSet DMXFrom="32/1" Name="Allowed 32-223" WheelSlotIndex="0"/>
+              </ChannelFunction>
+              <ChannelFunction Attribute="Control1" CustomName="Blackout + Disarm (Hold 1s)" DMXFrom="224/1" Default="224/1" Max="1.000000" Min="0.000000" Name="BlackoutDisarm" OriginalAttribute="" PhysicalFrom="0.000000" PhysicalTo="0.000000" RealAcceleration="0.000000" RealFade="0.000000">
+                <ChannelSet DMXFrom="224/1" Name="Disarm Hold 1s 224-255" WheelSlotIndex="0"/>
+              </ChannelFunction>
+            </LogicalChannel>
+          </DMXChannel>
+          <DMXChannel DMXBreak="1" Geometry="Body" Highlight="255/1" InitialFunction="Body_Dimmer.Dimmer.Dimmer" Offset="2">
+            <LogicalChannel Attribute="Dimmer" DMXChangeTimeLimit="0.000000" Master="Grand" MibFade="0.000000" Snap="No">
+              <ChannelFunction Attribute="Dimmer" CustomName="Intensity Gain (Under Master Dimmer)" DMXFrom="0/1" Default="0/1" Max="1.000000" Min="0.000000" Name="Dimmer" OriginalAttribute="" PhysicalFrom="0.000000" PhysicalTo="1.000000" RealAcceleration="0.000000" RealFade="0.000000"/>
+            </LogicalChannel>
+          </DMXChannel>
+          <DMXChannel DMXBreak="1" Geometry="Body" Highlight="None" InitialFunction="Body_Macro1.Macro1.CueSelect" Offset="3">
+            <LogicalChannel Attribute="Macro1" DMXChangeTimeLimit="0.000000" Master="None" MibFade="0.000000" Snap="Yes">
+              <ChannelFunction Attribute="Macro1" CustomName="Cue Select" DMXFrom="0/1" Default="0/1" Max="1.000000" Min="0.000000" Name="CueSelect" OriginalAttribute="" PhysicalFrom="0.000000" PhysicalTo="11.000000" RealAcceleration="0.000000" RealFade="0.000000">
+                <ChannelSet DMXFrom="0/1" Name="No Change" WheelSlotIndex="0"/>
+                <ChannelSet DMXFrom="10/1" Name="Cue 1 Test Grid" WheelSlotIndex="0"/>
+                <ChannelSet DMXFrom="20/1" Name="Cue 2 RGB Circle" WheelSlotIndex="0"/>
+                <ChannelSet DMXFrom="30/1" Name="Cue 3 Horizon Fan" WheelSlotIndex="0"/>
+                <ChannelSet DMXFrom="40/1" Name="Cue 4 Tunnel" WheelSlotIndex="0"/>
+                <ChannelSet DMXFrom="50/1" Name="Cue 5 Liquid Sheet" WheelSlotIndex="0"/>
+                <ChannelSet DMXFrom="60/1" Name="Cue 6 Hex Polygon" WheelSlotIndex="0"/>
+                <ChannelSet DMXFrom="70/1" Name="Cue 7 RGB Bars" WheelSlotIndex="0"/>
+                <ChannelSet DMXFrom="80/1" Name="Cue 8 LASER Text" WheelSlotIndex="0"/>
+                <ChannelSet DMXFrom="90/1" Name="Cue 9 Blank Park" WheelSlotIndex="0"/>
+                <ChannelSet DMXFrom="100/1" Name="Cue 10 Clip Player" WheelSlotIndex="0"/>
+                <ChannelSet DMXFrom="110/1" Name="Cue 11 ILDA Test" WheelSlotIndex="0"/>
+                <ChannelSet DMXFrom="120/1" Name="Reserved" WheelSlotIndex="0"/>
+              </ChannelFunction>
+            </LogicalChannel>
+          </DMXChannel>
+          <DMXChannel DMXBreak="1" Geometry="Body" Highlight="None" InitialFunction="Body_Shutter1.Shutter1.OpenLow" Offset="4">
+            <LogicalChannel Attribute="Shutter1" DMXChangeTimeLimit="0.000000" Master="None" MibFade="0.000000" Snap="Yes">
+              <ChannelFunction Attribute="Shutter1" CustomName="Open" DMXFrom="0/1" Default="0/1" Max="1.000000" Min="0.000000" Name="OpenLow" OriginalAttribute="" PhysicalFrom="1.000000" PhysicalTo="1.000000" RealAcceleration="0.000000" RealFade="0.000000"/>
+              <ChannelFunction Attribute="Shutter1" CustomName="Strobe Slow-Fast" DMXFrom="10/1" Default="10/1" Max="1.000000" Min="0.000000" Name="Strobe" OriginalAttribute="" PhysicalFrom="1.000000" PhysicalTo="25.000000" RealAcceleration="0.000000" RealFade="0.000000"/>
+              <ChannelFunction Attribute="Shutter1" CustomName="Open" DMXFrom="250/1" Default="250/1" Max="1.000000" Min="0.000000" Name="OpenHigh" OriginalAttribute="" PhysicalFrom="1.000000" PhysicalTo="1.000000" RealAcceleration="0.000000" RealFade="0.000000"/>
+            </LogicalChannel>
+          </DMXChannel>
+          <DMXChannel DMXBreak="1" Geometry="Body" Highlight="None" InitialFunction="Body_ColorMacro1.ColorMacro1.ColourMode" Offset="5">
+            <LogicalChannel Attribute="ColorMacro1" DMXChangeTimeLimit="0.000000" Master="None" MibFade="0.000000" Snap="Yes">
+              <ChannelFunction Attribute="ColorMacro1" CustomName="Colour Mode" DMXFrom="0/1" Default="0/1" Max="1.000000" Min="0.000000" Name="ColourMode" OriginalAttribute="" PhysicalFrom="0.000000" PhysicalTo="8.000000" RealAcceleration="0.000000" RealFade="0.000000">
+                <ChannelSet DMXFrom="0/1" Name="Cue Default" WheelSlotIndex="0"/>
+                <ChannelSet DMXFrom="10/1" Name="White" WheelSlotIndex="0"/>
+                <ChannelSet DMXFrom="20/1" Name="Red" WheelSlotIndex="0"/>
+                <ChannelSet DMXFrom="30/1" Name="Green" WheelSlotIndex="0"/>
+                <ChannelSet DMXFrom="40/1" Name="Blue" WheelSlotIndex="0"/>
+                <ChannelSet DMXFrom="50/1" Name="Cyan" WheelSlotIndex="0"/>
+                <ChannelSet DMXFrom="60/1" Name="Magenta" WheelSlotIndex="0"/>
+                <ChannelSet DMXFrom="70/1" Name="Yellow" WheelSlotIndex="0"/>
+                <ChannelSet DMXFrom="80/1" Name="RGB Ch 6-8" WheelSlotIndex="0"/>
+              </ChannelFunction>
+            </LogicalChannel>
+          </DMXChannel>
+          <DMXChannel DMXBreak="1" Geometry="Body" Highlight="255/1" InitialFunction="Body_ColorAdd_R.ColorAdd_R.Red" Offset="6">
+            <LogicalChannel Attribute="ColorAdd_R" DMXChangeTimeLimit="0.000000" Master="None" MibFade="0.000000" Snap="No">
+              <ChannelFunction Attribute="ColorAdd_R" CustomName="Red Tint" DMXFrom="0/1" Default="255/1" Max="1.000000" Min="0.000000" Name="Red" OriginalAttribute="" PhysicalFrom="0.000000" PhysicalTo="1.000000" RealAcceleration="0.000000" RealFade="0.000000"/>
+            </LogicalChannel>
+          </DMXChannel>
+          <DMXChannel DMXBreak="1" Geometry="Body" Highlight="255/1" InitialFunction="Body_ColorAdd_G.ColorAdd_G.Green" Offset="7">
+            <LogicalChannel Attribute="ColorAdd_G" DMXChangeTimeLimit="0.000000" Master="None" MibFade="0.000000" Snap="No">
+              <ChannelFunction Attribute="ColorAdd_G" CustomName="Green Tint" DMXFrom="0/1" Default="255/1" Max="1.000000" Min="0.000000" Name="Green" OriginalAttribute="" PhysicalFrom="0.000000" PhysicalTo="1.000000" RealAcceleration="0.000000" RealFade="0.000000"/>
+            </LogicalChannel>
+          </DMXChannel>
+          <DMXChannel DMXBreak="1" Geometry="Body" Highlight="255/1" InitialFunction="Body_ColorAdd_B.ColorAdd_B.Blue" Offset="8">
+            <LogicalChannel Attribute="ColorAdd_B" DMXChangeTimeLimit="0.000000" Master="None" MibFade="0.000000" Snap="No">
+              <ChannelFunction Attribute="ColorAdd_B" CustomName="Blue Tint" DMXFrom="0/1" Default="255/1" Max="1.000000" Min="0.000000" Name="Blue" OriginalAttribute="" PhysicalFrom="0.000000" PhysicalTo="1.000000" RealAcceleration="0.000000" RealFade="0.000000"/>
+            </LogicalChannel>
+          </DMXChannel>
+          <DMXChannel DMXBreak="1" Geometry="Body" Highlight="None" InitialFunction="Body_Zoom.Zoom.Size" Offset="9">
+            <LogicalChannel Attribute="Zoom" DMXChangeTimeLimit="0.000000" Master="None" MibFade="0.000000" Snap="No">
+              <ChannelFunction Attribute="Zoom" CustomName="Size" DMXFrom="0/1" Default="255/1" Max="1.000000" Min="0.000000" Name="Size" OriginalAttribute="" PhysicalFrom="0.000000" PhysicalTo="1.000000" RealAcceleration="0.000000" RealFade="0.000000"/>
+            </LogicalChannel>
+          </DMXChannel>
+          <DMXChannel DMXBreak="1" Geometry="Body" Highlight="None" InitialFunction="Body_Pan.Pan.PosX" Offset="10">
+            <LogicalChannel Attribute="Pan" DMXChangeTimeLimit="0.000000" Master="None" MibFade="0.000000" Snap="No">
+              <ChannelFunction Attribute="Pan" CustomName="X Position" DMXFrom="0/1" Default="128/1" Max="1.000000" Min="0.000000" Name="PosX" OriginalAttribute="" PhysicalFrom="-1.000000" PhysicalTo="1.000000" RealAcceleration="0.000000" RealFade="0.000000"/>
+            </LogicalChannel>
+          </DMXChannel>
+          <DMXChannel DMXBreak="1" Geometry="Body" Highlight="None" InitialFunction="Body_Tilt.Tilt.PosY" Offset="11">
+            <LogicalChannel Attribute="Tilt" DMXChangeTimeLimit="0.000000" Master="None" MibFade="0.000000" Snap="No">
+              <ChannelFunction Attribute="Tilt" CustomName="Y Position" DMXFrom="0/1" Default="128/1" Max="1.000000" Min="0.000000" Name="PosY" OriginalAttribute="" PhysicalFrom="-1.000000" PhysicalTo="1.000000" RealAcceleration="0.000000" RealFade="0.000000"/>
+            </LogicalChannel>
+          </DMXChannel>
+          <DMXChannel DMXBreak="1" Geometry="Body" Highlight="None" InitialFunction="Body_Gobo1PosRotate.Gobo1PosRotate.StaticAngle" Offset="12">
+            <LogicalChannel Attribute="Gobo1PosRotate" DMXChangeTimeLimit="0.000000" Master="None" MibFade="0.000000" Snap="No">
+              <ChannelFunction Attribute="Gobo1PosRotate" CustomName="Static Angle 0-358" DMXFrom="0/1" Default="0/1" Max="1.000000" Min="0.000000" Name="StaticAngle" OriginalAttribute="" PhysicalFrom="0.000000" PhysicalTo="358.000000" RealAcceleration="0.000000" RealFade="0.000000"/>
+              <ChannelFunction Attribute="Gobo1PosRotate" CustomName="Spin CCW" DMXFrom="128/1" Default="128/1" Max="1.000000" Min="0.000000" Name="SpinCCW" OriginalAttribute="" PhysicalFrom="0.000000" PhysicalTo="1.000000" RealAcceleration="0.000000" RealFade="0.000000"/>
+              <ChannelFunction Attribute="Gobo1PosRotate" CustomName="Spin CW" DMXFrom="192/1" Default="192/1" Max="1.000000" Min="0.000000" Name="SpinCW" OriginalAttribute="" PhysicalFrom="0.000000" PhysicalTo="1.000000" RealAcceleration="0.000000" RealFade="0.000000"/>
+            </LogicalChannel>
+          </DMXChannel>
+          <DMXChannel DMXBreak="1" Geometry="Body" Highlight="None" InitialFunction="Body_Effect1Rate.Effect1Rate.Speed" Offset="13">
+            <LogicalChannel Attribute="Effect1Rate" DMXChangeTimeLimit="0.000000" Master="None" MibFade="0.000000" Snap="No">
+              <ChannelFunction Attribute="Effect1Rate" CustomName="Speed (0 Freeze, 128 1x, 255 4x)" DMXFrom="0/1" Default="128/1" Max="1.000000" Min="0.000000" Name="Speed" OriginalAttribute="" PhysicalFrom="0.000000" PhysicalTo="4.000000" RealAcceleration="0.000000" RealFade="0.000000"/>
+            </LogicalChannel>
+          </DMXChannel>
+          <DMXChannel DMXBreak="1" Geometry="Body" Highlight="None" InitialFunction="Body_Control2.Control2.AudioMode" Offset="14">
+            <LogicalChannel Attribute="Control2" DMXChangeTimeLimit="0.000000" Master="None" MibFade="0.000000" Snap="Yes">
+              <ChannelFunction Attribute="Control2" CustomName="Audio Mode" DMXFrom="0/1" Default="0/1" Max="1.000000" Min="0.000000" Name="AudioMode" OriginalAttribute="" PhysicalFrom="0.000000" PhysicalTo="3.000000" RealAcceleration="0.000000" RealFade="0.000000">
+                <ChannelSet DMXFrom="0/1" Name="Off" WheelSlotIndex="0"/>
+                <ChannelSet DMXFrom="10/1" Name="Audio Gain" WheelSlotIndex="0"/>
+                <ChannelSet DMXFrom="50/1" Name="Beat-Step Cues" WheelSlotIndex="0"/>
+                <ChannelSet DMXFrom="90/1" Name="Reserved" WheelSlotIndex="0"/>
+              </ChannelFunction>
+            </LogicalChannel>
+          </DMXChannel>
+          <DMXChannel DMXBreak="1" Geometry="Body" Highlight="None" InitialFunction="Body_NoFeature.NoFeature.Reserved1" Offset="15">
+            <LogicalChannel Attribute="NoFeature" DMXChangeTimeLimit="0.000000" Master="None" MibFade="0.000000" Snap="Yes">
+              <ChannelFunction Attribute="NoFeature" CustomName="Reserved 1" DMXFrom="0/1" Default="0/1" Max="1.000000" Min="0.000000" Name="Reserved1" OriginalAttribute="" PhysicalFrom="0.000000" PhysicalTo="0.000000" RealAcceleration="0.000000" RealFade="0.000000"/>
+            </LogicalChannel>
+          </DMXChannel>
+          <DMXChannel DMXBreak="1" Geometry="Body" Highlight="None" InitialFunction="Body_NoFeature.NoFeature.Reserved2" Offset="16">
+            <LogicalChannel Attribute="NoFeature" DMXChangeTimeLimit="0.000000" Master="None" MibFade="0.000000" Snap="Yes">
+              <ChannelFunction Attribute="NoFeature" CustomName="Reserved 2" DMXFrom="0/1" Default="0/1" Max="1.000000" Min="0.000000" Name="Reserved2" OriginalAttribute="" PhysicalFrom="0.000000" PhysicalTo="0.000000" RealAcceleration="0.000000" RealFade="0.000000"/>
+            </LogicalChannel>
+          </DMXChannel>
+        </DMXChannels>
+        <Relations/>
+        <FTMacros/>
+      </DMXMode>
+    </DMXModes>
+    <Revisions>
+      <Revision Date="2026-12-17T16:00:00" ModifiedBy="lasercube-control" Text="Initial v1.5 16-channel LaserCube Control GDTF profile (T111)" UserID="0"/>
+    </Revisions>
+    <FTPresets/>
+    <Protocols/>
+  </FixtureType>
+</GDTF>
