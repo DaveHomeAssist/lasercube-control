@@ -95,6 +95,9 @@ impl Bucket {
 
 /// Cue presses: a fast operator stays well under this.
 pub const OSC_CUE_PER_SEC: f64 = 20.0;
+/// Cue burst (T101): a full sweep of every pad at once (11 today, room for
+/// more) must pass; only a runaway loop is held back.
+pub const OSC_CUE_BURST: f64 = 16.0;
 /// Dimmer: faders (Companion rotary, QLab fades) send fast; 60 updates/s is smooth.
 pub const OSC_DIMMER_PER_SEC: f64 = 60.0;
 /// Mode switches disarm the engine; more than a couple a second is a loop.
@@ -106,7 +109,7 @@ impl Default for OscLimiter {
     fn default() -> Self {
         Self {
             buckets: [
-                Bucket::new(OSC_CUE_PER_SEC, 10.0),
+                Bucket::new(OSC_CUE_PER_SEC, OSC_CUE_BURST),
                 Bucket::new(OSC_DIMMER_PER_SEC, 30.0),
                 Bucket::new(OSC_MODE_PER_SEC, 2.0),
                 Bucket::new(OSC_TAP_PER_SEC, 4.0),
@@ -295,13 +298,23 @@ mod tests {
         let mut lim = OscLimiter::default();
         // 1000 cue presses in the same millisecond: only the burst passes.
         let passed = (0..1000).filter(|_| lim.allow(&OscCommand::Cue(1), 0)).count();
-        assert_eq!(passed, 10);
+        assert_eq!(passed, OSC_CUE_BURST as usize);
         // One second later the bucket is full again (burst, not rate x time).
         let passed = (0..1000).filter(|_| lim.allow(&OscCommand::Cue(2), 1000)).count();
-        assert_eq!(passed, 10);
+        assert_eq!(passed, OSC_CUE_BURST as usize);
         // A steady 20/s stream keeps passing.
         let steady = (0..100).filter(|i| lim.allow(&OscCommand::Cue(3), 2000 + i * 50)).count();
         assert_eq!(steady, 100);
+    }
+
+    #[test]
+    fn every_cue_pad_fires_in_one_burst() {
+        // T101: a page that fires every pad back to back, then a blackout.
+        let mut lim = OscLimiter::default();
+        let pads = crate::cues::default_cue_pads().len();
+        assert!(pads <= OSC_CUE_BURST as usize);
+        assert!((1..=pads).all(|n| lim.allow(&OscCommand::Cue(n), 0)));
+        assert!(lim.allow(&OscCommand::Blackout, 0));
     }
 
     #[test]

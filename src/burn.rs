@@ -276,6 +276,24 @@ impl BurnController {
             && self.framing_lit_secs >= MIN_FRAMING_SECS
     }
 
+    /// Start pass 1 for a job whose single pass takes `pass_secs` (T108).
+    /// Refused, with both times in the message, when the planned job
+    /// (passes, plus cooldowns between them) can't finish inside
+    /// `max_job_secs`, so the job watchdog never has to stop it halfway.
+    pub fn start_burn_planned(&mut self, pass_secs: f32) -> Result<(), String> {
+        if self.gate_confirmed && self.framing_ready() {
+            let c = &self.config;
+            let planned = estimate_job_secs(pass_secs, c.passes, c.cooldown_secs);
+            if !pass_secs.is_finite() || !planned.is_finite() || planned > c.max_job_secs {
+                return Err(format!(
+                    "Start refused: this job needs about {planned:.0} s ({} pass(es) of {pass_secs:.1} s plus cooldowns) but the job limit is {:.0} s. Raise the job limit, cut passes or speed it up",
+                    c.passes, c.max_job_secs
+                ));
+            }
+        }
+        self.start_burn()
+    }
+
     /// Start pass 1. Only accepted straight from a framing preview that has
     /// been visible (LASER ON) for at least `MIN_FRAMING_SECS`.
     pub fn start_burn(&mut self) -> Result<(), String> {
@@ -409,6 +427,22 @@ impl BurnController {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn start_is_refused_when_the_plan_overruns_the_job_limit() {
+        let mut b = gated();
+        b.config = BurnConfig { passes: 2, cooldown_secs: 5.0, max_job_secs: 60.0, ..BurnConfig::default() }.sanitized();
+        b.start_framing().unwrap();
+        frame_for(&mut b, MIN_FRAMING_SECS + 0.1, true);
+        // 2 x 30 s + 5 s cooldown = 65 s > 60 s.
+        let e = b.start_burn_planned(30.0).unwrap_err();
+        assert!(e.contains("65 s") && e.contains("60 s"), "{e}");
+        assert_eq!(b.status, BurnStatus::FramingPreview, "refusal leaves framing as it was");
+        assert!(b.start_burn_planned(f32::NAN).is_err());
+        // 2 x 20 s + 5 s = 45 s fits.
+        b.start_burn_planned(20.0).unwrap();
+        assert_eq!(b.status, BurnStatus::Running);
+    }
 
     #[test]
     fn hatch_settings_are_sanitized() {

@@ -1592,13 +1592,27 @@ pub(crate) fn handle_connection(
                                 inner.last_event = Some(e);
                             }
                         },
-                        "start" => match inner.burn.start_burn() {
-                            Ok(()) => notes.push("Burn job started (pass 1)".into()),
-                            Err(e) => {
-                                notes.push(e.clone());
-                                inner.last_event = Some(e);
+                        "start" => {
+                            // T108: plan the pass here (`burn_job()` would re-lock
+                            // `inner`) so an over-limit job is refused up front.
+                            let cfg = &inner.burn.config;
+                            let paths = burn_paths(&inner.burn_polylines, cfg.hatch_spacing, cfg.hatch_angle_deg);
+                            let pts = resample_constant_velocity(
+                                &paths,
+                                inner.pps,
+                                cfg.speed_units_per_sec,
+                                cfg.spectrum == BeamSpectrum::BlueOnly445nm,
+                            )
+                            .len();
+                            let pass_secs = pts as f32 / inner.pps.max(1) as f32;
+                            match inner.burn.start_burn_planned(pass_secs) {
+                                Ok(()) => notes.push("Burn job started (pass 1)".into()),
+                                Err(e) => {
+                                    notes.push(e.clone());
+                                    inner.last_event = Some(e);
+                                }
                             }
-                        },
+                        }
                         "pause" => match inner.burn.pause() {
                             Ok(()) => notes.push("Burn job paused (output blank; re-frame before resuming)".into()),
                             Err(e) => {
