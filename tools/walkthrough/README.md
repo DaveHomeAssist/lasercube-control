@@ -225,3 +225,15 @@ target\debug\lasercube-control.exe walkthrough run tools\walkthrough\webcam-chec
 `http://100.123.118.113:8770/snapshot.jpg` when the stream is running (the camera can only be open once),
 otherwise it opens the camera itself. It writes `camera-check.json` into the evidence folder. To use the
 check as a preflight in another walkthrough, copy its `camera_check` step(s) in before the first laser step.
+
+## Built-in profiles (T91)
+
+`walkthrough run --profile solo` or `--profile venue` runs a first-light walkthrough with no step file (the JSON is compiled in).
+
+| Profile | Pre-checks | File |
+|---|---|---|
+| `solo` | 4: keys/E-stop, glasses, beam path, webcam | `solo-first-light.json` |
+| `venue` | 6: the solo 4 plus beam zone clear of audience/staff, and a spotter on the E-stop | `venue-first-light.json` |
+
+In `--prompter window` the REMAIN cell counts the time estimate down live (`-m:ss`). It restarts at each new prompt.
+

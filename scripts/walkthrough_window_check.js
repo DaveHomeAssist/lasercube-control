@@ -68,6 +68,14 @@ async function shot(page, name) {
     const noScroll = await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight && document.body.scrollHeight <= innerHeight);
     check('no page scroll', noScroll);
     await shot(page, 'window-1-preflight.png');
+    // T91: REMAIN counts down live (-m:ss), at least once a second.
+    {
+      const secs = t => { const m = /-(\d+):(\d{2})/.exec(t || ''); return m ? +m[1] * 60 + +m[2] : NaN; };
+      const r0 = secs(await page.textContent('#tLeft'));
+      await sleep(2300);
+      const r1 = secs(await page.textContent('#tLeft'));
+      check('REMAIN counts down every second', r0 > 0 && r1 >= r0 - 3 && r1 <= r0 - 2, `${r0} -> ${r1}`);
+    }
     for (let n = 1; n <= 8; n++) { await waitPrompt(page, n); await page.keyboard.press('Enter'); }
     await waitPrompt(page, 9);
     const st = await engineState(port);

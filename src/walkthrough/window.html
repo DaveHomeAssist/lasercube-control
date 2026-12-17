@@ -295,7 +295,7 @@
     <div class="cell"><span class="label">CUBE USB</span><span class="v" id="tUsb">–</span></div>
     <div class="cell"><span class="label">LIGHT EXPECTED</span><span class="v" id="tLight">–</span></div>
     <div class="cell"><span class="label">CAP %</span><span class="v" id="tCap">–</span></div>
-    <div class="cell"><span class="label">TIME LEFT</span><span class="v"><span class="hb"></span><span id="tLeft">–</span></span></div>
+    <div class="cell"><span class="label">REMAIN</span><span class="v"><span class="hb"></span><span id="tLeft">–</span></span></div>
   </footer>
   <div class="controls-hint">
     <span class="keys"><span class="kbd">Enter</span> yes · <span class="kbd">Space</span>/<span class="kbd">Esc</span> blackout · <span class="kbd">M</span> mute</span>
@@ -311,6 +311,17 @@
 // If the runner stops answering, the page shows RUNNER LOST and posts the engine blackout.
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// REMAIN (T91): CDJ-style countdown from the runner's estimate, restarted on
+// every new prompt and frozen at 0:00 (the estimate never goes negative).
+let remainKey = null, remainBase = 0, remainAt = 0;
+function remainText(v) {
+  const key = v.popup_no + '/' + v.popup_total;
+  const base = v.secs_left != null ? v.secs_left : v.minutes_left * 60;
+  if (key !== remainKey) { remainKey = key; remainBase = base; remainAt = Date.now(); }
+  const frozen = halted || lost || (last && last.ended);
+  const left = Math.max(0, Math.round(remainBase - (frozen ? 0 : (Date.now() - remainAt) / 1000)));
+  return `-${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+}
 let last = null, seq = -1, sfxSeq = -1, enableAt = 0, fails = 0, lost = false, halted = false, enginePort = 0, muted = false;
 let built = '';
 
@@ -398,7 +409,7 @@ function render() {
     $('tLight').textContent = v.light_expected ? 'YES' : 'NO';
     $('tLight').classList.toggle('light-yes', v.light_expected);
     $('tCap').textContent = v.brightness_pct != null ? v.brightness_pct + '%' : '–';
-    $('tLeft').textContent = `~${v.minutes_left} min · ${v.popup_no}/${v.popup_total}`;
+    $('tLeft').textContent = `${remainText(v)} · ${v.popup_no}/${v.popup_total}`;
     document.querySelectorAll('.stage').forEach(el => {
       el.classList.toggle('current', el.dataset.name === v.stage);
       el.querySelectorAll('i').forEach(t => { const k = +t.dataset.k; t.className = k < v.popup_no ? 'done' : k === v.popup_no ? 'now' : ''; });

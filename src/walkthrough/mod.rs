@@ -36,8 +36,13 @@ pub enum WalkCmd {
 
 #[derive(Args, Clone)]
 pub struct ModeArgs {
-    /// Walkthrough step file (JSON)
-    pub file: PathBuf,
+    /// Walkthrough step file (JSON). Not needed with --profile.
+    #[arg(required_unless_present = "profile", conflicts_with = "profile")]
+    pub file: Option<PathBuf>,
+    /// Built-in first-light profile instead of a step file (T91):
+    /// `solo` (4 pre-checks) or `venue` (6 pre-checks).
+    #[arg(long, value_enum)]
+    pub profile: Option<Profile>,
     /// LIVE run: keys may go ON and real laser light is possible. Needs --hardware.
     #[arg(long)]
     pub live: bool,
@@ -53,6 +58,52 @@ pub struct ModeArgs {
     /// Allow a step file whose limits go above 50% brightness (up to 100%)
     #[arg(long)]
     pub allow_full_power: bool,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, ValueEnum)]
+pub enum Profile {
+    /// One operator at home: 4 pre-checks
+    Solo,
+    /// Venue: 6 pre-checks (adds beam zone/audience and spotter)
+    Venue,
+}
+
+impl Profile {
+    /// The step file, compiled in so a profile runs without the tools folder.
+    pub fn step_text(self) -> &'static str {
+        match self {
+            Profile::Solo => include_str!("../../tools/walkthrough/solo-first-light.json"),
+            Profile::Venue => include_str!("../../tools/walkthrough/venue-first-light.json"),
+        }
+    }
+
+    /// Where the matching step file normally lives (its folder holds ask.ps1
+    /// and camera-check.ps1).
+    pub fn file_name(self) -> &'static str {
+        match self {
+            Profile::Solo => "solo-first-light.json",
+            Profile::Venue => "venue-first-light.json",
+        }
+    }
+}
+
+impl ModeArgs {
+    /// The step file path: the given file, or `tools/walkthrough/<profile>` under the current directory.
+    pub fn step_path(&self) -> PathBuf {
+        match (&self.file, self.profile) {
+            (Some(f), _) => f.clone(),
+            (None, Some(p)) => PathBuf::from("tools").join("walkthrough").join(p.file_name()),
+            (None, None) => PathBuf::from("."),
+        }
+    }
+
+    fn step_text(&self) -> Result<String, String> {
+        match (&self.file, self.profile) {
+            (Some(f), _) => std::fs::read_to_string(f).map_err(|e| format!("{}: {e}", f.display())),
+            (None, Some(p)) => Ok(p.step_text().to_string()),
+            (None, None) => Err("give a step file or --profile solo|venue".into()),
+        }
+    }
 }
 
 #[derive(Copy, Clone, PartialEq, Eq, ValueEnum)]
@@ -125,7 +176,7 @@ fn overrides(sets: &[String]) -> Result<Vec<(String, serde_json::Value)>, String
 }
 
 fn load(m: &ModeArgs) -> Result<(spec::Walkthrough, RunMode), String> {
-    let text = std::fs::read_to_string(&m.file).map_err(|e| format!("{}: {e}", m.file.display()))?;
+    let text = m.step_text()?;
     let mode = RunMode { live: m.live, hardware: m.hardware, auto: m.auto_confirm, full_power: m.allow_full_power };
     Ok((spec::load(&text, &overrides(&m.sets)?, mode)?, mode))
 }
@@ -220,7 +271,8 @@ fn run(a: RunArgs) -> i32 {
         return 1;
     }
     if mode.hardware || mode.live {
-        let start = a.mode.file.parent().filter(|p| !p.as_os_str().is_empty()).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+        let step_path = a.mode.step_path();
+        let start = step_path.parent().filter(|p| !p.as_os_str().is_empty()).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
         let root = pause::find_root(&start).or_else(|| std::env::current_dir().ok().and_then(|d| pause::find_root(&d)));
         match root {
             Some(root) => {
@@ -251,7 +303,7 @@ fn run(a: RunArgs) -> i32 {
     };
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let evidence = a.evidence.clone().unwrap_or_else(|| runner::default_evidence(&cwd, &wt.name, mode));
-    let file_dir = a.mode.file.parent().map(PathBuf::from).unwrap_or_default();
+    let file_dir = a.mode.step_path().parent().map(PathBuf::from).unwrap_or_default();
     let mut gate_tool = None;
     let prompter: Box<dyn Prompter> = if mode.auto {
         Box::new(AutoPrompter::new(Duration::from_millis(a.auto_delay_ms), a.auto_no_at, a.auto_unseen_at.clone()))

@@ -19,6 +19,9 @@ pub struct PromptView {
     pub popup_no: usize,
     pub popup_total: usize,
     pub minutes_left: u32,
+    /// Estimated seconds left when this prompt was built; the window counts
+    /// it down live as REMAIN (T91).
+    pub secs_left: u32,
     pub keys: &'static str,
     pub estop: &'static str,
     pub usb_cable: &'static str,
@@ -194,6 +197,7 @@ pub fn build(i: &ViewInput) -> PromptView {
         popup_no: i.popup_no,
         popup_total: i.popup_total,
         minutes_left,
+        secs_left: i.secs_left.max(0.0).round() as u32,
         keys: keys_label(i.physical.keys),
         estop: estop_label(i.physical.estop),
         usb_cable: cable_label(i.physical.usb),

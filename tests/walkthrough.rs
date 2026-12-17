@@ -678,3 +678,36 @@ fn paused_project_refuses_hardware_runs_but_not_simulator_dry_runs() {
     assert!(!port_answers(18_981));
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// T91: built-in profiles run without a step file. `venue` is `solo` plus
+/// two pre-checks (beam zone / audience and spotter).
+#[test]
+fn venue_profile_runs_six_prechecks_in_the_simulator() {
+    let run = |profile: &str, port: u16| {
+        let ev = evidence(&format!("profile-{profile}-{port}"));
+        let out = Command::new(BIN)
+            .args(["walkthrough", "run", "--profile", profile])
+            .args(["--auto-confirm", "--auto-delay-ms", "100", "--port", &port.to_string(), "--osc-port", &(port + 1000).to_string()])
+            .arg("--evidence")
+            .arg(&ev)
+            .output()
+            .expect("run walkthrough");
+        let tl = std::fs::read_to_string(ev.join("timeline.txt")).unwrap_or_default();
+        (out.status.code().unwrap_or(-1), tl)
+    };
+    let (code_v, tl_v) = run("venue", 18_991);
+    assert_eq!(code_v, 0, "{tl_v}");
+    assert!(!tl_v.contains("--allow-usb"), "{tl_v}");
+    let (code_s, tl_s) = run("solo", 18_993);
+    assert_eq!(code_s, 0, "{tl_s}");
+    let asks = |tl: &str| tl.lines().filter(|l| l.contains("ASK #")).count();
+    assert_eq!(asks(&tl_v), asks(&tl_s) + 2, "venue adds exactly 2 checks");
+    assert!(tl_v.contains("spotter") && tl_v.contains("beam zone"), "{tl_v}");
+    // A profile and a file together is refused.
+    let both = Command::new(BIN)
+        .args(["walkthrough", "plan", "--profile", "solo"])
+        .arg(file("solo-first-light.json"))
+        .output()
+        .expect("plan");
+    assert!(!both.status.success());
+}
