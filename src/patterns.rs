@@ -19,6 +19,10 @@ pub enum PatternKind {
     VectorText,
     /// The loaded `.ild` / `.svg` clip (built by the clip player, not here).
     Clip,
+    /// ILDA-style calibration frame: square with an inscribed circle (scan
+    /// linearity / aspect), corner dwell marks (corner overshoot) and a centre
+    /// cross. Static, white/green/red, evenly spaced points.
+    IldaTest,
 }
 
 pub fn generate_pattern(kind: PatternKind, phase: f32) -> Vec<LaserPoint> {
@@ -34,6 +38,7 @@ pub fn generate_pattern(kind: PatternKind, phase: f32) -> Vec<LaserPoint> {
         PatternKind::VectorText => build_vector_text("LASER"),
         // Clip frames come from the server's clip player.
         PatternKind::Clip => vec![LaserPoint::blanked(0.0, 0.0)],
+        PatternKind::IldaTest => build_ilda_test(),
     }
 }
 
@@ -86,6 +91,61 @@ fn build_test_grid() -> Vec<LaserPoint> {
     lit_line(&mut pts, -0.25, 0.0, 0.25, 0.0, 20, 0, 65535, 65535);
     blank_jump(&mut pts, 0.0, -0.25);
     lit_line(&mut pts, 0.0, -0.25, 0.0, 0.25, 20, 65535, 65535, 0);
+    pts
+}
+
+/// Half-size of the ILDA test square (and radius of its inscribed circle).
+pub const ILDA_TEST_HALF: f32 = 0.45;
+/// Spacing between lit points on the ILDA test frame (normalized units).
+const ILDA_TEST_STEP: f32 = 0.03;
+/// Extra points held at each square corner so a scanner that rounds or
+/// overshoots corners shows it as a bright dot (the ILDA corner check).
+const ILDA_TEST_CORNER_DWELL: usize = 4;
+
+fn build_ilda_test() -> Vec<LaserPoint> {
+    let s = ILDA_TEST_HALF;
+    let w = 65535;
+    let mut pts = Vec::with_capacity(400);
+    let lit = |pts: &mut Vec<LaserPoint>, x: f32, y: f32, r: u16, g: u16, b: u16| {
+        pts.push(LaserPoint::new(x, y, r, g, b, w));
+    };
+
+    // 1. Square, clockwise from the top-left, constant point spacing, with a
+    //    dwell at every corner.
+    let corners = [(-s, s), (s, s), (s, -s), (-s, -s), (-s, s)];
+    blank_jump(&mut pts, -s, s);
+    for pair in corners.windows(2) {
+        let ((x0, y0), (x1, y1)) = (pair[0], pair[1]);
+        for _ in 0..ILDA_TEST_CORNER_DWELL {
+            lit(&mut pts, x0, y0, w, w, w);
+        }
+        let len = ((x1 - x0).powi(2) + (y1 - y0).powi(2)).sqrt();
+        let n = (len / ILDA_TEST_STEP).round().max(1.0) as usize;
+        for i in 1..=n {
+            let t = i as f32 / n as f32;
+            lit(&mut pts, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, w, w, w);
+        }
+    }
+    for _ in 0..ILDA_TEST_CORNER_DWELL {
+        lit(&mut pts, -s, s, w, w, w);
+    }
+
+    // 2. Inscribed circle, tangent to the square at the four edge midpoints:
+    //    on a linear, square-aspect scanner it touches all four sides.
+    blank_jump(&mut pts, 0.0, s);
+    let n = ((TAU * s) / ILDA_TEST_STEP).round() as usize;
+    for i in 0..=n {
+        let a = std::f32::consts::FRAC_PI_2 - TAU * i as f32 / n as f32;
+        lit(&mut pts, s * a.cos(), s * a.sin(), 0, w, 0);
+    }
+
+    // 3. Centre cross (a quarter of the square), red.
+    let c = s * 0.25;
+    blank_jump(&mut pts, -c, 0.0);
+    lit_line(&mut pts, -c, 0.0, c, 0.0, 8, w, 0, 0);
+    blank_jump(&mut pts, 0.0, -c);
+    lit_line(&mut pts, 0.0, -c, 0.0, c, 8, w, 0, 0);
+    blank_jump(&mut pts, 0.0, 0.0);
     pts
 }
 
@@ -244,6 +304,7 @@ mod tests {
             PatternKind::Polygon,
             PatternKind::RgbBars,
             PatternKind::VectorText,
+            PatternKind::IldaTest,
         ] {
             let pts = generate_pattern(kind, 0.25);
             assert!(!pts.is_empty());
@@ -253,5 +314,68 @@ mod tests {
                 pts.len()
             );
         }
+    }
+
+    fn lit_pts(kind: PatternKind) -> Vec<LaserPoint> {
+        generate_pattern(kind, 0.0)
+            .into_iter()
+            .filter(|p| p.intensity > 0 && (p.r > 0 || p.g > 0 || p.b > 0))
+            .collect()
+    }
+
+    #[test]
+    fn ilda_test_pattern_point_count_and_bounds() {
+        let pts = generate_pattern(PatternKind::IldaTest, 0.0);
+        assert!(
+            (200..=500).contains(&pts.len()),
+            "IldaTest has {} pts (want 200..=500 for 25 kpps at >= 50 fps)",
+            pts.len()
+        );
+        // Static frame: the phase must not move it.
+        let later = generate_pattern(PatternKind::IldaTest, 0.6);
+        assert_eq!(pts.len(), later.len());
+        let eps = 1e-4;
+        for p in &pts {
+            assert!(p.x.abs() <= ILDA_TEST_HALF + eps && p.y.abs() <= ILDA_TEST_HALF + eps, "({}, {}) out of bounds", p.x, p.y);
+        }
+        // Starts and ends blanked so the cue never draws a line from the last frame.
+        assert_eq!(pts[0].intensity, 0);
+        assert_eq!(pts.last().unwrap().intensity, 0);
+    }
+
+    #[test]
+    fn ilda_test_pattern_has_corners_square_circle_and_cross() {
+        let s = ILDA_TEST_HALF;
+        let lit = lit_pts(PatternKind::IldaTest);
+        let near = |x: f32, y: f32| lit.iter().filter(|p| (p.x - x).abs() < 1e-4 && (p.y - y).abs() < 1e-4).count();
+        // Corner check: every corner is dwelled on (several coincident lit points).
+        for (x, y) in [(-s, s), (s, s), (s, -s), (-s, -s)] {
+            assert!(near(x, y) >= 4, "corner ({x}, {y}) has {} lit points", near(x, y));
+        }
+        // Square edges: white points lie on the square outline.
+        let white: Vec<_> = lit.iter().filter(|p| p.r > 0 && p.g > 0 && p.b > 0).collect();
+        assert!(white.len() >= 100);
+        for p in &white {
+            let on_edge = (p.x.abs() - s).abs() < 1e-4 || (p.y.abs() - s).abs() < 1e-4;
+            assert!(on_edge, "white point ({}, {}) is off the square", p.x, p.y);
+        }
+        // Linearity: green points are on the inscribed circle and evenly spaced.
+        let green: Vec<_> = lit.iter().filter(|p| p.g > 0 && p.r == 0 && p.b == 0).collect();
+        assert!(green.len() >= 80);
+        for p in &green {
+            let r = (p.x * p.x + p.y * p.y).sqrt();
+            assert!((r - s).abs() < 1e-3, "green point radius {r}, want {s}");
+        }
+        let gaps: Vec<f32> = green.windows(2).map(|w| ((w[1].x - w[0].x).powi(2) + (w[1].y - w[0].y).powi(2)).sqrt()).collect();
+        let (lo, hi) = gaps.iter().fold((f32::MAX, 0.0f32), |(lo, hi), &g| (lo.min(g), hi.max(g)));
+        assert!(hi - lo < 1e-3, "circle spacing varies {lo}..{hi}");
+        // The circle touches all four sides of the square.
+        for (x, y) in [(0.0, s), (s, 0.0), (0.0, -s), (-s, 0.0)] {
+            assert!(green.iter().any(|p| (p.x - x).abs() < 0.02 && (p.y - y).abs() < 0.02), "circle misses ({x}, {y})");
+        }
+        // Centre cross: red points through the origin on both axes.
+        let red: Vec<_> = lit.iter().filter(|p| p.r > 0 && p.g == 0 && p.b == 0).collect();
+        assert!(red.iter().any(|p| p.y.abs() < 1e-4 && p.x > 0.1));
+        assert!(red.iter().any(|p| p.x.abs() < 1e-4 && p.y > 0.1));
     }
 }

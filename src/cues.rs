@@ -22,6 +22,7 @@ pub fn default_cue_pads() -> Vec<CuePad> {
         CuePad { id: 7, label: "RGB Bars".into(), pattern: PatternKind::RgbBars, color: "#f85149".into() },
         CuePad { id: 8, label: "LASER Text".into(), pattern: PatternKind::VectorText, color: "#56d364".into() },
         CuePad { id: 9, label: "Blank / Park".into(), pattern: PatternKind::Blank, color: "#8b949e".into() },
+        CuePad { id: 11, label: "ILDA Test".into(), pattern: PatternKind::IldaTest, color: "#c9d1d9".into() },
         CuePad { id: 10, label: "Clip Player".into(), pattern: PatternKind::Clip, color: "#e3b341".into() },
     ]
 }

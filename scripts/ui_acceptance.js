@@ -116,6 +116,22 @@ async function goLive(page) {
       }
     }
 
+    // ---- T19: ILDA test pattern cue renders in the simulator ----
+    {
+      const pad = await page.$('#cue-11');
+      check('Cue pad 11 is the ILDA Test pattern', !!pad && /ILDA Test/i.test(await pad.textContent()));
+      if (pad) await pad.click();
+      let s = await waitFor(page, s => s.active_cue === 11 && s.pattern === 'ilda_test');
+      check('ILDA Test cue selects ilda_test', s.active_cue === 11 && s.pattern === 'ilda_test', `pattern=${s.pattern} cue=${s.active_cue}`);
+      s = await goLive(page);
+      const lit = s.preview.filter(p => p.lit);
+      const maxAbs = Math.max(...lit.map(p => Math.max(Math.abs(p.x), Math.abs(p.y))));
+      check('ILDA Test frame is lit, within budget and inside +/-0.45', lit.length > 150 && s.point_count <= 500 && maxAbs <= 0.4501,
+        `points=${s.point_count} lit=${lit.length} max|xy|=${maxAbs.toFixed(3)}`);
+      await api(page, 'POST', '/api/blackout');
+      await api(page, 'POST', '/api/cue', { id: 1 });
+    }
+
     // ---- Gap 1: Esc blacks out from every focus, including the Burn SVG textarea ----
     await api(page, 'POST', '/api/mode', { op_mode: 'burn' });
     await sleep(150);
