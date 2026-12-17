@@ -1,11 +1,42 @@
-//! Read-only USB hardware inspection for LaserCube Gen 1 USB (0x1fc9:0x04d8).
+//! Strictly READ-ONLY USB control-endpoint probe for LaserCube Gen 1 USB (0x1fc9:0x04d8).
 //!
-//! SAFETY GUARANTEE: This module NEVER calls `enable_output()` or `send_samples()`.
-//! It only enumerates matching devices, opens control/data interfaces to read
-//! `DeviceInfo` via control transfers, prints the result, and drops the stream
-//! (which sends `disable_output()` + `clear_ringbuffer()` and releases interfaces).
+//! SAFETY GUARANTEE:
+//! - Uses `rusb` directly and claims ONLY Interface 0 (control bulk pipes 0x01 / 0x81).
+//! - NEVER claims Interface 1, NEVER changes alt settings, NEVER writes to Bulk OUT 0x03.
+//! - NEVER sends state-changing opcodes: 0x80 (SET_OUTPUT), 0x82 (SET_DAC_RATE),
+//!   0x8D (CLEAR_RINGBUFFER), or 0xC0 (RUNNER_MODE).
+//! - Unlike `laser_dac::protocols::lasercube_usb::Stream::open()`, this probe sends
+//!   zero mutations on open or drop.
 
-use laser_dac::protocols::lasercube_usb::{get_serial_number, DacController, Stream};
+use laser_dac::protocols::lasercube_usb::protocol::{
+    CMD_GET_BULK_PACKET_SAMPLE_COUNT, CMD_GET_DAC_RATE, CMD_GET_ISO_PACKET_SAMPLE_COUNT,
+    CMD_GET_MAX_DAC_RATE, CMD_GET_MAX_DAC_VALUE, CMD_GET_MIN_DAC_VALUE, CMD_GET_OUTPUT,
+    CMD_GET_RINGBUFFER_EMPTY_SAMPLE_COUNT, CMD_GET_RINGBUFFER_SAMPLE_COUNT,
+    CMD_GET_SAMPLE_ELEMENT_COUNT, CMD_GET_VERSION_MAJOR, CMD_GET_VERSION_MINOR,
+    CONTROL_INTERFACE, CONTROL_PACKET_SIZE, CONTROL_TIMEOUT, ENDPOINT_CONTROL_IN,
+    ENDPOINT_CONTROL_OUT,
+};
+use laser_dac::protocols::lasercube_usb::{get_serial_number, rusb, DacController};
+
+fn read_u8<T: rusb::UsbContext>(handle: &rusb::DeviceHandle<T>, cmd: u8) -> rusb::Result<u8> {
+    let mut resp = [0u8; CONTROL_PACKET_SIZE];
+    handle.write_bulk(ENDPOINT_CONTROL_OUT, &[cmd], CONTROL_TIMEOUT)?;
+    let n = handle.read_bulk(ENDPOINT_CONTROL_IN, &mut resp, CONTROL_TIMEOUT)?;
+    if n != CONTROL_PACKET_SIZE || resp[1] != 0 {
+        return Err(rusb::Error::Io);
+    }
+    Ok(resp[2])
+}
+
+fn read_u32<T: rusb::UsbContext>(handle: &rusb::DeviceHandle<T>, cmd: u8) -> rusb::Result<u32> {
+    let mut resp = [0u8; CONTROL_PACKET_SIZE];
+    handle.write_bulk(ENDPOINT_CONTROL_OUT, &[cmd], CONTROL_TIMEOUT)?;
+    let n = handle.read_bulk(ENDPOINT_CONTROL_IN, &mut resp, CONTROL_TIMEOUT)?;
+    if n != CONTROL_PACKET_SIZE || resp[1] != 0 {
+        return Err(rusb::Error::Io);
+    }
+    Ok(u32::from_le_bytes([resp[2], resp[3], resp[4], resp[5]]))
+}
 
 pub fn run_probe_info() -> Result<(), Box<dyn std::error::Error>> {
     let controller = DacController::new()?;
@@ -17,7 +48,10 @@ pub fn run_probe_info() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
-    println!("Found {} LaserCube USB device(s) (read-only probe; output will NOT be enabled):", devices.len());
+    println!(
+        "Found {} LaserCube USB device(s) (strictly read-only Interface 0 probe):",
+        devices.len()
+    );
 
     for (idx, device) in devices.into_iter().enumerate() {
         let bus = device.bus_number();
@@ -25,24 +59,44 @@ pub fn run_probe_info() -> Result<(), Box<dyn std::error::Error>> {
         let serial = get_serial_number(&device).unwrap_or_else(|| "<unavailable>".to_string());
         println!("\n--- Device #{idx} (bus {bus}, addr {addr}, USB serial: {serial}) ---");
 
-        match Stream::open(device) {
-            Ok(stream) => {
-                let info = stream.info();
-                println!("  Firmware version        : {}.{}", info.firmware_version.major, info.firmware_version.minor);
-                println!("  Max DAC rate            : {} pps", info.max_dac_rate);
-                println!("  Current DAC rate        : {} pps", info.current_rate);
-                println!("  DAC value range         : {}..={}", info.min_dac_value, info.max_dac_value);
-                println!("  Ring buffer capacity    : {} samples", info.ringbuffer_capacity);
-                println!("  Ring buffer free space  : {} samples", info.ringbuffer_free_space);
-                println!("  Bulk packet size        : {} samples ({} bytes)", info.bulk_packet_sample_count, info.bulk_packet_sample_count * 8);
-                println!("  Sample element count    : {}", info.sample_element_count);
-                println!("  Output enabled (hw flag): {}", info.output_enabled);
-                // Stream drops here -> disable_output() + clear_ringbuffer() + release interfaces.
-            }
+        let handle = match device.open() {
+            Ok(h) => h,
             Err(err) => {
-                eprintln!("  Failed to open USB stream: {err}");
+                eprintln!("  Failed to open USB device: {err}");
+                continue;
             }
+        };
+
+        if let Err(err) = handle.claim_interface(CONTROL_INTERFACE) {
+            eprintln!("  Failed to claim control interface 0: {err}");
+            continue;
         }
+
+        let output_enabled = read_u8(&handle, CMD_GET_OUTPUT);
+        let current_rate = read_u32(&handle, CMD_GET_DAC_RATE);
+        let max_rate = read_u32(&handle, CMD_GET_MAX_DAC_RATE);
+        let sample_elems = read_u32(&handle, CMD_GET_SAMPLE_ELEMENT_COUNT);
+        let iso_pkts = read_u32(&handle, CMD_GET_ISO_PACKET_SAMPLE_COUNT);
+        let min_val = read_u32(&handle, CMD_GET_MIN_DAC_VALUE);
+        let max_val = read_u32(&handle, CMD_GET_MAX_DAC_VALUE);
+        let ring_cap = read_u32(&handle, CMD_GET_RINGBUFFER_SAMPLE_COUNT);
+        let ring_free = read_u32(&handle, CMD_GET_RINGBUFFER_EMPTY_SAMPLE_COUNT);
+        let fw_major = read_u32(&handle, CMD_GET_VERSION_MAJOR);
+        let fw_minor = read_u32(&handle, CMD_GET_VERSION_MINOR);
+        let bulk_pkts = read_u32(&handle, CMD_GET_BULK_PACKET_SAMPLE_COUNT);
+
+        println!("  Firmware version        : {:?}.{:?}", fw_major, fw_minor);
+        println!("  Output enabled (0x81)   : {:?} (note: Gen 1 FW boots at 1; keys/E-stop hold emission off)", output_enabled);
+        println!("  Current DAC rate (0x83) : {:?} pps", current_rate);
+        println!("  Max DAC rate (0x84)     : {:?} pps", max_rate);
+        println!("  Sample elements (0x85)  : {:?}", sample_elems);
+        println!("  ISO packet samples(0x86): {:?}", iso_pkts);
+        println!("  DAC value range         : {:?}..={:?}", min_val, max_val);
+        println!("  Ring buffer capacity    : {:?} samples", ring_cap);
+        println!("  Ring buffer free space  : {:?} samples", ring_free);
+        println!("  Bulk packet size (0x8E) : {:?} samples", bulk_pkts);
+
+        let _ = handle.release_interface(CONTROL_INTERFACE);
     }
 
     Ok(())

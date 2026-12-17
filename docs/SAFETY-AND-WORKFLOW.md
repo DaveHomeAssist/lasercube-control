@@ -4,6 +4,7 @@
 
 ## 1. Default & Startup Invariants
 - Engine always starts **DISARMED** (`output_enabled = false`) and in **Simulator** mode.
+- **Hardware quirk verified 2026-12-17 (Firmware 3.7):** The LaserCube boots with hardware `output_enabled = 1` at rest — only the physical keys and E-stop hold emission off. Therefore, on every USB connect and every disarm, software explicitly sends `SET_OUTPUT(0)` (`0x80 0x00`) and blanks output.
 - Connecting or reconnecting a USB LaserCube **never** auto-arms output.
 - Idle policy defaults to `IdlePolicy::Blank` (laser off, scanners parked at center `(0, 0)`).
 - Startup blanking defaults to `2 ms` after arming so galvos settle before diodes fire.
