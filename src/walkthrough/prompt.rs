@@ -10,7 +10,25 @@ use std::process::{Child, Command};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
+/// What a prompter may want to know before the first prompt.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct RunInfo {
+    pub title: String,
+    pub live: bool,
+    /// The engine's HTTP port (a window's BLACKOUT posts `/api/blackout` there directly).
+    pub engine_port: u16,
+    /// Stage names in order with how many prompts each has.
+    pub stages: Vec<(String, usize)>,
+}
+
 pub trait Prompter {
+    fn setup(&mut self, _info: &RunInfo) {}
+    /// True once the operator pressed BLACKOUT outside a prompt (the run must stop).
+    fn aborted(&self) -> bool {
+        false
+    }
+    /// The run is over (`why` is the final reason).
+    fn end(&mut self, _why: &str, _passed: bool) {}
     /// Show a prompt. The view carries both the structured status (for a rich
     /// window) and the rendered plain-text body (for pop-ups and terminals).
     fn begin(&mut self, view: &PromptView) -> Result<(), String>;

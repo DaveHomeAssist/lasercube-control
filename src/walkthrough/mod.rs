@@ -7,6 +7,7 @@ pub mod prompt;
 pub mod runner;
 pub mod spec;
 pub mod view;
+pub mod window;
 
 use clap::{Args, Subcommand, ValueEnum};
 use prompt::{AutoPrompter, PopupPrompter, Prompter, TerminalPrompter};
@@ -51,6 +52,8 @@ pub enum PromptKind {
     Popup,
     /// Questions in this terminal (default elsewhere)
     Terminal,
+    /// Full-screen console window (local page, big YES and NO/BLACKOUT pads)
+    Window,
 }
 
 #[derive(Args)]
@@ -81,6 +84,12 @@ pub struct RunArgs {
     pub sfx_dir: Option<PathBuf>,
     #[arg(long)]
     pub mute_sfx: bool,
+    /// Port for the --prompter window page (0 = any free port)
+    #[arg(long, default_value_t = 8768)]
+    pub window_port: u16,
+    /// With --prompter window: print the URL instead of opening a browser window
+    #[arg(long)]
+    pub no_open: bool,
 }
 
 fn overrides(sets: &[String]) -> Result<Vec<(String, serde_json::Value)>, String> {
@@ -171,6 +180,25 @@ fn run(a: RunArgs) -> i32 {
         let kind = a.prompter.unwrap_or(if cfg!(windows) { PromptKind::Popup } else { PromptKind::Terminal });
         match kind {
             PromptKind::Terminal => Box::new(TerminalPrompter::new(a.mute_sfx)),
+            PromptKind::Window => {
+                if a.window_port == a.port || a.window_port == 8765 {
+                    eprintln!("--window-port must differ from the engine ports");
+                    return 1;
+                }
+                match window::WindowPrompter::start(a.window_port, a.sfx_dir.clone(), a.mute_sfx) {
+                    Ok(w) => {
+                        println!("Walkthrough window: {}", w.url);
+                        if !a.no_open {
+                            w.open();
+                        }
+                        Box::new(w)
+                    }
+                    Err(e) => {
+                        eprintln!("{e}");
+                        return 1;
+                    }
+                }
+            }
             PromptKind::Popup => {
                 if let Err(e) = std::fs::create_dir_all(&evidence) {
                     eprintln!("evidence folder: {e}");

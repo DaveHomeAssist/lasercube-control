@@ -134,3 +134,174 @@ fn plan_and_validate_work_without_a_server() {
     assert!(text.contains("THIS STEP CHANGES IT TO: KEYS ON / E-STOP RELEASED, HAND ON IT"));
     assert!(text.contains("LIGHT EXPECTED RIGHT NOW: YES - hand on the E-stop"));
 }
+
+// ---------- window prompter: drive the page's HTTP protocol without a browser ----------
+
+use std::io::{Read as _, Write as _};
+use std::net::TcpStream;
+use std::process::{Child, Stdio};
+use std::time::{Duration, Instant};
+
+fn http(port: u16, method: &str, path: &str, origin: Option<u16>, body: &str) -> Option<(u16, String)> {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).ok()?;
+    s.set_read_timeout(Some(Duration::from_secs(3))).ok();
+    let mut req = format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n");
+    if let Some(o) = origin {
+        req.push_str(&format!("Origin: http://127.0.0.1:{o}\r\nContent-Type: application/json\r\n"));
+    }
+    req.push_str(&format!("Content-Length: {}\r\n\r\n{body}", body.len()));
+    s.write_all(req.as_bytes()).ok()?;
+    let mut t = String::new();
+    s.read_to_string(&mut t).ok()?;
+    let code = t.split_whitespace().nth(1)?.parse().ok()?;
+    Some((code, t.split_once("\r\n\r\n").map(|x| x.1.to_string()).unwrap_or_default()))
+}
+
+fn view(win: u16) -> Option<serde_json::Value> {
+    http(win, "GET", "/view", None, "").and_then(|(_, b)| serde_json::from_str(&b).ok())
+}
+
+fn spawn_window_run(name: &str, port: u16, win: u16, extra: &[&str]) -> (Child, PathBuf) {
+    let ev = evidence(&format!("win{port}"));
+    let child = Command::new(BIN)
+        .args(["walkthrough", "run"])
+        .arg(file(name))
+        .args(["--prompter", "window", "--no-open", "--mute-sfx", "--port", &port.to_string()])
+        .args(["--osc-port", &(port + 1000).to_string(), "--window-port", &win.to_string()])
+        .arg("--evidence")
+        .arg(&ev)
+        .args(extra)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    (child, ev)
+}
+
+/// Wait for prompt number `n` to be on screen; returns its seq and view.
+fn wait_prompt(win: u16, n: u64) -> (u64, serde_json::Value) {
+    let until = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < until {
+        if let Some(v) = view(win) {
+            if v["view"]["popup_no"].as_u64() == Some(n) {
+                return (v["seq"].as_u64().unwrap(), v["view"].clone());
+            }
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    panic!("prompt {n} never appeared");
+}
+
+fn answer_yes(win: u16, seq: u64) {
+    std::thread::sleep(Duration::from_millis(650)); // the window ignores a Yes in the first 600 ms
+    let (code, _) = http(win, "POST", "/answer", Some(win), &format!(r#"{{"seq":{seq},"yes":true}}"#)).unwrap();
+    assert_eq!(code, 200);
+}
+
+fn wait_exit(c: &mut Child, secs: u64) -> i32 {
+    let until = Instant::now() + Duration::from_secs(secs);
+    while Instant::now() < until {
+        if let Some(s) = c.try_wait().unwrap() {
+            return s.code().unwrap_or(-1);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = c.kill();
+    panic!("runner did not exit");
+}
+
+fn result_of(ev: &Path) -> serde_json::Value {
+    serde_json::from_str(&std::fs::read_to_string(ev.join("result.json")).unwrap()).unwrap()
+}
+
+#[test]
+fn window_full_pass_shows_status_header_fields() {
+    let (port, win) = (18_851, 18_852);
+    let (mut c, ev) = spawn_window_run("checklist-a-step5-unplug.json", port, win, &[]);
+    for n in 1..=5 {
+        let (seq, v) = wait_prompt(win, n);
+        assert_eq!(v["mode"], "DRY RUN");
+        assert_eq!(v["keys"], "OFF");
+        assert_eq!(v["light_expected"], false);
+        if n == 3 {
+            // The unplug prompt: armed in the engine, so the border is amber, never red in a dry run.
+            assert_eq!(v["software"], "LASER ON");
+            assert_eq!(v["rim"], "armed");
+            assert_eq!(v["change"], "USB CABLE UNPLUGGED");
+        }
+        answer_yes(win, seq);
+    }
+    assert_eq!(wait_exit(&mut c, 20), 0);
+    assert_eq!(result_of(&ev)["result"], "passed");
+}
+
+#[test]
+fn window_blackout_stops_the_run() {
+    let (port, win) = (18_861, 18_862);
+    let (mut c, ev) = spawn_window_run("checklist-a-step5-unplug.json", port, win, &[]);
+    for n in 1..=2 {
+        let (seq, _) = wait_prompt(win, n);
+        answer_yes(win, seq);
+    }
+    let (seq, _) = wait_prompt(win, 3);
+    // What the page's NO / BLACKOUT does: engine blackout first (no headers needed), then tell the runner.
+    let (code, body) = http(port, "POST", "/api/blackout", None, "{}").unwrap();
+    assert_eq!(code, 200);
+    assert!(body.contains(r#""output_state":"disarmed""#));
+    let (code, _) = http(win, "POST", "/answer", Some(win), &format!(r#"{{"seq":{seq},"yes":false}}"#)).unwrap();
+    assert_eq!(code, 200);
+    // Final "keys OFF" prompt, then exit 2.
+    let (seq, v) = wait_prompt(win, 4);
+    assert_eq!(v["ok_only"], true);
+    answer_yes(win, seq);
+    assert_eq!(wait_exit(&mut c, 20), 2);
+    assert_eq!(result_of(&ev)["reason"], "Stopped: unplug not done");
+    assert!(!port_answers(port), "server left running");
+}
+
+#[test]
+fn window_timeout_counts_as_no() {
+    let (port, win) = (18_871, 18_872);
+    let (mut c, ev) = spawn_window_run("checklist-a-step5-unplug.json", port, win, &["--answer-timeout-sec", "2"]);
+    wait_prompt(win, 1);
+    // Nobody answers. After 2 s the run stops; the closing prompt also times out.
+    assert_eq!(wait_exit(&mut c, 20), 2);
+    let r = result_of(&ev);
+    assert_eq!(r["reason"], "Stopped: keys/E-stop not in safe state at start");
+    let tl = std::fs::read_to_string(ev.join("timeline.txt")).unwrap();
+    assert!(tl.contains("TIMEOUT (treated as No)"), "{tl}");
+}
+
+#[cfg(unix)]
+#[test]
+fn window_runner_crash_leaves_the_engine_disarmed() {
+    let (port, win) = (18_881, 18_882);
+    let (mut c, ev) = spawn_window_run("checklist-a-step5-unplug.json", port, win, &[]);
+    for n in 1..=2 {
+        let (seq, _) = wait_prompt(win, n);
+        answer_yes(win, seq);
+    }
+    wait_prompt(win, 3); // engine is LASER ON here
+    let st = http(port, "GET", "/api/state", None, "").unwrap().1;
+    assert!(st.contains(r#""output_state":"laser_on""#));
+    // Hard crash: no Drop, no signal handler.
+    c.kill().unwrap();
+    let _ = c.wait();
+    let t = Instant::now();
+    // The window's own page is gone with the runner (the page then shows RUNNER LOST and posts a blackout).
+    assert!(view(win).is_none());
+    // With no heartbeat, the engine watchdog disarms within ~1.5 s even with no page at all.
+    let mut disarmed = false;
+    while t.elapsed() < Duration::from_secs(3) {
+        if http(port, "GET", "/api/state", None, "").is_some_and(|(_, b)| b.contains(r#""output_state":"disarmed""#)) {
+            disarmed = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // Clean up the orphaned simulator server.
+    let tl = std::fs::read_to_string(ev.join("timeline.txt")).unwrap();
+    let pid = tl.split("server PID ").nth(1).and_then(|r| r.split_whitespace().next()).unwrap().to_string();
+    let _ = Command::new("kill").arg(&pid).status();
+    assert!(disarmed, "engine still LASER ON {:?} after the runner crashed", t.elapsed());
+}

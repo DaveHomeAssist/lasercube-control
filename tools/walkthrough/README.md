@@ -30,9 +30,23 @@ target\debug\lasercube-control.exe walkthrough run tools\walkthrough\checklist-b
 target\debug\lasercube-control.exe walkthrough run tools\walkthrough\checklist-b-first-light.json --live --hardware --sfx-dir "C:\path\to\nick-dubstep-sfx"
 ```
 
+Full-screen console window instead of MessageBoxes (next round; the MessageBox stays the default on Windows):
+
+```powershell
+target\debug\lasercube-control.exe walkthrough run tools\walkthrough\checklist-b-first-light.json --hardware --prompter window --sfx-dir "C:\path\to\nick-dubstep-sfx"
+```
+
+It serves the window on `http://127.0.0.1:8768/` (`--window-port`) and opens it as an Edge app window
+(`--no-open` just prints the URL). Big YES and NO / BLACKOUT pads, Enter = YES, Space / Esc / N = BLACKOUT,
+M = mute. BLACKOUT posts `/api/blackout` straight to the engine, then stops the run. A YES in the first
+600 ms of a prompt is ignored. If the runner dies, the page shows RUNNER LOST and posts a blackout; the
+engine watchdog disarms within 1.5 s anyway because the heartbeats stop. After a hard crash the engine
+the run started may still be running (disarmed): close it before the next run, which refuses a busy port.
+Browser check: `cargo build && node scripts/walkthrough_window_check.js [shots-dir]` (simulator only).
+
 Options: `--set ramp=0.10,0.15,0.20` overrides a parameter, `--answer-timeout-sec` (default 180),
 `--port` / `--osc-port` (default 8766 / 9001; 8765 is refused), `--mute-sfx`,
-`--prompter terminal` (default off Windows), `--evidence <dir>`. Without `--hardware` the
+`--prompter popup|terminal|window` (popup is the Windows default, terminal elsewhere), `--evidence <dir>`. Without `--hardware` the
 server runs as the simulator. Exit code: 0 passed, 2 stopped, 1 refused or error.
 
 Evidence goes to `verification/<date>-<name>-<dry|live>-<sim|usb>-<HHMMSS>Z/`:
@@ -98,8 +112,13 @@ SFX cues: `riser_wobble`, `halftime_groove`, `bass_cannon`, `airhorn_sub`, `armi
 ## Window contract (for a richer window than the MessageBox)
 
 The runner talks to the operator only through the `Prompter` interface
-(`src/walkthrough/prompt.rs`). A new window, such as the hybrid preview in
-`prototypes/nick-walkthrough/`, plugs in there without changing step files or safety logic.
+(`src/walkthrough/prompt.rs`). `--prompter window` (`src/walkthrough/window.rs` + `window.html`,
+styled from the hybrid preview in `prototypes/nick-walkthrough/`) is one implementation; the
+MessageBox (`ask.ps1`) and terminal are the others. None of them changes step files or safety logic.
+
+The window page reads `GET /view` (`{seq, view: PromptView | null, info: {title, live, engine_port,
+stages}, sfx_seq, sfx_cue, ended}`) and answers with `POST /answer {seq, yes}` (same Host / Origin /
+JSON guard as the engine). `yes: false` is accepted at any moment and stops the run.
 
 **Input, one prompt at a time** (`PromptView`, also written to `ask-view.json` in the evidence folder):
 

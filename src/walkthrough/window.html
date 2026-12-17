@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>LaserCube walkthrough</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --bg: #07080b;
+    --glass: rgba(16, 19, 26, 0.62);
+    --hair: rgba(196, 210, 232, 0.09);
+    --hair-hi: rgba(196, 210, 232, 0.18);
+    --ink: #e3e9f2;
+    --ink-2: #aab4c3;
+    --muted: #6f7988;
+    --safe: #8eb3c8;
+    --amber: #ffb020;
+    --red: #ff1f2d;
+    --red-deep: #c4000f;
+    --cond: "Avenir Next Condensed", "DIN Condensed", "Bahnschrift", "Roboto Condensed", "Arial Narrow", system-ui, sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+    --t: 150ms;
+    --rim: var(--safe);
+  }
+  body[data-state="armed"] { --rim: var(--amber); }
+  body[data-state="live"] { --rim: var(--red); }
+
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; overflow: hidden; }
+  body {
+    background:
+      repeating-linear-gradient(0deg, rgba(255,255,255,0.016) 0 1px, transparent 1px 3px),
+      linear-gradient(rgba(196,210,232,0.025) 1px, transparent 1px) 0 0 / 48px 48px,
+      linear-gradient(90deg, rgba(196,210,232,0.025) 1px, transparent 1px) 0 0 / 48px 48px,
+      var(--bg);
+    color: var(--ink);
+    font-family: var(--cond);
+    -webkit-font-smoothing: antialiased;
+  }
+  button { font: inherit; color: inherit; }
+  :focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+
+  /* The whole window is the state signal: readable from across the room. */
+  .shell {
+    height: 100dvh;
+    display: grid;
+    grid-template-rows: auto auto minmax(0, 1fr) auto auto;
+    gap: clamp(8px, 1.4vh, 16px);
+    padding: clamp(10px, 1.8vh, 22px) clamp(10px, 1.8vw, 28px);
+    border: 6px solid var(--rim);
+    box-shadow: inset 0 0 40px color-mix(in srgb, var(--rim) 22%, transparent);
+    transition: border-color 180ms var(--ease), box-shadow 180ms var(--ease);
+  }
+  body[data-state="live"] .shell { animation: livePulse 1.6s ease-in-out infinite; }
+  @keyframes livePulse {
+    50% { box-shadow: inset 0 0 70px color-mix(in srgb, var(--red) 40%, transparent); }
+  }
+
+  /* top: state word + stage progress */
+  .top { display: flex; align-items: stretch; gap: clamp(8px, 1.2vw, 16px); min-width: 0; }
+  .state {
+    flex: none; display: flex; flex-direction: column; justify-content: center;
+    padding: 6px clamp(12px, 1.6vw, 22px); border-radius: 4px;
+    border: 2px solid var(--rim);
+    color: var(--rim);
+    min-width: clamp(150px, 18vw, 300px);
+    transition: color var(--t) var(--ease), border-color var(--t) var(--ease), background var(--t) var(--ease);
+  }
+  body[data-state="armed"] .state { background: var(--amber); color: #0a0b0e; }
+  body[data-state="live"] .state { background: var(--red); color: #fff; box-shadow: 0 0 24px rgba(255,31,45,0.45); }
+  .state .k { font-size: clamp(10px, 1.2vh, 12px); font-weight: 700; letter-spacing: 0.24em; opacity: 0.8; }
+  .state .v { font-size: clamp(26px, 4.6vh, 48px); font-weight: 800; letter-spacing: 0.08em; line-height: 1; }
+  .preview-tag {
+    font-size: clamp(9px, 1.1vh, 11px); letter-spacing: 0.2em; font-weight: 700; color: var(--muted);
+    align-self: center; text-align: right; max-width: 22ch; line-height: 1.3;
+  }
+
+  .stages { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+  .stage {
+    position: relative; overflow: hidden;
+    border: 1px solid var(--hair-hi); border-radius: 3px; background: rgba(0,0,0,0.35);
+    padding: 6px 10px; display: flex; flex-direction: column; justify-content: space-between; min-width: 0;
+  }
+  .stage .n { font-family: var(--mono); font-size: clamp(10px, 1.2vh, 12px); color: var(--muted); }
+  .stage .name {
+    font-size: clamp(11px, 1.7vh, 17px); font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink-2);
+  }
+  /* waveform-style fill: one tick per step */
+  .ticks { display: flex; gap: 2px; height: 6px; margin-top: 4px; }
+  .ticks i { flex: 1; background: rgba(196,210,232,0.12); border-radius: 1px; transition: background var(--t) var(--ease); }
+  .ticks i.done { background: var(--ink-2); }
+  .ticks i.now { background: var(--ink); box-shadow: 0 0 6px rgba(227,233,242,0.6); }
+  .stage.current { border-color: var(--ink); background: rgba(196,210,232,0.08); }
+  .stage.current .name { color: var(--ink); }
+  .stage.cleared .name { color: var(--ink-2); }
+
+  .stage-strip { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; color: var(--muted); }
+  .stage-strip b { color: var(--ink-2); font-size: clamp(12px, 1.8vh, 18px); letter-spacing: 0.2em; text-transform: uppercase; }
+  .stage-strip span { font-family: var(--mono); font-size: clamp(11px, 1.5vh, 14px); }
+
+  /* centre: one oversized instruction card + badge rail */
+  .middle { min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: clamp(8px, 1.2vw, 16px); }
+  .card {
+    min-height: 0; overflow: hidden;
+    border: 1px solid var(--hair-hi); border-radius: 6px;
+    background: linear-gradient(180deg, rgba(20,24,32,0.75), rgba(10,12,17,0.75));
+    backdrop-filter: blur(12px);
+    padding: clamp(14px, 3vh, 40px) clamp(16px, 3vw, 48px);
+    display: flex; flex-direction: column; justify-content: center; gap: clamp(8px, 1.8vh, 20px);
+  }
+  .card .step-no { font-family: var(--mono); font-size: clamp(12px, 1.8vh, 18px); color: var(--muted); letter-spacing: 0.06em; }
+  .card h1 {
+    margin: 0; font-size: clamp(30px, min(8.4vh, 6.4vw), 104px); line-height: 0.98;
+    font-weight: 800; letter-spacing: 0.03em; text-transform: uppercase; text-wrap: balance;
+  }
+  .card .detail { margin: 0; font-family: var(--cond); font-size: clamp(15px, min(2.6vh, 2.2vw), 28px); color: var(--ink-2); line-height: 1.25; max-width: 48ch; }
+  .card .expect {
+    display: flex; gap: 12px; align-items: baseline;
+    font-size: clamp(14px, min(2.4vh, 2vw), 24px); line-height: 1.25;
+    border-left: 3px solid var(--ink-2); padding-left: 12px;
+  }
+  .card .expect b { flex: none; font-size: 0.7em; letter-spacing: 0.2em; color: var(--muted); padding-top: 0.2em; }
+  .card .quip { font-size: clamp(12px, 1.6vh, 15px); color: var(--muted); letter-spacing: 0.08em; font-style: italic; }
+  .card.enter { animation: cardIn 180ms var(--ease); }
+  @keyframes cardIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+  .badges {
+    min-height: 0; overflow: hidden;
+    display: flex; flex-direction: column; gap: 6px; width: clamp(150px, 15vw, 220px);
+  }
+  .badges h2 { margin: 0 0 2px; font-size: 11px; letter-spacing: 0.22em; color: var(--muted); font-weight: 700; }
+  .badge {
+    display: flex; align-items: center; gap: 10px;
+    border: 1px solid var(--hair); border-radius: 4px; padding: 8px 10px;
+    color: var(--muted); background: rgba(0,0,0,0.3);
+    font-size: clamp(11px, 1.5vh, 14px); font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase;
+    transition: color var(--t) var(--ease), border-color var(--t) var(--ease), box-shadow var(--t) var(--ease);
+  }
+  .badge svg { flex: none; width: 22px; height: 22px; }
+  .badge.got { color: var(--ink); border-color: rgba(220,232,250,0.6); box-shadow: 0 0 14px rgba(196,210,232,0.14); }
+  .badge.pop { animation: pop 420ms var(--ease); }
+  @keyframes pop { 30% { transform: scale(1.06); } }
+
+  /* the pads */
+  .pads { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(8px, 1.2vw, 16px); }
+  .pad {
+    min-height: clamp(64px, 13vh, 150px); border-radius: 6px; cursor: pointer;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+    font-weight: 800; letter-spacing: 0.2em; text-transform: uppercase;
+    font-size: clamp(18px, min(4vh, 3vw), 40px);
+    transition: transform 120ms var(--ease), filter var(--t) var(--ease), background var(--t) var(--ease);
+  }
+  .pad:active { transform: translateY(1px); }
+  .pad small { font-family: var(--mono); font-weight: 400; font-size: clamp(10px, 1.3vh, 13px); letter-spacing: 0.08em; opacity: 0.8; text-transform: none; }
+  .pad-yes {
+    background: linear-gradient(180deg, rgba(196,210,232,0.16), rgba(196,210,232,0.06));
+    border: 2px solid rgba(220,232,250,0.55); color: var(--ink);
+  }
+  .pad-yes:hover { background: linear-gradient(180deg, rgba(196,210,232,0.24), rgba(196,210,232,0.1)); }
+  .pad-no {
+    background: linear-gradient(180deg, #ff2a37, var(--red-deep));
+    border: 2px solid #ff5a63; color: #fff;
+    box-shadow: 0 0 0 1px rgba(0,0,0,0.6), 0 6px 22px rgba(255,31,45,0.28);
+  }
+  .pad-no:hover { filter: brightness(1.08); }
+
+  /* telemetry deck */
+  .deck {
+    display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 1px;
+    background: var(--hair); border: 1px solid var(--hair); border-radius: 4px; overflow: hidden;
+  }
+  .cell { background: #0b0d12; padding: 6px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .cell .label { font-size: 10px; font-weight: 700; letter-spacing: 0.2em; color: var(--muted); }
+  .cell .v { font-family: var(--mono); font-variant-numeric: tabular-nums slashed-zero; font-size: clamp(13px, 1.9vh, 18px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ramp { display: flex; gap: 3px; margin-top: 3px; }
+  .ramp i { flex: 1; height: 8px; border-radius: 1px; background: rgba(196,210,232,0.1); position: relative; }
+  .ramp i.on { background: var(--ink-2); }
+  .ramp-labels { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 9px; color: var(--muted); }
+  .hb { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--safe); margin-right: 8px; vertical-align: middle; animation: breathe 2.4s ease-in-out infinite; }
+  @keyframes breathe { 50% { opacity: 0.35; } }
+  .controls-hint { font-size: 11px; color: var(--muted); letter-spacing: 0.12em; display: flex; gap: 14px; justify-content: flex-end; align-items: center; flex-wrap: wrap; }
+  .kbd { font-family: var(--mono); padding: 1px 5px; border: 1px solid var(--hair-hi); border-radius: 2px; color: var(--ink-2); }
+  .mute { min-height: 44px; min-width: 44px; padding: 0 12px; background: transparent; border: 1px solid var(--hair-hi); border-radius: 3px; cursor: pointer; letter-spacing: 0.14em; font-size: 11px; font-weight: 700; color: var(--ink-2); }
+
+  /* blackout / finished overlay sits on the card only, never over the pads */
+  .card.halt { border-color: rgba(255,90,99,0.7); }
+  .card .resume { align-self: flex-start; min-height: 52px; padding: 0 22px; border-radius: 4px; border: 2px solid rgba(220,232,250,0.55); background: rgba(196,210,232,0.1); cursor: pointer; font-weight: 800; letter-spacing: 0.18em; text-transform: uppercase; font-size: clamp(14px, 2vh, 20px); }
+
+  /* phone: stack, badges become a row of dots */
+  @media (max-width: 760px) {
+    .shell { border-width: 5px; gap: 8px; padding: 8px; }
+    .top { flex-wrap: wrap; }
+    .state { min-width: 0; flex: 1; }
+    .preview-tag { display: none; }
+    .stages { flex-basis: 100%; order: 2; }
+    .stage { padding: 4px 6px; }
+    .stage .name { font-size: 9px; letter-spacing: 0.06em; }
+    .stage .n { display: none; }
+    .middle { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+    .badges { width: auto; flex-direction: row; overflow: hidden; }
+    .badges h2 { display: none; }
+    .badge { flex: 1; justify-content: center; padding: 6px 2px; }
+    .badge span { display: none; }
+    .card h1 { font-size: clamp(26px, 8.6vw, 44px); }
+    .card .detail { font-size: 15px; }
+    .card .expect { font-size: 14px; }
+    .card .quip { display: none; }
+    .pads { grid-template-columns: 1fr 1fr; }
+    .pad { min-height: 72px; font-size: 17px; letter-spacing: 0.12em; }
+    .deck { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .deck .c-ramp { display: none; }
+    .controls-hint .keys { display: none; }
+  }
+  /* 32:9: instruction left, pads as a tall column right */
+  @media (min-aspect-ratio: 21/9) and (min-width: 1800px) {
+    .shell { grid-template-columns: minmax(0, 1fr) 520px; grid-template-rows: auto auto minmax(0, 1fr) auto; }
+    .top, .stage-strip { grid-column: 1 / -1; }
+    .middle { grid-column: 1; grid-row: 3 / span 2; }
+    .pads { grid-column: 2; grid-row: 3; grid-template-columns: 1fr; }
+    .pad { min-height: 0; }
+    .deck { grid-column: 2; grid-row: 4; grid-template-columns: 1fr 1fr; }
+    .controls-hint { grid-column: 1 / -1; }
+    .card h1 { font-size: clamp(60px, 13vh, 150px); }
+    .card .detail { font-size: clamp(20px, 4vh, 36px); max-width: 60ch; }
+    .card .expect { font-size: clamp(18px, 3.6vh, 32px); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition-duration: 0ms !important; }
+  }
+</style>
+<style>
+  /* Runner window additions (the console look above comes from prototypes/nick-walkthrough). */
+  body[data-state="halt"] { --rim: var(--red); }
+  body[data-state="halt"] .state { background: var(--red); color: #fff; }
+  .banner {
+    font-size: clamp(14px, 2.6vh, 28px); font-weight: 800; letter-spacing: 0.16em; text-transform: uppercase;
+    padding: 6px 14px; border-radius: 4px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    border: 2px solid var(--hair-hi); color: var(--ink);
+  }
+  .banner.live { border-color: var(--amber); color: var(--amber); }
+  .banner.dry { border-color: var(--safe); color: var(--safe); }
+  .status { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; background: var(--hair); border: 1px solid var(--hair); border-radius: 4px; overflow: hidden; }
+  .status .cell .v { font-family: var(--cond); font-weight: 800; letter-spacing: 0.06em; font-size: clamp(14px, 2.4vh, 26px); white-space: normal; }
+  .status .cell.change { background: #14110a; }
+  .status .cell.change .v { color: var(--amber); }
+  .light-yes { color: var(--red) !important; }
+  .card h1.long { font-size: clamp(22px, min(5vh, 3.8vw), 56px); text-transform: none; }
+  .card .detail { white-space: pre-line; }
+  .pad:disabled { opacity: 0.35; cursor: not-allowed; }
+  .shell { grid-template-rows: auto auto auto minmax(0, 1fr) auto auto auto; }
+  .middle { grid-template-columns: minmax(0, 1fr); }
+  @media (min-aspect-ratio: 21/9) and (min-width: 1800px) {
+    .shell { grid-template-columns: minmax(0, 1fr) 520px; grid-template-rows: auto auto auto minmax(0, 1fr) auto auto; }
+    .top, .banner, .status, .controls-hint { grid-column: 1 / -1; }
+    .middle { grid-column: 1; grid-row: 4 / span 2; }
+    .pads { grid-column: 2; grid-row: 4; }
+    .deck { grid-column: 2; grid-row: 5; }
+  }
+  @media (max-width: 760px) { .status { grid-template-columns: 1fr 1fr; } .banner { white-space: normal; } }
+</style>
+</head>
+<body data-state="safe">
+<div class="shell">
+  <header class="top">
+    <div class="state" role="status" aria-live="assertive" aria-label="Laser state">
+      <span class="k">LASER</span>
+      <span class="v" id="stateWord">SAFE</span>
+    </div>
+    <nav class="stages" id="stages" aria-label="Walkthrough stages"></nav>
+  </header>
+
+  <div class="banner" id="banner">CONNECTING TO THE RUNNER…</div>
+
+  <section class="status" aria-label="Physical state">
+    <div class="cell"><span class="label">KEYS</span><span class="v" id="sKeys">–</span></div>
+    <div class="cell"><span class="label">E-STOP</span><span class="v" id="sEstop">–</span></div>
+    <div class="cell"><span class="label">USB CABLE</span><span class="v" id="sCable">–</span></div>
+    <div class="cell change"><span class="label">THIS STEP CHANGES</span><span class="v" id="sChange">NOTHING</span></div>
+  </section>
+
+  <section class="middle">
+    <article class="card" id="card" aria-live="polite"></article>
+  </section>
+
+  <div class="pads">
+    <button class="pad pad-yes" id="btnYes" disabled>Yes · Done<small>Enter</small></button>
+    <button class="pad pad-no" id="btnNo" aria-keyshortcuts="Space Escape N">No · Blackout<small>Space / Esc</small></button>
+  </div>
+
+  <footer class="deck">
+    <div class="cell"><span class="label">SOFTWARE</span><span class="v" id="tSoft">–</span></div>
+    <div class="cell"><span class="label">CUBE USB</span><span class="v" id="tUsb">–</span></div>
+    <div class="cell"><span class="label">LIGHT EXPECTED</span><span class="v" id="tLight">–</span></div>
+    <div class="cell"><span class="label">CAP %</span><span class="v" id="tCap">–</span></div>
+    <div class="cell"><span class="label">TIME LEFT</span><span class="v"><span class="hb"></span><span id="tLeft">–</span></span></div>
+  </footer>
+  <div class="controls-hint">
+    <span class="keys"><span class="kbd">Enter</span> yes · <span class="kbd">Space</span>/<span class="kbd">Esc</span> blackout · <span class="kbd">M</span> mute</span>
+    <span id="note">Blackout goes straight to the engine, then stops the run.</span>
+    <button class="mute" id="btnMute" aria-pressed="false">SOUND ON</button>
+  </div>
+</div>
+
+<script>
+// Walkthrough window for `lasercube-control walkthrough run --prompter window`.
+// The runner owns every safety rule. This page shows GET /view and answers on POST /answer.
+// NO / BLACKOUT (and Space / Esc) posts /api/blackout to the engine first, then tells the runner.
+// If the runner stops answering, the page shows RUNNER LOST and posts the engine blackout.
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+let last = null, seq = -1, sfxSeq = -1, enableAt = 0, fails = 0, lost = false, halted = false, enginePort = 0, muted = false;
+let built = '';
+
+// ---------- sound ----------
+let actx = null;
+function synth(kind) {
+  try {
+    actx ||= new (window.AudioContext || window.webkitAudioContext)();
+    const t = actx.currentTime, o = actx.createOscillator(), g = actx.createGain();
+    o.connect(g); g.connect(actx.destination);
+    const env = (p, d) => { g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(p, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + d); o.start(t); o.stop(t + d + 0.02); };
+    if (kind === 'vinyl_brake' || kind === 'reactor_down') { o.type = 'sawtooth'; o.frequency.setValueAtTime(220, t); o.frequency.exponentialRampToValueAtTime(30, t + 0.5); env(0.35, 0.55); }
+    else if (kind === 'arming_riser') { o.type = 'triangle'; o.frequency.setValueAtTime(330, t); o.frequency.linearRampToValueAtTime(660, t + 0.3); env(0.18, 0.35); }
+    else if (kind === 'first_light_drop' || kind === 'riser_wobble') { o.type = 'sine'; o.frequency.setValueAtTime(55, t); o.frequency.exponentialRampToValueAtTime(40, t + 0.6); env(0.5, 0.7); }
+    else { o.type = 'sine'; o.frequency.setValueAtTime(880, t); env(0.08, 0.1); }
+  } catch (_) {}
+}
+function play(cue) {
+  if (muted || !cue || cue === 'none') return;
+  if (last && last.sfx_files) {
+    const a = new Audio('/sfx/' + encodeURIComponent(cue));
+    a.play().catch(() => synth(cue));
+  } else synth(cue);
+}
+
+// ---------- engine blackout (always accepted by the engine, no headers needed) ----------
+function engineBlackout() {
+  if (!enginePort) return;
+  fetch(`http://127.0.0.1:${enginePort}/api/blackout`, { method: 'POST', mode: 'no-cors', body: '{}' })
+    .then(() => { $('note').textContent = `Blackout sent to the engine on :${enginePort}`; })
+    .catch(() => { $('note').textContent = `Engine on :${enginePort} not reachable: hit the E-stop`; });
+}
+function blackout() {
+  engineBlackout();
+  play('vinyl_brake');
+  halted = true;
+  fetch('/answer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ seq, yes: false }) }).catch(() => {});
+  render();
+}
+function yes() {
+  if ($('btnYes').disabled) return;
+  $('btnYes').disabled = true;
+  fetch('/answer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ seq, yes: true }) })
+    .then(r => { if (!r.ok) setTimeout(updatePads, 50); })
+    .catch(() => {});
+}
+
+// ---------- render ----------
+function buildStages(info) {
+  const key = JSON.stringify(info.stages);
+  if (key === built) return;
+  built = key;
+  $('stages').style.gridTemplateColumns = `repeat(${Math.max(1, info.stages.length)}, minmax(0, 1fr))`;
+  let n = 0;
+  $('stages').innerHTML = info.stages.map(([name, count], s) => {
+    const ticks = Array.from({ length: count }, () => `<i data-k="${++n}"></i>`).join('');
+    return `<div class="stage" data-name="${esc(name)}"><span class="n">0${s + 1}</span><span class="name">${esc(name || 'Start')}</span><span class="ticks">${ticks}</span></div>`;
+  }).join('');
+}
+function updatePads() {
+  const v = last && last.view;
+  // After BLACKOUT only the closing OK-only prompt can be answered.
+  const can = !!v && (!halted || v.ok_only) && !lost && Date.now() >= enableAt;
+  $('btnYes').disabled = !can;
+  $('btnYes').firstChild.textContent = v && v.ok_only ? 'OK' : 'Yes · Done';
+}
+function render() {
+  const d = last || {}, v = d.view, info = d.info;
+  if (info) { enginePort = info.engine_port; buildStages(info); }
+  const live = info ? info.live : (v && v.mode === 'LIVE');
+  const banner = $('banner');
+  banner.className = 'banner ' + (live ? 'live' : 'dry');
+  banner.textContent = v ? v.banner : live ? 'LIVE TEST - REAL LASER LIGHT POSSIBLE' : 'DRY RUN - KEYS STAY OFF - NO LASER LIGHT';
+
+  let look = v ? v.rim : 'safe';
+  if (halted || lost) look = 'halt';
+  if (d.ended) look = d.ended.passed ? 'safe' : 'halt';
+  document.body.dataset.state = look;
+  $('stateWord').textContent = lost ? 'LOST' : halted ? 'BLACKOUT' : look === 'live' ? `LIVE ${v && v.brightness_pct != null ? v.brightness_pct + '%' : ''}` : look === 'armed' ? 'ARMED' : 'SAFE';
+
+  if (v) {
+    $('sKeys').textContent = v.keys; $('sEstop').textContent = v.estop; $('sCable').textContent = v.usb_cable;
+    $('sChange').textContent = v.change || 'NOTHING';
+    $('tSoft').textContent = v.software; $('tUsb').textContent = v.cube_usb;
+    $('tLight').textContent = v.light_expected ? 'YES' : 'NO';
+    $('tLight').classList.toggle('light-yes', v.light_expected);
+    $('tCap').textContent = v.brightness_pct != null ? v.brightness_pct + '%' : '–';
+    $('tLeft').textContent = `~${v.minutes_left} min · ${v.popup_no}/${v.popup_total}`;
+    document.querySelectorAll('.stage').forEach(el => {
+      el.classList.toggle('current', el.dataset.name === v.stage);
+      el.querySelectorAll('i').forEach(t => { const k = +t.dataset.k; t.className = k < v.popup_no ? 'done' : k === v.popup_no ? 'now' : ''; });
+    });
+  }
+
+  const card = $('card');
+  let html;
+  if (lost && !d.ended) {
+    html = `<div class="step-no">RUNNER LOST</div><h1>Blacked out</h1><p class="detail">The walkthrough runner stopped answering. A blackout was sent to the engine, and its watchdog disarms within 1.5 s anyway.\nPress the E-stop in, turn BOTH keys OFF, and tell Dave.</p>`;
+  } else if (d.ended) {
+    html = `<div class="step-no">${d.ended.passed ? 'COMPLETE' : 'STOPPED'}</div><h1 class="long">${esc(d.ended.why)}</h1><p class="detail">The laser is blacked out and the software is disconnected. Keys OFF, E-stop in. You can close this window.</p>`;
+  } else if (halted && !(v && v.ok_only)) {
+    html = `<div class="step-no">BLACKOUT PRESSED</div><h1>Blacked out</h1><p class="detail">Blackout went to the engine and the run is stopping. Press the E-stop in and wait for the last step.</p>`;
+  } else if (v) {
+    const [head, ...rest] = v.text.split('\n');
+    const long = head.length > 70;
+    html = `<div class="step-no">POP-UP ${v.popup_no} OF ${v.popup_total}${v.stage ? ' · ' + esc(v.stage) : ''}</div>
+      <h1 class="${long ? 'long' : ''}">${esc(head)}</h1>${rest.length ? `<p class="detail">${esc(rest.join('\n').trim())}</p>` : ''}
+      ${v.ok_only ? '' : '<div class="expect"><b>ANSWER</b><span>YES = done / yes. NO = STOP, instant blackout.</span></div>'}`;
+  } else {
+    html = `<div class="step-no">WORKING</div><h1>Software step</h1><p class="detail">The runner is talking to the engine. Keep your hand on the E-stop.</p>`;
+  }
+  if (card.dataset.html !== html) { card.innerHTML = html; card.dataset.html = html; card.classList.remove('enter'); void card.offsetWidth; card.classList.add('enter'); }
+  card.classList.toggle('halt', halted || lost);
+  updatePads();
+}
+
+async function tick() {
+  try {
+    const r = await fetch('/view', { cache: 'no-store' });
+    if (!r.ok) throw new Error(r.status);
+    const d = await r.json();
+    fails = 0;
+    if (d.seq !== seq) {
+      seq = d.seq;
+      enableAt = Date.now() + (d.min_answer_ms || 600);
+      if (d.view) play(d.view.cue);
+      setTimeout(updatePads, (d.min_answer_ms || 600) + 20);
+    }
+    if (sfxSeq >= 0 && d.sfx_seq !== sfxSeq) play(d.sfx_cue);
+    sfxSeq = d.sfx_seq;
+    if (d.mute && !muted && last === null) { muted = true; $('btnMute').textContent = 'SOUND OFF'; }
+    last = d;
+  } catch (_) {
+    if (++fails >= 4 && !lost && !(last && last.ended)) { lost = true; engineBlackout(); play('reactor_down'); }
+  }
+  render();
+}
+
+$('btnYes').onclick = yes;
+$('btnNo').onclick = blackout;
+$('btnMute').onclick = () => { muted = !muted; $('btnMute').textContent = muted ? 'SOUND OFF' : 'SOUND ON'; $('btnMute').setAttribute('aria-pressed', String(muted)); };
+document.addEventListener('keydown', e => {
+  if (e.repeat) return;
+  if (e.key === ' ' || e.key === 'Escape' || e.key === 'n' || e.key === 'N') { e.preventDefault(); blackout(); }
+  else if (e.key === 'Enter') { e.preventDefault(); yes(); }
+  else if (e.key === 'm' || e.key === 'M') $('btnMute').click();
+});
+setInterval(tick, 250);
+tick();
+</script>
+</body>
+</html>

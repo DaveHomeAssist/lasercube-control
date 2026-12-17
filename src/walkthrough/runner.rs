@@ -124,12 +124,24 @@ impl Runner {
         );
         self.log(&head);
         let steps = self.wt.steps.clone();
+        self.prompter.setup(&super::prompt::RunInfo {
+            title: self.wt.title.clone(),
+            live: m.live,
+            engine_port: self.s.port,
+            stages: stage_list(&self.wt),
+        });
         for step in &steps {
+            if self.prompter.aborted() {
+                return self.finish("Stopped: operator pressed BLACKOUT", false);
+            }
             if let Op::FinishPass { text } = &step.op {
                 return self.finish(text, true);
             }
             if let Err(why) = self.exec(&step.op) {
                 return self.finish(&format!("Stopped: {why}"), false);
+            }
+            if self.prompter.aborted() {
+                return self.finish("Stopped: operator pressed BLACKOUT", false);
             }
             self.secs_left = (self.secs_left - step.est_sec).max(0.0);
         }
@@ -184,7 +196,8 @@ impl Runner {
         }
     }
 
-    fn prompt(&mut self, text: &str, ok_only: bool, cue: &str, change: Option<&PhysicalChange>) -> Result<bool, String> {
+    /// Show one prompt. `Some(true)` Yes/OK, `Some(false)` No/BLACKOUT, `None` timeout.
+    fn prompt(&mut self, text: &str, ok_only: bool, cue: &str, change: Option<&PhysicalChange>) -> Result<Option<bool>, String> {
         self.popup_no += 1;
         let state = self.state();
         let dry_change = change.map(|c| PhysicalChange { keys: None, estop: None, usb: c.usb });
@@ -222,12 +235,12 @@ impl Runner {
         loop {
             if let Some(a) = self.prompter.poll() {
                 self.log(&format!("  -> {}", if a { if ok_only { "OK" } else { "Yes" } } else { "No" }));
-                return Ok(a);
+                return Ok(Some(a));
             }
             if Instant::now() > deadline {
                 self.prompter.cancel();
                 self.log("  -> TIMEOUT (treated as No)");
-                return Ok(false);
+                return Ok(None);
             }
             if self.server_up {
                 self.api.heartbeat();
@@ -386,7 +399,7 @@ impl Runner {
             }
             Op::Ask { text, stop, cue, dry_text, set_physical } => {
                 let t = if dry { dry_text.as_deref().unwrap_or(text) } else { text };
-                if !self.prompt(t, false, cue, set_physical.as_ref())? {
+                if self.prompt(t, false, cue, set_physical.as_ref())? != Some(true) {
                     return Err(stop.clone());
                 }
                 if let Some(ch) = set_physical {
@@ -396,7 +409,10 @@ impl Runner {
             }
             Op::Tell { text, cue, dry_text } => {
                 let t = if dry { dry_text.as_deref().unwrap_or(text) } else { text };
-                let _ = self.prompt(t, true, cue, None)?;
+                // OK-only: a timeout just moves on, but BLACKOUT pressed on it stops the run.
+                if self.prompt(t, true, cue, None)? == Some(false) {
+                    return Err("operator pressed BLACKOUT".into());
+                }
             }
             Op::StartServer {} => self.start_server()?,
             Op::StopServer {} => self.stop_server(),
@@ -495,6 +511,7 @@ impl Runner {
         let _ = self.prompt(&text, true, cue, Some(&change));
         self.physical = Physical { usb: self.physical.usb, ..Physical::SAFE };
         self.log(&format!("END: {why}"));
+        self.prompter.end(why, passed);
         let result = json!({
             "walkthrough": self.wt.name,
             "result": if passed { "passed" } else { "stopped" },
@@ -520,6 +537,22 @@ impl Drop for Runner {
         // Panics and early returns still end blacked out with the server stopped.
         emergency_stop();
     }
+}
+
+/// Stage names in order, each with its number of prompts.
+fn stage_list(wt: &Walkthrough) -> Vec<(String, usize)> {
+    let mut out: Vec<(String, usize)> = Vec::new();
+    for st in &wt.steps {
+        match &st.op {
+            Op::Stage { name } => out.push((name.clone(), 0)),
+            op if op.is_prompt() => match out.last_mut() {
+                Some(last) => last.1 += 1,
+                None => out.push((String::new(), 1)),
+            },
+            _ => {}
+        }
+    }
+    out
 }
 
 /// UTC wall clock `YYYY-MM-DD HH:MM:SSZ` without extra dependencies.
