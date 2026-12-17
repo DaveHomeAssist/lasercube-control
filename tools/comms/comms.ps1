@@ -11,10 +11,12 @@ $script:CommsRead = Join-Path $script:CommsRoot 'comms\read'
 function Invoke-CommsPush([string[]]$Paths, [string]$Message) {
     git -C $script:CommsRoot add -- $Paths
     git -C $script:CommsRoot commit -q -m $Message
+    # Remote: COMMS_REMOTE if set, else 'origin' (Nick's PC fetches GitHub as 'github').
+    $remote = if ($env:COMMS_REMOTE) { $env:COMMS_REMOTE } else { 'origin' }
     for ($i = 0; $i -lt 3; $i++) {
-        git -C $script:CommsRoot pull -q --rebase origin main
+        git -C $script:CommsRoot pull -q --rebase $remote main
         if ($LASTEXITCODE -eq 0) {
-            git -C $script:CommsRoot push -q origin HEAD:main
+            git -C $script:CommsRoot push -q $remote HEAD:main
             if ($LASTEXITCODE -eq 0) { return }
         }
     }
@@ -25,12 +27,15 @@ function Read-CommsFile([string]$Path) {
     $text = Get-Content -Raw -Encoding UTF8 $Path
     $meta = @{ file = (Split-Path $Path -Leaf); body = $text.Trim() }
     if ($text -match '(?s)^---\r?\n(.*?)\r?\n---\r?\n?(.*)$') {
-        foreach ($line in ($Matches[1] -split '\r?\n')) {
+        # Keep both groups now: the -match calls in the loop overwrite $Matches,
+        # which made every body come out as the last header value (e.g. 'PAUSE').
+        $head = $Matches[1]; $body = $Matches[2]
+        foreach ($line in ($head -split '\r?\n')) {
             if ($line -match '^\s*([^:]+):\s*(.*)$') {
                 $meta[$Matches[1].Trim()] = ($Matches[2] -split '#')[0].Trim()
             }
         }
-        $meta.body = $Matches[2].Trim()
+        $meta.body = $body.Trim()
     }
     return $meta
 }
