@@ -59,6 +59,11 @@ jobs:
       - name: Build release binary
         run: cargo build --release
 
+      - name: Run 1-minute v1.5 simulator stress test (T116)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: python3 -I tools/stress/stress_harness.py --bin target/release/lasercube-control --minutes 1
+
       - name: Package macOS artifact
         if: runner.os == 'macOS'
         shell: bash
