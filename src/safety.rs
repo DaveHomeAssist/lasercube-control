@@ -7,6 +7,8 @@
 //! - Master dimmer (0–100%, default 10%)
 //! - Static-beam dwell guard (Show: fixed 10 ms; running Burn job: stall guard
 //!   scaled to the planned vector speed, see `BURN_STALL_FACTOR`)
+//! - Multi-point hot-spot guard (T139): a beam shared between up to 3 spots
+//!   is blanked after the same dwell limit, see `HOTSPOT_MIN_CELLS`
 //! - 25 kpps default scan-rate cap for Gen 1 AT-25K galvos
 
 use laser_dac::{LaserPoint, OutputFilter, OutputFilterContext, OutputResetReason};
@@ -23,6 +25,131 @@ pub const MIN_PPS: u32 = 1_000;
 /// `dwell_radius` for longer than this many times the planned time to cross
 /// that radius at the job's vector speed. Never looser than `dwell_max_ms`.
 pub const BURN_STALL_FACTOR: f32 = 1.5;
+
+/// Multi-point hot-spot guard (T139, R12 of the v2 audience-scanning
+/// requirements): radius of one dwell cell, in normalized field units. A lit
+/// sample within this distance of a cell's anchor (the first sample that
+/// opened it) is the same spot. A third of the default `dwell_radius`
+/// (0.015), so the new guard stays out of the way of moving beams: a straight
+/// path never trips it (no cell is visited twice), and on a hairpin (a 180
+/// degree turn back over its own path) the beam stays in the last 3 cells for
+/// about 7 cell radii (0.035, measured), so Show content trips it only below
+/// about 3.5 units/s, inside the 1.5 to 4.5 units/s below which the
+/// single-anchor guard already blanks such a hairpin (depending on where its
+/// anchor falls). Built-in patterns move at hundreds of units/s. Spots more
+/// than 0.005 apart (about 0.3 mm at a 25 cm burn distance) are told apart;
+/// spots closer than `dwell_radius` are caught by the single-anchor guard.
+pub const HOTSPOT_CELL_RADIUS: f32 = 0.005;
+
+/// Multi-point hot-spot guard: lit output is blanked once the recent run of
+/// lit samples has stayed inside fewer than this many distinct cells, and
+/// come back to one of them, for longer than the dwell limit. 4 means a beam
+/// shared between up to 3 spots (the two-point and few-dot cases the
+/// single-anchor guard misses). It is the smallest value that catches a
+/// 3-spot alternation; R12's example of 3 would only catch 2 spots. Each
+/// extra cell adds about 2 cell radii to the hairpin a moving beam is
+/// allowed, so a larger value would start to blank slow, legitimate scans.
+pub const HOTSPOT_MIN_CELLS: usize = 4;
+
+/// Burn allowance for the hot-spot guard, in field units of planned travel:
+/// the longest path planned motion takes while staying in the last
+/// `HOTSPOT_MIN_CELLS - 1` cells is a hairpin into them and back out (about
+/// 7 cell radii plus the hatch spacing; at most 0.043 units measured over
+/// hatch fills 0.004 to 0.3 wide, spacing 0.002 to 0.012, any angle), so
+/// 2 radii per cell. While a Burn job runs the hot-spot window is
+/// `BURN_STALL_FACTOR` x the time to travel this at the planned speed
+/// (240 ms at the 0.25 units/s floor), never shorter than `dwell_max_ms`,
+/// the same scaling as the single-anchor stall guard. This keeps a snaking
+/// hatch fill lit at its planned speed (worst case 0.71 of the window).
+pub const HOTSPOT_BURN_SPAN: f32 = 2.0 * HOTSPOT_MIN_CELLS as f32 * HOTSPOT_CELL_RADIUS;
+
+/// One dwell cell of the hot-spot guard.
+#[derive(Clone, Copy, Debug, Default)]
+struct HotCell {
+    /// Anchor: the first lit sample that opened the cell.
+    x: f32,
+    y: f32,
+    /// Index of the last lit sample in the cell.
+    last: u64,
+    /// Index of the latest lit sample that came back to the cell after
+    /// leaving it (for another cell, or through a gap). 0 = never.
+    back: u64,
+}
+
+/// Multi-point hot-spot tracker (T139): the current run of lit samples that
+/// stayed inside fewer than `HOTSPOT_MIN_CELLS` cells. Fixed size and `Copy`,
+/// so tracking never allocates. Blank samples between the spots do not end
+/// the run (a two-spot pattern with blanked jumps is still one hot spot);
+/// while a Burn job runs, a dark gap as long as the window does (a cooldown
+/// between passes), as blanks do for the single-anchor stall guard.
+#[derive(Clone, Copy, Debug, Default)]
+struct HotSpotGuard {
+    /// Up to `HOTSPOT_MIN_CELLS` cells, most recently lit first.
+    cells: [HotCell; HOTSPOT_MIN_CELLS],
+    len: usize,
+    /// Lit samples tracked since the last reset (index of the latest one).
+    lit: u64,
+    /// Samples that were not lit since the last lit one.
+    dark: u32,
+}
+
+impl HotSpotGuard {
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// A sample that is not lit (blank, clipped or masked).
+    #[inline]
+    fn dark(&mut self) {
+        self.dark = self.dark.saturating_add(1);
+    }
+
+    /// Track one lit sample. Returns true when it must be blanked: more than
+    /// `max_pts` lit samples in a row sat in fewer than `HOTSPOT_MIN_CELLS`
+    /// cells, and this sample's cell is one the beam came back to during that
+    /// run. A cell visited once, in one continuous pass (a slow sweep, one
+    /// parked spot, the first samples on a new spot), is left to the
+    /// single-anchor guard, so a beam that moves on lights again at once.
+    /// `dark_resets` (Burn) lets a gap of `max_pts` dark samples start a
+    /// fresh run.
+    #[inline]
+    fn lit(&mut self, x: f32, y: f32, max_pts: u32, dark_resets: bool) -> bool {
+        if dark_resets && self.dark >= max_pts {
+            self.reset();
+        }
+        let after_gap = self.dark > 0;
+        self.dark = 0;
+        self.lit += 1;
+        let t = self.lit;
+        let r2 = HOTSPOT_CELL_RADIUS * HOTSPOT_CELL_RADIUS;
+        let hit = self.cells[..self.len]
+            .iter()
+            .position(|c| (x - c.x) * (x - c.x) + (y - c.y) * (y - c.y) <= r2);
+        match hit {
+            Some(i) => {
+                self.cells[..=i].rotate_right(1);
+                let cell = &mut self.cells[0];
+                cell.last = t;
+                if i > 0 || after_gap {
+                    cell.back = t;
+                }
+            }
+            None => {
+                self.len = (self.len + 1).min(HOTSPOT_MIN_CELLS);
+                self.cells[..self.len].rotate_right(1);
+                self.cells[0] = HotCell { x, y, last: t, back: 0 };
+            }
+        }
+        // Every lit sample after the oldest tracked cell was last lit sits in
+        // the other, newer cells: fewer than HOTSPOT_MIN_CELLS of them.
+        let since = if self.len == HOTSPOT_MIN_CELLS {
+            self.cells[HOTSPOT_MIN_CELLS - 1].last
+        } else {
+            0
+        };
+        t - since > u64::from(max_pts) && self.cells[0].back > since
+    }
+}
 
 /// 3-state output machine: only `LaserOn` emits non-blanked points.
 #[repr(u8)]
@@ -874,6 +1001,11 @@ pub struct SafetyFilter {
     /// can relight parked samples, so the final lit stream is checked again.
     post_anchor: Option<(f32, f32)>,
     post_points: u32,
+    /// Multi-point hot-spot guard (T139) on the stage-5 stream, and its
+    /// second pass after path timing (mirrors `post_anchor`). Carried across
+    /// chunks; cleared with the dwell anchors.
+    hotspot: HotSpotGuard,
+    post_hotspot: HotSpotGuard,
     /// Cross-chunk per-channel colour delay line for `PathTiming` (cleared on
     /// `reset()` and whenever output leaves `LaserOn`).
     timing_history: VecDeque<(u16, u16, u16)>,
@@ -896,6 +1028,8 @@ impl SafetyFilter {
             dwell_points: 0,
             post_anchor: None,
             post_points: 0,
+            hotspot: HotSpotGuard::default(),
+            post_hotspot: HotSpotGuard::default(),
             timing_history: VecDeque::with_capacity(TIMING_HISTORY_CAP),
             prev_pos: None,
         }
@@ -941,6 +1075,8 @@ impl SafetyFilter {
             self.dwell_points = 0;
             self.post_anchor = None;
             self.post_points = 0;
+            self.hotspot.reset();
+            self.post_hotspot.reset();
             self.timing_history.clear();
             self.prev_pos = None;
             for p in points.iter_mut() {
@@ -952,13 +1088,24 @@ impl SafetyFilter {
         // Show: the configured limit (default 10 ms). Running Burn job: a stall
         // guard at BURN_STALL_FACTOR x the planned time to cross the radius,
         // never shorter than the Show limit.
-        let dwell_ms = match self.shared.burn_motion() {
+        // Read once so both guards see the same mode for the whole chunk.
+        let burn = self.shared.burn_motion();
+        let dwell_ms = match burn {
             Some(v) => cfg
                 .dwell_max_ms
                 .max(BURN_STALL_FACTOR * cfg.dwell_radius / v * 1000.0),
             None => cfg.dwell_max_ms,
         };
         let max_dwell_pts = ((dwell_ms / 1000.0) * pps.max(MIN_PPS) as f32).ceil() as u32;
+        // Hot-spot guard (T139) window: the same Show limit; while a Burn job
+        // runs, the stall allowance for a hairpin through the guarded cells.
+        let hot_ms = match burn {
+            Some(v) => cfg
+                .dwell_max_ms
+                .max(BURN_STALL_FACTOR * HOTSPOT_BURN_SPAN / v * 1000.0),
+            None => cfg.dwell_max_ms,
+        };
+        let max_hot_pts = ((hot_ms / 1000.0) * pps.max(MIN_PPS) as f32).ceil() as u32;
         let r2 = cfg.dwell_radius * cfg.dwell_radius;
         // Show static-beam guard (T34): in Show, a blanked point only ends a dwell
         // when the beam has actually moved off the spot. Otherwise a stalled frame
@@ -966,7 +1113,11 @@ impl SafetyFilter {
         // would restart the count every gap and never be caught. A running Burn
         // job keeps the old reset, because a closed path resumes on the same
         // spot after each cooldown.
-        let show_guard = self.shared.burn_motion().is_none();
+        let show_guard = burn.is_none();
+        if !cfg.dwell_guard_enabled {
+            self.hotspot.reset();
+            self.post_hotspot.reset();
+        }
         let parked = |anchor: Option<(f32, f32)>, x: f32, y: f32| {
             anchor.is_some_and(|(ax, ay)| (x - ax) * (x - ax) + (y - ay) * (y - ay) <= r2)
         };
@@ -1017,6 +1168,7 @@ impl SafetyFilter {
                     self.dwell_anchor = None;
                     self.dwell_points = 0;
                 }
+                self.hotspot.dark();
                 continue;
             }
 
@@ -1045,6 +1197,7 @@ impl SafetyFilter {
                     self.dwell_anchor = None;
                     self.dwell_points = 0;
                 }
+                self.hotspot.dark();
                 continue;
             }
 
@@ -1085,19 +1238,14 @@ impl SafetyFilter {
 
             // 5. Static-beam dwell guard
             if cfg.dwell_guard_enabled && is_lit(p) {
+                let mut blank = false;
                 match self.dwell_anchor {
                     Some((ax, ay)) => {
                         let dx = p.x - ax;
                         let dy = p.y - ay;
                         if dx * dx + dy * dy <= r2 {
                             self.dwell_points = self.dwell_points.saturating_add(1);
-                            if self.dwell_points > max_dwell_pts {
-                                *p = LaserPoint::blanked(p.x, p.y);
-                                if track_blocked {
-                                    blocked[i] = true;
-                                }
-                                dwell_blanked += 1;
-                            }
+                            blank = self.dwell_points > max_dwell_pts;
                         } else {
                             self.dwell_anchor = Some((p.x, p.y));
                             self.dwell_points = 1;
@@ -1108,9 +1256,25 @@ impl SafetyFilter {
                         self.dwell_points = 1;
                     }
                 }
-            } else if !(cfg.dwell_guard_enabled && show_guard && parked(self.dwell_anchor, p.x, p.y)) {
-                self.dwell_anchor = None;
-                self.dwell_points = 0;
+                // 5b. Multi-point hot-spot guard (T139): a beam shared between
+                // up to 3 spots. Tracks every lit sample (blanked here or not)
+                // so the hot spot stays dark while the content stays on it.
+                if self.hotspot.lit(p.x, p.y, max_hot_pts, !show_guard) {
+                    blank = true;
+                }
+                if blank {
+                    *p = LaserPoint::blanked(p.x, p.y);
+                    if track_blocked {
+                        blocked[i] = true;
+                    }
+                    dwell_blanked += 1;
+                }
+            } else {
+                if !(cfg.dwell_guard_enabled && show_guard && parked(self.dwell_anchor, p.x, p.y)) {
+                    self.dwell_anchor = None;
+                    self.dwell_points = 0;
+                }
+                self.hotspot.dark();
             }
 
             self.prev_pos = Some((p.x, p.y));
@@ -1142,6 +1306,8 @@ impl SafetyFilter {
             self.dwell_points = 0;
             self.post_anchor = None;
             self.post_points = 0;
+            self.hotspot.reset();
+            self.post_hotspot.reset();
             self.timing_history.clear();
         } else if !cfg.path_timing.is_identity() {
             cfg.path_timing
@@ -1151,24 +1317,36 @@ impl SafetyFilter {
             if cfg.dwell_guard_enabled {
                 for p in points.iter_mut() {
                     if is_lit(p) {
+                        let mut blank = false;
                         if parked(self.post_anchor, p.x, p.y) {
                             self.post_points = self.post_points.saturating_add(1);
-                            if self.post_points > max_dwell_pts {
-                                *p = LaserPoint::blanked(p.x, p.y);
-                                self.shared.dwell_blanked_points.fetch_add(1, Ordering::Relaxed);
-                            }
+                            blank = self.post_points > max_dwell_pts;
                         } else {
                             self.post_anchor = Some((p.x, p.y));
                             self.post_points = 1;
                         }
-                    } else if !(show_guard && parked(self.post_anchor, p.x, p.y)) {
-                        self.post_anchor = None;
-                        self.post_points = 0;
+                        // A shift can also pull light onto alternating parked
+                        // samples, so the hot-spot guard runs here too.
+                        if self.post_hotspot.lit(p.x, p.y, max_hot_pts, !show_guard) {
+                            blank = true;
+                        }
+                        if blank {
+                            *p = LaserPoint::blanked(p.x, p.y);
+                            self.shared.dwell_blanked_points.fetch_add(1, Ordering::Relaxed);
+                        }
+                    } else {
+                        if !(show_guard && parked(self.post_anchor, p.x, p.y)) {
+                            self.post_anchor = None;
+                            self.post_points = 0;
+                        }
+                        self.post_hotspot.dark();
                     }
                 }
             }
         } else {
             self.timing_history.clear();
+            // The post-shift pass is idle: start it fresh when timing returns.
+            self.post_hotspot.reset();
         }
     }
 }
@@ -1179,6 +1357,8 @@ impl OutputFilter for SafetyFilter {
         self.dwell_points = 0;
         self.post_anchor = None;
         self.post_points = 0;
+        self.hotspot.reset();
+        self.post_hotspot.reset();
         self.timing_history.clear();
         self.prev_pos = None;
     }
@@ -2265,6 +2445,188 @@ mod tests {
             after_reset.iter().all(|p| !is_lit(p)),
             "delay line must be cleared to black in reset()"
         );
+    }
+
+    /// T139: two spots further apart than the dwell radius, one lit sample each in turn.
+    fn two_spots(n: usize) -> Vec<LaserPoint> {
+        (0..n)
+            .map(|i| if i % 2 == 0 { white(-0.2, 0.1) } else { white(0.2, 0.1) })
+            .collect()
+    }
+
+    /// The 10 ms default dwell limit at 25 kpps, in lit samples.
+    const HOT_LIMIT: usize = 250;
+
+    #[test]
+    fn hotspot_state_carries_across_chunks_and_clears_on_reset_and_leaving_laser_on() {
+        let shared = show_shared();
+        let input = two_spots(1_000);
+        let mut big = input.clone();
+        SafetyFilter::new(shared.clone()).apply(&mut big, 25_000);
+        // One sample per chunk gives exactly the same output as one chunk.
+        let mut filter = SafetyFilter::new(shared.clone());
+        let small: Vec<LaserPoint> = input
+            .iter()
+            .map(|p| {
+                let mut c = [*p];
+                filter.apply(&mut c, 25_000);
+                c[0]
+            })
+            .collect();
+        assert_eq!(big, small);
+        assert_eq!(lit_count(&big), HOT_LIMIT);
+        // The next chunk is still dark: the run carries over.
+        let mut more = two_spots(100);
+        filter.apply(&mut more, 25_000);
+        assert_eq!(lit_count(&more), 0);
+        // reset() starts a fresh run.
+        filter.reset(OutputResetReason::Disarm);
+        let mut again = two_spots(1_000);
+        filter.apply(&mut again, 25_000);
+        assert_eq!(lit_count(&again), HOT_LIMIT);
+        // So does leaving LaserOn.
+        shared.set_output_state(OutputState::Armed);
+        let mut dark = two_spots(10);
+        filter.apply(&mut dark, 25_000);
+        shared.set_output_state(OutputState::LaserOn);
+        let mut again = two_spots(1_000);
+        filter.apply(&mut again, 25_000);
+        assert_eq!(lit_count(&again), HOT_LIMIT);
+        // Turning the dwell guard off turns the hot-spot guard off too.
+        shared.set_config(SafetyConfig { dwell_guard_enabled: false, ..shared.config() });
+        let mut off = two_spots(1_000);
+        filter.apply(&mut off, 25_000);
+        assert_eq!(lit_count(&off), 1_000);
+    }
+
+    #[test]
+    fn hotspot_guard_only_blanks_and_never_moves_or_brightens() {
+        let cfg = SafetyConfig {
+            brightness_cap: 0.4,
+            flip_x: true,
+            scale_x: 0.8,
+            offset_y: 0.05,
+            ..SafetyConfig::default()
+        };
+        let on = SharedSafety::new(cfg.clone());
+        on.set_output_state(OutputState::LaserOn);
+        let off = SharedSafety::new(SafetyConfig { dwell_guard_enabled: false, ..cfg });
+        off.set_output_state(OutputState::LaserOn);
+        let spots = [(0.1, 0.1), (0.3, 0.1), (0.2, 0.3)];
+        let input: Vec<LaserPoint> = (0..5_000)
+            .map(|i| {
+                let (x, y) = spots[i % 3];
+                LaserPoint::new(x, y, 65535, 30000, 1000, 50000)
+            })
+            .collect();
+        let (mut a, mut b) = (input.clone(), input);
+        SafetyFilter::new(on).apply(&mut a, 25_000);
+        SafetyFilter::new(off).apply(&mut b, 25_000);
+        assert_eq!(lit_count(&b), 5_000);
+        assert_eq!(lit_count(&a), HOT_LIMIT);
+        for (x, y) in a.iter().zip(&b) {
+            assert_eq!((x.x, x.y), (y.x, y.y), "a point moved");
+            if is_lit(x) {
+                assert_eq!(x, y, "a lit point changed");
+            } else {
+                assert_eq!((x.r, x.g, x.b, x.intensity), (0, 0, 0, 0));
+            }
+        }
+    }
+
+    #[test]
+    fn hotspot_guard_also_runs_after_path_timing() {
+        // Lit samples race round a circle; the blanks between them alternate
+        // between two parked spots. A +1 blanking shift moves every lit
+        // colour onto the parked spot after it: a two-spot hot spot that only
+        // exists after the shift.
+        let shared = SharedSafety::new(SafetyConfig {
+            brightness_cap: 1.0,
+            path_timing: PathTiming { blanking_shift: 1, ..PathTiming::default() },
+            ..SafetyConfig::default()
+        });
+        shared.set_output_state(OutputState::LaserOn);
+        let mut filter = SafetyFilter::new(shared.clone());
+        let spots = [(-0.2, 0.1), (0.2, 0.1)];
+        let input: Vec<LaserPoint> = (0..10_000)
+            .map(|i| {
+                if i % 2 == 0 {
+                    let a = i as f32 * 0.05;
+                    white(0.4 * a.cos(), 0.4 * a.sin())
+                } else {
+                    let (x, y) = spots[(i / 2) % 2];
+                    LaserPoint::blanked(x, y)
+                }
+            })
+            .collect();
+        let mut out = Vec::new();
+        for c in input.chunks(500) {
+            let mut c = c.to_vec();
+            filter.apply(&mut c, 25_000);
+            out.extend(c);
+        }
+        let on_spots = out
+            .iter()
+            .filter(|p| is_lit(p) && spots.iter().any(|s| (p.x - s.0).abs() < 1e-6 && (p.y - s.1).abs() < 1e-6))
+            .count();
+        assert_eq!(on_spots, HOT_LIMIT, "lit samples on the two spots after the shift");
+        assert_eq!(lit_count(&out), HOT_LIMIT);
+    }
+
+    #[test]
+    fn one_spot_revisited_between_excursions_is_a_hot_spot() {
+        // The single-anchor guard restarts whenever the beam leaves the spot,
+        // so a spot relit after a blanked trip, or after a point clipped by
+        // the keep-in zone, never trips it.
+        let blank_trips: Vec<LaserPoint> = (0..4_000)
+            .map(|i| if i % 4 == 0 { white(0.1, 0.1) } else { LaserPoint::blanked(0.4, -0.3) })
+            .collect();
+        let clipped_trips: Vec<LaserPoint> = (0..2_000)
+            .map(|i| if i % 2 == 0 { white(0.1, 0.1) } else { white(0.9, 0.9) })
+            .collect();
+        for (name, input) in [("blanked", blank_trips), ("clipped", clipped_trips)] {
+            let shared = show_shared();
+            let mut pts = input;
+            SafetyFilter::new(shared.clone()).apply(&mut pts, 25_000);
+            assert_eq!(lit_count(&pts), HOT_LIMIT, "{name} excursions");
+            assert_eq!(shared.telemetry().dwell_blanked_points as usize, 1_000 - HOT_LIMIT, "{name}");
+        }
+    }
+
+    #[test]
+    fn burn_cooldown_starts_a_fresh_hotspot_run_but_a_hatch_jump_does_not() {
+        // Two 4000-sample bursts on two spots. Burn window at 0.25 units/s:
+        // 1.5 x 0.04 / 0.25 = 240 ms = 6000 samples at 25 kpps.
+        let burst = |gap: usize| {
+            let mut v = two_spots(4_000);
+            v.extend((0..gap).map(|_| LaserPoint::blanked(0.0, 0.0)));
+            v.extend(two_spots(4_000));
+            v
+        };
+        let run = |shared: &SharedSafety, input: Vec<LaserPoint>| {
+            let mut filter = SafetyFilter::new(shared.clone());
+            let mut pts = input;
+            for c in pts.chunks_mut(1_000) {
+                filter.apply(c, 25_000);
+            }
+            lit_count(&pts)
+        };
+        let burn = burn_shared();
+        burn.set_burn_motion(Some(0.25));
+        // A 1 s cooldown is longer than the window: each pass starts fresh.
+        assert_eq!(run(&burn, burst(25_000)), 8_000);
+        // An 8-sample blanked jump (as between hatch lines) is not.
+        assert_eq!(run(&burn, burst(8)), 6_000);
+        // Show never forgets on a gap, like the Show static-beam guard.
+        assert_eq!(run(&show_shared(), burst(25_000)), HOT_LIMIT);
+    }
+
+    #[test]
+    fn hotspot_constants_are_the_documented_choice() {
+        assert_eq!(HOTSPOT_CELL_RADIUS, 0.005);
+        assert!((HOTSPOT_CELL_RADIUS * 3.0 - SafetyConfig::default().dwell_radius).abs() < 1e-6);
+        assert_eq!(HOTSPOT_MIN_CELLS, 4);
+        assert!((HOTSPOT_BURN_SPAN - 0.04).abs() < 1e-6);
     }
 }
 
