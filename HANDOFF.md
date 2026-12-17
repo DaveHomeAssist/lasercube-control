@@ -28,7 +28,7 @@
 ## In Progress & Next Steps (2026-12-17, after first light)
 - **In progress:**
   - Brightness sweep down to 10% with `tools/sweep/threshold_sweep.py` on Nick's PC (green button pressed first).
-  - Antigravity is building LaserOS-style **Color Balance** (per-channel min/max/gamma) on branch `feat/color-balance`; defaults must stay byte-identical to current output.
+  - Antigravity is building LaserOS-style **Color Balance** (per-channel min/max/gamma, branch `feat/color-balance`); defaults must stay byte-identical to current output. A first cut landed on `main` as `8d9c86a` at 14:14 UTC; not yet checked on hardware.
   - Nick's PC session is adding the green-button step to every pre-fire checklist in `tools/nick-pc`.
 - **Next:** Test the E-stop with light on, then finish Gate 2 Checklist B; re-run Checklist A on latest `main`.
 - **Recommended improvements:**

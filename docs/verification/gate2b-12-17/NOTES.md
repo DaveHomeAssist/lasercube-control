@@ -33,7 +33,7 @@ Status: **🟢 FIRST LIGHT PASSED with our software at `14:10 UTC`** (confirmed 
 
 1. Brightness sweep down to 10% with `tools/sweep/threshold_sweep.py` on Nick's PC (green button first). Whether 10% (byte `26`) is visible is an open measurement, not a known failure.
 2. Test the E-stop with light on, then finish Gate 2 Checklist B.
-3. Antigravity: LaserOS-style Color Balance (per-channel min/max/gamma) on `feat/color-balance`, defaults byte-identical.
+3. Antigravity: LaserOS-style Color Balance (per-channel min/max/gamma, `feat/color-balance`), defaults byte-identical. First cut on `main` as `8d9c86a` (14:14 UTC); not yet checked on hardware.
 4. Recommended: SSH over Tailscale to Nick's PC (key auth, tunnel to keep the localhost-only USB rule); a fixed camera aimed at a target in the beam path with the `camwatch` verdict fed into `/api/live`; a `STATUS.md`/`TASKS.md` so agents stop stalling; Antigravity auto-allow for `git`/`cargo` (Dave's setting); the green button in every pre-fire step.
 
 ## Verified Findings (2026-12-17 UTC, earlier in the day)
