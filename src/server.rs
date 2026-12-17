@@ -2527,5 +2527,11 @@ mod tests {
         // Cleared flag: allowed again.
         std::fs::remove_file(dir.join("PAUSED")).unwrap();
         assert!(usb.refuse_if_paused("ARM").is_ok());
+        // Structured PAUSE.json (T97) refuses too, and names who/when, not why.
+        crate::pause::cli(&dir, "set", Some("DAVE")).unwrap();
+        let e = usb.refuse_if_paused("LASER ON").unwrap_err();
+        assert!(e.contains("PAUSE.json, set by DAVE at "), "{e}");
+        crate::pause::cli(&dir, "clear", Some("DAVE")).unwrap();
+        assert!(usb.refuse_if_paused("ARM").is_ok());
     }
 }

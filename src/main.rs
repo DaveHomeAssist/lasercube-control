@@ -1,4 +1,4 @@
-use lasercube_control::{probe, server, walkthrough};
+use lasercube_control::{pause, probe, server, walkthrough};
 
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
@@ -42,6 +42,18 @@ enum Command {
         #[arg(long = "cam-url", value_name = "URL")]
         cam_url: Option<String>,
     },
+    /// Set, clear or show the structured PAUSE state (PAUSE.json: paused, set_at, set_by; no reason)
+    Pause {
+        /// set, clear or status
+        #[arg(value_parser = ["set", "clear", "status"])]
+        action: String,
+        /// Who is setting or clearing it (required for set and clear), e.g. DAVE
+        #[arg(long)]
+        by: Option<String>,
+        /// Folder holding PAUSE.json (default: current directory, i.e. the repo root)
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
     /// Guided operator walkthroughs from step files (DRY RUN unless --live; see tools/walkthrough/)
     Walkthrough {
         #[command(subcommand)]
@@ -73,5 +85,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             cam_url,
         ),
         Command::Walkthrough { cmd } => std::process::exit(walkthrough::run_cli(cmd)),
+        Command::Pause { action, by, dir } => {
+            let dir = dir.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+            match pause::cli(&dir, &action, by.as_deref()) {
+                Ok(msg) => {
+                    println!("{msg}");
+                    Ok(())
+                }
+                Err(e) => {
+                    eprintln!("{e}");
+                    std::process::exit(1);
+                }
+            }
+        }
     }
 }

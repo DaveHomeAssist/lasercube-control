@@ -1028,7 +1028,7 @@ impl Runner {
         }
         // Safety receipt (T92): receipt.json + receipt.md, every run.
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        if let Err(e) = super::receipt::write(&self.s.evidence, super::receipt::local_pause_sources(&cwd)) {
+        if let Err(e) = super::receipt::write(&self.s.evidence, super::receipt::local_pause_info(&cwd)) {
             eprintln!("receipt not written: {e}");
         }
         if passed {

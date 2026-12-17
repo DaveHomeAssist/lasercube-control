@@ -2,8 +2,8 @@
 //! project is paused.
 //!
 //! The pause flag is the shared rule in `crate::pause` (the console uses it
-//! too): the first non-empty line of STATUS.md starts with `PAUSED`, or a file
-//! named `PAUSED` sits at the repo root. Both the local STATUS.md and the one
+//! too): `PAUSE.json` with `paused: true` (T97), or the legacy STATUS.md first
+//! line starting with `PAUSED`, or a file named `PAUSED` at the repo root. Both the local STATUS.md and the one
 //! on `origin/main` are checked, so a pause pushed from another machine stops
 //! a run even when this checkout has not pulled yet. Simulator dry runs are
 //! never blocked.
@@ -27,7 +27,7 @@ pub fn find_root(start: &Path) -> Option<PathBuf> {
     let start = start.canonicalize().unwrap_or_else(|_| start.to_path_buf());
     start
         .ancestors()
-        .find(|d| d.join("STATUS.md").is_file() || d.join(".git").exists() || d.join("PAUSED").is_file())
+        .find(|d| d.join("STATUS.md").is_file() || d.join(".git").exists() || d.join("PAUSED").is_file() || d.join(crate::pause::PAUSE_FILE).is_file())
         .map(Path::to_path_buf)
 }
 
@@ -69,15 +69,10 @@ pub fn check(root: &Path, use_origin: bool) -> Check {
     if !local.is_file() {
         c.notes.push(format!("no local STATUS.md at {}", local.display()));
     }
-    let status_line = std::fs::read_to_string(&local).ok().and_then(|t| paused_line(&t));
-    if let Some(reason) = crate::pause::pause_reason_in(root) {
-        let src = if status_line.as_deref() == Some(reason.as_str()) { "local STATUS.md" } else { "local PAUSED file" };
-        c.paused.push((src.into(), reason));
-    }
-    if status_line.is_some() && flag.is_file() {
-        let text = std::fs::read_to_string(&flag).unwrap_or_default();
-        let first = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("(empty file)").to_string();
-        c.paused.push(("local PAUSED file".into(), first));
+    c.checked.push(format!("{}", root.join(crate::pause::PAUSE_FILE).display()));
+    // Structured PAUSE.json first (T97), then the legacy STATUS.md line and PAUSED file.
+    for src in crate::pause::sources_in(root) {
+        c.paused.push((format!("local {}", src.name()), crate::pause::describe(&src)));
     }
     if use_origin && root.join(".git").exists() {
         c.checked.push("origin/main:STATUS.md".into());
@@ -91,6 +86,17 @@ pub fn check(root: &Path, use_origin: bool) -> Check {
                 }
             }
             None => c.notes.push("origin/main:STATUS.md could not be read".into()),
+        }
+        c.checked.push(format!("origin/main:{}", crate::pause::PAUSE_FILE));
+        if let Some(text) = git_show(root, &format!("origin/main:{}", crate::pause::PAUSE_FILE)) {
+            match serde_json::from_str::<crate::pause::PauseState>(&text) {
+                Ok(st) if st.paused => c.paused.push((
+                    "origin/main PAUSE.json".into(),
+                    crate::pause::describe(&crate::pause::PauseSource::State { set_at: st.set_at, set_by: st.set_by }),
+                )),
+                Ok(_) => {}
+                Err(e) => c.paused.push(("origin/main PAUSE.json".into(), format!("PAUSED (unreadable, treated as paused: {e})"))),
+            }
         }
     }
     c
@@ -159,6 +165,13 @@ mod tests {
         std::fs::write(d.join("STATUS.md"), "PAUSED: Nick asked to shut the cube down\n").unwrap();
         let c = check(&d, false);
         assert!(c.message().contains("local STATUS.md: PAUSED: Nick asked"));
+        // Structured PAUSE.json (T97) blocks on its own and shows who/when only.
+        std::fs::write(d.join("STATUS.md"), "# STATUS.md\nAll clear.\n").unwrap();
+        crate::pause::cli(&d, "set", Some("DAVE")).unwrap();
+        let c = check(&d, false);
+        assert!(c.message().contains("local PAUSE.json: PAUSED (PAUSE.json, set by DAVE at "), "{}", c.message());
+        crate::pause::cli(&d, "clear", Some("DAVE")).unwrap();
+        assert!(!check(&d, false).is_paused());
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -195,6 +208,13 @@ mod tests {
         assert!(c.is_paused(), "{c:?}");
         assert!(c.message().contains("origin/main STATUS.md: PAUSED: remote pause (test)"));
         assert!(!check(&work, false).is_paused());
+        // A structured pause pushed to main blocks too.
+        std::fs::write(up.join("STATUS.md"), "# STATUS.md\nclear\n").unwrap();
+        std::fs::write(up.join("PAUSE.json"), r#"{"paused": true, "set_at": "2026-12-17 16:20:00Z", "set_by": "DAVE"}"#).unwrap();
+        git(&up, &["add", "."]);
+        git(&up, &["commit", "-qm", "structured pause"]);
+        let c = check(&work, true);
+        assert!(c.message().contains("origin/main PAUSE.json: PAUSED (PAUSE.json, set by DAVE at 2026-12-17 16:20:00Z)"), "{}", c.message());
         let _ = std::fs::remove_dir_all(&d);
     }
 }
