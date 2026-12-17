@@ -305,6 +305,97 @@ pub fn keystone_warp(m: &[f32; 8], x: f32, y: f32) -> (f32, f32) {
     )
 }
 
+/// Maximum allowed blanking or per-channel colour timing shift (samples, +/-32 = +/-1.28 ms @ 25 kpps).
+pub const TIMING_SHIFT_LIMIT: i16 = 32;
+
+/// 25 kpps galvo timing offsets (T40): shifts blanking and per-channel R/G/B
+/// colour timing relative to X/Y scanner positions after the safety chain's
+/// geometry and zone stages. Defaults (all 0) are a no-op (byte-identical).
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PathTiming {
+    /// Blank/lit shift in samples (`-32..=32`). Positive delays light relative to X/Y.
+    #[serde(default)]
+    pub blanking_shift: i16,
+    /// Additional Red channel shift in samples (`-32..=32`).
+    #[serde(default)]
+    pub r_shift: i16,
+    /// Additional Green channel shift in samples (`-32..=32`).
+    #[serde(default)]
+    pub g_shift: i16,
+    /// Additional Blue channel shift in samples (`-32..=32`).
+    #[serde(default)]
+    pub b_shift: i16,
+}
+
+impl PathTiming {
+    pub fn sanitized(mut self) -> Self {
+        self.blanking_shift = self.blanking_shift.clamp(-TIMING_SHIFT_LIMIT, TIMING_SHIFT_LIMIT);
+        self.r_shift = self.r_shift.clamp(-TIMING_SHIFT_LIMIT, TIMING_SHIFT_LIMIT);
+        self.g_shift = self.g_shift.clamp(-TIMING_SHIFT_LIMIT, TIMING_SHIFT_LIMIT);
+        self.b_shift = self.b_shift.clamp(-TIMING_SHIFT_LIMIT, TIMING_SHIFT_LIMIT);
+        self
+    }
+
+    #[inline]
+    pub fn is_identity(&self) -> bool {
+        self.blanking_shift == 0 && self.r_shift == 0 && self.g_shift == 0 && self.b_shift == 0
+    }
+
+    /// Apply blanking and per-channel RGB shifts to `points` in place.
+    /// `zone_blocked[i] == true` forces index `i` to stay blanked so timing
+    /// shifts can never leak light into keep-out masks or outside the keep-in box.
+    pub fn apply_slice(&self, points: &mut [LaserPoint], zone_blocked: &[bool]) {
+        if self.is_identity() || points.is_empty() {
+            return;
+        }
+        let n = points.len();
+        // Pre-bake effective (r, g, b) with intensity so each channel can shift independently.
+        let src: Vec<(u16, u16, u16)> = points
+            .iter()
+            .map(|p| {
+                if !is_lit(p) {
+                    (0, 0, 0)
+                } else if p.intensity == 65535 {
+                    (p.r, p.g, p.b)
+                } else {
+                    let s = |ch: u16| ((u32::from(ch) * u32::from(p.intensity)) / 65535) as u16;
+                    (s(p.r), s(p.g), s(p.b))
+                }
+            })
+            .collect();
+
+        let pick = |dst: usize, shift: i16| -> Option<(u16, u16, u16)> {
+            let idx = dst as isize - shift as isize;
+            if idx >= 0 && (idx as usize) < n {
+                Some(src[idx as usize])
+            } else {
+                None
+            }
+        };
+
+        let r_off = self.blanking_shift.saturating_add(self.r_shift);
+        let g_off = self.blanking_shift.saturating_add(self.g_shift);
+        let b_off = self.blanking_shift.saturating_add(self.b_shift);
+
+        for (i, p) in points.iter_mut().enumerate() {
+            if zone_blocked.get(i).copied().unwrap_or(false) {
+                p.r = 0;
+                p.g = 0;
+                p.b = 0;
+                p.intensity = 0;
+                continue;
+            }
+            let r = pick(i, r_off).map(|c| c.0).unwrap_or(0);
+            let g = pick(i, g_off).map(|c| c.1).unwrap_or(0);
+            let b = pick(i, b_off).map(|c| c.2).unwrap_or(0);
+            p.r = r;
+            p.g = g;
+            p.b = b;
+            p.intensity = if r == 0 && g == 0 && b == 0 { 0 } else { 65535 };
+        }
+    }
+}
+
 /// Operator-configurable safety and geometry limits.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct SafetyConfig {
@@ -313,6 +404,9 @@ pub struct SafetyConfig {
     /// Per-channel LaserOS-style color balance (min floor, max cap, gamma).
     #[serde(default)]
     pub color_balance: ColorBalance,
+    /// 25 kpps path optimizer blanking and RGB colour-shift timing offsets (T40).
+    #[serde(default)]
+    pub path_timing: PathTiming,
     pub flip_x: bool,
     pub flip_y: bool,
     pub scale_x: f32,
@@ -341,6 +435,7 @@ impl Default for SafetyConfig {
         Self {
             brightness_cap: 0.10,
             color_balance: ColorBalance::default(),
+            path_timing: PathTiming::default(),
             flip_x: false,
             flip_y: false,
             scale_x: 1.0,
@@ -375,6 +470,7 @@ impl SafetyConfig {
     pub fn sanitized(mut self) -> Self {
         self.brightness_cap = sanitize_brightness(self.brightness_cap);
         self.color_balance = self.color_balance.sanitized();
+        self.path_timing = self.path_timing.sanitized();
         self.scale_x = self.scale_x.clamp(0.1, 1.5);
         self.scale_y = self.scale_y.clamp(0.1, 1.5);
         self.offset_x = self.offset_x.clamp(-0.8, 0.8);
@@ -789,6 +885,18 @@ impl SafetyFilter {
             }
             self.dwell_anchor = None;
             self.dwell_points = 0;
+        } else if !cfg.path_timing.is_identity() {
+            let zone_blocked: Vec<bool> = points
+                .iter()
+                .map(|p| {
+                    p.x < cfg.x_min
+                        || p.x > cfg.x_max
+                        || p.y < cfg.y_min
+                        || p.y > cfg.y_max
+                        || cfg.keep_out_masks.iter().any(|m| m.contains(p.x, p.y))
+                })
+                .collect();
+            cfg.path_timing.apply_slice(points, &zone_blocked);
         }
     }
 }
@@ -1462,6 +1570,125 @@ mod tests {
         assert_eq!(clean.r, ChannelBalance { min: 0.0, max: 1.0, gamma: 1.0 });
         assert_eq!(clean.g, ChannelBalance { min: COLOR_MIN_LIMIT, max: 1.0, gamma: COLOR_GAMMA_MIN });
         assert_eq!(clean.b, ChannelBalance { min: 0.05, max: 0.05, gamma: COLOR_GAMMA_MAX });
+    }
+
+    #[test]
+    fn path_timing_defaults_are_byte_identical() {
+        let cfg = SafetyConfig {
+            brightness_cap: 0.40,
+            dwell_guard_enabled: false,
+            path_timing: PathTiming::default(),
+            ..SafetyConfig::default()
+        };
+        assert!(cfg.path_timing.is_identity());
+        let shared = SharedSafety::new(cfg);
+        shared.set_output_state(OutputState::LaserOn);
+        let mut filter = SafetyFilter::new(shared);
+
+        let mut pts = vec![
+            LaserPoint::blanked(-0.2, 0.0),
+            LaserPoint::new(0.0, 0.0, 65535, 32768, 12345, 65535),
+            LaserPoint::blanked(0.2, 0.0),
+        ];
+        filter.apply(&mut pts, 25_000);
+        assert_eq!((pts[0].r, pts[0].g, pts[0].b, pts[0].intensity), (0, 0, 0, 0));
+        assert_eq!(pts[1].r, 65535);
+        assert_eq!(pts[1].g, 32768);
+        assert_eq!(pts[1].b, 12345);
+        assert_eq!(pts[1].intensity, ((65535.0_f32 * 0.40).round()) as u16);
+        assert_eq!((pts[2].r, pts[2].g, pts[2].b, pts[2].intensity), (0, 0, 0, 0));
+    }
+
+    #[test]
+    fn path_timing_blanking_shift_moves_lit_index_and_respects_keep_out() {
+        let cfg = SafetyConfig {
+            brightness_cap: 1.0,
+            dwell_guard_enabled: false,
+            keep_out_masks: vec![ZoneRect {
+                label: "cam".into(),
+                x_min: 0.25,
+                x_max: 0.35,
+                y_min: -0.1,
+                y_max: 0.1,
+            }],
+            path_timing: PathTiming {
+                blanking_shift: 2,
+                r_shift: 0,
+                g_shift: 0,
+                b_shift: 0,
+            },
+            ..SafetyConfig::default()
+        };
+        let shared = SharedSafety::new(cfg);
+        shared.set_output_state(OutputState::LaserOn);
+        let mut filter = SafetyFilter::new(shared);
+
+        // 8 points across X = -0.3..0.4; lit pulse at index 2 (x = -0.1) shifts to index 4 (x = 0.1).
+        // Second lit pulse at index 4 would shift to index 6 (x = 0.3, inside keep-out) -> must stay blanked.
+        let mut pts: Vec<LaserPoint> = (0..8)
+            .map(|i| {
+                let x = -0.3 + i as f32 * 0.1;
+                if i == 2 || i == 4 {
+                    LaserPoint::new(x, 0.0, 0, 65535, 0, 65535)
+                } else {
+                    LaserPoint::blanked(x, 0.0)
+                }
+            })
+            .collect();
+        filter.apply(&mut pts, 25_000);
+
+        assert!(!is_lit(&pts[2]), "original index 2 must now be blanked");
+        assert!(is_lit(&pts[4]) && pts[4].g == 65535, "pulse from index 2 must land at index 4");
+        assert!(!is_lit(&pts[6]), "index 6 is inside keep-out mask and must stay blanked");
+    }
+
+    #[test]
+    fn path_timing_rgb_shifts_move_channels_independently() {
+        let cfg = SafetyConfig {
+            brightness_cap: 1.0,
+            dwell_guard_enabled: false,
+            path_timing: PathTiming {
+                blanking_shift: 0,
+                r_shift: 1,
+                g_shift: 0,
+                b_shift: -1,
+            },
+            ..SafetyConfig::default()
+        };
+        let shared = SharedSafety::new(cfg);
+        shared.set_output_state(OutputState::LaserOn);
+        let mut filter = SafetyFilter::new(shared);
+
+        let mut pts: Vec<LaserPoint> = (0..7)
+            .map(|i| {
+                let x = -0.3 + i as f32 * 0.1;
+                if i == 3 {
+                    LaserPoint::new(x, 0.0, 65535, 65535, 65535, 65535)
+                } else {
+                    LaserPoint::blanked(x, 0.0)
+                }
+            })
+            .collect();
+        filter.apply(&mut pts, 25_000);
+
+        assert_eq!((pts[2].r, pts[2].g, pts[2].b), (0, 0, 65535), "blue shifted -1 to index 2");
+        assert_eq!((pts[3].r, pts[3].g, pts[3].b), (0, 65535, 0), "green stayed at index 3");
+        assert_eq!((pts[4].r, pts[4].g, pts[4].b), (65535, 0, 0), "red shifted +1 to index 4");
+    }
+
+    #[test]
+    fn path_timing_clamps_out_of_range_offsets() {
+        let clean = PathTiming {
+            blanking_shift: 100,
+            r_shift: -99,
+            g_shift: 50,
+            b_shift: -40,
+        }
+        .sanitized();
+        assert_eq!(clean.blanking_shift, TIMING_SHIFT_LIMIT);
+        assert_eq!(clean.r_shift, -TIMING_SHIFT_LIMIT);
+        assert_eq!(clean.g_shift, TIMING_SHIFT_LIMIT);
+        assert_eq!(clean.b_shift, -TIMING_SHIFT_LIMIT);
     }
 }
 
