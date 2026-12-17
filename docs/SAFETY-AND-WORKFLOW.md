@@ -39,3 +39,16 @@ Every presented point slice passes through a deterministic `SafetyFilter` right 
 3. **Armed Bench Acceptance (future gate — requires physical safety sign-off):**
    - Controlled environment, beam dump/termination, laser safety eyewear, keys + E-stop ready, brightness cap at `<= 10%`, tight scan zone.
    - Explicit two-step UI arming (`Unlock Live Output` -> `ARM`), verify `Space` panic stop and USB unplug kill.
+
+## 5. Hardware Re-arm: the GREEN Button (verified 2026-12-17)
+The cube emits nothing, whatever the software sends, until its hardware interlock is re-armed at the unit:
+
+1. Both keys ON.
+2. E-stop pulled OUT.
+3. Press the **GREEN button on the E-stop box twice**.
+
+Repeat step 3 after every E-stop press and after a USB unplug or power loss. Until it is pressed the cube still enumerates, reads back `output=1` and drains the ring buffer at full rate, so the software and `/api/live` look normal ("Sending light, cube consuming") while the diodes stay off.
+
+Evidence: on Nick's PC every run from 13:20 to 13:59 UTC was dark at 10–100% with three different USB command orders. At 14:10 UTC, after Nick pressed the green button twice, the same server (main 772e757, unchanged USB path) lit the white test grid at 30%, 50% and 100%, confirmed by Dave. Logs: `verification/2026-12-17-green-button`. Earlier "no light" results that day are invalid as hardware evidence.
+
+Every pre-fire pop-up and checklist in `tools/walkthrough` and `tools/nick-pc` includes this step.

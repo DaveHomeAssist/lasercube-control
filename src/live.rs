@@ -31,7 +31,7 @@ pub const V_BLACK: &str = "Sending black (no light in the data)";
 pub const V_WAITING: &str = "Sending light, waiting for the cube's read-back";
 pub const V_STUCK: &str = "Sending light, cube not consuming (buffer stuck)";
 pub const V_CONSUMING: &str =
-    "Sending light, cube consuming — if you see nothing, it's keys / E-stop / interlock / hardware";
+    "Sending light, cube consuming — if you see nothing: keys ON, E-stop OUT, interlock re-armed (GREEN button twice)?";
 
 /// What the cube reported on one status read-back (`refresh_device_info`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -435,7 +435,7 @@ mod tests {
         let (line, fault) = verdict(&connected_lit(), Some(10));
         assert_eq!(line, V_CONSUMING);
         assert!(!fault);
-        assert!(line.contains("E-stop") && line.contains("interlock"));
+        assert!(line.contains("E-stop") && line.contains("interlock") && line.contains("GREEN"));
     }
 
     fn status(free: u32) -> CubeStatus {

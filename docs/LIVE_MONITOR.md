@@ -42,7 +42,7 @@ One plain-English line, checked in this order (`live::verdict`):
 | Sending black (no light in the data) | every R/G/B byte sent in the last ~1 s is 0 | no |
 | Sending light, waiting for the cube's read-back | lit data, fewer than two status reads so far | no |
 | Sending light, cube not consuming (buffer stuck) | lit data, ring free space unchanged between reads | yes |
-| Sending light, cube consuming — if you see nothing, it's keys / E-stop / interlock / hardware | lit data and the cube is draining its buffer | no |
+| Sending light, cube consuming — if you see nothing: keys ON, E-stop OUT, interlock re-armed (GREEN button twice)? | lit data and the cube is draining its buffer | no |
 
 `fault` is true only for the two red rows. The UI uses the neutral colour for
 everything else, and red for `last_usb_error` text.

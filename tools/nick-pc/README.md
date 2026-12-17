@@ -23,18 +23,18 @@ What Nick sees:
 1. "Is now a good time?" with **Yes, now** / **Snooze 5 min** / **Snooze 30 min**. A snooze hides the pop-up and asks again after that delay, until he says Yes. Closing the window or Esc = Snooze 5 min, never Yes. The sound (`-Cue`, default `riser_wobble`, `-Cue none` for silence) plays on this first pop-up only.
 2. One pop-up listing every step, with **Done** and **Not now (ask in 30 min)**. Not now waits 30 min, then starts again at 1. Closing it or Esc = Snooze 5 min, then 1 again.
 
-Every button has the same neutral colour, and focus starts on a snooze button, so a stray Enter never answers Yes or Done. Nothing is red: red is only for a real stop, like nick-ask's NO / BLACKOUT. Keep each step one short physical action ("Turn both keys ON", "Pull the E-stop OUT").
+Every button has the same neutral colour, and focus starts on a snooze button, so a stray Enter never answers Yes or Done. Nothing is red: red is only for a real stop, like nick-ask's NO / BLACKOUT. Keep each step one short physical action ("Turn both keys ON", "Pull the E-stop OUT" "Press the GREEN button on the E-stop box TWICE").
 
 It runs until Nick clicks Done, which can take hours, so run it as a background command and read the answer file when the process exits (or poll for the file). Launch it hidden, like nick-ask. From PowerShell:
 
 ```powershell
-powershell -NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File C:\Users\nickt\Code\lasercube-control\tools\nick-pc\nick-gate.ps1 -Title 'LaserCube' -Steps 'Turn both keys ON','Pull the E-stop OUT' -AnsFile C:\Users\nickt\OneDrive\Desktop\LaserCUBE\verification\nick-gate\ans.txt
+powershell -NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File C:\Users\nickt\Code\lasercube-control\tools\nick-pc\nick-gate.ps1 -Title 'LaserCube' -Steps 'Turn both keys ON','Pull the E-stop OUT','Press the GREEN button on the E-stop box TWICE' -AnsFile C:\Users\nickt\OneDrive\Desktop\LaserCUBE\verification\nick-gate\ans.txt
 ```
 
 From Git Bash or cmd, give each step as its own double-quoted argument (bash turns `'A','B'` into the single step "A,B"), or join them with `|` in one argument:
 
 ```bash
-powershell -NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File 'C:\Users\nickt\Code\lasercube-control\tools\nick-pc\nick-gate.ps1' -Steps "Turn both keys ON" "Pull the E-stop OUT" -AnsFile 'C:\Users\nickt\OneDrive\Desktop\LaserCUBE\verification\nick-gate\ans.txt'
+powershell -NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File 'C:\Users\nickt\Code\lasercube-control\tools\nick-pc\nick-gate.ps1' -Steps "Turn both keys ON" "Pull the E-stop OUT" "Press the GREEN button on the E-stop box TWICE" -AnsFile 'C:\Users\nickt\OneDrive\Desktop\LaserCUBE\verification\nick-gate\ans.txt'
 ```
 
 Or write one step per line to a file and pass `-StepsFile` instead of `-Steps`. A script that polls (like the runner) should use `Start-Process powershell.exe -WindowStyle Hidden -ArgumentList ...` with each spaced value wrapped in `"` quotes, as the runner does for nick-ask. Don't call `powershell -WindowStyle Hidden` directly from a console you can see: it hides that console.

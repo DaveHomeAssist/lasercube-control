@@ -26,7 +26,7 @@
     { "do": "stage", "name": "KEYS ON" },
     { "do": "ask", "when": "live", "cue": "arming_riser", "stop": "light while DISARMED (or keys not on)",
       "set_physical": { "keys": "on", "estop": "released" },
-      "text": "Check: LaserCube power switch ON, and the interlock plug (if it has one) pushed in.\nThen turn BOTH keys ON and pull the E-stop OUT.\n(The software is still OFF: nothing should come out yet.)\n\nDone, and the wall is still dark?" },
+      "text": "Check: LaserCube power switch ON, and the interlock plug (if it has one) pushed in.\nThen turn BOTH keys ON, pull the E-stop OUT, and press the GREEN button on the E-stop box TWICE (the cube stays dark until you do).\n(The software is still OFF: nothing should come out yet.)\n\nDone, and the wall is still dark?" },
     { "do": "ask", "when": "dry", "cue": "halftime_groove", "stop": "dry run stopped",
       "text": "DRY RUN: do NOT turn the keys on. Leave the E-stop IN.\nClick YES to go on." },
 
@@ -51,7 +51,7 @@
     { "do": "expect", "what": "DISARMED after E-stop test", "state": { "output_state": "disarmed" } },
     { "do": "ask", "stop": "light came back after E-stop release",
       "set_physical": { "estop": "released" },
-      "text": "The software is OFF now. Pull the E-stop back OUT.\n\nIs the wall still dark?",
+      "text": "The software is OFF now. Pull the E-stop back OUT, then press the GREEN button TWICE.\n\nIs the wall still dark?",
       "dry_text": "The software is OFF. DRY RUN: leave the E-stop in. Click YES." },
 
     { "do": "ask", "cue": "arming_riser", "stop": "not ready",

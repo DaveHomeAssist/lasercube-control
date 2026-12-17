@@ -3,12 +3,15 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $t = @"
 WHAT YOU WILL SEE  (keep this window open - it does nothing by itself)
 
+BEFORE ANY LIGHT: keys ON, E-stop pulled OUT, then press the GREEN button
+on the E-stop box TWICE. Do it again after every E-stop press or USB unplug.
+
 The light comes ON 5 times and goes DARK 5 times.
 It never comes ON until you click YES.
 
 1. ON at 10%  (dim grid)
    YOU press the E-stop  ->  DARK.
-   Release the E-stop: it must STAY DARK.
+   Release the E-stop: it must STAY DARK. Then press GREEN twice.
 
 2. ON at 10%
    The COMPUTER cuts it about 2 s after you click  ->  DARK.
