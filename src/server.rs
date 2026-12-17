@@ -15,7 +15,7 @@ use crate::svg_path::{
     resample_constant_velocity,
     Polyline,
 };
-use crate::live::{LiveTelemetry, SharedLive};
+use crate::live::{CamwatchLog, EmissionSensor, LitClock, LiveTelemetry, NoCamera, SharedLive};
 use crate::usb_output::{UsbOutputManager, UsbStatusSnapshot};
 use laser_dac::LaserPoint;
 use serde::{Deserialize, Serialize};
@@ -50,8 +50,10 @@ pub struct AppState {
     pub usb: Mutex<UsbOutputManager>,
     /// Live monitor telemetry, readable without the `usb` lock.
     pub live: SharedLive,
-    /// Optional path to `camwatch.jsonl` for tail-only camera verdicts in `/api/live`.
-    pub camwatch_log: Option<PathBuf>,
+    /// Optional camera evidence for `/api/live` (camwatch log, or none).
+    pub camera: Box<dyn EmissionSensor>,
+    /// How long lit data has been flowing, for the E-stop latch check.
+    pub lit_clock: LitClock,
     pub inner: Mutex<EngineInner>,
     /// Session event log. Lock it on its own, never while holding another lock.
     pub events: Mutex<EventLog>,
@@ -131,7 +133,11 @@ impl AppState {
             osc_port,
             usb: Mutex::new(usb),
             live,
-            camwatch_log,
+            camera: match camwatch_log {
+                Some(path) => Box::new(CamwatchLog { path }),
+                None => Box::new(NoCamera),
+            },
+            lit_clock: LitClock::default(),
             inner: Mutex::new(EngineInner {
                 op_mode: OperatorMode::Show,
                 cues: default_cue_pads(),
@@ -463,17 +469,19 @@ impl AppState {
         }
     }
 
-    /// Snapshot of live USB telemetry enriched with active color balance and optional camwatch verdict.
+    /// Snapshot of live USB telemetry enriched with active color balance and
+    /// optional camera evidence (latch check included).
     pub fn live_snapshot(&self) -> LiveTelemetry {
         let now = crate::live::now_ms();
         let mut snap = self.live.snapshot_at(now);
         snap.color_balance = self.safety.config().color_balance;
-        if let Some(ref path) = self.camwatch_log {
-            snap.cam = Some(crate::live::read_camwatch_tail(path, now));
-            let (line, fault) = crate::live::combined_verdict(&snap, snap.data_age_ms);
-            snap.verdict = line;
-            snap.fault = fault;
-        }
+        snap.cam = self.camera.read(now);
+        let flowing = crate::live::lit_data_flowing(&snap, snap.data_age_ms);
+        let lit_for = self.lit_clock.observe(flowing, now);
+        let (line, fault, latched) = crate::live::combined_verdict(&snap, snap.data_age_ms, lit_for);
+        snap.verdict = line;
+        snap.fault = fault;
+        snap.latched = latched;
         snap
     }
 
