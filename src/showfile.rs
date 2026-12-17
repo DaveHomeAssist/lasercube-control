@@ -7,6 +7,11 @@
 //! and stays DISARMED, so the operator re-arms (ARM, then LASER ON) on purpose.
 //! The safety config goes through the same `sanitized()` clamps as any UI edit.
 //! A clip loaded into the Clip Player cue is not part of the file.
+//!
+//! T131: each cue may carry an `effects` layer stack. It is optional (absent
+//! = none, and left out when empty), so files from before T131 load as they
+//! were; every layer is clamped like a UI edit and more than
+//! `effects::MAX_EFFECT_LAYERS` on one cue refuses the file.
 
 use crate::cues::CuePad;
 use crate::midi::{MidiMapping, MAX_MIDI_MAPPINGS};
@@ -71,6 +76,8 @@ impl ShowFile {
             if hex.len() != 6 || !hex.chars().all(|h| h.is_ascii_hexdigit()) {
                 return Err(format!("cue {} colour '{}' is not #rrggbb", c.id, c.color));
             }
+            c.effects = crate::effects::sanitize_stack(std::mem::take(&mut c.effects))
+                .map_err(|e| format!("cue {}: {e}", c.id))?;
         }
         if !self.cues.iter().any(|c| c.id == self.active_cue) {
             self.active_cue = self.cues[0].id;

@@ -14,6 +14,7 @@
 //!   master dimmer, DMX/MIDI/audio gains, and dwell guard always apply to the
 //!   blended frame.
 
+use crate::effects::EffectLayer;
 use crate::patterns::PatternKind;
 use laser_dac::LaserPoint;
 use std::time::{Duration, Instant};
@@ -24,6 +25,9 @@ pub const MAX_CROSSFADE_MS: u32 = 10_000;
 #[derive(Clone, Debug)]
 pub struct ActiveCrossfade {
     pub from_pattern: PatternKind,
+    /// T131: the outgoing cue's effect layers, so the outgoing frame keeps its
+    /// look while it fades (empty when it had none).
+    pub from_effects: Vec<EffectLayer>,
     pub started_at: Instant,
     pub duration: Duration,
 }
@@ -36,9 +40,16 @@ impl ActiveCrossfade {
         }
         Some(Self {
             from_pattern,
+            from_effects: Vec::new(),
             started_at: Instant::now(),
             duration: Duration::from_millis(clamped as u64),
         })
+    }
+
+    /// The same fade, drawing the outgoing frame with `effects` (T131).
+    pub fn with_effects(mut self, effects: Vec<EffectLayer>) -> Self {
+        self.from_effects = effects;
+        self
     }
 
     /// Progress in `[0.0, 1.0]` at `now`. Returns `None` once complete (`>= 1.0`).

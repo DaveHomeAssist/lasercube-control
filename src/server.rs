@@ -3,6 +3,7 @@
 use crate::burn::{BeamSpectrum, BurnConfig, BurnController, BurnSnapshot, BurnStatus};
 use crate::clip::{load_clip, sanitize_fps, Clip, ClipFile, ClipSnapshot};
 use crate::cues::{default_cue_pads, CuePad};
+use crate::effects::{apply_effects, EffectLayer};
 use crate::showfile::ShowFile;
 use crate::events::{EventLog, EventSource, SessionEvent};
 use crate::tempo::{TapTempo, TempoSnapshot};
@@ -172,6 +173,19 @@ pub struct EngineInner {
     pub tempo: TapTempo,
     /// T125 active Show-mode cue crossfade (`None` when cut or finished).
     pub crossfade: Option<crate::crossfade::ActiveCrossfade>,
+}
+
+impl EngineInner {
+    /// T131: the effect layers the current frame is drawn with: the active
+    /// cue's stack while its pattern is the one playing. A pattern set
+    /// directly (`/api/config`) that differs from the active cue plays bare.
+    pub fn active_effects(&self) -> Vec<EffectLayer> {
+        self.cues
+            .iter()
+            .find(|c| c.id == self.active_cue && c.pattern == self.pattern)
+            .map(|c| c.effects.clone())
+            .unwrap_or_default()
+    }
 }
 
 impl AppState {
@@ -721,6 +735,32 @@ impl AppState {
         }
     }
 
+    /// T131: replace one cue pad's effect-layer stack (`[]` clears it). The
+    /// stack is checked (at most `effects::MAX_EFFECT_LAYERS`) and every
+    /// parameter clamped; on error nothing changes. Effects never arm and
+    /// never raise brightness, so this applies live like a cue change.
+    pub fn set_cue_effects(
+        &self,
+        source: EventSource,
+        cue_id: usize,
+        effects: Vec<EffectLayer>,
+    ) -> Result<(), String> {
+        let effects = crate::effects::sanitize_stack(effects)?;
+        let summary = crate::effects::summary(&effects);
+        let label = {
+            let mut inner = self.inner.lock().unwrap();
+            let cue = inner
+                .cues
+                .iter_mut()
+                .find(|c| c.id == cue_id)
+                .ok_or_else(|| format!("no cue pad {cue_id}"))?;
+            cue.effects = effects;
+            cue.label.clone()
+        };
+        self.log_event(source, "cue", format!("Cue {cue_id}: {label} effects: {summary}"));
+        Ok(())
+    }
+
     pub fn trigger_cue_by(&self, source: EventSource, cue_id: usize) {
         self.trigger_cue_with_fade(source, cue_id, 0);
     }
@@ -729,16 +769,24 @@ impl AppState {
     pub fn trigger_cue_with_fade(&self, source: EventSource, cue_id: usize, fade_ms: u32) {
         let label = {
             let mut inner = self.inner.lock().unwrap();
-            match inner.cues.iter().find(|c| c.id == cue_id).map(|c| (c.pattern, c.label.clone())) {
-                Some((pat, label)) => {
+            match inner
+                .cues
+                .iter()
+                .find(|c| c.id == cue_id)
+                .map(|c| (c.pattern, c.label.clone(), c.effects.clone()))
+            {
+                Some((pat, label, effects)) => {
                     let prev_pattern = inner.pattern;
+                    let prev_effects = inner.active_effects();
                     inner.active_cue = cue_id;
                     inner.pattern = pat;
                     if pat == PatternKind::Clip {
                         inner.clip_started_at = Instant::now();
                         inner.crossfade = None;
-                    } else if fade_ms > 0 && pat != prev_pattern {
-                        inner.crossfade = crate::crossfade::ActiveCrossfade::new(prev_pattern, fade_ms);
+                    } else if fade_ms > 0 && (pat != prev_pattern || effects != prev_effects) {
+                        // T131: the outgoing frame keeps its own effect layers while it fades.
+                        inner.crossfade = crate::crossfade::ActiveCrossfade::new(prev_pattern, fade_ms)
+                            .map(|cf| cf.with_effects(prev_effects));
                     } else {
                         inner.crossfade = None;
                     }
@@ -944,9 +992,13 @@ impl AppState {
     }
 
     pub fn current_raw_frame(&self) -> (Vec<LaserPoint>, u32) {
+        /// One cue's frame: pattern, phase, effect layers.
+        type CueFrame = (PatternKind, f32, Vec<EffectLayer>);
         enum Src {
-            Pattern(PatternKind, f32, SceneModulation, Option<(PatternKind, f32)>),
-            Clip(Arc<Clip>, f32),
+            /// Incoming cue, scene modulation, effect clock (s), optional
+            /// outgoing cue with its fade progress.
+            Pattern(CueFrame, SceneModulation, f64, Option<(CueFrame, f32)>),
+            Clip(Arc<Clip>, f32, Vec<EffectLayer>, f64),
             Framing(Vec<Polyline>, f32),
             BurnJob,
             Blank,
@@ -956,9 +1008,13 @@ impl AppState {
             let mut inner = self.inner.lock().unwrap();
             let now = Instant::now();
             let phase = (inner.start_time.elapsed().as_secs_f32() * 0.25) % 1.0;
+            // T131: effect layers run on the engine clock, so an outgoing and
+            // incoming cue stay in step through a crossfade.
+            let fx_t = inner.start_time.elapsed().as_secs_f64();
+            let effects = inner.active_effects();
             let fade_pair = match &inner.crossfade {
                 Some(cf) => match cf.alpha_at(now) {
-                    Some(alpha) => Some((cf.from_pattern, alpha)),
+                    Some(alpha) => Some((cf.from_pattern, cf.from_effects.clone(), alpha)),
                     None => {
                         inner.crossfade = None;
                         None
@@ -968,15 +1024,20 @@ impl AppState {
             };
             let src = match inner.op_mode {
                 OperatorMode::Show => match (inner.pattern, &inner.clip) {
-                    (PatternKind::Clip, Some(clip)) => {
-                        Src::Clip(clip.clone(), inner.clip_started_at.elapsed().as_secs_f32())
-                    }
+                    (PatternKind::Clip, Some(clip)) => Src::Clip(
+                        clip.clone(),
+                        inner.clip_started_at.elapsed().as_secs_f32(),
+                        effects,
+                        fx_t,
+                    ),
                     (kind, _) => {
                         let now_ms = crate::live::now_ms();
                         let mod_src = self.modulation.lock().unwrap();
                         let shaped = modulated_phase(mod_src.as_ref(), phase, now_ms);
                         let sm = mod_src.scene(now_ms);
-                        Src::Pattern(kind, shaped, sm, fade_pair)
+                        let fade = fade_pair
+                            .map(|(from_kind, from_fx, alpha)| ((from_kind, shaped, from_fx), alpha));
+                        Src::Pattern((kind, shaped, effects), sm, fx_t, fade)
                     }
                 },
                 OperatorMode::Burn => match inner.burn.status {
@@ -1000,19 +1061,24 @@ impl AppState {
             self.safety.set_burn_motion(motion);
             (src, inner.pps)
         };
+        // Per cue: generate, T131 effect layers, T113 scene geometry. Then the
+        // T125 crossfade blend; the SafetyFilter runs on the result later.
+        let cue_frame = |(kind, phase, effects): CueFrame, sm: SceneModulation, fx_t: f64| {
+            let mut pts = apply_effects(generate_pattern(kind, phase), &effects, fx_t);
+            apply_scene_geometry(&mut pts, sm);
+            pts
+        };
         let pts = match src {
-            Src::Pattern(kind, phase, sm, fade_pair) => {
-                let mut incoming = generate_pattern(kind, phase);
-                apply_scene_geometry(&mut incoming, sm);
-                if let Some((from_kind, alpha)) = fade_pair {
-                    let mut outgoing = generate_pattern(from_kind, phase);
-                    apply_scene_geometry(&mut outgoing, sm);
+            Src::Pattern(cue, sm, fx_t, fade) => {
+                let incoming = cue_frame(cue, sm, fx_t);
+                if let Some((from, alpha)) = fade {
+                    let outgoing = cue_frame(from, sm, fx_t);
                     crate::crossfade::blend_frames(&outgoing, &incoming, alpha)
                 } else {
                     incoming
                 }
             }
-            Src::Clip(clip, elapsed) => clip.frame_at(elapsed),
+            Src::Clip(clip, elapsed, effects, fx_t) => apply_effects(clip.frame_at(elapsed), &effects, fx_t),
             Src::Framing(polylines, cap) => compute_bounds(&polylines)
                 .map(|b| build_framing_preview(b, cap, self.safety.brightness_cap()))
                 .unwrap_or_else(|| vec![LaserPoint::blanked(0.0, 0.0)]),
@@ -1387,6 +1453,14 @@ struct CueTrigger {
     id: usize,
     #[serde(default)]
     fade_ms: u32,
+}
+
+/// `POST /api/cue_effects` (T131): `{"id": 2, "effects": [{"kind": "rotate", "speed": 0.25}]}`.
+#[derive(Deserialize)]
+struct CueEffectsUpdate {
+    id: usize,
+    #[serde(default)]
+    effects: Vec<EffectLayer>,
 }
 
 #[derive(Deserialize)]
@@ -1898,6 +1972,19 @@ pub(crate) fn handle_connection(
                 state.trigger_cue_with_fade(EventSource::Ui, req.id, req.fade_ms);
             }
             send_json(&mut stream, &build_state_response(state))
+        }
+        ("POST", "/api/cue_effects") => {
+            let result = serde_json::from_slice::<CueEffectsUpdate>(&body)
+                .map_err(|e| format!("cue effects: {e}"))
+                .and_then(|req| state.set_cue_effects(EventSource::Ui, req.id, req.effects));
+            match result {
+                Ok(()) => send_json(&mut stream, &build_state_response(state)),
+                Err(e) => {
+                    state.log_event(EventSource::Ui, "cue", format!("Cue effects not set: {e}"));
+                    let msg = serde_json::to_vec(&serde_json::json!({ "error": e })).unwrap_or_default();
+                    send_response(&mut stream, "400 Bad Request", "application/json", &msg)
+                }
+            }
         }
         ("POST", "/api/clip") => {
             if let Ok(req) = serde_json::from_slice::<ClipRequest>(&body) {
@@ -3085,5 +3172,89 @@ mod tests {
         assert!(e.contains("PAUSE.json, set by DAVE at "), "{e}");
         crate::pause::cli(&dir, "clear", Some("DAVE")).unwrap();
         assert!(usb.refuse_if_paused("ARM").is_ok());
+    }
+
+    #[test]
+    fn cue_effects_api_sets_validates_and_round_trips_through_the_show() {
+        // T131: POST /api/cue_effects edits one pad's layer stack; /api/state and
+        // GET /api/show carry it; a bad stack is refused whole and changes nothing.
+        let state = AppState::new(false, 0);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let srv_state = state.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten().take(5) {
+                let _ = handle_connection(stream, &srv_state, port, &[]);
+            }
+        });
+        let req = |method: &str, path: &str, body: Option<&str>| -> (String, serde_json::Value) {
+            let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            let raw = match body {
+                Some(b) => format!(
+                    "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}",
+                    b.len()
+                ),
+                None => format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"),
+            };
+            s.write_all(raw.as_bytes()).unwrap();
+            let mut out = String::new();
+            std::io::Read::read_to_string(&mut s, &mut out).unwrap();
+            let (head, json) = out.split_once("\r\n\r\n").unwrap();
+            (head.lines().next().unwrap_or("").to_string(), serde_json::from_str(json).unwrap())
+        };
+        let cue = |v: &serde_json::Value, id: u64| -> serde_json::Value {
+            v["cues"].as_array().unwrap().iter().find(|c| c["id"] == id).unwrap().clone()
+        };
+
+        let body = r#"{"id":2,"effects":[{"kind":"rotate","speed":0.5},{"kind":"mirror","axis":"x"},{"kind":"scale","min":0.01,"max":9}]}"#;
+        let (status, st) = req("POST", "/api/cue_effects", Some(body));
+        assert!(status.contains("200"), "{status}");
+        let fx = cue(&st, 2)["effects"].clone();
+        assert_eq!(fx[0], serde_json::json!({ "kind": "rotate", "speed": 0.5 }));
+        assert_eq!(fx[1], serde_json::json!({ "kind": "mirror", "axis": "x" }));
+        assert_eq!(fx[2]["min"].as_f64(), Some(crate::effects::SCALE_MIN as f64), "clamped");
+        assert!(cue(&st, 1).get("effects").is_none(), "a pad without layers has no effects key");
+
+        let (_, show) = req("GET", "/api/show?name=fx", None);
+        assert_eq!(cue(&show, 2)["effects"], fx);
+        let back = ShowFile::parse(&serde_json::to_vec(&show).unwrap()).unwrap();
+        assert_eq!(back.cues.iter().find(|c| c.id == 2).unwrap().effects.len(), 3);
+
+        let too_many = serde_json::json!({ "id": 2, "effects": vec![serde_json::json!({ "kind": "rotate" }); 9] });
+        let (status, err) = req("POST", "/api/cue_effects", Some(&too_many.to_string()));
+        assert!(status.contains("400"), "{status}");
+        assert!(err["error"].as_str().unwrap().contains("at most"), "{err}");
+        let (status, _) = req("POST", "/api/cue_effects", Some(r#"{"id":999,"effects":[]}"#));
+        assert!(status.contains("400"), "{status}");
+        let (status, _) = req("POST", "/api/cue_effects", Some(r#"{"id":2,"effects":[{"kind":"strobe"}]}"#));
+        assert!(status.contains("400"), "{status}");
+        let inner = state.inner.lock().unwrap();
+        assert_eq!(inner.cues.iter().find(|c| c.id == 2).unwrap().effects.len(), 3, "refused edits change nothing");
+    }
+
+    #[test]
+    fn a_fade_between_two_looks_of_one_pattern_keeps_each_cues_layers() {
+        // T131: same pattern, different layers: the fade still runs, and the
+        // outgoing frame is drawn with the outgoing cue's layers.
+        let state = AppState::new(false, 0);
+        {
+            let mut inner = state.inner.lock().unwrap();
+            let mut look = inner.cues[0].clone();
+            look.id = 12;
+            look.label = "Grid mirrored".into();
+            look.effects = vec![EffectLayer::Mirror { axis: crate::effects::MirrorAxis::Y }];
+            inner.cues.push(look);
+        }
+        state.trigger_cue_by(EventSource::Ui, 1);
+        state.trigger_cue_with_fade(EventSource::Ui, 12, 5_000);
+        let cf = state.inner.lock().unwrap().crossfade.clone().expect("fade between looks");
+        assert_eq!(cf.from_pattern, PatternKind::TestGrid);
+        assert!(cf.from_effects.is_empty());
+        state.trigger_cue_with_fade(EventSource::Ui, 1, 5_000);
+        let cf = state.inner.lock().unwrap().crossfade.clone().expect("fade back");
+        assert_eq!(cf.from_effects.len(), 1, "outgoing look keeps its mirror");
+        // Without layers on either side the old rule stands: same pattern = cut.
+        state.trigger_cue_with_fade(EventSource::Ui, 1, 5_000);
+        assert!(state.inner.lock().unwrap().crossfade.is_none());
     }
 }

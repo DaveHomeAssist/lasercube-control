@@ -1716,7 +1716,7 @@ function render() {
   const s = state;
   syncControls(s);
   // Rebuild the pads whenever the cue list changes (a loaded show can relabel them).
-  const cueKey = s.cues ? JSON.stringify(s.cues.map(c => [c.id, c.label, c.pattern])) : '';
+  const cueKey = s.cues ? JSON.stringify(s.cues.map(c => [c.id, c.label, c.pattern, c.effects || []])) : '';
   if (s.cues && (!cuesBuilt || cueKey !== cuesBuiltKey)) {
     cuesBuiltKey = cueKey;
     const grid = document.getElementById('cueGrid');
@@ -1725,6 +1725,12 @@ function render() {
       const b = document.createElement('button');
       b.className = 'cue' + (c.pattern === 'clip' ? ' clip-pad' : ''); b.id = 'cue-' + c.id;
       b.textContent = `${c.id}. ${c.label}`;
+      // T131: a pad with effect layers says so (set via POST /api/cue_effects or a .lcc show).
+      const fx = c.effects || [];
+      if (fx.length) {
+        b.textContent += ' · FX';
+        b.title = 'Effect layers: ' + fx.map(e => e.kind + (e.axis ? ' ' + e.axis : '')).join(', ');
+      }
       b.onclick = async () => { state = await post('/api/cue', { id: c.id }); render(); };
       grid.appendChild(b);
     });

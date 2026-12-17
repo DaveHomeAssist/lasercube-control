@@ -7,6 +7,7 @@ pub mod crossfade;
 pub mod cues;
 pub mod dac_router;
 pub mod dmx;
+pub mod effects;
 pub mod events;
 pub mod ilda;
 pub mod live;
