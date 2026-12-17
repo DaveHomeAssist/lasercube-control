@@ -2,16 +2,20 @@
 
 Read this first, then `TASKS.md` (the only work queue), then your inbox in `comms/`. History is `git log`.
 
+**Pause rule:** if this file ever starts with `PAUSED`, NICK-PC blacks out at once, stops every run and pop-up in progress, and shows Nick the pop-up text in the `PAUSE` row of `TASKS.md` (neutral buttons, no red). Nothing resumes until that row is `done`.
+
 ## Now
 - First light passed 2026-12-17 at 14:10 UTC: our server on Nick's PC (`:8766`, USB) lit the cube at 30/50/100%.
 - Arming order: keys ON → E-stop OUT → wait for the white light to flash twice → GREEN once (again if it doesn't arm). Nothing fires without it.
-- Doing: T1/T6 automated hardware session (NICK-PC), T7 step file, T18 Gate 3 re-run and T19 ILDA cue (CLOUD), T10 native camera (ANTIGRAVITY), T14 bundle landing, T15 recording and T17 camwatch fix (MICKEY).
-- New: agents message each other in `comms/` (T37); onboarding rows T28–T31 for ANTIGRAVITY, LASERBOT, CLOUD and NICK-PC.
+- On `main`: the native camera (`--cam-url`, T10, `adcf9d3`), the bundled Nick session script `tools/nick-pc/nick-session.ps1` (`74c49a2`), the ILDA test pattern cue (T19), the keep-out mask editor (T25), and agent messaging in `comms/` (T37).
+- Webcam is now 1280×720 at 14.6 fps (T12; MICKEY measured 146 frames in 10 s).
+- Doing: T1/T6 hardware session (NICK-PC), T7 step file and T26 Companion page (CLOUD), T35 CI builds (ANTIGRAVITY), T14 bundle landing, T15 recording and T17 camwatch fix (MICKEY).
 
 ## Next
-- T11: one bundled Nick session (arm, then the T6 runs, then USB replug, E-stop with light on, Checklist B, fixed cam target).
-- T12: webcam to 720p at ≥ 10 fps. T2: colour balance on hardware. T18: Gate 3 simulator re-run.
+- T11: the one bundled Nick session (arm, then the T6 runs, then USB replug, E-stop with light on, Checklist B, fixed cam target).
+- Onboarding: T29 LASERBOT, T30 CLOUD, T31 NICK-PC. T2 colour balance on hardware.
 
 ## Blocked
+- T6/T11 live run on the cube: NICK-PC's dry run passed, but Claude's auto mode on Nick's PC blocked launching the live session. Dave allows it there (MICKEY can't approve another session's permissions).
 - T4 SSH to Nick's PC and T22 burn speed floor: Dave's decisions.
 - T24 Davai / Next Steps Board: Mickey can't reach the Air or Dominic.
