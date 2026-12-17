@@ -9,11 +9,12 @@ Read this first, then `TASKS.md` (the only work queue), then your inbox in `comm
 - Arming order: keys ON → E-stop OUT → wait for the white light to flash twice → GREEN once (again if it doesn't arm). Nothing fires without it.
 - On `main`: the native camera (`--cam-url`, T10, `adcf9d3`), the bundled Nick session script `tools/nick-pc/nick-session.ps1` (`74c49a2`), the ILDA test pattern cue (T19), the keep-out mask editor (T25), and agent messaging in `comms/` (T37).
 - Webcam is now 1280×720 at 14.6 fps (T12; MICKEY measured 146 frames in 10 s).
-- Doing: T1/T6 hardware session (NICK-PC), T7 step file and T26 Companion page (CLOUD), T35 CI builds (ANTIGRAVITY), T14 bundle landing, T15 recording and T17 camwatch fix (MICKEY).
+- Also on `main`: per-diode colour presets (T20), CI builds for macOS and Windows on every code push (T35), README quick start (T27), Companion/QLab templates (T26), LASERBOT's FW 3.7 USB-status note (T33: no documented interlock/latch/temperature read-back).
+- Doing: T1/T6 hardware session (NICK-PC), T7 step file (CLOUD), T32 diode thresholds (LASERBOT), T14 bundle landing, T15 recording and T17 camwatch fix (MICKEY).
 
 ## Next
 - T11: the one bundled Nick session (arm, then the T6 runs, then USB replug, E-stop with light on, Checklist B, fixed cam target).
-- Onboarding: T29 LASERBOT, T30 CLOUD, T31 NICK-PC. T2 colour balance on hardware.
+- Onboarding: T31 NICK-PC (T28 ANTIGRAVITY, T29 LASERBOT, T30 CLOUD done). T2 colour balance on hardware.
 
 ## Blocked
 - T6/T11 live run on the cube: NICK-PC's dry run passed, but Claude's auto mode on Nick's PC blocked launching the live session. Dave allows it there (MICKEY can't approve another session's permissions).
