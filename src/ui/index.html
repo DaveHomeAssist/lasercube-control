@@ -1872,10 +1872,14 @@ function render() {
     if (dragging !== 'clipFps') document.getElementById('clipFps').value = String(Math.round(clip.fps));
     document.getElementById('clipFpsVal').textContent = Math.round(clip.fps);
     const playing = s.pattern === 'clip';
+    const warnings = clip.warnings || []; // T182: big frames, stray colours
     document.getElementById('clipInfo').textContent =
-      `${clip.name} · ${clip.frames} fr · ≤${clip.max_points} pts` + (playing ? ` · ▶ ${s.clip_frame + 1}/${clip.frames}` : '');
+      `${clip.name} · ${clip.frames} fr · ≤${clip.max_points} pts` + (playing ? ` · ▶ ${s.clip_frame + 1}/${clip.frames}` : '') +
+      (warnings.length ? ` · warning: ${warnings.join(' · ')}` : '');
+    document.getElementById('clipInfo').title = warnings.join('\n');
   } else {
     document.getElementById('clipInfo').textContent = clipNote;
+    document.getElementById('clipInfo').title = '';
   }
 
   tick('hudPts', s.point_count, 0);

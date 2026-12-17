@@ -11,8 +11,13 @@
 //! fixed point budget; ILDA frames are played as authored. Every frame still
 //! passes through the SafetyFilter (zones, masks, dimmer, dwell guard) before
 //! it can reach the laser.
+//!
+//! Loading can raise warnings that do not stop the clip (T182): frames over
+//! [`crate::ilda::BIG_FRAME_POINTS`] that will flicker at 25 kpps, colour
+//! indices past the palette, ignored trailing bytes. They travel on
+//! [`Clip::warnings`] and [`ClipSnapshot::warnings`] to the operator.
 
-use crate::ilda::parse_ilda;
+use crate::ilda::{big_frame_warning, parse_ilda, ParseLimits};
 use crate::svg_path::{parse_svg_polylines, Polyline};
 use laser_dac::LaserPoint;
 use serde::{Deserialize, Serialize};
@@ -35,6 +40,8 @@ pub struct Clip {
     pub frames: Vec<Vec<LaserPoint>>,
     pub fps: f32,
     pub files: usize,
+    /// Load warnings for the operator; the clip still plays (T182).
+    pub warnings: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -44,6 +51,7 @@ pub struct ClipSnapshot {
     pub files: usize,
     pub fps: f32,
     pub max_points: usize,
+    pub warnings: Vec<String>,
 }
 
 impl Clip {
@@ -54,6 +62,7 @@ impl Clip {
             files: self.files,
             fps: self.fps,
             max_points: self.frames.iter().map(Vec::len).max().unwrap_or(0),
+            warnings: self.warnings.clone(),
         }
     }
 
@@ -89,17 +98,20 @@ pub fn load_clip(mut files: Vec<ClipFile>, fps: Option<f32>) -> Result<Clip, Str
     files.sort_by_key(|f| sequence_key(&f.name));
 
     let mut frames = Vec::new();
+    let mut warnings = Vec::new();
     // First non-empty ILDA frame name, shown next to the file name.
     let mut title: Option<String> = None;
     for f in &files {
         let lower = f.name.to_ascii_lowercase();
         let bytes = decode_base64(&f.data).map_err(|e| format!("{}: {e}", f.name))?;
         if lower.ends_with(".ild") {
-            let parsed = parse_ilda(&bytes).map_err(|e| format!("{}: {e}", f.name))?;
+            // ParseLimits refuse oversize files before any point is decoded.
+            let parsed = parse_ilda(&bytes, &ParseLimits::default()).map_err(|e| format!("{}: {e}", f.name))?;
             if title.is_none() {
-                title = parsed.iter().map(|fr| fr.name.clone()).find(|n| !n.is_empty());
+                title = parsed.frames.iter().map(|fr| fr.name.clone()).find(|n| !n.is_empty());
             }
-            frames.extend(parsed.into_iter().map(|fr| fr.points));
+            warnings.extend(parsed.warnings.into_iter().map(|w| format!("{}: {w}", f.name)));
+            frames.extend(parsed.frames.into_iter().map(|fr| fr.points));
         } else if lower.ends_with(".svg") {
             let text = String::from_utf8(bytes).map_err(|_| format!("{}: not UTF-8 text", f.name))?;
             let polylines = parse_svg_polylines(&text, 0.5).map_err(|e| format!("{}: {e}", f.name))?;
@@ -118,6 +130,8 @@ pub fn load_clip(mut files: Vec<ClipFile>, fps: Option<f32>) -> Result<Clip, Str
             fr.len()
         ));
     }
+    // Long frames play as authored; the operator is told they will flicker.
+    warnings.extend(big_frame_warning(frames.iter().map(Vec::len)));
     for fr in frames.iter_mut().filter(|fr| fr.is_empty()) {
         fr.push(LaserPoint::blanked(0.0, 0.0));
     }
@@ -135,6 +149,7 @@ pub fn load_clip(mut files: Vec<ClipFile>, fps: Option<f32>) -> Result<Clip, Str
         frames,
         fps: sanitize_fps(fps.unwrap_or(DEFAULT_CLIP_FPS)),
         files: files.len(),
+        warnings,
     })
 }
 
@@ -467,6 +482,34 @@ mod tests {
         .is_err());
         assert_eq!(sanitize_fps(f32::NAN), DEFAULT_CLIP_FPS);
         assert_eq!(sanitize_fps(500.0), 60.0);
+    }
+
+    #[test]
+    fn big_ild_frames_play_as_authored_with_a_flicker_warning() {
+        use crate::ilda::BIG_FRAME_POINTS;
+        let ild = |name: &str, frames: &[usize]| ClipFile { name: name.into(), data: b64(&ilda(frames)) };
+
+        let clip = load_clip(vec![ild("big.ild", &[1_200, 10, 1_001])], None).unwrap();
+        assert_eq!(clip.frames.iter().map(Vec::len).collect::<Vec<_>>(), vec![1_200, 10, 1_001], "not decimated");
+        assert_eq!(clip.warnings.len(), 1, "{:?}", clip.warnings);
+        let w = &clip.warnings[0];
+        assert!(w.starts_with("2 of 3 frames over 1000 points") && w.contains("frame 1, 1200 points"), "{w}");
+        assert_eq!(clip.snapshot().warnings, clip.warnings, "reaches the status API");
+
+        let at_limit = load_clip(vec![ild("ok.ild", &[BIG_FRAME_POINTS, 3])], None).unwrap();
+        assert!(at_limit.warnings.is_empty(), "{:?}", at_limit.warnings);
+        assert!(load_clip(vec![svg_file("still.svg", 0)], None).unwrap().warnings.is_empty());
+
+        // One warning for a whole numbered sequence, frames counted across files.
+        let seq = load_clip(vec![ild("s_2.ild", &[1_500]), ild("s_1.ild", &[5])], None).unwrap();
+        assert_eq!(seq.warnings.len(), 1, "{:?}", seq.warnings);
+        assert!(seq.warnings[0].contains("1 of 2 frames") && seq.warnings[0].contains("frame 2, 1500 points"));
+
+        // Parser warnings name their file.
+        let mut padded = ilda(&[3]);
+        padded.extend_from_slice(&[0; 5]);
+        let clip = load_clip(vec![ClipFile { name: "pad.ild".into(), data: b64(&padded) }], None).unwrap();
+        assert_eq!(clip.warnings, ["pad.ild: ignored 5 byte(s) after the end-of-file header"]);
     }
 
     fn pl(pts: &[(f32, f32)]) -> Polyline {

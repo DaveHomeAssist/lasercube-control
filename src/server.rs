@@ -708,14 +708,19 @@ impl AppState {
                     let mut inner = self.inner.lock().unwrap();
                     inner.clip = Some(Arc::new(clip));
                     inner.clip_started_at = Instant::now();
-                    format!(
+                    let mut msg = format!(
                         "Clip loaded: {} · {} frame{} · {} pts max · {:.0} fps",
                         snap.name,
                         snap.frames,
                         if snap.frames == 1 { "" } else { "s" },
                         snap.max_points,
                         snap.fps
-                    )
+                    );
+                    // T182: load warnings (big frames, stray colours) go to the session log too.
+                    for w in &snap.warnings {
+                        msg.push_str(&format!(" · warning: {w}"));
+                    }
+                    msg
                 }
                 Err(e) => {
                     self.inner.lock().unwrap().last_event = Some(format!("Clip rejected: {e}"));
@@ -744,6 +749,7 @@ impl AppState {
                     frames: clip.frames.clone(),
                     fps,
                     files: clip.files,
+                    warnings: clip.warnings.clone(),
                 }));
                 format!("Clip rate {fps:.0} fps")
             }
