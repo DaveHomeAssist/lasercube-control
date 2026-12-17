@@ -170,7 +170,7 @@ SetSafety @{ brightness_cap = $Ramp[0] }
 
 # ---------- B1: keys ON with software DISARMED -> must be dark ----------
 if ($TL) {
-  Require "KEYS ON (software is still DISARMED):`nTurn both keys ON, release the E-stop, then press the GREEN button on the E-stop box TWICE.`n`nAfter that, is the LaserCube still DARK (no light at all)?`n(Any light -> press NO and hit the E-stop.)" 'light seen while DISARMED (or keys not turned on)' -Cue 'arming_riser' -Keys 'KEYS: OFF -> TURN BOTH ON IN THIS STEP   |   E-STOP: RELEASE IT IN THIS STEP'
+  Require "KEYS ON (software is still DISARMED):`nTurn both keys ON, release the E-stop, then wait for the white light on the E-stop box to flash twice, then press the GREEN button ONCE.`n`nAfter that, is the LaserCube still DARK (no light at all)?`n(Any light -> press NO and hit the E-stop.)" 'light seen while DISARMED (or keys not turned on)' -Cue 'arming_riser' -Keys 'KEYS: OFF -> TURN BOTH ON IN THIS STEP   |   E-STOP: RELEASE IT IN THIS STEP'
   $script:keysOn = $true; $script:estopIn = $false
 } else {
   Require "DRY RUN: do NOT turn the keys on. Leave the E-stop pressed in.`nClick YES to continue the dry run." 'dry run stopped' -Cue 'halftime_groove'
@@ -186,7 +186,7 @@ Require "DARK #1 - E-STOP TEST: press the E-stop NOW.`nDid the light go DARK ins
 if ($TL) { $script:estopIn = $true }
 Blackout 'software disarm after E-stop test' -Silent
 Expect 'DISARMED after E-stop test' { param($s) $s.output_state -eq 'disarmed' }
-Require "Software is now DISARMED. Release the E-stop, then press the GREEN button TWICE.`nDoes it STAY DARK?" 'light came back after E-stop release' -Keys $(if ($TL) { 'KEYS: ON   |   E-STOP: RELEASE IT IN THIS STEP (software stays DISARMED)' } else { '' })
+Require "Software is now DISARMED. Release the E-stop, then wait for the white light to flash twice, then press the GREEN button ONCE.`nDoes it STAY DARK?" 'light came back after E-stop release' -Keys $(if ($TL) { 'KEYS: ON   |   E-STOP: RELEASE IT IN THIS STEP (software stays DISARMED)' } else { '' })
 if ($TL) { $script:estopIn = $false }
 
 # ---------- B3b: software blackout blanks ----------

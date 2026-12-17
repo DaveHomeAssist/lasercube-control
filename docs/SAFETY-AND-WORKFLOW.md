@@ -45,10 +45,12 @@ The cube emits nothing, whatever the software sends, until its hardware interloc
 
 1. Both keys ON.
 2. E-stop pulled OUT.
-3. Press the **GREEN button on the E-stop box twice**.
+3. Wait for the E-stop box's white light to flash twice, then press the **GREEN RESET button once** (single press and release). Rapid or held presses stop it working (LaserCube US manual p. 14). If the cube is still dark a few seconds later, press once more.
 
 Repeat step 3 after every E-stop press and after a USB unplug or power loss. Until it is pressed the cube still enumerates, reads back `output=1` and drains the ring buffer at full rate, so the software and `/api/live` look normal ("Sending light, cube consuming") while the diodes stay off.
 
-Evidence: on Nick's PC every run from 13:20 to 13:59 UTC was dark at 10–100% with three different USB command orders. At 14:10 UTC, after Nick pressed the green button twice, the same server (main 772e757, unchanged USB path) lit the white test grid at 30%, 50% and 100%, confirmed by Dave. Logs: `verification/2026-12-17-green-button`. Earlier "no light" results that day are invalid as hardware evidence.
+Evidence: on Nick's PC every run from 13:20 to 13:59 UTC was dark at 10–100% with three different USB command orders. At 14:10 UTC, after Nick pressed the green button (twice, before the manual's "once, after the white light flashes twice" rule was known), the same server (main 772e757, unchanged USB path) lit the white test grid at 30%, 50% and 100%, confirmed by Dave. Logs: `verification/2026-12-17-green-button`. Earlier "no light" results that day are invalid as hardware evidence.
 
 Every pre-fire pop-up and checklist in `tools/walkthrough` and `tools/nick-pc` includes this step.
+
+What re-latches it (sources: 21 CFR 1040.10(f)(10), LaserCube US manual p. 5): a main power loss and an interlock cycle (STOP pressed, E-stop cable or key off). Not documented either way, still to test: USB unplug, `SET_OUTPUT(0)`, idle or underrun. USB cannot read the latch (`0x81` is only the software output flag). With `--camwatch-log`, `/api/live` sets `latched` after 3 s of lit data with a dark camera; without a camera, the UI asks for this check at ARM.

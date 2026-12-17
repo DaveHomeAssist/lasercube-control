@@ -162,6 +162,58 @@ async function goLive(page) {
       void info;
     }
 
+    // ---- E-stop latch: manual check at ARM without a camera, banner with one ----
+    // The simulator never runs USB, so these responses are patched in the browser:
+    // /api/state claims USB mode, /api/live claims a latched cube.
+    {
+      let camFresh = false;
+      const p2 = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      await p2.route('**/api/state', async route => {
+        const res = await route.fetch();
+        const j = await res.json();
+        j.allow_usb = true;
+        j.live = { ...j.live, usb_allowed: true, cam: camFresh ? { verdict: 'DARK', detail: '', peak: 0, ts: '', age_s: 0.5, stale: false } : undefined };
+        await route.fulfill({ response: res, json: j });
+      });
+      await p2.route('**/api/live', async route => {
+        const res = await route.fetch();
+        const j = await res.json();
+        Object.assign(j, { usb_allowed: true, usb_connected: true, latched: true,
+          verdict: 'No light on camera: press the green RESET button once (after the white light flashes twice)' });
+        await route.fulfill({ response: res, json: j });
+      });
+      await p2.goto(BASE);
+      await p2.waitForFunction(() => document.getElementById('statePill').textContent.length > 0);
+      await api(p2, 'POST', '/api/blackout');
+      await sleep(300);
+      await p2.click('#btnArm');
+      await p2.waitForSelector('#estopDlg[open]', { timeout: 2000 }).catch(() => {});
+      const dlgText = await p2.evaluate(() => { const d = document.getElementById('estopDlg'); return d.open ? d.textContent : ''; });
+      check('No camera: ARM opens the E-stop check', /green RESET button\s+once/.test(dlgText) && /flash twice/.test(dlgText));
+      await p2.click('#estopCancel');
+      await sleep(200);
+      let s = await state(p2);
+      check('Cancel on the E-stop check keeps the console DISARMED', s.output_state === 'disarmed', s.output_state);
+      await p2.click('#btnArm');
+      await p2.waitForSelector('#estopDlg[open]', { timeout: 2000 });
+      await p2.click('#estopOk');
+      s = await waitFor(p2, s => s.output_state === 'armed', 1500);
+      check('Done on the E-stop check ARMs', s.output_state === 'armed', s.output_state);
+      await api(p2, 'POST', '/api/blackout');
+      camFresh = true;
+      await sleep(300);
+      await p2.click('#btnArm');
+      await sleep(300);
+      const opened = await p2.evaluate(() => document.getElementById('estopDlg').open);
+      s = await state(p2);
+      check('Fresh camera: ARM skips the manual check', !opened && s.output_state === 'armed', `dialog=${opened} state=${s.output_state}`);
+      await api(p2, 'POST', '/api/blackout');
+      await p2.waitForFunction(() => document.getElementById('live').classList.contains('latched'), null, { timeout: 2000 }).catch(() => {});
+      const banner = await p2.evaluate(() => ({ cls: document.getElementById('live').classList.contains('latched'), text: document.getElementById('lvVerdict').textContent }));
+      check('Latched cube shows the press-green banner', banner.cls && /press the green RESET button once/.test(banner.text), banner.text);
+      await p2.close();
+    }
+
     // ---- Viewport lock (no page scroll) with the new controls ----
     for (const [w, h] of [[1440, 900], [375, 812], [2560, 720]]) {
       await page.setViewportSize({ width: w, height: h });

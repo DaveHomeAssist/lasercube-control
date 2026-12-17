@@ -38,10 +38,15 @@ pub const V_BLACK: &str = "Sending black (no light in the data)";
 pub const V_WAITING: &str = "Sending light, waiting for the cube's read-back";
 pub const V_STUCK: &str = "Sending light, cube not consuming (buffer stuck)";
 pub const V_CONSUMING: &str =
-    "Sending light, cube consuming — if you see nothing: keys ON, E-stop OUT, interlock re-armed (GREEN button twice)?";
+    "Sending light, cube consuming. If you see nothing: keys ON, E-stop OUT, then press the green RESET button once (after the white light flashes twice)";
 pub const V_CAM_LIGHT: &str = "Sending light, cam sees LIGHT";
-pub const V_CAM_DARK: &str =
-    "Sending light, cam sees nothing (check keys, E-stop, GREEN arm button)";
+pub const V_CAM_DARK: &str = "Sending light, cam sees nothing yet (checking for 3 s)";
+/// Camera has seen no light for [`LATCH_AFTER_MS`] while lit data flows: the
+/// US E-stop box is most likely latched (power loss or interlock cycle).
+pub const V_LATCHED: &str =
+    "No light on camera: press the green RESET button once (after the white light flashes twice)";
+/// Lit data must flow this long with a dark camera before `latched` is set.
+pub const LATCH_AFTER_MS: u64 = 3_000;
 
 /// Latest camera verdict read from the tail of `camwatch.jsonl`.
 #[derive(Clone, Debug, Default, Serialize, PartialEq)]
@@ -118,6 +123,62 @@ pub struct LiveTelemetry {
     /// Latest camera verdict from `--camwatch-log` (absent unless configured).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cam: Option<CamTelemetry>,
+    /// True when lit data has flowed for [`LATCH_AFTER_MS`] and a fresh camera
+    /// reading taken since then is DARK: likely the US E-stop latch. Advisory
+    /// only; never set without a camera.
+    pub latched: bool,
+}
+
+/// Optional camera evidence about emission. Read-only: a sensor never sends
+/// anything to the cube or the session. With no camera ([`NoCamera`]) the
+/// verdict stays USB-only and the UI asks for a manual E-stop check at ARM.
+pub trait EmissionSensor: Send + Sync {
+    /// Newest camera reading, or None when no camera is configured.
+    fn read(&self, now_ms: u64) -> Option<CamTelemetry>;
+}
+
+/// No camera configured.
+#[derive(Debug, Default)]
+pub struct NoCamera;
+
+impl EmissionSensor for NoCamera {
+    fn read(&self, _now_ms: u64) -> Option<CamTelemetry> {
+        None
+    }
+}
+
+/// camwatch's `camwatch.jsonl`, tail-read on every snapshot.
+#[derive(Debug)]
+pub struct CamwatchLog {
+    pub path: std::path::PathBuf,
+}
+
+impl EmissionSensor for CamwatchLog {
+    fn read(&self, now_ms: u64) -> Option<CamTelemetry> {
+        Some(read_camwatch_tail(&self.path, now_ms))
+    }
+}
+
+/// Tracks how long lit data has been flowing, for the latch check.
+#[derive(Debug, Default)]
+pub struct LitClock(Mutex<Option<u64>>);
+
+impl LitClock {
+    /// Ms that lit data has been flowing at `now`, or None (and reset) when it is not.
+    pub fn observe(&self, flowing: bool, now: u64) -> Option<u64> {
+        let mut since = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if flowing {
+            Some(now.saturating_sub(*since.get_or_insert(now)))
+        } else {
+            *since = None;
+            None
+        }
+    }
+}
+
+/// True when the USB-only verdict says lit data is reaching the cube.
+pub fn lit_data_flowing(t: &LiveTelemetry, data_age_ms: Option<u64>) -> bool {
+    matches!(verdict(t, data_age_ms).0, V_CONSUMING | V_WAITING)
 }
 
 /// Pure verdict. `data_age_ms` is how long ago the last USB write happened
@@ -147,24 +208,38 @@ pub fn verdict(t: &LiveTelemetry, data_age_ms: Option<u64>) -> (&'static str, bo
     }
 }
 
-/// Verdict enriched with the camera feed when `--camwatch-log` is configured.
+/// Verdict enriched with the camera feed when a camera is configured.
 /// When output is ON and lit bytes are flowing, merges the fresh camera verdict.
-pub fn combined_verdict(t: &LiveTelemetry, data_age_ms: Option<u64>) -> (String, bool) {
+/// `lit_for_ms` is how long lit data has been flowing (None = not flowing).
+/// Returns the line, whether it is a real fault, and whether the cube looks latched.
+pub fn combined_verdict(
+    t: &LiveTelemetry,
+    data_age_ms: Option<u64>,
+    lit_for_ms: Option<u64>,
+) -> (String, bool, bool) {
     let (base, fault) = verdict(t, data_age_ms);
     if matches!(base, V_CONSUMING | V_WAITING) {
         if let Some(cam) = &t.cam {
             if !cam.stale {
                 if cam.verdict.starts_with("LIGHT") {
-                    return (V_CAM_LIGHT.to_string(), false);
+                    return (V_CAM_LIGHT.to_string(), false, false);
                 }
                 if cam.verdict == "DARK" {
-                    return (V_CAM_DARK.to_string(), false);
+                    // Only a DARK frame taken after the light started counts,
+                    // and only once the light has flowed for LATCH_AFTER_MS.
+                    let cam_age_ms = (cam.age_s * 1000.0) as u64;
+                    let latched = lit_for_ms
+                        .is_some_and(|lit| lit >= LATCH_AFTER_MS && cam_age_ms < lit);
+                    if latched {
+                        return (V_LATCHED.to_string(), false, true);
+                    }
+                    return (V_CAM_DARK.to_string(), false, false);
                 }
-                return (format!("Sending light, cam: {}", cam.verdict), false);
+                return (format!("Sending light, cam: {}", cam.verdict), false, false);
             }
         }
     }
-    (base.to_string(), fault)
+    (base.to_string(), fault, false)
 }
 
 /// Convert a civil date (year, month 1..12, day 1..31) to days since 1970-01-01.
@@ -636,7 +711,7 @@ mod tests {
         let (line, fault) = verdict(&connected_lit(), Some(10));
         assert_eq!(line, V_CONSUMING);
         assert!(!fault);
-        assert!(line.contains("E-stop") && line.contains("interlock") && line.contains("GREEN"));
+        assert!(line.contains("E-stop") && line.contains("green RESET button once"));
     }
 
     fn status(free: u32) -> CubeStatus {
@@ -748,7 +823,7 @@ mod tests {
         };
 
         // Absent cam keeps existing verdict.
-        let (v, f) = combined_verdict(&base, Some(50));
+        let (v, f, _) = combined_verdict(&base, Some(50), Some(10_000));
         assert_eq!(v, V_CONSUMING);
         assert!(!f);
 
@@ -762,7 +837,7 @@ mod tests {
             age_s: 1.0,
             stale: false,
         });
-        let (v, f) = combined_verdict(&with_light, Some(50));
+        let (v, f, _) = combined_verdict(&with_light, Some(50), Some(10_000));
         assert_eq!(v, V_CAM_LIGHT);
         assert!(!f);
 
@@ -776,16 +851,93 @@ mod tests {
             age_s: 1.5,
             stale: false,
         });
-        let (v, f) = combined_verdict(&with_dark, Some(50));
-        assert_eq!(v, V_CAM_DARK);
-        assert!(!f);
+        let (v, f, latched) = combined_verdict(&with_dark, Some(50), Some(1_000));
+        assert_eq!(v, V_CAM_DARK, "under 3 s of light: still checking");
+        assert!(!f && !latched);
 
         // Stale cam falls back to USB-only consuming verdict.
         let mut with_stale = with_dark.clone();
         with_stale.cam.as_mut().unwrap().stale = true;
         with_stale.cam.as_mut().unwrap().age_s = 8.0;
-        let (v, f) = combined_verdict(&with_stale, Some(50));
+        let (v, f, _) = combined_verdict(&with_stale, Some(50), Some(10_000));
         assert_eq!(v, V_CONSUMING);
         assert!(!f);
+    }
+
+    fn dark_cam(age_s: f64) -> CamTelemetry {
+        CamTelemetry {
+            verdict: "DARK".into(),
+            detail: String::new(),
+            peak: 0,
+            ts: String::new(),
+            age_s,
+            stale: false,
+        }
+    }
+
+    #[test]
+    fn latched_after_three_seconds_of_dark_camera_with_lit_data() {
+        let t = LiveTelemetry { cam: Some(dark_cam(0.5)), ..connected_lit() };
+        let (v, f, latched) = combined_verdict(&t, Some(10), Some(LATCH_AFTER_MS));
+        assert_eq!(v, V_LATCHED);
+        assert!(latched && !f, "latch is advisory, never a fault");
+        assert!(v.contains("green RESET button once") && v.contains("white light flashes twice"));
+
+        // Under 3 s of light: still checking.
+        let (v, _, latched) = combined_verdict(&t, Some(10), Some(LATCH_AFTER_MS - 1));
+        assert_eq!(v, V_CAM_DARK);
+        assert!(!latched);
+    }
+
+    #[test]
+    fn latch_ignores_camera_frames_older_than_the_light() {
+        // The newest DARK frame is 4 s old but the light started 3.5 s ago:
+        // it says nothing about the current light.
+        let t = LiveTelemetry { cam: Some(dark_cam(4.0)), ..connected_lit() };
+        let (v, _, latched) = combined_verdict(&t, Some(10), Some(3_500));
+        assert_eq!(v, V_CAM_DARK);
+        assert!(!latched);
+    }
+
+    #[test]
+    fn latch_needs_a_fresh_camera_and_lit_data() {
+        // No camera: USB-only verdict, never latched.
+        let (v, _, latched) = combined_verdict(&connected_lit(), Some(10), Some(60_000));
+        assert_eq!(v, V_CONSUMING);
+        assert!(!latched);
+        // Stale camera: same.
+        let mut stale = dark_cam(9.0);
+        stale.stale = true;
+        let t = LiveTelemetry { cam: Some(stale), ..connected_lit() };
+        assert!(!combined_verdict(&t, Some(10), Some(60_000)).2);
+        // Black data: not latched even with a dark camera.
+        let t = LiveTelemetry { cam: Some(dark_cam(0.5)), peak_r: 0, ..connected_lit() };
+        let (v, _, latched) = combined_verdict(&t, Some(10), Some(60_000));
+        assert_eq!(v, V_BLACK);
+        assert!(!latched);
+        // Camera sees light: not latched.
+        let mut light = dark_cam(0.5);
+        light.verdict = "LIGHT(beam)".into();
+        let t = LiveTelemetry { cam: Some(light), ..connected_lit() };
+        assert!(!combined_verdict(&t, Some(10), Some(60_000)).2);
+    }
+
+    #[test]
+    fn lit_clock_counts_while_flowing_and_resets() {
+        let c = LitClock::default();
+        assert_eq!(c.observe(true, 1_000), Some(0));
+        assert_eq!(c.observe(true, 4_500), Some(3_500));
+        assert_eq!(c.observe(false, 5_000), None);
+        assert_eq!(c.observe(true, 6_000), Some(0));
+        assert!(lit_data_flowing(&connected_lit(), Some(10)));
+        assert!(!lit_data_flowing(&LiveTelemetry { peak_r: 0, ..connected_lit() }, Some(10)));
+    }
+
+    #[test]
+    fn sensors_no_camera_and_camwatch_log() {
+        assert_eq!(NoCamera.read(0), None);
+        let missing = CamwatchLog { path: std::env::temp_dir().join("lc-no-such-camwatch.jsonl") };
+        let r = missing.read(0).unwrap();
+        assert!(r.stale);
     }
 }

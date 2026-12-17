@@ -42,7 +42,7 @@ One plain-English line, checked in this order (`live::verdict`):
 | Sending black (no light in the data) | every R/G/B byte sent in the last ~1 s is 0 | no |
 | Sending light, waiting for the cube's read-back | lit data, fewer than two status reads so far | no |
 | Sending light, cube not consuming (buffer stuck) | lit data, ring free space unchanged between reads | yes |
-| Sending light, cube consuming — if you see nothing: keys ON, E-stop OUT, interlock re-armed (GREEN button twice)? | lit data and the cube is draining its buffer | no |
+| Sending light, cube consuming. If you see nothing: keys ON, E-stop OUT, then press the green RESET button once (after the white light flashes twice) | lit data and the cube is draining its buffer | no |
 
 `fault` is true only for the two red rows. The UI uses the neutral colour for
 everything else, and red for `last_usb_error` text.
@@ -66,6 +66,7 @@ everything else, and red for `last_usb_error` text.
 | `last_usb_error`, `last_usb_error_at_ms`, `last_usb_error_age_ms` | last USB or read-back error, when it happened (Unix ms) and how long ago |
 | `updated_at_ms` | Unix ms of the last telemetry update |
 | `last_write_at_ms`, `data_age_ms` | Unix ms of the last USB data write, and its age when served |
+| `latched` | `true` when lit data has flowed for 3 s and a fresh camera frame taken since then reads `DARK`: most likely the US E-stop latch. Advisory, never a fault; always `false` without a camera |
 | `cam` | Optional object present only when `--camwatch-log PATH` is passed: `verdict`, `detail`, `peak`, `ts`, `age_s`, `stale` (`true` if older than 5 s). Read by tailing only the last 4 KiB of `camwatch.jsonl` (non-blocking, no lock on the output path). |
 
 ## Combining USB telemetry with camwatch (`--camwatch-log`)
@@ -73,7 +74,10 @@ everything else, and red for `last_usb_error` text.
 When `lasercube-control serve` is started with `--camwatch-log PATH`, `GET /api/live` includes the `cam` object and folds a fresh (`<= 5 s`) camera verdict into the main verdict line while output is ON and lit bytes are flowing:
 
 - `Sending light, cam sees LIGHT` (cam reports `LIGHT`)
-- `Sending light, cam sees nothing (check keys, E-stop, GREEN arm button)` (cam reports `DARK`)
+- `Sending light, cam sees nothing yet (checking for 3 s)` (cam reports `DARK`, light flowing under 3 s, or the newest frame is older than the light)
+- `No light on camera: press the green RESET button once (after the white light flashes twice)` (cam reports `DARK` for a frame taken after lit data has flowed 3 s; sets `latched: true` and the UI turns the line amber)
+
+The camera sits behind the `EmissionSensor` trait in `src/live.rs` (`CamwatchLog`, or `NoCamera` when `--camwatch-log` is not given). With no fresh camera reading in USB mode, the UI shows a manual E-stop check before ARM instead.
 
 ### Running camwatch beside the server on Nick's PC (Windows)
 
