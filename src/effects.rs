@@ -16,8 +16,11 @@
 //!   that would take the frame past [`MAX_EFFECT_POINTS`] is skipped, which
 //!   keeps a 25 kpps frame at or above the 20 Hz flicker floor.
 //! - Colour cycle only moves lit points through the colours already present
-//!   in the frame, scaled so no channel exceeds that point's own brightest
-//!   channel. Intensity is never changed. No layer raises brightness.
+//!   in the frame, scaled down uniformly so that at every point no channel
+//!   exceeds the point's own brightest channel AND the channel sum (total
+//!   optical power) does not exceed the point's own sum: a red point taking
+//!   white comes out a third-brightness white. Intensity is never changed.
+//!   No layer raises brightness, per point or per frame.
 //! - The stack is empty by default, and an empty stack returns the frame
 //!   unchanged, byte for byte.
 
@@ -324,8 +327,10 @@ fn mirror(pts: Vec<LaserPoint>, axis: MirrorAxis) -> Vec<LaserPoint> {
 
 /// Move every lit point `phase` of the way round the frame's own palette
 /// (distinct lit colours in order of first appearance). The new colour is
-/// scaled down if needed so its brightest channel never exceeds the point's
-/// own brightest channel; intensity and blanked points are left alone.
+/// scaled down uniformly by `min(1, own max / new max, own sum / new sum)`, so
+/// neither its brightest channel nor its r+g+b total exceeds the point's own.
+/// Intensity and blanked points are left alone. A point whose new colour
+/// would round to black keeps its own colour (dimming to dark is not a cycle).
 fn colour_cycle(pts: &mut [LaserPoint], phase: f32) {
     let mut palette: Vec<(u16, u16, u16)> = Vec::new();
     let mut index: HashMap<(u16, u16, u16), usize> = HashMap::new();
@@ -346,18 +351,27 @@ fn colour_cycle(pts: &mut [LaserPoint], phase: f32) {
     for p in pts.iter_mut().filter(|p| is_lit(p)) {
         let Some(&i) = index.get(&(p.r, p.g, p.b)) else { continue };
         let (r, g, b) = palette[(i + shift) % len];
-        let cap = p.r.max(p.g).max(p.b) as u32;
-        let peak = r.max(g).max(b) as u32;
-        let fit = |v: u16| -> u16 {
-            if peak > cap {
-                (v as u32 * cap / peak) as u16
-            } else {
-                v
-            }
-        };
-        p.r = fit(r);
-        p.g = fit(g);
-        p.b = fit(b);
+        let own_max = p.r.max(p.g).max(p.b) as u64;
+        let own_sum = p.r as u64 + p.g as u64 + p.b as u64;
+        let new_max = r.max(g).max(b) as u64;
+        let new_sum = r as u64 + g as u64 + b as u64;
+        // Uniform scale num/den = min(1, own_max/new_max, own_sum/new_sum);
+        // flooring each channel keeps both the max and the sum at or under.
+        let (mut num, mut den) = (1u64, 1u64);
+        if own_max * den < new_max * num {
+            (num, den) = (own_max, new_max);
+        }
+        if own_sum * den < new_sum * num {
+            (num, den) = (own_sum, new_sum);
+        }
+        let fit = |v: u16| (v as u64 * num / den) as u16;
+        let (nr, ng, nb) = (fit(r), fit(g), fit(b));
+        if nr == 0 && ng == 0 && nb == 0 {
+            continue;
+        }
+        p.r = nr;
+        p.g = ng;
+        p.b = nb;
     }
 }
 
@@ -418,13 +432,18 @@ mod tests {
                 }
                 let cap = a.r.max(a.g).max(a.b);
                 assert!(b.r <= cap && b.g <= cap && b.b <= cap, "{a:?} -> {b:?}");
+                let sum = |p: &LaserPoint| p.r as u32 + p.g as u32 + p.b as u32;
+                assert!(sum(b) <= sum(a), "total power up: {a:?} -> {b:?}");
                 assert_eq!(b.intensity, a.intensity);
                 assert!(is_lit(b));
             }
         }
-        // Green (max 20000) taking white is scaled down to 20000 white.
+        // Green (20000 total) taking white: a 20000-total white, not 3 x 20000.
         let out = colour_cycle_at(&pts, 0.4);
-        assert_eq!((out[1].r, out[1].g, out[1].b), (20000, 20000, 20000));
+        assert_eq!((out[1].r, out[1].g, out[1].b), (6666, 6666, 6666));
+        // Red taking white: a third-brightness white (same total as the red).
+        let out = colour_cycle_at(&pts, 0.7);
+        assert_eq!((out[0].r, out[0].g, out[0].b), (21845, 21845, 21845));
     }
 
     fn colour_cycle_at(pts: &[LaserPoint], phase: f32) -> Vec<LaserPoint> {

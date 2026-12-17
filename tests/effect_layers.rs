@@ -114,6 +114,11 @@ fn max_channel(p: &LaserPoint) -> u16 {
     p.r.max(p.g).max(p.b)
 }
 
+/// r + g + b: the point's total optical power, before the intensity scale.
+fn channel_sum(p: &LaserPoint) -> u32 {
+    p.r as u32 + p.g as u32 + p.b as u32
+}
+
 /// Largest distance the galvo travels into a lit point (from the previous
 /// point, lit or blanked; the frame wrap counts too). Stricter than
 /// `max_lit_step`: a blanked point far away followed by a lit one is a lit line.
@@ -197,13 +202,17 @@ fn no_channel_or_intensity_above_the_base_cue() {
                         );
                     }
                     // Every lit colour is one of the cue's own colours, or one
-                    // scaled down to fit a dimmer point.
+                    // scaled down uniformly (same hue, never up) to fit a dimmer
+                    // point. Two colour-cycle layers scale twice, so allow a few
+                    // units of integer rounding per channel.
                     for p in out.iter().filter(|p| is_lit(p)) {
-                        let m = max_channel(p) as u32;
+                        let m = max_channel(p) as i64;
                         let own = palette.iter().any(|&(r, g, b)| {
-                            let pm = r.max(g).max(b) as u32;
-                            let fit = |v: u16| if pm > m { (v as u32 * m / pm) as u16 } else { v };
-                            (fit(r), fit(g), fit(b)) == (p.r, p.g, p.b)
+                            let pm = r.max(g).max(b) as i64;
+                            pm >= m
+                                && [(p.r, r), (p.g, g), (p.b, b)]
+                                    .iter()
+                                    .all(|&(o, c)| (o as i64 * pm - c as i64 * m).abs() <= 3 * pm)
                         });
                         assert!(own, "{kind:?} {name} t={t}: colour {:?} is not the cue's own", (p.r, p.g, p.b));
                     }
@@ -229,6 +238,12 @@ fn no_channel_or_intensity_above_the_base_cue() {
                             let src = source(i).unwrap_or_else(|| panic!("{kind:?} {name}: lit transit point {i}"));
                             assert!(is_lit(src), "{kind:?} {name}: point {i} lit from a blanked source");
                             assert!(max_channel(p) <= max_channel(src), "{kind:?} {name} t={t}: point {i} brighter");
+                            assert!(
+                                channel_sum(p) <= channel_sum(src),
+                                "{kind:?} {name} t={t}: point {i} total power {} > its own {}",
+                                channel_sum(p),
+                                channel_sum(src)
+                            );
                             assert!(p.intensity <= src.intensity, "{kind:?} {name} t={t}: point {i} intensity up");
                         }
                     }
@@ -242,7 +257,8 @@ fn no_channel_or_intensity_above_the_base_cue() {
 fn colour_cycle_really_cycles_and_dims_never_brightens() {
     // The test grid has white, green, blue, red, cyan and yellow sides: over a
     // cycle some red point must take another colour, and no point may come out
-    // with a brighter channel than its own brightest one.
+    // with a brighter channel than its own brightest one, or with more total
+    // power (r + g + b) than it had.
     let base = generate_pattern(PatternKind::TestGrid, 0.0);
     let layer = [EffectLayer::ColourCycle { speed: 1.0 }];
     let mut changed = false;
@@ -252,7 +268,8 @@ fn colour_cycle_really_cycles_and_dims_never_brightens() {
         for (a, b) in base.iter().zip(&out) {
             assert_eq!((a.x, a.y, a.intensity), (b.x, b.y, b.intensity));
             if is_lit(a) {
-                assert!(max_channel(b) <= max_channel(a));
+                assert!(max_channel(b) <= max_channel(a), "{a:?} -> {b:?}");
+                assert!(channel_sum(b) <= channel_sum(a), "total power up: {a:?} -> {b:?}");
                 changed |= (a.r, a.g, a.b) != (b.r, b.g, b.b);
             } else {
                 assert_eq!(a, b);
@@ -260,6 +277,30 @@ fn colour_cycle_really_cycles_and_dims_never_brightens() {
         }
     }
     assert!(changed, "colour cycle never changed a colour");
+
+    // Palette order white, green, blue, red, cyan, yellow: halfway round, the
+    // red side takes white, dimmed to the red's own total (a third each).
+    let out = apply_effects(base.clone(), &layer, 0.55);
+    let mut reds = 0;
+    for (a, b) in base.iter().zip(&out) {
+        if is_lit(a) && (a.r, a.g, a.b) == (65535, 0, 0) {
+            assert_eq!((b.r, b.g, b.b), (21845, 21845, 21845), "red -> white must be dimmed");
+            assert!(channel_sum(b) <= 65535);
+            reds += 1;
+        }
+    }
+    assert!(reds > 0);
+
+    // The same in 8-bit terms: (255, 0, 0) taking (255, 255, 255) comes out
+    // (85, 85, 85), total 255, not 765.
+    let frame = vec![
+        LaserPoint::new(-0.2, 0.0, 255, 0, 0, 65535),
+        LaserPoint::new(0.2, 0.0, 255, 255, 255, 65535),
+    ];
+    let out = apply_effects(frame.clone(), &[EffectLayer::ColourCycle { speed: 1.0 }], 0.5);
+    assert_eq!((out[0].r, out[0].g, out[0].b), (85, 85, 85));
+    assert!(channel_sum(&out[0]) <= 255);
+    assert_eq!((out[1].r, out[1].g, out[1].b), (255, 0, 0), "white -> red is already dimmer");
 }
 
 #[test]
