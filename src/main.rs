@@ -2,6 +2,7 @@ mod burn;
 mod cam;
 mod clip;
 mod color_presets;
+mod pause;
 mod cues;
 mod events;
 mod ilda;

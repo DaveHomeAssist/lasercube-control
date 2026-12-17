@@ -132,6 +132,10 @@ pub struct LiveTelemetry {
     /// the green RESET again after `SET_OUTPUT(0)`. Advisory only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub relatch_risk: Option<String>,
+    /// The project PAUSED flag ([`crate::pause`]): the console shows it and
+    /// keeps ARM disabled. Read-only; Dave sets and clears it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paused: Option<String>,
 }
 
 /// Relatch note shown in `/api/live` after a hard blackout (T59).

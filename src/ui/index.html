@@ -74,6 +74,11 @@
   }
   .live.fault .live-verdict b { color: var(--red); }
   .live.latched .live-verdict b { color: var(--amber); }
+  /* PAUSED (T69): amber, never red; the reason replaces the verdict line. */
+  .live.paused { box-shadow: inset 0 -2px 0 var(--amber), inset 0 2px 0 var(--amber); background: var(--amber-dim); }
+  .live.paused .live-verdict b { color: var(--amber); }
+  @media (max-width: 720px) { .live.paused .live-verdict b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; } }
+  .live.paused .live-verdict .label { color: var(--amber); }
   #maskList .mask-cell { min-width: 0; width: 100%; }
   #maskList .mask-del { padding: 2px 0; }
   /* Manual E-stop check at ARM (USB mode with no fresh camera). */
@@ -1210,7 +1215,18 @@ function estopCheck() {
     document.getElementById('estopCancel').focus();
   });
 }
+// PAUSED (T69): set by Dave in STATUS.md or a PAUSED file, reported by /api/live.
+// While paused the console shows the reason and keeps ARM disabled from DISARMED.
+// BLACKOUT and everything already armed are untouched.
+let pausedReason = null;
+function syncPauseArm() {
+  const arm = document.getElementById('btnArm');
+  const block = !!pausedReason && (!state || state.output_state === 'disarmed');
+  arm.disabled = block;
+  arm.title = block ? 'Paused: ' + pausedReason + ' ARM stays disabled until the PAUSED line is cleared.' : '';
+}
 document.getElementById('btnArm').onclick = async () => {
+  if (pausedReason && (!state || state.output_state === 'disarmed')) return;
   if (needsEstopCheck(state) && !(await estopCheck())) return;
   state = await post('/api/arm_step'); render();
 };
@@ -1533,7 +1549,9 @@ function decorate(s) {
   const head = document.getElementById('stageMsgHead');
   const sub = document.getElementById('stageMsgSub');
   if (st === 'armed') { head.textContent = 'Armed'; sub.textContent = 'Output blanked · Laser On ready'; }
+  else if (pausedReason) { head.textContent = 'Paused'; sub.textContent = 'ARM disabled'; }
   else { head.textContent = 'Disarmed'; sub.textContent = 'Output blanked'; }
+  syncPauseArm();
 
   document.getElementById('tLink').textContent = s.allow_usb ? (s.usb.connected ? 'USB UP' : 'USB DOWN') : 'SIM';
 
@@ -1816,7 +1834,12 @@ function renderLive(t) {
   renderCamTile(t);
   document.getElementById('live').classList.toggle('fault', !!t.fault);
   document.getElementById('live').classList.toggle('latched', !!t.latched);
-  el('lvVerdict').textContent = t.verdict;
+  const wasPaused = pausedReason;
+  pausedReason = t.paused || null;
+  document.getElementById('live').classList.toggle('paused', !!pausedReason);
+  el('lvVerdict').textContent = pausedReason ? pausedReason.replace(/^PAUSED[:\s-]*/, 'PAUSED: ') : t.verdict;
+  el('lvVerdict').title = pausedReason || '';
+  if (wasPaused !== pausedReason && state) render(); else syncPauseArm();
   el('lvUsb').textContent = !t.usb_allowed ? 'SIM' : t.usb_connected ? 'Connected' : 'Not connected';
   el('lvOut').textContent = t.cube_output_enabled == null ? '-' : t.cube_output_enabled ? 'ON' : 'OFF';
   for (const [k, sw, rgb] of [['r', 'lvSwR', c => `rgb(${c},0,0)`], ['g', 'lvSwG', c => `rgb(0,${c},0)`], ['b', 'lvSwB', c => `rgb(0,0,${c})`]]) {

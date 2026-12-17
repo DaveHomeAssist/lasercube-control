@@ -601,6 +601,8 @@ impl AppState {
         snap.fault = fault;
         snap.latched = latched;
         snap.relatch_risk = self.relatch_risk(&snap, now);
+        // PAUSED is about the real cube: the simulator stays usable (same rule as the runner, T68).
+        snap.paused = if self.allow_usb { crate::pause::pause_reason() } else { None };
         snap
     }
 
