@@ -239,5 +239,5 @@ In `--prompter window` the REMAIN cell counts the time estimate down live (`-m:s
 
 ## Safety receipt (T92)
 
-Every run (dry runs too) writes `receipt.json` and `receipt.md` into its evidence folder, next to `report.md`. They hold the walkthrough, operator, mode, start and end UTC, result and reason, and every check with its question, answer, stage and answer time. They also hold each blackout with its time, the `/api/live` camera and relatch readings the runner logged, and any local PAUSED line found when the run ended. The JSON format is `lasercube-safety-receipt` v1 (`src/walkthrough/receipt.rs`).
+Every run (dry runs too) writes `receipt.json` and `receipt.md` into its evidence folder, next to `report.md`. They hold the walkthrough, operator, mode, start and end UTC, result and reason, and every check with its question, answer, stage and answer time. They also hold each blackout with its time, the `/api/live` camera and relatch readings the runner logged, and whether the project was PAUSED when the run ended. It records the state and which file said so, never the reason text, because that can hold personal details. The JSON format is `lasercube-safety-receipt` v1 (`src/walkthrough/receipt.rs`).
 

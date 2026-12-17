@@ -46,8 +46,12 @@ pub struct Receipt {
     /// `/api/live` readings the runner logged (camera verdicts, relatch probes).
     pub live_verdicts: Vec<Stamped>,
     pub blackouts: Vec<Stamped>,
-    /// PAUSED lines found in local STATUS.md / PAUSED files when the receipt was written; empty = clear.
-    pub paused: Vec<String>,
+    /// PAUSED when the receipt was written (local STATUS.md / PAUSED file).
+    /// State only: the free-text reason is never copied, since it can hold
+    /// personal details that must not land in `docs/verification`.
+    pub paused: bool,
+    /// Which sources said PAUSED (file names only, e.g. `local STATUS.md`).
+    pub paused_sources: Vec<String>,
 }
 
 fn split(line: &str) -> Option<(&str, f64, &str)> {
@@ -60,9 +64,9 @@ fn split(line: &str) -> Option<(&str, f64, &str)> {
     Some((clock, secs.trim().parse().ok()?, msg))
 }
 
-/// Builds the receipt from an evidence folder. `paused` is passed in so the
-/// caller decides where to look (tests pass a fixed list).
-pub fn build(dir: &Path, paused: Vec<String>) -> Result<Receipt, String> {
+/// Builds the receipt from an evidence folder. `paused_sources` (source
+/// names, no reasons) is passed in so the caller decides where to look.
+pub fn build(dir: &Path, paused_sources: Vec<String>) -> Result<Receipt, String> {
     let tl = std::fs::read_to_string(dir.join("timeline.txt")).map_err(|e| format!("{}: {e}", dir.join("timeline.txt").display()))?;
     let result: Value = std::fs::read_to_string(dir.join("result.json"))
         .ok()
@@ -77,7 +81,8 @@ pub fn build(dir: &Path, paused: Vec<String>) -> Result<Receipt, String> {
         result: result["result"].as_str().unwrap_or("no result").into(),
         reason: result["reason"].as_str().unwrap_or("").into(),
         end_utc: result["finished_utc"].as_str().unwrap_or("").into(),
-        paused,
+        paused: !paused_sources.is_empty(),
+        paused_sources,
         ..Default::default()
     };
     let mut stage = String::new();
@@ -156,7 +161,7 @@ pub fn markdown(r: &Receipt) -> String {
     o.push_str(&format!("| Start (UTC) | {} |\n| End (UTC) | {} |\n", r.start_utc, r.end_utc));
     o.push_str(&format!(
         "| PAUSED | {} |\n\n",
-        if r.paused.is_empty() { "🟢 clear".to_string() } else { format!("🔴 {}", cell(&r.paused.join(" · "))) }
+        if r.paused { format!("🔴 yes ({})", cell(&r.paused_sources.join(", "))) } else { "🟢 no".to_string() }
     ));
     o.push_str("## Checks\n\n| # | Stage | Question | Answer | Asked (UTC) | Took | Status |\n|---|---|---|---|---|---|---|\n");
     for c in &r.checks {
@@ -199,18 +204,19 @@ pub fn markdown(r: &Receipt) -> String {
 }
 
 /// Write `receipt.json` and `receipt.md` into `dir`.
-pub fn write(dir: &Path, paused: Vec<String>) -> Result<Receipt, String> {
-    let r = build(dir, paused)?;
+pub fn write(dir: &Path, paused_sources: Vec<String>) -> Result<Receipt, String> {
+    let r = build(dir, paused_sources)?;
     let json = serde_json::to_vec_pretty(&r).map_err(|e| e.to_string())?;
     std::fs::write(dir.join("receipt.json"), json).map_err(|e| e.to_string())?;
     std::fs::write(dir.join("receipt.md"), markdown(&r)).map_err(|e| e.to_string())?;
     Ok(r)
 }
 
-/// PAUSED lines from local files above `start` (no network), for the receipt.
-pub fn local_pause_lines(start: &Path) -> Vec<String> {
+/// Sources (names only, never the reason text) that say PAUSED in local
+/// files above `start`, no network.
+pub fn local_pause_sources(start: &Path) -> Vec<String> {
     match super::pause::find_root(start) {
-        Some(root) => super::pause::check(&root, false).paused.into_iter().map(|(src, line)| format!("{src}: {line}")).collect(),
+        Some(root) => super::pause::check(&root, false).paused.into_iter().map(|(src, _reason)| src).collect(),
         None => Vec::new(),
     }
 }
@@ -248,7 +254,9 @@ mod tests {
     #[test]
     fn receipt_holds_every_check_blackout_and_verdict_and_round_trips() {
         let d = folder("rt");
-        let r = write(&d, vec!["STATUS.md: PAUSED: test".into()]).unwrap();
+        let r = write(&d, vec!["local STATUS.md".into()]).unwrap();
+        assert!(r.paused);
+        assert_eq!(r.paused_sources, vec!["local STATUS.md".to_string()]);
         assert_eq!(r.title, "LaserCube first light (venue) (venue-first-light)");
         assert_eq!(r.operator, "Operator");
         assert_eq!(r.result, "stopped");
@@ -266,7 +274,29 @@ mod tests {
         assert_eq!(back, r);
         assert_eq!(back.format, FORMAT);
         let md = std::fs::read_to_string(d.join("receipt.md")).unwrap();
-        assert!(md.contains("🔴 STOPPED") && md.contains("🔴 STATUS.md: PAUSED: test") && md.contains("| 2 | STOP TESTS | Did the light go OUT? | No |"), "{md}");
+        assert!(md.contains("🔴 STOPPED") && md.contains("| PAUSED | 🔴 yes (local STATUS.md) |") && md.contains("| 2 | STOP TESTS | Did the light go OUT? | No |"), "{md}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn receipt_records_pause_state_but_never_the_reason_text() {
+        let root = std::env::temp_dir().join(format!("lc-receipt-pause-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("STATUS.md"), "PAUSED: private reason SECRET-XYZ\n\n# STATUS.md\n").unwrap();
+        let sources = local_pause_sources(&root);
+        assert!(!sources.is_empty(), "PAUSED found");
+        assert!(sources.iter().all(|s| !s.contains("SECRET-XYZ")), "{sources:?}");
+        let d = folder("nopriv");
+        write(&d, sources).unwrap();
+        let json = std::fs::read_to_string(d.join("receipt.json")).unwrap();
+        let md = std::fs::read_to_string(d.join("receipt.md")).unwrap();
+        assert!(json.contains("\"paused\": true"), "{json}");
+        assert!(!json.contains("SECRET-XYZ") && !md.contains("SECRET-XYZ"), "reason text leaked");
+        // Clear: no sources, paused false.
+        std::fs::write(root.join("STATUS.md"), "# STATUS.md\n").unwrap();
+        assert!(local_pause_sources(&root).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&d);
     }
 }
