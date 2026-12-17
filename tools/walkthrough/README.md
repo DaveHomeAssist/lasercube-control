@@ -90,7 +90,7 @@ A string that is exactly one template keeps its number type.
 | `start_server` / `stop_server` | | `serve` on the run's port (`--allow-usb` only with `--hardware`) |
 | `expect` | `what`, `state {output_state, usb_connected, brightness_cap}`, `wait_ms` | Fails the run unless the state matches (`usb_connected` is skipped in the simulator) |
 | `expect_log` | `what`, `pattern`, `min_count` | Server log must contain the pattern |
-| `laser_on` | `cap`, `cue_id` (1 = Test Grid) | Cue, cap, ARM, LASER ON, then verified |
+| `laser_on` | `cap`, `cue_id` (1 = Test Grid) | Cue, cap, ARM, LASER ON, then verified. Already LASER ON: only cue and cap change (no ARM step, nothing toggles USB output) |
 | `try_laser_on` | | ARM + LASER ON with no expectation (to prove a refusal) |
 | `set_safety` | `changes` | Safety config fields, read back |
 | `save_safety` / `restore_safety` | `name` / `from`, `keys` | Snapshot and restore safety fields |
@@ -102,6 +102,7 @@ A string that is exactly one template keeps its number type.
 | `gate` | `steps`, `stop`, `cue`, `dry_steps`, `set_physical` | One hands-on pop-up for a batch of steps, no timeout. Blacks out first if the software is not DISARMED. Windows pop-ups use `tools/nick-pc/nick-gate.ps1` (good time? with snooze, then Done / Not now) |
 | `expect_cam` | `what`, `light`, `wait_ms` | Camera pass check: the `cam` verdict in `/api/live` must be LIGHT (or DARK) and stamped after the check began. No camera feed: skipped in a dry run, stops a LIVE run unless `--no-cam` |
 | `relatch_check` | `trigger`, `cap`, `cue_id`, `rearm_steps`, `wait_ms` | LASER ON without the GREEN button, then the camera: LIGHT = no re-latch; DARK = re-latched, so blackout, a gate with `rearm_steps`, LASER ON, and LIGHT is required. Results go in `relatch.txt` |
+| `ensure_light` | `what`, `cap`, `cue_id`, `rearm_steps`, `wait_ms` | Camera check at a stage change. LIGHT: carry on. DARK: logged in `relatch.txt` as unexpected, blackout, the GREEN gate at once, LASER ON, LIGHT required. Not counted in "pop-up N of M" unless it shows |
 | `osc` | `address`, `args` | One OSC message to the run's own server (`/lasercube/...`; the dimmer stays within `cap_max`) |
 | `sfx` / `log` | `cue` / `msg` | |
 | `for_each` | `var`, `in` (list param), `skip`, `steps` | Repeat steps per list item |
@@ -126,6 +127,16 @@ end, 60 s idle with output ON, USB unplug and replug) and Checklist B's kill swi
 hands-on steps: the start gate, the USB replug, the E-stop press, the E-stop re-arm,
 any GREEN re-arm after a re-latch, and the closing keys-OFF prompt. Burn Mode is left out
 on purpose (it needs the lens, enclosure and fume extraction).
+
+No step disarms or re-arms the cube between first light and the re-latch stage: the
+sweep only moves the dimmer, and the feature pass blanks with samples (Blank cue, colour
+balance at 0), never with a blackout. Each stage starts with `ensure_light`, so if the cube
+goes dark on its own Nick gets the GREEN pop-up at once instead of the run going on blind.
+
+**Camera limit:** camwatch and the native `--cam-url` detector count green-dominant
+pixels only, so white, red or blue content can read DARK while lit. The session sets the
+colour balance to green-only (R and B max 0) right after the start and checks every lit
+step on green; the closing step restores the original balance.
 
 The sweep reaches 100%, so the file raises `limits.cap_max` to 1.0 and every run needs
 `--allow-full-power` (without it, 50% stays the ceiling). The first LASER ON is still 10%.

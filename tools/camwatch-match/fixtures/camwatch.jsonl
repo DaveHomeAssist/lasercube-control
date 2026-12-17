@@ -1,0 +1,18 @@
+{"ts": "2026-12-17T09:30:01-05:00", "event": "baseline", "mask_px": 10}
+{"ts": "2026-12-17T09:30:00-05:00", "verdict": "DARK", "detail": "", "peak": 0}
+{"ts": "2026-12-17T09:30:01-05:00", "verdict": "DARK", "detail": "", "peak": 0}
+{"ts": "2026-12-17T09:30:02-05:00", "verdict": "DARK", "detail": "", "peak": 0}
+{"ts": "2026-12-17T09:30:03-05:00", "verdict": "LIGHT", "detail": "", "peak": 120}
+{"ts": "2026-12-17T09:30:04-05:00", "verdict": "LIGHT", "detail": "", "peak": 120}
+{"ts": "2026-12-17T09:30:05-05:00", "verdict": "LIGHT", "detail": "", "peak": 120}
+{"ts": "2026-12-17T09:30:06-05:00", "verdict": "LIGHT", "detail": "", "peak": 120}
+{"ts": "2026-12-17T09:30:07-05:00", "verdict": "LIGHT", "detail": "", "peak": 120}
+{"ts": "2026-12-17T09:30:08-05:00", "verdict": "LIGHT", "detail": "", "peak": 120}
+{"ts": "2026-12-17T09:30:09-05:00", "verdict": "LIGHT", "detail": "", "peak": 120}
+{"ts": "2026-12-17T09:30:10-05:00", "verdict": "DARK", "detail": "", "peak": 0}
+{"ts": "2026-12-17T09:30:11-05:00", "verdict": "DARK", "detail": "", "peak": 0}
+{"ts": "2026-12-17T09:30:12-05:00", "verdict": "DARK", "detail": "", "peak": 0}
+{"ts": "2026-12-17T09:30:13-05:00", "verdict": "DARK", "detail": "", "peak": 0}
+{"ts": "2026-12-17T09:30:14-05:00", "verdict": "LIGHT", "detail": "", "peak": 90}
+{"ts": "2026-12-17T09:30:15-05:00", "verdict": "LIGHT", "detail": "", "peak": 95}
+{"ts": "2026-12-17T09:30:16-05:00", "verdict": "NO SIGNAL", "detail": "", "peak": 0}

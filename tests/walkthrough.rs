@@ -442,14 +442,19 @@ const MINI_CAM: &str = r#"{"name":"mini-cam","title":"Mini cam","allows_live":tr
   {"do":"start_server"},
   {"do":"laser_on","cap":0.1},
   {"do":"expect_cam","what":"light at 10%","light":true,"wait_ms":3000},
+  {"do":"blackout","why":"trigger","sfx":false},
   {"do":"relatch_check","trigger":"software blackout + re-arm","cap":0.1,"rearm_steps":["press GREEN once"],"wait_ms":1500},
   {"do":"finish_pass","text":"mini cam passed"}]}"#;
 
 fn mini_cam_run(tag: &str, port: u16, pick: fn(&str) -> &'static str) -> (i32, String, PathBuf) {
+    cam_run_with(tag, port, MINI_CAM, pick)
+}
+
+fn cam_run_with(tag: &str, port: u16, json: &str, pick: fn(&str) -> &'static str) -> (i32, String, PathBuf) {
     let ev = evidence(tag);
     std::fs::create_dir_all(&ev).unwrap();
     let wt = ev.join("mini-cam.json");
-    std::fs::write(&wt, MINI_CAM).unwrap();
+    std::fs::write(&wt, json).unwrap();
     let (log, stop) = fake_camwatch(tag, ev.clone(), pick);
     let out = Command::new(BIN)
         .args(["walkthrough", "run"])
@@ -526,7 +531,18 @@ fn live_session_v1_dry_run_passes_in_simulator() {
     assert!(tl.contains("OSC /lasercube/dimmer"), "{tl}");
     assert!(tl.contains("ok: OSC blackout disarmed"), "{tl}");
     assert!(tl.contains("ok: watchdog disarmed after"), "{tl}");
-    assert_eq!(tl.matches("RELATCH ").count(), 4, "{tl}");
+    assert_eq!(tl.matches("RELATCH ").count(), 6, "{tl}");
+    // T54: nothing disarms or re-arms the cube between the lit stages (sample blanking only).
+    let lit: Vec<&str> = tl
+        .lines()
+        .skip_while(|l| !l.contains("--- stage: FIRST LIGHT"))
+        .take_while(|l| !l.contains("--- stage: RE-LATCH"))
+        .collect();
+    assert!(lit.len() > 50, "{tl}");
+    for l in &lit {
+        assert!(!l.contains("BLACKOUT") && !l.contains("usb/disconnect") && !l.contains("watchdog"), "{l}");
+    }
+    assert_eq!(lit.iter().filter(|l| l.contains("ok: LASER ON at")).count(), 1, "one ARM in the lit stages");
 }
 
 #[test]
@@ -570,4 +586,32 @@ fn dead_camera_stream_never_passes_a_camera_check() {
     assert!(tl.contains("server camera feed: --cam-url http://127.0.0.1:9/stream"), "{tl}");
     assert!(tl.contains("UNEXPECTED: cam wanted LIGHT"), "{tl}");
     assert!(!port_answers(18_911));
+}
+
+const MINI_STAGE: &str = r#"{"name":"mini-stage","title":"Mini stage","allows_live":true,"steps":[
+  {"do":"start_server"},
+  {"do":"laser_on","cap":0.1},
+  {"do":"stage","name":"SWEEP"},
+  {"do":"ensure_light","what":"start of the sweep","cap":0.1,"rearm_steps":["press GREEN once"],"wait_ms":1500},
+  {"do":"laser_on","cap":0.1,"cue_id":2},
+  {"do":"finish_pass","text":"mini stage passed"}]}"#;
+
+#[test]
+fn dark_at_a_stage_change_shows_the_green_gate_at_once() {
+    // Dark until the runner notes the unexpected latch, light after the re-arm gate.
+    let (code, tl, ev) = cam_run_with("cam-stage", 18_961, MINI_STAGE, |tl| {
+        if tl.contains("UNEXPECTED DARK") { "LIGHT(beam)" } else { "DARK" }
+    });
+    assert_eq!(code, 0, "{tl}");
+    let rl = std::fs::read_to_string(ev.join("relatch.txt")).unwrap();
+    assert!(rl.contains("UNEXPECTED DARK at start of the sweep"), "{rl}");
+    let dark = tl.lines().position(|l| l.contains("RELATCH UNEXPECTED DARK")).unwrap();
+    let rest: Vec<&str> = tl.lines().skip(dark + 1).collect();
+    // Blackout first (nothing armed while Nick reaches for the button), then the GREEN gate.
+    let bo = rest.iter().position(|l| l.contains("BLACKOUT (dark at start of the sweep)")).unwrap();
+    let gate = rest.iter().position(|l| l.contains("press GREEN once")).unwrap();
+    assert!(bo < gate, "{tl}");
+    assert!(tl.contains("ok: cam LIGHT: light again after GREEN (dark at start of the sweep)"), "{tl}");
+    // A laser_on while already ON only changes cue and cap: no second ARM.
+    assert!(tl.contains("already LASER ON: cue 2 at 10%, no re-arm"), "{tl}");
 }

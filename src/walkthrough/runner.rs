@@ -297,6 +297,8 @@ impl Runner {
     /// or stopped waits for the operator: nothing can emit while they read it.
     fn prompt_any(&mut self, text: &str, ok_only: bool, cue: &str, change: Option<&PhysicalChange>, unseen: bool) -> Result<Option<Answer>, String> {
         self.popup_no += 1;
+        // A conditional re-arm gate is not in the up-front count: keep "N of M" honest.
+        self.popup_total = self.popup_total.max(self.popup_no + 1);
         let state = self.state();
         let dry_change = change.map(|c| PhysicalChange { keys: None, estop: None, usb: c.usb });
         let shown_change = if self.s.mode.live { change } else { dry_change.as_ref() };
@@ -660,6 +662,9 @@ impl Runner {
             Op::RelatchCheck { trigger, cap, cue_id, rearm_steps, wait_ms } => {
                 self.relatch_check(trigger, *cap, *cue_id, rearm_steps, *wait_ms)?
             }
+            Op::EnsureLight { what, cap, cue_id, rearm_steps, wait_ms } => {
+                self.ensure_light(what, *cap, *cue_id, rearm_steps, *wait_ms)?
+            }
             Op::Osc { address, args } => {
                 let args = args.iter().map(osc_arg).collect::<Result<Vec<_>, _>>()?;
                 let pkt = crate::osc::encode_osc_message(address, &args);
@@ -676,11 +681,19 @@ impl Runner {
     }
 
     /// Test cue, set the cap, ARM -> LASER ON, and verify it took.
+    ///
+    /// Already LASER ON: only the cue and cap change. No ARM step, so nothing on the USB
+    /// side toggles output (a re-arm can re-latch the cube dark).
     fn laser_on(&mut self, cap: f64, cue_id: usize) -> Result<(), String> {
+        let already = self.state().and_then(|s| at(&s, "output_state").cloned()) == Some(json!("laser_on"));
         self.post("/api/cue", &json!({ "id": cue_id }))?;
         let mut ch = Map::new();
         ch.insert("brightness_cap".into(), json!(cap));
         self.set_safety(&ch)?;
+        if already {
+            let want = Cond { output_state: Some("laser_on".into()), usb_connected: Some(true), brightness_cap: Some(cap) };
+            return self.expect(&format!("already LASER ON: cue {cue_id} at {:.0}%, no re-arm", cap * 100.0), &want, 0);
+        }
         self.post("/api/arm_step", &json!({}))?;
         self.post("/api/laser_on", &json!({}))?;
         let want = Cond { output_state: Some("laser_on".into()), usb_connected: Some(true), brightness_cap: Some(cap) };
@@ -711,6 +724,7 @@ impl Runner {
     /// `nick-gate.ps1`: "good time?" (with snooze), then one Done / Not now list. No timeout.
     fn gate_script(&mut self, tool: &Path, steps: &[String], cue: &str) -> Result<bool, String> {
         self.popup_no += 1;
+        self.popup_total = self.popup_total.max(self.popup_no + 1);
         self.gates += 1;
         let steps_file = self.s.evidence.join(format!("gate-{}-steps.txt", self.gates));
         let ans = self.s.evidence.join(format!("gate-{}-ans.txt", self.gates));
@@ -849,13 +863,34 @@ impl Runner {
             }
             CamRead::Seen(false, v) => {
                 self.relatch_note(&format!("{trigger}: RE-LATCHED (dark after re-arm) [{v}]"));
-                self.capture("relatched");
-                self.blackout(&format!("re-latched by {trigger}"), false)?;
-                if !self.gate(rearm, "riser_wobble", None)? {
-                    return Err(format!("operator stopped at the re-arm after {trigger}"));
-                }
-                self.laser_on(cap, cue_id)?;
-                self.expect_cam(&format!("light again after GREEN (re-latch by {trigger})"), true, wait_ms)
+                self.rearm_after_dark(&format!("re-latched by {trigger}"), cap, cue_id, rearm, wait_ms)
+            }
+        }
+    }
+
+    /// The cube went dark on its own: blackout, GREEN gate at once, LASER ON, need LIGHT.
+    fn rearm_after_dark(&mut self, why: &str, cap: f64, cue_id: usize, rearm: &[String], wait_ms: u64) -> Result<(), String> {
+        self.capture("went-dark");
+        self.blackout(why, false)?;
+        if !self.gate(rearm, "riser_wobble", None)? {
+            return Err(format!("operator stopped at the re-arm ({why})"));
+        }
+        self.laser_on(cap, cue_id)?;
+        self.expect_cam(&format!("light again after GREEN ({why})"), true, wait_ms)
+    }
+
+    /// Stage-change camera check (see `Op::EnsureLight`).
+    fn ensure_light(&mut self, what: &str, cap: f64, cue_id: usize, rearm: &[String], wait_ms: u64) -> Result<(), String> {
+        match self.read_cam(wait_ms, Some(true)) {
+            CamRead::Missing => self.cam_missing(what),
+            CamRead::Seen(true, v) => {
+                self.log(&format!("ok: cam LIGHT at stage change: {what} [{v}]"));
+                Ok(())
+            }
+            CamRead::Unusable(v) => Err(format!("camera gave no usable verdict at {what}: {v}")),
+            CamRead::Seen(false, v) => {
+                self.relatch_note(&format!("UNEXPECTED DARK at {what}: cube latched off on its own [{v}]"));
+                self.rearm_after_dark(&format!("dark at {what}"), cap, cue_id, rearm, wait_ms)
             }
         }
     }
@@ -1183,6 +1218,17 @@ pub fn plan_text(wt: &Walkthrough, mode: RunMode) -> String {
                 );
                 emit(&mut out, n, &stage, left, shown(physical), None, &st, server_up, &t, false, "riser_wobble");
                 st["output_state"] = json!("laser_on");
+            }
+            Op::EnsureLight { what, cap, rearm_steps, .. } => {
+                n += 1;
+                let t = format!(
+                    "[ONLY IF the camera sees DARK at: {what}]\n{}",
+                    rearm_steps.iter().enumerate().map(|(k, s)| format!("{}. {s}", k + 1)).collect::<Vec<_>>().join("\n")
+                );
+                st["output_state"] = json!("disarmed");
+                emit(&mut out, n, &stage, left, shown(physical), None, &st, server_up, &t, false, "riser_wobble");
+                st["output_state"] = json!("laser_on");
+                st["safety"]["brightness_cap"] = json!(cap);
             }
             Op::Osc { address, args } => match address.as_str() {
                 "/lasercube/blackout" => st["output_state"] = json!("disarmed"),

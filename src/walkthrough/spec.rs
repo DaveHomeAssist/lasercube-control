@@ -299,6 +299,19 @@ pub enum Op {
         #[serde(default = "cam_wait")]
         wait_ms: u64,
     },
+    /// Camera check at a stage change while light is expected. LIGHT: carry on. DARK:
+    /// the cube latched off unexpectedly, so the runner logs it in `relatch.txt`, blacks
+    /// out, shows the `rearm_steps` gate (GREEN button) at once, turns LASER ON at `cap`
+    /// (cue `cue_id`) and needs LIGHT.
+    EnsureLight {
+        what: String,
+        cap: f64,
+        #[serde(default = "one")]
+        cue_id: usize,
+        rearm_steps: Vec<String>,
+        #[serde(default = "cam_wait")]
+        wait_ms: u64,
+    },
     /// Send one OSC message to this run's server (UDP on its --osc-port).
     /// Args: numbers with a fraction are floats, whole numbers ints, strings strings.
     Osc {
@@ -317,6 +330,7 @@ impl Op {
             Op::Gate { steps, .. } => 30.0 + 15.0 * steps.len() as f64,
             Op::ExpectCam { .. } => 3.0,
             Op::RelatchCheck { .. } => 6.0,
+            Op::EnsureLight { .. } => 3.0,
             Op::FindLight { .. } => 20.0,
             Op::Tell { .. } => 10.0,
             Op::StartServer {} => 4.0,
@@ -332,7 +346,7 @@ impl Op {
     }
 
     pub fn is_prompt(&self) -> bool {
-        matches!(self, Op::Ask { .. } | Op::Tell { .. } | Op::FindLight { .. } | Op::Gate { .. } | Op::RelatchCheck { .. })
+        matches!(self, Op::Ask { .. } | Op::Tell { .. } | Op::FindLight { .. } | Op::Gate { .. } | Op::RelatchCheck { .. } | Op::EnsureLight { .. })
     }
 }
 
@@ -407,6 +421,8 @@ impl Walkthrough {
             .iter()
             .map(|s| match &s.op {
                 Op::FindLight { ladder, .. } => ladder.len(),
+                // Only shown if the camera sees the cube go dark: not counted up front.
+                Op::RelatchCheck { .. } | Op::EnsureLight { .. } => 0,
                 op if op.is_prompt() => 1,
                 _ => 0,
             })
@@ -710,15 +726,15 @@ fn validate(wt: &Walkthrough, limits: &Limits, mode: RunMode) -> Result<(), Stri
                 return fail(i, format!("exposure_ms {ms} is outside 0..1000"));
             }
             Op::StopServer {} => server_up = false,
-            Op::RelatchCheck { cap, rearm_steps, .. } => {
+            Op::RelatchCheck { cap, rearm_steps, .. } | Op::EnsureLight { cap, rearm_steps, .. } => {
                 if !server_up || first_on {
-                    return fail(i, "relatch_check needs an earlier laser_on (it is never the first LASER ON)".into());
+                    return fail(i, "relatch_check / ensure_light need an earlier laser_on (never the first LASER ON)".into());
                 }
                 if *cap > limits.cap_max + 1e-9 || *cap < 0.0 {
                     return fail(i, format!("brightness {:.0}% is outside 0..{:.0}%", cap * 100.0, limits.cap_max * 100.0));
                 }
                 if rearm_steps.is_empty() {
-                    return fail(i, "relatch_check needs rearm_steps (the GREEN button step)".into());
+                    return fail(i, "relatch_check / ensure_light need rearm_steps (the GREEN button step)".into());
                 }
             }
             Op::Osc { address, args } => {
@@ -868,7 +884,7 @@ mod tests {
             {"do":"expect_cam","what":"w","light":true},{"do":"osc","address":"/lasercube/dimmer","args":[0.2]},
             {"do":"relatch_check","trigger":"t","cap":0.1,"rearm_steps":["green"]},{"do":"finish_pass","text":"x"}"#, "");
         let wt = load(&ok, &[], DRY_SIM_AUTO).unwrap();
-        assert_eq!(wt.prompt_count(), 2); // the gate + the worst-case re-arm gate
+        assert_eq!(wt.prompt_count(), 1); // the gate; a re-arm gate only shows if it goes dark
         let bad = [
             r#"{"do":"gate","stop":"s","steps":[]},{"do":"finish_pass","text":"x"}"#,
             r#"{"do":"gate","stop":"s","steps":["keys"],"set_physical":{"keys":"on"}},{"do":"finish_pass","text":"x"}"#,

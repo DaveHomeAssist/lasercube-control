@@ -1,7 +1,7 @@
 {
   "name": "live-session-v1",
   "title": "LaserCube live session v1",
-  "description": "Nick's bundled hands-on session (TASKS T6/T7). One start gate (eyewear, room, camera, keys ON, E-stop OUT, GREEN once after the white light flashes twice), then the software runs everything itself and checks each result with the webcam verdict from /api/live: first light, a brightness sweep 100% to 10%, the v1 feature pass (cues, OSC, color balance, flips, scale, zones), re-latch probes (blackout, USB session end, 60 s idle, USB replug) and Checklist B's kill switches (E-stop with light on, software blackout, watchdog). Pop-ups only for hands-on steps. Burn Mode is left out on purpose (needs the lens, enclosure and fume extraction). Needs --allow-full-power (the sweep reaches 100%) and --camwatch-log in a LIVE run.",
+  "description": "Nick's bundled hands-on session (TASKS T6/T7). One start gate (eyewear, room, camera, keys ON, E-stop OUT, GREEN once after the white light flashes twice), then the software runs everything itself on green-only content (the camera detector only judges green light) and checks each result with the webcam verdict from /api/live: first light, a brightness sweep 100% to 10%, the v1 feature pass (cues, OSC, color balance, flips, scale, zones) with no blackout or re-arm between those lit stages (sample blanking only), a camera check at every stage change that asks for GREEN at once if the cube went dark, re-latch probes (60 s idle, blackout, OSC blackout, USB session end, USB replug) and Checklist B's kill switches (E-stop with light on, software blackout, watchdog). Pop-ups only for hands-on steps. Burn Mode is left out on purpose (needs the lens, enclosure and fume extraction). Needs --allow-full-power (the sweep reaches 100%) and --camwatch-log in a LIVE run.",
   "operator": "Nick",
   "allows_live": true,
   "limits": {
@@ -95,6 +95,36 @@
       "name": "start"
     },
     {
+      "do": "set_safety",
+      "changes": {
+        "color_balance": {
+          "r": {
+            "min": 0.0,
+            "max": 0.0,
+            "gamma": 1.0
+          },
+          "g": {
+            "min": 0.0,
+            "max": 1.0,
+            "gamma": 1.0
+          },
+          "b": {
+            "min": 0.0,
+            "max": 0.0,
+            "gamma": 1.0
+          }
+        }
+      }
+    },
+    {
+      "do": "save_safety",
+      "name": "green"
+    },
+    {
+      "do": "log",
+      "msg": "green-only content for the camera checks (camwatch judges green light only)"
+    },
+    {
       "do": "stage",
       "name": "FIRST LIGHT"
     },
@@ -125,6 +155,14 @@
     {
       "do": "stage",
       "name": "SWEEP 100% TO 10%"
+    },
+    {
+      "do": "ensure_light",
+      "what": "start of the sweep",
+      "cap": "{check_cap}",
+      "rearm_steps": [
+        "The cube went dark by itself (start of the sweep). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
     },
     {
       "do": "for_each",
@@ -158,13 +196,24 @@
       }
     },
     {
-      "do": "expect_cam",
-      "what": "light again at {check_cap%}% after the sweep",
-      "light": true
+      "do": "ensure_light",
+      "what": "end of the sweep, back at {check_cap%}%",
+      "cap": "{check_cap}",
+      "rearm_steps": [
+        "The cube went dark by itself (end of the sweep, back at {check_cap%}%). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
     },
     {
       "do": "stage",
       "name": "FEATURE PASS"
+    },
+    {
+      "do": "ensure_light",
+      "what": "start of the feature pass",
+      "cap": "{check_cap}",
+      "rearm_steps": [
+        "The cube went dark by itself (start of the feature pass). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
     },
     {
       "do": "for_each",
@@ -187,9 +236,13 @@
           "path": "pattern"
         },
         {
-          "do": "expect_cam",
-          "what": "cue {cue} shows light",
-          "light": true
+          "do": "ensure_light",
+          "what": "cue {cue}",
+          "cap": "{check_cap}",
+          "cue_id": "{cue}",
+          "rearm_steps": [
+            "The cube went dark by itself (cue {cue}). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+          ]
         }
       ]
     },
@@ -202,7 +255,7 @@
     },
     {
       "do": "expect_cam",
-      "what": "cue 9 Blank/Park is dark",
+      "what": "cue 9 Blank/Park is dark (sample blanking)",
       "light": false
     },
     {
@@ -213,18 +266,26 @@
       }
     },
     {
-      "do": "expect_cam",
-      "what": "back to the test grid",
-      "light": true
+      "do": "ensure_light",
+      "what": "test grid after the Blank cue",
+      "cap": "{check_cap}",
+      "cue_id": 1,
+      "rearm_steps": [
+        "The cube went dark by itself (test grid after the Blank cue). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
     },
     {
       "do": "osc",
       "address": "/lasercube/cue/3"
     },
     {
-      "do": "expect_cam",
-      "what": "OSC cue 3 (Horizon Fan) shows light",
-      "light": true
+      "do": "ensure_light",
+      "what": "OSC cue 3 (Horizon Fan)",
+      "cap": "{check_cap}",
+      "cue_id": 3,
+      "rearm_steps": [
+        "The cube went dark by itself (OSC cue 3 (Horizon Fan)). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
     },
     {
       "do": "osc",
@@ -242,29 +303,26 @@
       }
     },
     {
-      "do": "expect_cam",
-      "what": "light at the OSC dimmer level",
-      "light": true
+      "do": "ensure_light",
+      "what": "OSC dimmer level",
+      "cap": "{osc_dim}",
+      "cue_id": 3,
+      "rearm_steps": [
+        "The cube went dark by itself (OSC dimmer). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
     },
     {
-      "do": "osc",
-      "address": "/lasercube/blackout"
-    },
-    {
-      "do": "expect",
-      "what": "OSC blackout disarmed",
-      "state": {
-        "output_state": "disarmed"
+      "do": "post",
+      "path": "/api/cue",
+      "body": {
+        "id": 1
       }
     },
     {
-      "do": "expect_cam",
-      "what": "dark after OSC blackout",
-      "light": false
-    },
-    {
-      "do": "laser_on",
-      "cap": "{check_cap}"
+      "do": "set_safety",
+      "changes": {
+        "brightness_cap": "{check_cap}"
+      }
     },
     {
       "do": "set_safety",
@@ -290,20 +348,23 @@
     },
     {
       "do": "expect_cam",
-      "what": "color balance R/G/B max 0 blanks the output",
+      "what": "color balance R/G/B max 0 blanks the samples",
       "light": false
     },
     {
       "do": "restore_safety",
-      "from": "start",
+      "from": "green",
       "keys": [
         "color_balance"
       ]
     },
     {
-      "do": "expect_cam",
-      "what": "light back after restoring color balance",
-      "light": true
+      "do": "ensure_light",
+      "what": "green-only color balance restored",
+      "cap": "{check_cap}",
+      "rearm_steps": [
+        "The cube went dark by itself (green-only color balance restored). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
     },
     {
       "do": "set_safety",
@@ -316,9 +377,12 @@
       "name": "flip_x"
     },
     {
-      "do": "expect_cam",
-      "what": "flip X still shows light",
-      "light": true
+      "do": "ensure_light",
+      "what": "flip X",
+      "cap": "{check_cap}",
+      "rearm_steps": [
+        "The cube went dark by itself (flip X). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
     },
     {
       "do": "set_safety",
@@ -331,9 +395,12 @@
       "name": "flip_y"
     },
     {
-      "do": "expect_cam",
-      "what": "flip Y still shows light",
-      "light": true
+      "do": "ensure_light",
+      "what": "flip Y",
+      "cap": "{check_cap}",
+      "rearm_steps": [
+        "The cube went dark by itself (flip Y). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
     },
     {
       "do": "restore_safety",
@@ -355,9 +422,12 @@
       "name": "scale-half"
     },
     {
-      "do": "expect_cam",
-      "what": "half scale still shows light",
-      "light": true
+      "do": "ensure_light",
+      "what": "half scale",
+      "cap": "{check_cap}",
+      "rearm_steps": [
+        "The cube went dark by itself (half scale). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
     },
     {
       "do": "restore_safety",
@@ -392,9 +462,12 @@
       "name": "zone-narrow"
     },
     {
-      "do": "expect_cam",
-      "what": "narrow keep-in zone with horizon floor still shows light",
-      "light": true
+      "do": "ensure_light",
+      "what": "narrow keep-in zone with horizon floor",
+      "cap": "{check_cap}",
+      "rearm_steps": [
+        "The cube went dark by itself (narrow keep-in zone with horizon floor). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
     },
     {
       "do": "restore_safety",
@@ -406,21 +479,55 @@
       ]
     },
     {
-      "do": "expect_cam",
+      "do": "ensure_light",
       "what": "full zone restored",
-      "light": true
+      "cap": "{check_cap}",
+      "rearm_steps": [
+        "The cube went dark by itself (full zone restored). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
     },
     {
       "do": "stage",
       "name": "RE-LATCH TESTS"
     },
     {
+      "do": "ensure_light",
+      "what": "start of the re-latch tests",
+      "cap": "{check_cap}",
+      "rearm_steps": [
+        "The cube went dark by itself (start of the re-latch tests). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
+    },
+    {
       "do": "log",
       "msg": "re-latch probes: each trigger, then LASER ON again WITHOUT the GREEN button; the camera says whether the cube re-latched"
     },
     {
+      "do": "post",
+      "path": "/api/cue",
+      "body": {
+        "id": 9
+      }
+    },
+    {
+      "do": "log",
+      "msg": "idle: output ON, Blank cue, {idle_ms} ms"
+    },
+    {
+      "do": "wait",
+      "ms": "{idle_ms}"
+    },
+    {
+      "do": "relatch_check",
+      "trigger": "idle {idle_ms} ms with output ON, Blank cue (no re-arm)",
+      "cap": "{check_cap}",
+      "rearm_steps": [
+        "The cube went dark by itself (after idling). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
+    },
+    {
       "do": "blackout",
-      "why": "re-latch trigger 1: software blackout (SET_OUTPUT 0)",
+      "why": "re-latch trigger: software blackout (SET_OUTPUT 0)",
       "sfx": false
     },
     {
@@ -432,7 +539,31 @@
       "trigger": "software blackout + re-arm",
       "cap": "{check_cap}",
       "rearm_steps": [
-        "The cube went dark by itself after a blackout. Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+        "The cube went dark by itself (after a blackout). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
+    },
+    {
+      "do": "osc",
+      "address": "/lasercube/blackout"
+    },
+    {
+      "do": "expect",
+      "what": "OSC blackout disarmed",
+      "state": {
+        "output_state": "disarmed"
+      }
+    },
+    {
+      "do": "expect_cam",
+      "what": "dark after OSC blackout",
+      "light": false
+    },
+    {
+      "do": "relatch_check",
+      "trigger": "OSC blackout + re-arm",
+      "cap": "{check_cap}",
+      "rearm_steps": [
+        "The cube went dark by itself (after an OSC blackout). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
       ]
     },
     {
@@ -456,30 +587,7 @@
       "trigger": "USB session end for {usb_gap_ms} ms (no samples)",
       "cap": "{check_cap}",
       "rearm_steps": [
-        "The cube went dark by itself after the software let go of USB. Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
-      ]
-    },
-    {
-      "do": "post",
-      "path": "/api/cue",
-      "body": {
-        "id": 9
-      }
-    },
-    {
-      "do": "log",
-      "msg": "idle: output ON, Blank cue, {idle_ms} ms"
-    },
-    {
-      "do": "wait",
-      "ms": "{idle_ms}"
-    },
-    {
-      "do": "relatch_check",
-      "trigger": "idle {idle_ms} ms with output ON, Blank cue",
-      "cap": "{check_cap}",
-      "rearm_steps": [
-        "The cube went dark by itself after idling. Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+        "The cube went dark by itself (after the software let go of USB). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
       ]
     },
     {
@@ -536,7 +644,7 @@
       "trigger": "USB unplug 2 s and replug",
       "cap": "{check_cap}",
       "rearm_steps": [
-        "The cube went dark by itself after the USB replug. Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+        "The cube went dark by itself (after the USB replug). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
       ]
     },
     {
@@ -544,9 +652,12 @@
       "name": "KILL SWITCHES"
     },
     {
-      "do": "expect_cam",
-      "what": "light before the E-stop test",
-      "light": true
+      "do": "ensure_light",
+      "what": "start of the kill-switch tests",
+      "cap": "{check_cap}",
+      "rearm_steps": [
+        "The cube went dark by itself (start of the kill-switch tests). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
     },
     {
       "do": "ask",
@@ -618,13 +729,12 @@
       "wait_ms": 4000
     },
     {
-      "do": "laser_on",
-      "cap": "{check_cap}"
-    },
-    {
-      "do": "expect_cam",
-      "what": "light before the watchdog test",
-      "light": true
+      "do": "relatch_check",
+      "trigger": "software blackout (kill-switch test) + re-arm",
+      "cap": "{check_cap}",
+      "rearm_steps": [
+        "The cube went dark by itself (after the blackout test). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
     },
     {
       "do": "watchdog_test",
@@ -640,7 +750,8 @@
       "do": "restore_safety",
       "from": "start",
       "keys": [
-        "brightness_cap"
+        "brightness_cap",
+        "color_balance"
       ]
     },
     {

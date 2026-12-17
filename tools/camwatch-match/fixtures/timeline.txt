@@ -1,0 +1,7 @@
+2026-12-17 14:30:00Z      0.0s  === Fixture session ===
+2026-12-17 14:30:02Z      2.0s  ok: LASER ON at 30% (cue 1); state="laser_on"
+2026-12-17 14:30:06Z      6.0s  config brightness_cap=1.0 -> verified
+2026-12-17 14:30:09Z      9.0s  BLACKOUT (software BLACKOUT test) -> OK; state="disarmed"
+2026-12-17 14:30:12Z     12.0s  ok: LASER ON at 30% (cue 1); state="laser_on"
+2026-12-17 14:30:15Z     15.0s    -> Yes
+2026-12-17 14:30:16Z     16.5s  END: fixture
