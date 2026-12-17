@@ -667,6 +667,27 @@
             <div class="toggle"><label><input id="dwellGuard" type="checkbox" checked /> Dwell Guard</label></div>
             <div class="toggle"><label><input id="showBlank" type="checkbox" /> Blanked Jumps</label></div>
           </div>
+          <details id="cbDetails" style="margin-top:8px">
+            <summary style="cursor:pointer;font-size:11px;letter-spacing:0.06em;text-transform:uppercase;color:var(--muted)">Color Balance (R / G / B min, max, gamma)</summary>
+            <div style="display:grid;grid-template-columns:22px 1fr 1fr 1fr;gap:4px 6px;align-items:center;margin-top:6px;font-size:11px">
+              <span></span><span class="hint">Min (0-20%)</span><span class="hint">Max (0-100%)</span><span class="hint">Gamma</span>
+              <span class="mono" style="color:#ff6b6b">R</span>
+              <input id="cbRMin" type="number" min="0" max="20" step="1" value="0" aria-label="Red min percent" />
+              <input id="cbRMax" type="number" min="0" max="100" step="1" value="100" aria-label="Red max percent" />
+              <input id="cbRGamma" type="number" min="0.2" max="4.0" step="0.1" value="1.0" aria-label="Red gamma" />
+              <span class="mono" style="color:#51cf66">G</span>
+              <input id="cbGMin" type="number" min="0" max="20" step="1" value="0" aria-label="Green min percent" />
+              <input id="cbGMax" type="number" min="0" max="100" step="1" value="100" aria-label="Green max percent" />
+              <input id="cbGGamma" type="number" min="0.2" max="4.0" step="0.1" value="1.0" aria-label="Green gamma" />
+              <span class="mono" style="color:#4dabf7">B</span>
+              <input id="cbBMin" type="number" min="0" max="20" step="1" value="0" aria-label="Blue min percent" />
+              <input id="cbBMax" type="number" min="0" max="100" step="1" value="100" aria-label="Blue max percent" />
+              <input id="cbBGamma" type="number" min="0.2" max="4.0" step="0.1" value="1.0" aria-label="Blue gamma" />
+            </div>
+            <div class="btn-row" style="margin-top:6px">
+              <button id="btnCbReset" type="button">Reset Color Balance</button>
+            </div>
+          </details>
         </div>
 
         <div id="usbSection" class="section" style="display:none">
@@ -737,11 +758,17 @@ async function pushSafety() {
   document.getElementById('dimVal').textContent = Math.round(dim * 100) + '%';
   document.getElementById('ppsVal').textContent = pps;
   document.getElementById('yminVal').textContent = ymin.toFixed(2);
+  const readCh = (p) => ({
+    min: Number(document.getElementById(`cb${p}Min`).value) / 100,
+    max: Number(document.getElementById(`cb${p}Max`).value) / 100,
+    gamma: Number(document.getElementById(`cb${p}Gamma`).value)
+  });
   const next = await post('/api/config', {
     pps,
     safety: {
       ...state.safety,
       brightness_cap: dim,
+      color_balance: { r: readCh('R'), g: readCh('G'), b: readCh('B') },
       flip_x: document.getElementById('flipX').checked,
       flip_y: document.getElementById('flipY').checked,
       y_min: ymin,
@@ -754,8 +781,19 @@ async function pushSafety() {
   render();
 }
 
-['dimmer', 'pps', 'ymin', 'flipX', 'flipY', 'camMask', 'dwellGuard'].forEach(id => {
-  document.getElementById(id).addEventListener('input', pushSafety);
+['dimmer', 'pps', 'ymin', 'flipX', 'flipY', 'camMask', 'dwellGuard',
+ 'cbRMin', 'cbRMax', 'cbRGamma', 'cbGMin', 'cbGMax', 'cbGGamma', 'cbBMin', 'cbBMax', 'cbBGamma'
+].forEach(id => {
+  document.getElementById(id).addEventListener('change', pushSafety);
+  if (!id.startsWith('cb')) document.getElementById(id).addEventListener('input', pushSafety);
+});
+document.getElementById('btnCbReset').addEventListener('click', () => {
+  for (const p of ['R', 'G', 'B']) {
+    document.getElementById(`cb${p}Min`).value = '0';
+    document.getElementById(`cb${p}Max`).value = '100';
+    document.getElementById(`cb${p}Gamma`).value = '1.0';
+  }
+  pushSafety();
 });
 
 document.querySelectorAll('input[type="range"]').forEach(el => {
@@ -787,6 +825,20 @@ function syncControls(s) {
   put('flipY', s.safety.flip_y);
   put('camMask', (s.safety.keep_out_masks || []).length > 0);
   put('dwellGuard', s.safety.dwell_guard_enabled);
+  if (s.safety.color_balance) {
+    const syncCh = (p, c) => {
+      const setNum = (id, v) => {
+        const el = document.getElementById(id);
+        if (el && document.activeElement !== el && el.value !== String(v)) el.value = String(v);
+      };
+      setNum(`cb${p}Min`, Math.round(c.min * 100));
+      setNum(`cb${p}Max`, Math.round(c.max * 100));
+      setNum(`cb${p}Gamma`, Number(c.gamma.toFixed(2)));
+    };
+    syncCh('R', s.safety.color_balance.r);
+    syncCh('G', s.safety.color_balance.g);
+    syncCh('B', s.safety.color_balance.b);
+  }
   if (s.burn) {
     const c = s.burn.config;
     put('burnSpd', Math.round(c.speed_units_per_sec * 100));

@@ -75,11 +75,136 @@ impl ZoneRect {
     }
 }
 
+/// Maximum allowed per-channel minimum floor (20%, matching LaserOS).
+pub const COLOR_MIN_LIMIT: f32 = 0.20;
+pub const COLOR_GAMMA_MIN: f32 = 0.20;
+pub const COLOR_GAMMA_MAX: f32 = 4.00;
+
+/// Per-channel LaserOS-style output transfer curve:
+/// `out = min + (max - min) * (in^gamma)` applied to non-zero lit channels.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+pub struct ChannelBalance {
+    /// Minimum lit output floor (`0.0..=0.20`). Defaults to `0.0`.
+    #[serde(default)]
+    pub min: f32,
+    /// Maximum lit output ceiling (`0.0..=1.0`). Defaults to `1.0`.
+    #[serde(default = "default_channel_max")]
+    pub max: f32,
+    /// Response curve exponent (`0.20..=4.0`). Defaults to `1.0` (linear).
+    #[serde(default = "default_channel_gamma")]
+    pub gamma: f32,
+}
+
+fn default_channel_max() -> f32 {
+    1.0
+}
+
+fn default_channel_gamma() -> f32 {
+    1.0
+}
+
+impl Default for ChannelBalance {
+    fn default() -> Self {
+        Self {
+            min: 0.0,
+            max: 1.0,
+            gamma: 1.0,
+        }
+    }
+}
+
+impl ChannelBalance {
+    pub fn sanitized(mut self) -> Self {
+        self.min = if self.min.is_finite() {
+            self.min.clamp(0.0, COLOR_MIN_LIMIT)
+        } else {
+            0.0
+        };
+        self.max = if self.max.is_finite() {
+            self.max.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        if self.min > self.max {
+            self.min = self.max;
+        }
+        self.gamma = if self.gamma.is_finite() {
+            self.gamma.clamp(COLOR_GAMMA_MIN, COLOR_GAMMA_MAX)
+        } else {
+            1.0
+        };
+        self
+    }
+
+    #[inline]
+    pub fn is_identity(&self) -> bool {
+        self.min == 0.0 && self.max == 1.0 && self.gamma == 1.0
+    }
+
+    #[inline]
+    pub fn map_channel(&self, raw: u16, inten: f32) -> u16 {
+        if raw == 0 || inten <= 0.0 {
+            return 0;
+        }
+        let input = ((raw as f32 / 65535.0) * inten).clamp(0.0, 1.0);
+        if input <= 0.0 {
+            return 0;
+        }
+        let out = (self.min + (self.max - self.min) * input.powf(self.gamma)).clamp(0.0, 1.0);
+        (out * 65535.0).round() as u16
+    }
+}
+
+/// Per-channel R/G/B color balance block applied after the master dimmer.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct ColorBalance {
+    #[serde(default)]
+    pub r: ChannelBalance,
+    #[serde(default)]
+    pub g: ChannelBalance,
+    #[serde(default)]
+    pub b: ChannelBalance,
+}
+
+impl ColorBalance {
+    pub fn sanitized(self) -> Self {
+        Self {
+            r: self.r.sanitized(),
+            g: self.g.sanitized(),
+            b: self.b.sanitized(),
+        }
+    }
+
+    #[inline]
+    pub fn is_identity(&self) -> bool {
+        self.r.is_identity() && self.g.is_identity() && self.b.is_identity()
+    }
+
+    #[inline]
+    pub fn apply_point(&self, p: &mut LaserPoint) {
+        if !is_lit(p) || self.is_identity() {
+            return;
+        }
+        let inten = p.intensity as f32 / 65535.0;
+        p.r = self.r.map_channel(p.r, inten);
+        p.g = self.g.map_channel(p.g, inten);
+        p.b = self.b.map_channel(p.b, inten);
+        p.intensity = if p.r == 0 && p.g == 0 && p.b == 0 {
+            0
+        } else {
+            65535
+        };
+    }
+}
+
 /// Operator-configurable safety and geometry limits.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct SafetyConfig {
     /// Master dimmer (`0.0..=1.0`). Defaults to `0.10` (10%).
     pub brightness_cap: f32,
+    /// Per-channel LaserOS-style color balance (min floor, max cap, gamma).
+    #[serde(default)]
+    pub color_balance: ColorBalance,
     pub flip_x: bool,
     pub flip_y: bool,
     pub scale_x: f32,
@@ -104,6 +229,7 @@ impl Default for SafetyConfig {
     fn default() -> Self {
         Self {
             brightness_cap: 0.10,
+            color_balance: ColorBalance::default(),
             flip_x: false,
             flip_y: false,
             scale_x: 1.0,
@@ -136,6 +262,7 @@ pub fn sanitize_brightness(v: f32) -> f32 {
 impl SafetyConfig {
     pub fn sanitized(mut self) -> Self {
         self.brightness_cap = sanitize_brightness(self.brightness_cap);
+        self.color_balance = self.color_balance.sanitized();
         self.scale_x = self.scale_x.clamp(0.1, 1.5);
         self.scale_y = self.scale_y.clamp(0.1, 1.5);
         self.offset_x = self.offset_x.clamp(-0.8, 0.8);
@@ -470,6 +597,11 @@ impl SafetyFilter {
                     p.g = 0;
                     p.b = 0;
                 }
+            }
+
+            // 4b. Per-channel Color Balance (lit points only; blanks stay 0)
+            if is_lit(p) && !cfg.color_balance.is_identity() {
+                cfg.color_balance.apply_point(p);
             }
 
             // 5. Static-beam dwell guard
@@ -839,5 +971,125 @@ mod tests {
         assert_eq!(cfg.clamp_pps(40_000, Some(64_000)), 25_000);
         assert_eq!(cfg.clamp_pps(40_000, Some(20_000)), 20_000);
         assert_eq!(cfg.clamp_pps(500, Some(64_000)), MIN_PPS);
+    }
+
+    fn usb_byte(ch: u16, intensity: u16) -> u8 {
+        let scaled = ((u32::from(ch) * u32::from(intensity)) / 65535) as u16;
+        (scaled >> 8) as u8
+    }
+
+    #[test]
+    fn color_balance_defaults_are_byte_identical() {
+        let cfg = SafetyConfig {
+            brightness_cap: 0.35,
+            dwell_guard_enabled: false,
+            color_balance: ColorBalance::default(),
+            ..SafetyConfig::default()
+        };
+        assert!(cfg.color_balance.is_identity());
+        let shared = SharedSafety::new(cfg);
+        shared.set_output_state(OutputState::LaserOn);
+        let mut filter = SafetyFilter::new(shared);
+
+        let mut pts = vec![
+            LaserPoint::new(0.0, 0.0, 65535, 32768, 12345, 65535),
+            LaserPoint::new(0.1, 0.1, 0, 65535, 0, 40000),
+            LaserPoint::blanked(0.2, 0.2),
+        ];
+        let expected_intensities = [
+            ((65535.0_f32 * 0.35).round()) as u16,
+            ((40000.0_f32 * 0.35).round()) as u16,
+            0u16,
+        ];
+        filter.apply(&mut pts, 25_000);
+
+        assert_eq!(pts[0].r, 65535);
+        assert_eq!(pts[0].g, 32768);
+        assert_eq!(pts[0].b, 12345);
+        assert_eq!(pts[0].intensity, expected_intensities[0]);
+        assert_eq!(pts[1].r, 0);
+        assert_eq!(pts[1].g, 65535);
+        assert_eq!(pts[1].b, 0);
+        assert_eq!(pts[1].intensity, expected_intensities[1]);
+        assert_eq!((pts[2].r, pts[2].g, pts[2].b, pts[2].intensity), (0, 0, 0, 0));
+    }
+
+    #[test]
+    fn color_balance_min_floor_lifts_10pct_green_above_byte_38() {
+        let mut cb = ColorBalance::default();
+        cb.g.min = 0.15;
+        let cfg = SafetyConfig {
+            brightness_cap: 0.10,
+            dwell_guard_enabled: false,
+            color_balance: cb,
+            ..SafetyConfig::default()
+        };
+        let shared = SharedSafety::new(cfg);
+        shared.set_output_state(OutputState::LaserOn);
+        let mut filter = SafetyFilter::new(shared);
+
+        let mut pts = vec![LaserPoint::new(0.0, 0.0, 0, 65535, 0, 65535)];
+        filter.apply(&mut pts, 25_000);
+
+        let g_byte = usb_byte(pts[0].g, pts[0].intensity);
+        assert_eq!(usb_byte(pts[0].r, pts[0].intensity), 0);
+        assert_eq!(usb_byte(pts[0].b, pts[0].intensity), 0);
+        assert!(
+            g_byte >= 38,
+            "10% green with min=0.15 must be at least byte 38, got {g_byte}"
+        );
+    }
+
+    #[test]
+    fn color_balance_blanks_and_zero_dimmer_stay_zero() {
+        let cb = ColorBalance {
+            r: ChannelBalance { min: 0.20, max: 1.0, gamma: 1.0 },
+            g: ChannelBalance { min: 0.20, max: 1.0, gamma: 1.0 },
+            b: ChannelBalance { min: 0.20, max: 1.0, gamma: 1.0 },
+        };
+        let shared = SharedSafety::new(SafetyConfig {
+            brightness_cap: 0.10,
+            dwell_guard_enabled: false,
+            color_balance: cb,
+            ..SafetyConfig::default()
+        });
+        shared.set_output_state(OutputState::LaserOn);
+        let mut filter = SafetyFilter::new(shared.clone());
+
+        // Blanked point stays 0 even with 20% min floor on all channels.
+        let mut pts = vec![LaserPoint::blanked(0.0, 0.0)];
+        filter.apply(&mut pts, 25_000);
+        assert_eq!((pts[0].r, pts[0].g, pts[0].b, pts[0].intensity), (0, 0, 0, 0));
+
+        // 0% master dimmer stays 0 even on a lit input point.
+        shared.set_dimmer(0.0);
+        let mut lit = vec![LaserPoint::new(0.0, 0.0, 0, 65535, 0, 65535)];
+        filter.apply(&mut lit, 25_000);
+        assert_eq!((lit[0].r, lit[0].g, lit[0].b, lit[0].intensity), (0, 0, 0, 0));
+    }
+
+    #[test]
+    fn color_balance_sanitizes_nan_inf_and_out_of_range() {
+        let dirty = ColorBalance {
+            r: ChannelBalance {
+                min: f32::NAN,
+                max: f32::INFINITY,
+                gamma: f32::NEG_INFINITY,
+            },
+            g: ChannelBalance {
+                min: 0.95,
+                max: 5.0,
+                gamma: 0.01,
+            },
+            b: ChannelBalance {
+                min: 0.18,
+                max: 0.05,
+                gamma: 99.0,
+            },
+        };
+        let clean = dirty.sanitized();
+        assert_eq!(clean.r, ChannelBalance { min: 0.0, max: 1.0, gamma: 1.0 });
+        assert_eq!(clean.g, ChannelBalance { min: COLOR_MIN_LIMIT, max: 1.0, gamma: COLOR_GAMMA_MIN });
+        assert_eq!(clean.b, ChannelBalance { min: 0.05, max: 0.05, gamma: COLOR_GAMMA_MAX });
     }
 }

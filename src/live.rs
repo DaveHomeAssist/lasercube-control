@@ -10,6 +10,7 @@
 //! hardware-only on the LaserCube 1.2W Gen1 and are not reported over USB, so
 //! the verdict never claims to know their state.
 
+use crate::safety::ColorBalance;
 use laser_dac::protocols::lasercube_usb::Sample as LaserCubeUsbSample;
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
@@ -82,6 +83,8 @@ pub struct LiveTelemetry {
     pub peak_r: u8,
     pub peak_g: u8,
     pub peak_b: u8,
+    /// Active per-channel LaserOS-style color balance (min, max, gamma).
+    pub color_balance: ColorBalance,
     pub last_usb_error: Option<String>,
     pub last_usb_error_at_ms: Option<u64>,
     /// Age of `last_usb_error`, computed when served.

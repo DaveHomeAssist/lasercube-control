@@ -450,6 +450,13 @@ impl AppState {
         }
     }
 
+    /// Snapshot of live USB telemetry enriched with the active color balance.
+    pub fn live_snapshot(&self) -> LiveTelemetry {
+        let mut snap = self.live.snapshot();
+        snap.color_balance = self.safety.config().color_balance;
+        snap
+    }
+
     /// Capture what OSC feedback reports.
     fn feedback_snapshot(&self) -> FeedbackSnapshot {
         let usb = if !self.allow_usb {
@@ -684,6 +691,13 @@ struct StateResponse {
     point_count: usize,
     est_fps: f32,
     preview: Vec<PreviewPoint>,
+}
+
+#[derive(Serialize)]
+struct ConfigResponse {
+    safety: SafetyConfig,
+    pattern: PatternKind,
+    pps: u32,
 }
 
 #[derive(Deserialize)]
@@ -1039,7 +1053,19 @@ pub(crate) fn handle_connection(
     match (method, path) {
         ("GET", "/") => send_response(&mut stream, "200 OK", "text/html; charset=utf-8", INDEX_HTML.as_bytes()),
         ("GET", "/api/state") => send_json(&mut stream, &build_state_response(state)),
-        ("GET", "/api/live") => send_json(&mut stream, &state.live.snapshot()),
+        ("GET", "/api/config") => {
+            let (pattern, pps) = {
+                let inner = state.inner.lock().unwrap();
+                (inner.pattern, inner.pps)
+            };
+            let body = ConfigResponse {
+                safety: state.safety.config(),
+                pattern,
+                pps,
+            };
+            send_json(&mut stream, &body)
+        }
+        ("GET", "/api/live") => send_json(&mut stream, &state.live_snapshot()),
         ("GET", p) if p == "/api/events" || p.starts_with("/api/events?") => {
             let since = query_param(p, "since").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
             let log = state.events.lock().unwrap();
@@ -1289,6 +1315,9 @@ fn describe_config_change(
     if a.dwell_guard_enabled != b.dwell_guard_enabled {
         out.push(format!("Dwell guard {}", onoff(b.dwell_guard_enabled)));
     }
+    if a.color_balance != b.color_balance {
+        out.push("Color balance updated".to_string());
+    }
     if a.keep_out_masks != b.keep_out_masks {
         let names = |m: &[crate::safety::ZoneRect]| {
             if m.is_empty() {
@@ -1388,7 +1417,7 @@ fn build_state_response(state: &AppState) -> StateResponse {
         op_mode: inner.op_mode,
         allow_usb: state.allow_usb,
         usb,
-        live: state.live.snapshot(),
+        live: state.live_snapshot(),
         output_state: out_state,
         armed: out_state == OutputState::LaserOn,
         watchdog_ok: state.heartbeat_age() <= WATCHDOG_TIMEOUT,
@@ -1789,5 +1818,61 @@ mod tests {
         let anything = headers(Some("evil.example"), Some("https://example.com"), Some("text/plain"));
         assert!(check_request("POST", "/api/disarm", &anything, PORT, &[]).is_ok());
         assert!(check_request("POST", "/api/disarm", &RequestHeaders::default(), PORT, &[]).is_ok());
+    }
+
+    #[test]
+    fn config_and_live_expose_color_balance() {
+        use crate::safety::{ChannelBalance, ColorBalance};
+
+        let state = AppState::new(false, 0);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let srv_state = state.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten().take(3) {
+                let _ = handle_connection(stream, &srv_state, port, &[]);
+            }
+        });
+
+        let req = |method: &str, path: &str, body: Option<&str>| -> serde_json::Value {
+            let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            let raw = match body {
+                Some(b) => format!(
+                    "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}",
+                    b.len()
+                ),
+                None => format!(
+                    "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+                ),
+            };
+            s.write_all(raw.as_bytes()).unwrap();
+            let mut out = String::new();
+            std::io::Read::read_to_string(&mut s, &mut out).unwrap();
+            let json_part = out.split("\r\n\r\n").nth(1).unwrap();
+            serde_json::from_str(json_part).unwrap()
+        };
+
+        // 1. GET /api/config returns default identity color_balance
+        let cfg0 = req("GET", "/api/config", None);
+        assert_eq!(cfg0["safety"]["color_balance"]["g"]["min"].as_f64(), Some(0.0));
+        assert_eq!(cfg0["safety"]["color_balance"]["g"]["max"].as_f64(), Some(1.0));
+        assert_eq!(cfg0["safety"]["color_balance"]["g"]["gamma"].as_f64(), Some(1.0));
+
+        // 2. POST /api/config updates color_balance
+        let mut safety = state.safety.config();
+        safety.color_balance = ColorBalance {
+            r: ChannelBalance::default(),
+            g: ChannelBalance { min: 0.15, max: 0.9, gamma: 1.2 },
+            b: ChannelBalance::default(),
+        };
+        let payload = serde_json::json!({ "safety": safety }).to_string();
+        let after = req("POST", "/api/config", Some(&payload));
+        assert!((after["safety"]["color_balance"]["g"]["min"].as_f64().unwrap() - 0.15).abs() < 1e-5);
+        assert!((after["safety"]["color_balance"]["g"]["max"].as_f64().unwrap() - 0.90).abs() < 1e-5);
+
+        // 3. GET /api/live includes the active color_balance
+        let live = req("GET", "/api/live", None);
+        assert!((live["color_balance"]["g"]["min"].as_f64().unwrap() - 0.15).abs() < 1e-5);
+        assert!((live["color_balance"]["g"]["gamma"].as_f64().unwrap() - 1.20).abs() < 1e-5);
     }
 }
