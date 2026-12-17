@@ -1122,6 +1122,119 @@ mod tests {
         assert_eq!(big.sanitized(), Some(Keystone::identity()));
     }
 
+    /// Safety audit 2026-12-17: every emission-path feature added today
+    /// (keystone, path timing, corner-dwelled SVG frames, flips, scale,
+    /// offset, masks) at once, over random frames and dimmers. A lit sample
+    /// must sit inside keep-in, outside every keep-out, at or under the
+    /// dimmer, and nothing may light unless LASER ON.
+    #[test]
+    fn audit_feature_combos_keep_zones_dimmer_and_blackout() {
+        let mut seed = 0x9E37_79B9u32;
+        let mut rnd = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed as f32 / u32::MAX as f32
+        };
+        let svg = crate::clip::svg_show_frame(
+            &[crate::svg_path::Polyline {
+                points: vec![(-0.9, -0.9), (0.9, -0.9), (0.9, 0.9), (-0.9, 0.9), (-0.9, -0.9)],
+                color: (65535, 65535, 65535),
+            }],
+            crate::clip::SVG_FRAME_POINTS,
+        );
+        let mut total_lit = 0usize;
+        for case in 0..200 {
+            let dim = (rnd() * 1.0).min(1.0);
+            let mask = ZoneRect {
+                label: "a".into(),
+                x_min: rnd() - 0.8,
+                x_max: rnd() - 0.2,
+                y_min: rnd() - 0.8,
+                y_max: rnd() - 0.2,
+            }
+            .sanitized();
+            let cfg = SafetyConfig {
+                brightness_cap: dim,
+                flip_x: case % 2 == 0,
+                flip_y: case % 3 == 0,
+                scale_x: 0.5 + rnd(),
+                scale_y: 0.5 + rnd(),
+                offset_x: rnd() * 0.6 - 0.3,
+                offset_y: rnd() * 0.6 - 0.3,
+                x_min: -0.7,
+                x_max: 0.6,
+                y_min: -0.5,
+                y_max: 0.7,
+                keep_out_masks: vec![mask.clone()],
+                keystone: if case % 4 == 0 {
+                    None
+                } else {
+                    Keystone {
+                        tl: [-1.0 + rnd() * 0.3, 1.0 - rnd() * 0.3],
+                        tr: [1.0 - rnd() * 0.3, 1.0 - rnd() * 0.3],
+                        br: [1.0 - rnd() * 0.3, -1.0 + rnd() * 0.3],
+                        bl: [-1.0 + rnd() * 0.3, -1.0 + rnd() * 0.3],
+                    }
+                    .sanitized()
+                },
+                path_timing: PathTiming {
+                    blanking_shift: (rnd() * 64.0 - 32.0) as i16,
+                    r_shift: (rnd() * 16.0 - 8.0) as i16,
+                    g_shift: 0,
+                    b_shift: (rnd() * 16.0 - 8.0) as i16,
+                },
+                ..SafetyConfig::default()
+            };
+            let shared = SharedSafety::new(cfg.clone());
+            let cfg = shared.config();
+            let mut filter = SafetyFilter::new(shared.clone());
+            let frame: Vec<LaserPoint> = if case % 2 == 0 {
+                svg.clone()
+            } else {
+                (0..400).map(|_| white(rnd() * 2.0 - 1.0, rnd() * 2.0 - 1.0)).collect()
+            };
+            for st in [OutputState::Disarmed, OutputState::Armed] {
+                shared.set_output_state(st);
+                let mut pts = frame.clone();
+                filter.apply(&mut pts, 25_000);
+                assert!(pts.iter().all(|p| !is_lit(p)), "case {case}: lit while {st:?}");
+            }
+            shared.set_output_state(OutputState::LaserOn);
+            for chunk in frame.chunks(128) {
+                let mut pts = chunk.to_vec();
+                filter.apply(&mut pts, 25_000);
+                total_lit += pts.iter().filter(|p| is_lit(p)).count();
+                for p in pts.iter().filter(|p| is_lit(p)) {
+                    let e = 1e-5;
+                    assert!(
+                        p.x >= cfg.x_min - e && p.x <= cfg.x_max + e && p.y >= cfg.y_min - e && p.y <= cfg.y_max + e,
+                        "case {case}: lit outside keep-in ({}, {})", p.x, p.y
+                    );
+                    let m = &cfg.keep_out_masks[0];
+                    assert!(
+                        !(p.x > m.x_min + e && p.x < m.x_max - e && p.y > m.y_min + e && p.y < m.y_max - e),
+                        "case {case}: lit inside keep-out ({}, {}) {m:?}", p.x, p.y
+                    );
+                    // Effective emission per channel = channel x intensity
+                    // (path timing pre-bakes intensity into the channels).
+                    let eff = |c: u16| u32::from(c) * u32::from(p.intensity) / 65535;
+                    let peak = eff(p.r).max(eff(p.g)).max(eff(p.b)) as f32;
+                    assert!(
+                        peak <= cfg.brightness_cap * 65535.0 + 2.0,
+                        "case {case}: emission {peak} over dimmer {}", cfg.brightness_cap
+                    );
+                }
+            }
+            // Blackout mid-stream: the very next chunk is dark.
+            shared.disarm();
+            let mut pts = frame[..64].to_vec();
+            filter.apply(&mut pts, 25_000);
+            assert!(pts.iter().all(|p| !is_lit(p)), "case {case}: lit after blackout");
+        }
+        assert!(total_lit > 10_000, "audit must exercise lit output ({total_lit})");
+    }
+
     #[test]
     fn keep_out_mask_blanks_points_inside_mask() {
         let shared = SharedSafety::new(SafetyConfig {

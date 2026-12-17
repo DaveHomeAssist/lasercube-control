@@ -202,7 +202,13 @@ impl AppState {
             frame_build_us_last: AtomicU64::new(0),
             frame_build_us_max: AtomicU64::new(0),
             last_hard_off_ms: AtomicU64::new(0),
+            // Unit tests must not read the repo's own STATUS.md (which is
+            // PAUSED while the cube is): they point at an empty dir unless a
+            // test sets its own.
+            #[cfg(not(test))]
             pause_dir: Mutex::new(None),
+            #[cfg(test)]
+            pause_dir: Mutex::new(Some(std::env::temp_dir().join("lc-test-no-pause-flag"))),
             usb_auto_reconnect: AtomicBool::new(USB_AUTO_RECONNECT),
             reconnect: Mutex::new(ReconnectPolicy::default()),
             usb_connector: Mutex::new(Box::new(|usb: &mut UsbOutputManager, pps| usb.connect(pps))),
@@ -475,6 +481,11 @@ impl AppState {
                 "state",
                 format!("LASER ON refused: output is {}, not ARMED", state_label(self.safety.output_state())),
             );
+            return;
+        }
+        // PAUSED guard here too (audit 2026-12-17), not only in the HTTP
+        // handler, so no caller can light a paused cube. Stays ARMED (blanked).
+        if self.refuse_if_paused("LASER ON").is_err() {
             return;
         }
         self.touch_heartbeat();

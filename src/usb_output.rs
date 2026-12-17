@@ -1240,6 +1240,53 @@ mod tests {
         mock
     }
 
+    /// Safety audit 2026-12-17: the PAUSED guard holds at `laser_on_by`
+    /// itself, not only at the HTTP handler, even with a cube connected.
+    #[test]
+    fn paused_cube_never_lights_through_any_laser_on_path() {
+        let dir = std::env::temp_dir().join(format!("lc-audit-paused-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("PAUSED"), "audit\n").unwrap();
+        let state = AppState::new(true, 0);
+        *state.pause_dir.lock().unwrap() = Some(dir.clone());
+        let mock = connect_mock(&state);
+        state.safety.set_dimmer(1.0);
+        state.inner.lock().unwrap().pattern = crate::patterns::PatternKind::TestGrid;
+        state.safety.set_output_state(OutputState::Armed);
+        laser_on_must_return(&state);
+        assert_ne!(state.safety.output_state(), OutputState::LaserOn, "PAUSED cube went LASER ON");
+        for _ in 0..20 {
+            state.touch_heartbeat();
+            state.feeder_tick();
+            std::thread::sleep(Duration::from_millis(8));
+        }
+        let lit = mock.lock().unwrap().samples.iter().filter(|x| x.red() > 0 || x.green() > 0 || x.blue() > 0).count();
+        assert_eq!(lit, 0, "lit samples reached a PAUSED cube");
+        // Flag cleared: the same path lights again.
+        std::fs::remove_file(dir.join("PAUSED")).unwrap();
+        laser_on_must_return(&state);
+        assert_eq!(state.safety.output_state(), OutputState::LaserOn);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Safety audit: soft blank never turns anything on. From DISARMED or
+    /// ARMED it changes nothing; from LASER ON it only goes to ARMED.
+    #[test]
+    fn soft_blank_never_raises_the_output_state() {
+        let state = AppState::new(true, 0);
+        let _mock = connect_mock(&state);
+        state.safety.disarm();
+        assert!(!state.soft_blank_by(crate::events::EventSource::Ui, None));
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+        state.safety.set_output_state(OutputState::Armed);
+        assert!(!state.soft_blank_by(crate::events::EventSource::Ui, None));
+        assert_eq!(state.safety.output_state(), OutputState::Armed);
+        state.safety.set_output_state(OutputState::LaserOn);
+        assert!(state.soft_blank_by(crate::events::EventSource::Ui, None));
+        assert_eq!(state.safety.output_state(), OutputState::Armed);
+    }
+
     /// No-light investigation, full server path: AppState LASER ON with the test grid at 30%,
     /// driven by feeder_tick like the live engine, must write lit samples to the transport.
     #[test]
