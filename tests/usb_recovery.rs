@@ -599,10 +599,12 @@ fn p5_rearm_after_reconnect_sends_set_output_1_and_streams_lit_samples() {
 
     assert!(
         tick_until(&state, Duration::from_secs(2), || {
+            let live = state.live_snapshot();
             cube.lock().unwrap().first_lit_at.is_some()
-                && state.live_snapshot().cube_output_enabled == Some(true)
+                && live.cube_output_enabled == Some(true)
+                && (live.peak_r > 0 || live.peak_g > 0 || live.peak_b > 0)
         }),
-        "expected lit samples and live status read-back after re-arm"
+        "expected lit samples, live status read-back and a lit live peak after re-arm"
     );
 
     let s = cube.lock().unwrap();

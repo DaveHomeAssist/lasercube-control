@@ -58,6 +58,8 @@ def run_cmd(args: list[str], cwd: pathlib.Path) -> str:
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     if proc.returncode != 0:
         sys.stderr.write(f"Command failed ({proc.returncode}): {' '.join(args)}\n")
