@@ -5,7 +5,7 @@
 //! 3. Keep-out mask blanks mid-fade points after blending.
 
 use laser_dac::LaserPoint;
-use lasercube_control::crossfade::blend_frames;
+use lasercube_control::crossfade::{blend_frames, max_lit_step};
 use lasercube_control::events::EventSource;
 use lasercube_control::live::NoCamera;
 use lasercube_control::patterns::{generate_pattern, PatternKind};
@@ -134,4 +134,45 @@ fn keep_out_mask_blanks_points_mid_fade() {
             assert_eq!(p.intensity, 0, "lit point leaked into keep-out mask mid-fade");
         }
     }
+}
+
+#[test]
+fn no_lit_to_lit_step_during_fade_exceeds_either_cues_largest_step() {
+    let pairs = [
+        (PatternKind::TestGrid, PatternKind::Circle),
+        (PatternKind::TestGrid, PatternKind::HorizonFan),
+        (PatternKind::Polygon, PatternKind::RgbBars),
+    ];
+    for (pat_a, pat_b) in pairs {
+        let a = generate_pattern(pat_a, 0.0);
+        let b = generate_pattern(pat_b, 0.0);
+        let limit = max_lit_step(&a).max(max_lit_step(&b));
+
+        for step in 0..=20 {
+            let alpha = step as f32 / 20.0;
+            let blended = blend_frames(&a, &b, alpha);
+            let worst = max_lit_step(&blended);
+            assert!(
+                worst <= limit + 1e-4,
+                "{pat_a:?} -> {pat_b:?} at alpha={alpha:.2}: lit-to-lit step {worst:.5} exceeded limit {limit:.5}"
+            );
+        }
+    }
+
+    // Synthetic mixed source-switch case: outgoing lit at (-0.6, 0.0) while incoming
+    // is blanked at index 1, flanked by both-lit points at (+0.5, 0.0).
+    let out_pts = vec![
+        LaserPoint::new(0.5, 0.0, 65535, 65535, 65535, 65535),
+        LaserPoint::new(-0.6, 0.0, 65535, 65535, 65535, 65535),
+        LaserPoint::new(0.5, 0.0, 65535, 65535, 65535, 65535),
+    ];
+    let in_pts = vec![
+        LaserPoint::new(0.5, 0.0, 65535, 65535, 65535, 65535),
+        LaserPoint::blanked(0.5, 0.0),
+        LaserPoint::new(0.5, 0.0, 65535, 65535, 65535, 65535),
+    ];
+    let mid = blend_frames(&out_pts, &in_pts, 0.5);
+    // Source switches (Both -> OutOnly -> Both) must insert blanked transit points so
+    // there is NO lit-to-lit jump between (0.5, 0.0) and (-0.6, 0.0).
+    assert_eq!(max_lit_step(&mid), 0.0, "source-switch jump must be blanked");
 }
