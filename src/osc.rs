@@ -5,6 +5,8 @@
 //! - `/lasercube/blackout`  -> instant blackout & disarm
 //! - `/lasercube/dimmer`    -> float `0.0..=1.0` master dimmer
 //! - `/lasercube/mode`      -> string `"show"` | `"burn"` (always auto-disarms on switch)
+//!
+//! It also encodes outgoing messages for status feedback (see `osc_feedback.rs`).
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum OscCommand {
@@ -49,6 +51,46 @@ pub fn decode_osc_packet(buf: &[u8]) -> Option<OscCommand> {
     None
 }
 
+/// One argument of an outgoing OSC message.
+#[derive(Clone, Debug, PartialEq)]
+pub enum OscArg {
+    Int(i32),
+    Float(f32),
+    Str(String),
+}
+
+/// Encode a single OSC 1.0 message (`address`, type tags, big-endian arguments).
+pub fn encode_osc_message(address: &str, args: &[OscArg]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(64);
+    write_osc_string(&mut out, address);
+    let mut tags = String::from(",");
+    for a in args {
+        tags.push(match a {
+            OscArg::Int(_) => 'i',
+            OscArg::Float(_) => 'f',
+            OscArg::Str(_) => 's',
+        });
+    }
+    write_osc_string(&mut out, &tags);
+    for a in args {
+        match a {
+            OscArg::Int(v) => out.extend_from_slice(&v.to_be_bytes()),
+            OscArg::Float(v) => out.extend_from_slice(&v.to_be_bytes()),
+            OscArg::Str(v) => write_osc_string(&mut out, v),
+        }
+    }
+    out
+}
+
+fn write_osc_string(out: &mut Vec<u8>, s: &str) {
+    // OSC strings cannot hold NUL; drop any so the message stays well formed.
+    out.extend(s.bytes().filter(|&b| b != 0));
+    out.push(0);
+    while !out.len().is_multiple_of(4) {
+        out.push(0);
+    }
+}
+
 fn read_osc_string(buf: &[u8], start: usize) -> Option<(String, usize)> {
     if start >= buf.len() {
         return None;
@@ -91,5 +133,44 @@ mod tests {
         p4.extend(osc_str(",s"));
         p4.extend(osc_str("burn"));
         assert_eq!(decode_osc_packet(&p4), Some(OscCommand::Mode("burn".into())));
+    }
+
+    #[test]
+    fn encoded_messages_decode_back() {
+        let dim = encode_osc_message("/lasercube/dimmer", &[OscArg::Float(0.35)]);
+        assert_eq!(dim.len() % 4, 0);
+        assert_eq!(decode_osc_packet(&dim), Some(OscCommand::Dimmer(0.35)));
+
+        let mode = encode_osc_message("/lasercube/mode", &[OscArg::Str("Burn".into())]);
+        assert_eq!(decode_osc_packet(&mode), Some(OscCommand::Mode("burn".into())));
+
+        let cue = encode_osc_message("/lasercube/cue/7", &[]);
+        assert_eq!(decode_osc_packet(&cue), Some(OscCommand::Cue(7)));
+    }
+
+    #[test]
+    fn encodes_int_and_string_layout() {
+        let m = encode_osc_message("/a", &[OscArg::Int(1), OscArg::Str("hi".into())]);
+        // "/a\0\0" + ",is\0" + int 1 + "hi\0\0"
+        assert_eq!(
+            m,
+            vec![b'/', b'a', 0, 0, b',', b'i', b's', 0, 0, 0, 0, 1, b'h', b'i', 0, 0]
+        );
+    }
+
+    #[test]
+    fn status_feedback_addresses_are_never_commands() {
+        for addr in [
+            "/lasercube/status/state",
+            "/lasercube/status/mode",
+            "/lasercube/status/dimmer",
+            "/lasercube/status/cue/3/active",
+            "/lasercube/status/blackout",
+        ] {
+            let m = encode_osc_message(addr, &[OscArg::Str("burn".into())]);
+            assert_eq!(decode_osc_packet(&m), None, "{addr}");
+            let m = encode_osc_message(addr, &[OscArg::Float(1.0)]);
+            assert_eq!(decode_osc_packet(&m), None, "{addr}");
+        }
     }
 }

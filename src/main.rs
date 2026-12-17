@@ -1,9 +1,11 @@
 mod burn;
 mod cues;
+mod events;
 // The .ild parser is tested but not yet wired into the Show Mode player.
 #[cfg_attr(not(test), allow(dead_code))]
 mod ilda;
 mod osc;
+mod osc_feedback;
 mod patterns;
 mod probe;
 mod safety;
@@ -35,6 +37,10 @@ enum Command {
         /// Allow USB output mode (still boots DISARMED and requires ARM -> LASER ON)
         #[arg(long, default_value_t = false)]
         allow_usb: bool,
+        /// Send read-only OSC status feedback (state, mode, cue, dimmer, watchdog) to HOST:PORT,
+        /// e.g. Companion's Generic OSC feedback port. Repeat for several targets. Off unless given.
+        #[arg(long = "osc-feedback", value_name = "HOST:PORT")]
+        osc_feedback: Vec<String>,
     },
 }
 
@@ -48,6 +54,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             port,
             osc_port,
             allow_usb,
-        } => server::run_server(port, osc_port, allow_usb),
+            osc_feedback,
+        } => server::run_server(port, osc_port, allow_usb, &osc_feedback),
     }
 }

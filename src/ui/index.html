@@ -365,18 +365,48 @@
   #usbState { font-size: 11px; color: var(--ink-2); }
   .usb-btns { display: flex; gap: 6px; }
 
+  /* session event log: newest first, scrolls inside its own frame */
+  #logSection { flex: none; }
+  .log {
+    list-style: none; margin: 0; padding: 0;
+    height: 148px; min-height: 88px; overflow-y: auto; overscroll-behavior-y: contain;
+    scrollbar-width: thin; scrollbar-color: var(--dim) transparent;
+    border: 1px solid var(--hair); border-radius: 3px; background: rgba(0,0,0,0.35);
+    font-family: var(--mono); font-size: 11px; line-height: 1.35;
+  }
+  .log li {
+    display: grid; grid-template-columns: 64px 34px minmax(0, 1fr); gap: 8px;
+    padding: 4px 8px; border-bottom: 1px solid rgba(196,210,232,0.05);
+    color: var(--ink-2);
+  }
+  .log li.fresh { animation: logIn 160ms var(--ease); }
+  @keyframes logIn { from { opacity: 0; transform: translateY(-2px); } to { opacity: 1; transform: none; } }
+  .log time { color: var(--muted); font-variant-numeric: tabular-nums slashed-zero; }
+  .log .src {
+    font-family: var(--cond); font-size: 9px; font-weight: 700; letter-spacing: 0.14em;
+    color: var(--muted); align-self: center;
+  }
+  .log .msg { overflow-wrap: anywhere; }
+  .log li.k-blackout .msg, .log li.k-state .msg, .log li.k-security .msg { color: var(--ink); font-weight: 600; }
+  .log li.s-watchdog .src { color: var(--ink); }
+  .log .count { color: var(--muted); margin-left: 6px; }
+  .log-empty { color: var(--muted); padding: 10px 8px; display: block; }
+  .log:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+
   /* ---------- Ultrawide 32:9 : real columns, not stretch ---------- */
   @media (min-aspect-ratio: 21/9) and (min-width: 1800px) {
     main { grid-template-columns: minmax(0, 1fr) 1120px; }
     aside { grid-template-columns: minmax(0, 1fr) 360px; grid-template-rows: minmax(0, 1fr); }
     .controls {
-      display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: auto minmax(0, 1fr);
+      display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: auto auto minmax(0, 1fr);
       align-content: stretch; padding: 18px; gap: 14px;
     }
     .controls > .tabs { grid-column: 1; grid-row: 1; }
-    .controls > #panelShow, .controls > #panelBurn { grid-column: 1; grid-row: 2; }
+    .controls > #panelShow, .controls > #panelBurn { grid-column: 1; grid-row: 2 / span 2; }
     .controls > .safety { grid-column: 2; grid-row: 1 / span 2; }
     .controls > #usbSection { grid-column: 1; }
+    .controls > #logSection { grid-column: 2; grid-row: 3; min-height: 0; }
+    #logSection .log { height: auto; flex: 1; }
     .dock { border-top: 0; border-left: 1px solid var(--hair); justify-content: flex-start; padding: 18px; }
     .dock .btn-blackout { margin-top: auto; min-height: 120px; }
   }
@@ -565,6 +595,17 @@
               <button id="btnUsbConn">Connect</button>
               <button id="btnUsbDisc">Disconnect</button>
             </div>
+          </div>
+        </div>
+
+        <!-- SESSION EVENT LOG -->
+        <div id="logSection" class="section">
+          <h2>Session Log <span class="hint" id="logCount">0 events</span></h2>
+          <ol id="logList" class="log" tabindex="0" aria-label="Session event log, newest first">
+            <li class="log-empty" id="logEmpty">No events yet</li>
+          </ol>
+          <div class="btn-row">
+            <button id="btnLogExport">Export Log</button>
           </div>
         </div>
       </div>
@@ -952,7 +993,13 @@ function render() {
   sp.className = 'pill ' + (s.output_state === 'laser_on' ? 'pill-on' : s.output_state === 'armed' ? 'pill-armed' : 'pill-disarmed');
   document.getElementById('btnLaserOn').disabled = s.output_state !== 'armed';
   document.getElementById('wdStat').textContent = s.watchdog_ok ? 'OK' : 'TRIP';
-  document.getElementById('oscStat').textContent = s.osc_listening ? s.osc_port : 'OFF';
+  const oscEl = document.getElementById('oscStat');
+  const fb = s.osc_feedback || [];
+  oscEl.textContent = (s.osc_listening ? s.osc_port : 'OFF') + (fb.length ? ' ⇄' : '');
+  oscEl.parentElement.parentElement.title = fb.length
+    ? `OSC in on udp ${s.osc_port} · status feedback to ${fb.join(', ')}`
+    : `OSC in on udp ${s.osc_port} · no status feedback (start with --osc-feedback HOST:PORT)`;
+  if (typeof s.events_rev === 'number' && s.events_rev > logRev) pollEvents();
   document.getElementById('eventMsg').textContent = s.last_event || '';
 
   const isBurn = s.op_mode === 'burn';
@@ -981,6 +1028,76 @@ function render() {
   drawScope(s);
 }
 
+// ---------- Session event log ----------
+let logRev = 0;
+let logBusy = false;
+const logRows = new Map();   // event id -> { li, ev }
+const SRC = { ui: 'UI', osc: 'OSC', engine: 'ENG', watchdog: 'WDG' };
+const pad2 = n => String(n).padStart(2, '0');
+function clock(ms) {
+  const d = new Date(ms);
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+}
+function fillRow(li, ev) {
+  li.className = `k-${ev.kind} s-${ev.source}`;
+  li.innerHTML = '';
+  const t = document.createElement('time');
+  t.dateTime = new Date(ev.unix_ms).toISOString();
+  t.textContent = clock(ev.unix_ms);
+  const src = document.createElement('span');
+  src.className = 'src'; src.textContent = SRC[ev.source] || ev.source;
+  const msg = document.createElement('span');
+  msg.className = 'msg'; msg.textContent = ev.message;
+  if (ev.count > 1) {
+    const c = document.createElement('span');
+    c.className = 'count'; c.textContent = `×${ev.count}`;
+    msg.appendChild(c);
+  }
+  li.append(t, src, msg);
+}
+async function pollEvents() {
+  if (logBusy) return;
+  logBusy = true;
+  try {
+    const res = await fetch('/api/events?since=' + logRev);
+    const data = await res.json();
+    const list = document.getElementById('logList');
+    const empty = document.getElementById('logEmpty');
+    if (empty && data.events.length) empty.remove();
+    for (const ev of data.events) {
+      const row = logRows.get(ev.id);
+      if (row) { row.ev = ev; fillRow(row.li, ev); continue; }
+      const li = document.createElement('li');
+      fillRow(li, ev);
+      if (logRev > 0) li.classList.add('fresh');
+      list.prepend(li);
+      logRows.set(ev.id, { li, ev });
+    }
+    logRev = Math.max(logRev, data.rev);
+    document.getElementById('logCount').textContent = `${data.total} event${data.total === 1 ? '' : 's'}`;
+  } catch (_) {
+  } finally {
+    logBusy = false;
+  }
+}
+document.getElementById('btnLogExport').onclick = () => {
+  const evs = [...logRows.values()].map(r => r.ev).sort((a, b) => a.id - b.id);
+  const lines = ['# LaserCube session log · exported ' + new Date().toISOString(),
+                 '# local_time\tunix_ms\tt_secs\tsource\tkind\tcount\tmessage'];
+  for (const e of evs) {
+    const d = new Date(e.unix_ms);
+    lines.push([`${d.toLocaleDateString()} ${clock(e.unix_ms)}`, e.unix_ms, e.t_secs.toFixed(3),
+                e.source, e.kind, e.count, e.message.replace(/[\t\n]/g, ' ')].join('\t'));
+  }
+  const blob = new Blob([lines.join('\n') + '\n'], { type: 'text/plain' });
+  const n = new Date();
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `lasercube-session-${n.getFullYear()}${pad2(n.getMonth() + 1)}${pad2(n.getDate())}-${pad2(n.getHours())}${pad2(n.getMinutes())}${pad2(n.getSeconds())}.log`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+
 async function poll() {
   const seq = editSeq;
   try {
@@ -994,6 +1111,7 @@ async function poll() {
 setInterval(() => { post('/api/heartbeat').catch(() => {}); }, 250);
 setInterval(poll, 50);
 poll();
+pollEvents();
 </script>
 </body>
 </html>

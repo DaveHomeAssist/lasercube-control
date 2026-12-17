@@ -2,7 +2,9 @@
 
 use crate::burn::{BeamSpectrum, BurnConfig, BurnController, BurnSnapshot, BurnStatus};
 use crate::cues::{default_cue_pads, CuePad};
+use crate::events::{EventLog, EventSource, SessionEvent};
 use crate::osc::{decode_osc_packet, OscCommand};
+use crate::osc_feedback::{feedback_messages, resolve_targets, FeedbackSnapshot};
 use crate::patterns::{generate_pattern, PatternKind};
 use crate::safety::{
     is_lit, OutputState, SafetyConfig, SafetyFilter, SafetyTelemetrySnapshot, SharedSafety,
@@ -15,7 +17,7 @@ use crate::usb_output::{UsbOutputManager, UsbStatusSnapshot};
 use laser_dac::LaserPoint;
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream, UdpSocket};
+use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -38,6 +40,21 @@ pub struct AppState {
     pub osc_port: u16,
     pub usb: Mutex<UsbOutputManager>,
     pub inner: Mutex<EngineInner>,
+    /// Session event log. Lock it on its own, never while holding another lock.
+    pub events: Mutex<EventLog>,
+    /// Where the current config-change log entry started, so a slider drag logs
+    /// one line from its first value to its last.
+    config_trail: Mutex<Option<ConfigTrail>>,
+    /// `--osc-feedback` targets, shown in the UI.
+    pub osc_feedback: Mutex<Vec<String>>,
+}
+
+struct ConfigTrail {
+    event_id: u64,
+    source: EventSource,
+    safety: SafetyConfig,
+    pps: u32,
+    pattern: PatternKind,
 }
 
 pub struct EngineInner {
@@ -78,10 +95,97 @@ impl AppState {
                 last_event: None,
                 osc_listening: false,
             }),
+            events: Mutex::new(EventLog::new()),
+            config_trail: Mutex::new(None),
+            osc_feedback: Mutex::new(Vec::new()),
         })
     }
 
+    /// Record one entry in the session event log.
+    pub fn log_event(&self, source: EventSource, kind: &'static str, message: impl Into<String>) {
+        self.events.lock().unwrap().push(source, kind, message);
+    }
+
+    /// The settings a config change log line compares against.
+    fn config_before(&self) -> (SafetyConfig, u32, PatternKind) {
+        let safety = self.safety.config();
+        let inner = self.inner.lock().unwrap();
+        (safety, inner.pps, inner.pattern)
+    }
+
+    /// Log a safety, scan-rate or pattern change as one line per edit gesture.
+    ///
+    /// `before` is the state just before this change. While the same source keeps
+    /// editing, the line is rewritten to show the change from where the gesture
+    /// started to where it is now.
+    fn log_config_change(
+        &self,
+        source: EventSource,
+        before: (SafetyConfig, u32, PatternKind),
+    ) {
+        let after = self.config_before();
+        let mut trail = self.config_trail.lock().unwrap();
+        let folding = {
+            let events = self.events.lock().unwrap();
+            trail
+                .as_ref()
+                .filter(|t| t.source == source && events.foldable_keyed(source, "config") == Some(t.event_id))
+                .is_some()
+        };
+        if !folding {
+            if describe_config_change(&before.0, before.1, before.2, &after.0, after.1, after.2).is_empty() {
+                return;
+            }
+            *trail = Some(ConfigTrail {
+                event_id: 0,
+                source,
+                safety: before.0,
+                pps: before.1,
+                pattern: before.2,
+            });
+        }
+        let t = trail.as_mut().expect("trail set above");
+        let changes = describe_config_change(&t.safety, t.pps, t.pattern, &after.0, after.1, after.2);
+        let message = if changes.is_empty() {
+            "Settings returned to their previous values".to_string()
+        } else {
+            changes.join(" · ")
+        };
+        t.event_id = self
+            .events
+            .lock()
+            .unwrap()
+            .push_keyed(source, "config", "config", message);
+    }
+
+    #[cfg(test)]
     pub fn blackout(&self, reason: Option<&str>) {
+        self.blackout_by(EventSource::Engine, reason);
+    }
+
+    /// Blackout and record who asked for it.
+    ///
+    /// An explicit operator or OSC blackout is always logged. An internal one
+    /// (before a USB connect, say) is logged only when it carries a reason or
+    /// actually turned output off.
+    pub fn blackout_by(&self, source: EventSource, reason: Option<&str>) {
+        let prior = self.safety.output_state();
+        self.blackout_quiet(reason);
+        let explicit = matches!(source, EventSource::Ui | EventSource::Osc);
+        if explicit || reason.is_some() || prior != OutputState::Disarmed {
+            let mut msg = match reason {
+                Some(r) => format!("Blackout: {r}"),
+                None => "Blackout".to_string(),
+            };
+            if prior != OutputState::Disarmed {
+                msg.push_str(&format!(" · was {}", state_label(prior)));
+            }
+            self.log_event(source, "blackout", msg);
+        }
+    }
+
+    /// Blackout without writing to the session log (the caller logs it).
+    fn blackout_quiet(&self, reason: Option<&str>) {
         self.safety.disarm();
         if let Ok(mut usb) = self.usb.lock() {
             usb.disarm();
@@ -98,22 +202,40 @@ impl AppState {
         }
     }
 
-    pub fn set_operator_mode(&self, mode: OperatorMode) {
+    pub fn set_operator_mode_by(&self, source: EventSource, mode: OperatorMode) {
         // Switching operator modes ALWAYS disarms first.
-        self.blackout(Some(&format!("Switched to {:?} mode (auto-disarmed)", mode)));
-        let mut inner = self.inner.lock().unwrap();
-        inner.op_mode = mode;
-        if mode == OperatorMode::Show {
-            inner.burn.reset_idle();
+        let prior = self.safety.output_state();
+        self.blackout_quiet(Some(&format!("Switched to {:?} mode (auto-disarmed)", mode)));
+        {
+            let mut inner = self.inner.lock().unwrap();
+            inner.op_mode = mode;
+            if mode == OperatorMode::Show {
+                inner.burn.reset_idle();
+            }
         }
+        let mut msg = format!("Mode: {:?} (auto-disarmed)", mode);
+        if prior != OutputState::Disarmed {
+            msg.push_str(&format!(" · was {}", state_label(prior)));
+        }
+        self.log_event(source, "mode", msg);
     }
 
     /// Step 2 of the two-step arm: ARMED -> LASER_ON.
     ///
     /// No-op unless the output is ARMED. If the USB layer refuses to arm (no
     /// device, device dropped, read-back fault), the whole system blacks out.
+    #[cfg(test)]
     pub fn laser_on(&self) {
+        self.laser_on_by(EventSource::Engine);
+    }
+
+    pub fn laser_on_by(&self, source: EventSource) {
         if self.safety.output_state() != OutputState::Armed {
+            self.log_event(
+                source,
+                "state",
+                format!("LASER ON refused: output is {}, not ARMED", state_label(self.safety.output_state())),
+            );
             return;
         }
         {
@@ -132,22 +254,68 @@ impl AppState {
                 // Only go live if nothing disarmed us while the USB arm ran
                 // (watchdog, blackout, disconnect). Otherwise make sure the
                 // hardware is put back to SET_OUTPUT(0).
-                if !self
+                if self
                     .safety
                     .transition(OutputState::Armed, OutputState::LaserOn)
                 {
-                    self.blackout(Some("LASER ON aborted: disarmed while arming"));
+                    self.log_event(source, "state", "LASER ON");
+                } else {
+                    self.blackout_by(source, Some("LASER ON aborted: disarmed while arming"));
                 }
             }
-            Err(e) => self.blackout(Some(&e)),
+            Err(e) => self.blackout_by(source, Some(&e)),
         }
     }
 
-    pub fn trigger_cue(&self, cue_id: usize) {
-        let mut inner = self.inner.lock().unwrap();
-        if let Some(pat) = inner.cues.iter().find(|c| c.id == cue_id).map(|c| c.pattern) {
-            inner.active_cue = cue_id;
-            inner.pattern = pat;
+    pub fn trigger_cue_by(&self, source: EventSource, cue_id: usize) {
+        let label = {
+            let mut inner = self.inner.lock().unwrap();
+            match inner.cues.iter().find(|c| c.id == cue_id).map(|c| (c.pattern, c.label.clone())) {
+                Some((pat, label)) => {
+                    inner.active_cue = cue_id;
+                    inner.pattern = pat;
+                    Some(label)
+                }
+                None => None,
+            }
+        };
+        match label {
+            Some(l) => self.log_event(source, "cue", format!("Cue {cue_id}: {l}")),
+            None => self.log_event(source, "cue", format!("Cue {cue_id} ignored: no such pad")),
+        }
+    }
+
+    /// Capture what OSC feedback reports.
+    fn feedback_snapshot(&self) -> FeedbackSnapshot {
+        let usb = if !self.allow_usb {
+            "sim"
+        } else if self.usb.lock().unwrap().status().connected {
+            "connected"
+        } else {
+            "disconnected"
+        };
+        let dimmer = self.safety.config().brightness_cap;
+        let event = self
+            .events
+            .lock()
+            .unwrap()
+            .latest_message()
+            .unwrap_or_default()
+            .to_string();
+        let inner = self.inner.lock().unwrap();
+        FeedbackSnapshot {
+            state: self.safety.output_state(),
+            mode: match inner.op_mode {
+                OperatorMode::Show => "show",
+                OperatorMode::Burn => "burn",
+            },
+            active_cue: inner.active_cue,
+            cues: inner.cues.iter().map(|c| (c.id, c.label.clone())).collect(),
+            dimmer,
+            watchdog_ok: inner.last_heartbeat.elapsed() <= WATCHDOG_TIMEOUT,
+            usb,
+            burn: format!("{:?}", inner.burn.status).to_lowercase(),
+            event,
         }
     }
 
@@ -196,6 +364,8 @@ struct StateResponse {
     watchdog_ok: bool,
     osc_port: u16,
     osc_listening: bool,
+    osc_feedback: Vec<String>,
+    events_rev: u64,
     last_event: Option<String>,
     cues: Vec<CuePad>,
     active_cue: usize,
@@ -238,13 +408,40 @@ pub fn run_server(
     port: u16,
     osc_port: u16,
     allow_usb: bool,
+    osc_feedback: &[String],
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let feedback_targets = resolve_targets(osc_feedback, osc_port)?;
     let state = AppState::new(allow_usb, osc_port);
+    *state.osc_feedback.lock().unwrap() = feedback_targets.iter().map(|a| a.to_string()).collect();
+    state.log_event(
+        EventSource::Engine,
+        "engine",
+        format!(
+            "Engine started · {} · UI http://127.0.0.1:{port} · OSC udp {osc_port}{} · DISARMED",
+            if allow_usb { "USB enabled" } else { "simulator only" },
+            if feedback_targets.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    " · feedback to {}",
+                    feedback_targets.iter().map(|a| a.to_string()).collect::<Vec<_>>().join(", ")
+                )
+            }
+        ),
+    );
 
     if allow_usb {
         let mut usb = state.usb.lock().unwrap();
-        if let Err(e) = usb.connect(25_000) {
-            log::info!("USB not connected at startup ({e}); use Connect USB in the UI");
+        match usb.connect(25_000) {
+            Ok(()) => {
+                drop(usb);
+                state.log_event(EventSource::Engine, "usb", "USB connected at startup (output held off)");
+            }
+            Err(e) => {
+                drop(usb);
+                log::info!("USB not connected at startup ({e}); use Connect USB in the UI");
+                state.log_event(EventSource::Engine, "usb", format!("USB not connected at startup: {e}"));
+            }
         }
     }
 
@@ -253,7 +450,7 @@ pub fn run_server(
         let s = state.clone();
         let _ = ctrlc::set_handler(move || {
             log::warn!("Ctrl+C received — blackout & shutdown");
-            s.blackout(Some("Ctrl+C shutdown"));
+            s.blackout_by(EventSource::Engine, Some("Ctrl+C shutdown"));
             if let Ok(mut usb) = s.usb.lock() {
                 usb.disconnect();
             }
@@ -274,20 +471,32 @@ pub fn run_server(
                     while let Ok((len, _)) = sock.recv_from(&mut buf) {
                         if let Some(cmd) = decode_osc_packet(&buf[..len]) {
                             match cmd {
-                                OscCommand::Blackout => s.blackout(Some("OSC /lasercube/blackout")),
-                                OscCommand::Cue(n) => s.trigger_cue(n),
-                                OscCommand::Dimmer(d) => s.safety.set_dimmer(d),
+                                OscCommand::Blackout => s.blackout_by(EventSource::Osc, Some("OSC /lasercube/blackout")),
+                                OscCommand::Cue(n) => s.trigger_cue_by(EventSource::Osc, n),
+                                OscCommand::Dimmer(d) => {
+                                    let before = s.config_before();
+                                    s.safety.set_dimmer(d);
+                                    s.log_config_change(EventSource::Osc, before);
+                                }
                                 OscCommand::Mode(m) => match m.as_str() {
-                                    "burn" => s.set_operator_mode(OperatorMode::Burn),
-                                    _ => s.set_operator_mode(OperatorMode::Show),
+                                    "burn" => s.set_operator_mode_by(EventSource::Osc, OperatorMode::Burn),
+                                    _ => s.set_operator_mode_by(EventSource::Osc, OperatorMode::Show),
                                 },
                             }
                         }
                     }
                 }
-                Err(e) => log::warn!("OSC bind failed on {bind_addr}: {e}"),
+                Err(e) => {
+                    log::warn!("OSC bind failed on {bind_addr}: {e}");
+                    s.log_event(EventSource::Engine, "engine", format!("OSC receiver failed to bind {bind_addr}: {e}"));
+                }
             }
         });
+    }
+
+    // OSC status feedback (Companion, QLab, Millumin): read-only, opt-in.
+    if !feedback_targets.is_empty() {
+        spawn_osc_feedback(state.clone(), feedback_targets);
     }
 
     // Background 60 Hz frame feeder + safety & burn watchdog thread.
@@ -299,7 +508,7 @@ pub fn run_server(
             let disconnect_reason = s.usb.lock().unwrap().take_disconnect_reason();
             if let Some(reason) = disconnect_reason {
                 s.usb.lock().unwrap().disconnect();
-                s.blackout(Some(&reason));
+                s.blackout_by(EventSource::Engine, Some(&reason));
             }
 
             if s.safety.is_armed() {
@@ -309,13 +518,13 @@ pub fn run_server(
                 };
                 if expired {
                     log::warn!("UI heartbeat watchdog expired (>1500ms) — auto-blackout");
-                    s.blackout(Some("Watchdog timeout (>1500ms without UI heartbeat)"));
+                    s.blackout_by(EventSource::Watchdog, Some("Watchdog timeout (>1500ms without UI heartbeat)"));
                 }
             }
 
             let burn_expired = s.inner.lock().unwrap().burn.check_watchdog_expired();
             if burn_expired {
-                s.blackout(Some("Burn job watchdog expired — auto-blackout"));
+                s.blackout_by(EventSource::Watchdog, Some("Burn job watchdog expired — auto-blackout"));
             }
 
             if s.allow_usb {
@@ -475,14 +684,35 @@ fn handle_connection(mut stream: TcpStream, state: &AppState, port: u16) -> std:
             headers.host,
             headers.origin
         );
+        state.log_event(
+            EventSource::Engine,
+            "security",
+            format!(
+                "Rejected {method} {path} from Origin {} (Host {})",
+                headers.origin.as_deref().unwrap_or("none"),
+                headers.host.as_deref().unwrap_or("none")
+            ),
+        );
         return send_response(&mut stream, status, "text/plain; charset=utf-8", reason.as_bytes());
     }
 
     match (method, path) {
         ("GET", "/") => send_response(&mut stream, "200 OK", "text/html; charset=utf-8", INDEX_HTML.as_bytes()),
         ("GET", "/api/state") => send_json(&mut stream, &build_state_response(state)),
+        ("GET", p) if p == "/api/events" || p.starts_with("/api/events?") => {
+            let since = query_param(p, "since").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+            let log = state.events.lock().unwrap();
+            let body = EventsResponse {
+                rev: log.rev(),
+                total: log.len(),
+                events: log.since(since),
+            };
+            drop(log);
+            send_json(&mut stream, &body)
+        }
         ("POST", "/api/config") => {
             if let Ok(update) = serde_json::from_slice::<ConfigUpdate>(&body) {
+                let before = state.config_before();
                 if let Some(cfg) = update.safety {
                     state.safety.set_config(cfg);
                 }
@@ -493,52 +723,85 @@ fn handle_connection(mut stream: TcpStream, state: &AppState, port: u16) -> std:
                 if let Some(pps) = update.pps {
                     inner.pps = state.usb.lock().unwrap().set_pps(pps);
                 }
+                drop(inner);
+                state.log_config_change(EventSource::Ui, before);
             }
             send_json(&mut stream, &build_state_response(state))
         }
         ("POST", "/api/mode") => {
             if let Ok(req) = serde_json::from_slice::<ModeUpdate>(&body) {
-                state.set_operator_mode(req.op_mode);
+                state.set_operator_mode_by(EventSource::Ui, req.op_mode);
             }
             send_json(&mut stream, &build_state_response(state))
         }
         ("POST", "/api/cue") => {
             if let Ok(req) = serde_json::from_slice::<CueTrigger>(&body) {
-                state.trigger_cue(req.id);
+                state.trigger_cue_by(EventSource::Ui, req.id);
             }
             send_json(&mut stream, &build_state_response(state))
         }
         ("POST", "/api/arm_step") => {
             // Step 1: DISARMED -> ARMED (still blanked)
+            let prior = state.safety.output_state();
             state.inner.lock().unwrap().last_heartbeat = Instant::now();
             state.safety.set_output_state(OutputState::Armed);
+            let msg = match prior {
+                OutputState::Disarmed => "ARMED (output still blanked)".to_string(),
+                other => format!("ARM pressed while {}: now ARMED (output blanked)", state_label(other)),
+            };
+            state.log_event(EventSource::Ui, "state", msg);
             send_json(&mut stream, &build_state_response(state))
         }
         ("POST", "/api/laser_on") => {
             // Step 2: ARMED -> LASER_ON
-            state.laser_on();
+            state.laser_on_by(EventSource::Ui);
             send_json(&mut stream, &build_state_response(state))
         }
         ("POST", "/api/blackout") | ("POST", "/api/disarm") => {
-            state.blackout(None);
+            state.blackout_by(EventSource::Ui, None);
             send_json(&mut stream, &build_state_response(state))
         }
         ("POST", "/api/burn") => {
             if let Ok(req) = serde_json::from_slice::<BurnUpdate>(&body) {
+                let mut notes: Vec<String> = Vec::new();
                 let mut inner = state.inner.lock().unwrap();
                 if let Some(g) = req.gate_confirmed {
+                    if inner.burn.gate_confirmed != g {
+                        notes.push(if g {
+                            "Burn safety gate confirmed".into()
+                        } else {
+                            "Burn safety gate cleared".into()
+                        });
+                    }
                     inner.burn.gate_confirmed = g;
                     if !g {
                         inner.burn.reset_idle();
                     }
                 }
                 if let Some(cfg) = req.config {
-                    inner.burn.config = cfg.sanitized();
+                    let cfg = cfg.sanitized();
+                    let old = &inner.burn.config;
+                    if old.spectrum != cfg.spectrum {
+                        notes.push(format!("Burn spectrum: {:?}", cfg.spectrum));
+                    }
+                    if old.speed_units_per_sec != cfg.speed_units_per_sec {
+                        notes.push(format!("Burn speed {:.2} units/s", cfg.speed_units_per_sec));
+                    }
+                    if old.passes != cfg.passes {
+                        notes.push(format!("Burn passes {}", cfg.passes));
+                    }
+                    inner.burn.config = cfg;
                 }
                 if let Some(svg) = req.svg {
                     match parse_svg_polylines(&svg, 0.35) {
-                        Ok(pls) => inner.burn_polylines = pls,
-                        Err(e) => inner.last_event = Some(e),
+                        Ok(pls) => {
+                            notes.push(format!("SVG loaded: {} paths", pls.len()));
+                            inner.burn_polylines = pls;
+                        }
+                        Err(e) => {
+                            notes.push(format!("SVG rejected: {e}"));
+                            inner.last_event = Some(e);
+                        }
                     }
                 }
                 if let Some(act) = req.action {
@@ -546,30 +809,53 @@ fn handle_connection(mut stream: TcpStream, state: &AppState, port: u16) -> std:
                         "framing" if inner.burn.gate_confirmed => {
                             inner.burn.status = BurnStatus::FramingPreview;
                             inner.burn.started_at = Some(Instant::now());
+                            notes.push("Burn framing preview started".into());
                         }
                         "start" if inner.burn.gate_confirmed => {
                             inner.burn.status = BurnStatus::Running;
                             inner.burn.current_pass = 1;
                             inner.burn.started_at = Some(Instant::now());
+                            notes.push("Burn job started".into());
                         }
-                        "stop" => inner.burn.reset_idle(),
+                        "framing" | "start" => {
+                            notes.push(format!("Burn {act} refused: safety gate not confirmed"));
+                        }
+                        "stop" => {
+                            inner.burn.reset_idle();
+                            notes.push("Burn job stopped".into());
+                        }
                         _ => {}
+                    }
+                }
+                drop(inner);
+                for n in notes {
+                    // Speed drags fold into one line, like other settings.
+                    if n.starts_with("Burn speed") {
+                        state.events.lock().unwrap().push_keyed(EventSource::Ui, "burn", "burn-speed", n);
+                    } else {
+                        state.log_event(EventSource::Ui, "burn", n);
                     }
                 }
             }
             send_json(&mut stream, &build_state_response(state))
         }
         ("POST", "/api/usb/connect") => {
-            state.blackout(None);
+            state.blackout_by(EventSource::Engine, None);
             let pps = state.inner.lock().unwrap().pps;
-            if let Err(e) = state.usb.lock().unwrap().connect(pps) {
-                state.inner.lock().unwrap().last_event = Some(e);
+            let result = state.usb.lock().unwrap().connect(pps);
+            match result {
+                Ok(()) => state.log_event(EventSource::Ui, "usb", "USB connected (output held off)"),
+                Err(e) => {
+                    state.log_event(EventSource::Ui, "usb", format!("USB connect failed: {e}"));
+                    state.inner.lock().unwrap().last_event = Some(e);
+                }
             }
             send_json(&mut stream, &build_state_response(state))
         }
         ("POST", "/api/usb/disconnect") => {
-            state.blackout(None);
+            state.blackout_by(EventSource::Engine, None);
             state.usb.lock().unwrap().disconnect();
+            state.log_event(EventSource::Ui, "usb", "USB disconnected");
             send_json(&mut stream, &build_state_response(state))
         }
         ("POST", "/api/heartbeat") => {
@@ -579,6 +865,137 @@ fn handle_connection(mut stream: TcpStream, state: &AppState, port: u16) -> std:
         }
         _ => send_response(&mut stream, "404 Not Found", "text/plain", b"Not Found"),
     }
+}
+
+#[derive(Serialize)]
+struct EventsResponse {
+    rev: u64,
+    total: usize,
+    events: Vec<SessionEvent>,
+}
+
+/// The value of `key` in a path's query string, if present.
+fn query_param<'a>(path: &'a str, key: &str) -> Option<&'a str> {
+    let (_, query) = path.split_once('?')?;
+    query.split('&').find_map(|pair| {
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        (k == key).then_some(v)
+    })
+}
+
+fn state_label(s: OutputState) -> &'static str {
+    match s {
+        OutputState::Disarmed => "DISARMED",
+        OutputState::Armed => "ARMED",
+        OutputState::LaserOn => "LASER ON",
+    }
+}
+
+fn pct(v: f32) -> String {
+    format!("{:.0}%", v * 100.0)
+}
+
+/// Human-readable list of what changed between two settings snapshots.
+fn describe_config_change(
+    a: &SafetyConfig,
+    a_pps: u32,
+    a_pat: PatternKind,
+    b: &SafetyConfig,
+    b_pps: u32,
+    b_pat: PatternKind,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let onoff = |v: bool| if v { "on" } else { "off" };
+    if a.brightness_cap != b.brightness_cap {
+        out.push(format!("Dimmer {} → {}", pct(a.brightness_cap), pct(b.brightness_cap)));
+    }
+    if a_pps != b_pps {
+        out.push(format!("Scan rate {a_pps} → {b_pps} pps"));
+    }
+    if a.max_pps != b.max_pps {
+        out.push(format!("Max scan rate {} → {} pps", a.max_pps, b.max_pps));
+    }
+    if a_pat != b_pat {
+        out.push(format!("Pattern {a_pat:?} → {b_pat:?}"));
+    }
+    let nums = [
+        ("Keep-in X min", a.x_min, b.x_min),
+        ("Keep-in X max", a.x_max, b.x_max),
+        ("Horizon Y min", a.y_min, b.y_min),
+        ("Keep-in Y max", a.y_max, b.y_max),
+        ("Scale X", a.scale_x, b.scale_x),
+        ("Scale Y", a.scale_y, b.scale_y),
+        ("Offset X", a.offset_x, b.offset_x),
+        ("Offset Y", a.offset_y, b.offset_y),
+        ("Dwell radius", a.dwell_radius, b.dwell_radius),
+        ("Dwell max ms", a.dwell_max_ms, b.dwell_max_ms),
+    ];
+    for (name, x, y) in nums {
+        if x != y {
+            out.push(format!("{name} {x:.2} → {y:.2}"));
+        }
+    }
+    if a.flip_x != b.flip_x {
+        out.push(format!("Flip X {}", onoff(b.flip_x)));
+    }
+    if a.flip_y != b.flip_y {
+        out.push(format!("Flip Y {}", onoff(b.flip_y)));
+    }
+    if a.dwell_guard_enabled != b.dwell_guard_enabled {
+        out.push(format!("Dwell guard {}", onoff(b.dwell_guard_enabled)));
+    }
+    if a.keep_out_masks != b.keep_out_masks {
+        let names = |m: &[crate::safety::ZoneRect]| {
+            if m.is_empty() {
+                "none".to_string()
+            } else {
+                m.iter().map(|z| z.label.as_str()).collect::<Vec<_>>().join(", ")
+            }
+        };
+        out.push(format!(
+            "Keep-out masks {} → {}",
+            names(&a.keep_out_masks),
+            names(&b.keep_out_masks)
+        ));
+    }
+    out
+}
+
+/// Send read-only status feedback to every `--osc-feedback` target.
+fn spawn_osc_feedback(state: Arc<AppState>, targets: Vec<SocketAddr>) {
+    std::thread::spawn(move || {
+        let sock = match UdpSocket::bind("0.0.0.0:0") {
+            Ok(s) => s,
+            Err(e) => {
+                log::warn!("OSC feedback socket failed: {e}");
+                state.log_event(EventSource::Engine, "engine", format!("OSC feedback disabled: {e}"));
+                return;
+            }
+        };
+        let _ = sock.set_nonblocking(true);
+        log::info!(
+            "OSC feedback to {}",
+            targets.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(", ")
+        );
+        let mut prev: Option<FeedbackSnapshot> = None;
+        let mut last_full = Instant::now();
+        loop {
+            let snap = state.feedback_snapshot();
+            let full = last_full.elapsed() >= Duration::from_secs(1);
+            let msgs = feedback_messages(&snap, if full { None } else { prev.as_ref() });
+            if full {
+                last_full = Instant::now();
+            }
+            for m in &msgs {
+                for t in &targets {
+                    // UDP is fire-and-forget: a closed port or full buffer must never stall anything.
+                    let _ = sock.send_to(m, t);
+                }
+            }
+            prev = Some(snap);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    });
 }
 
 fn build_state_response(state: &AppState) -> StateResponse {
@@ -608,6 +1025,8 @@ fn build_state_response(state: &AppState) -> StateResponse {
         .collect();
 
     let usb = state.usb.lock().unwrap().status();
+    let osc_feedback = state.osc_feedback.lock().unwrap().clone();
+    let events_rev = state.events.lock().unwrap().rev();
     let inner = state.inner.lock().unwrap();
     let out_state = state.safety.output_state();
 
@@ -627,6 +1046,8 @@ fn build_state_response(state: &AppState) -> StateResponse {
         watchdog_ok: inner.last_heartbeat.elapsed() <= WATCHDOG_TIMEOUT,
         osc_port: state.osc_port,
         osc_listening: inner.osc_listening,
+        osc_feedback,
+        events_rev,
         last_event: inner.last_event.clone(),
         cues: inner.cues.clone(),
         active_cue: inner.active_cue,
@@ -750,6 +1171,81 @@ mod tests {
         let get = headers(Some("127.0.0.1:8765"), None, None);
         assert!(check_request("GET", "/", &get, PORT).is_ok());
         assert!(check_request("GET", "/api/state", &get, PORT).is_ok());
+    }
+
+    fn messages(state: &AppState) -> Vec<(EventSource, &'static str, String)> {
+        state
+            .events
+            .lock()
+            .unwrap()
+            .since(0)
+            .into_iter()
+            .map(|e| (e.source, e.kind, e.message))
+            .collect()
+    }
+
+    #[test]
+    fn operator_actions_are_logged_with_their_source() {
+        let state = AppState::new(false, 0);
+        state.trigger_cue_by(EventSource::Osc, 3);
+        state.safety.set_output_state(OutputState::Armed);
+        state.laser_on_by(EventSource::Ui);
+        state.blackout_by(EventSource::Ui, None);
+        state.set_operator_mode_by(EventSource::Osc, OperatorMode::Burn);
+
+        let log = messages(&state);
+        assert_eq!(log[0], (EventSource::Osc, "cue", "Cue 3: Horizon Fan".into()));
+        assert_eq!(log[1], (EventSource::Ui, "state", "LASER ON".into()));
+        assert_eq!(log[2], (EventSource::Ui, "blackout", "Blackout · was LASER ON".into()));
+        assert_eq!(log[3].0, EventSource::Osc);
+        assert_eq!(log[3].1, "mode");
+        assert_eq!(log.len(), 4, "a mode switch logs one line, not a blackout too: {log:?}");
+    }
+
+    #[test]
+    fn internal_blackouts_only_log_when_they_matter() {
+        let state = AppState::new(false, 0);
+        state.blackout_by(EventSource::Engine, None);
+        assert!(messages(&state).is_empty(), "already dark, no reason: nothing to record");
+        state.safety.set_output_state(OutputState::LaserOn);
+        state.blackout_by(EventSource::Watchdog, Some("Watchdog timeout"));
+        let log = messages(&state);
+        assert_eq!(log.len(), 1);
+        assert_eq!(log[0].0, EventSource::Watchdog);
+        assert_eq!(log[0].2, "Blackout: Watchdog timeout · was LASER ON");
+    }
+
+    #[test]
+    fn a_dimmer_drag_logs_one_line_from_start_to_end() {
+        let state = AppState::new(false, 0);
+        for v in [0.15, 0.25, 0.36] {
+            let before = state.config_before();
+            state.safety.set_dimmer(v);
+            state.log_config_change(EventSource::Ui, before);
+        }
+        let log = messages(&state);
+        assert_eq!(log, vec![(EventSource::Ui, "config", "Dimmer 10% → 36%".into())]);
+
+        // A change from another source starts its own line.
+        let before = state.config_before();
+        state.safety.set_dimmer(0.5);
+        state.log_config_change(EventSource::Osc, before);
+        let log = messages(&state);
+        assert_eq!(log.len(), 2);
+        assert_eq!(log[1], (EventSource::Osc, "config", "Dimmer 36% → 50%".into()));
+
+        // A no-op write logs nothing.
+        let before = state.config_before();
+        state.safety.set_dimmer(0.5);
+        state.log_config_change(EventSource::Ui, before);
+        assert_eq!(messages(&state).len(), 2);
+    }
+
+    #[test]
+    fn events_query_param_parses() {
+        assert_eq!(query_param("/api/events?since=42", "since"), Some("42"));
+        assert_eq!(query_param("/api/events?a=1&since=7", "since"), Some("7"));
+        assert_eq!(query_param("/api/events", "since"), None);
     }
 
     #[test]
