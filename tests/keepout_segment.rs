@@ -117,3 +117,68 @@ fn keepout_segment_check_stays_well_within_25kpps_frame_budget() {
         avg
     );
 }
+
+#[test]
+fn blank_to_lit_jump_across_keepout_is_blanked() {
+    let safety = SharedSafety::default();
+    let mut cfg = safety.config();
+    cfg.brightness_cap = 0.50;
+    cfg.keep_out_masks = vec![center_keepout()];
+    safety.set_config(cfg);
+    safety.set_output_state(OutputState::LaserOn);
+
+    // Galvos start blanked on the left (-0.4, 0.0), then turn lit on the right
+    // (+0.4, 0.0) without dwelling blanked at (+0.4, 0.0) first: the beam would
+    // sweep lit across the keep-out square, so point 1 MUST be blanked.
+    let mut pts = vec![
+        LaserPoint::blanked(-0.40, 0.0),
+        LaserPoint::new(0.40, 0.0, 65535, 65535, 65535, 65535),
+    ];
+    let mut filter = SafetyFilter::new(safety.clone());
+    filter.apply(&mut pts, 25_000);
+    assert_eq!(
+        pts[1].intensity, 0,
+        "blank-to-lit jump across keep-out must be blanked"
+    );
+    assert_eq!((pts[1].r, pts[1].g, pts[1].b), (0, 0, 0));
+
+    // When the galvos properly transit blanked to (+0.4, 0.0) first and then light up
+    // at (+0.4, 0.0), the lit point is NOT crossing the zone and stays lit.
+    let mut settled = vec![
+        LaserPoint::blanked(-0.40, 0.0),
+        LaserPoint::blanked(0.40, 0.0),
+        LaserPoint::new(0.40, 0.0, 65535, 65535, 65535, 65535),
+    ];
+    let mut filter2 = SafetyFilter::new(safety);
+    filter2.apply(&mut settled, 25_000);
+    assert!(
+        settled[2].intensity > 0,
+        "lit point after settled blank transit to target stays lit"
+    );
+}
+
+#[test]
+fn two_crossings_in_a_row_both_blanked() {
+    let safety = SharedSafety::default();
+    let mut cfg = safety.config();
+    cfg.brightness_cap = 0.50;
+    cfg.keep_out_masks = vec![center_keepout()];
+    safety.set_config(cfg);
+    safety.set_output_state(OutputState::LaserOn);
+
+    // Lit right -> lit left -> lit right across center keep-out square.
+    // Point 0 (right) stays lit; BOTH point 1 (right->left) and point 2 (left->right)
+    // must be blanked because the galvo position stays at (-0.4, 0.0) after blanking point 1.
+    let mut pts = vec![
+        LaserPoint::new(0.40, 0.0, 65535, 65535, 65535, 65535),
+        LaserPoint::new(-0.40, 0.0, 65535, 65535, 65535, 65535),
+        LaserPoint::new(0.40, 0.0, 65535, 65535, 65535, 65535),
+    ];
+    let mut filter = SafetyFilter::new(safety.clone());
+    filter.apply(&mut pts, 25_000);
+
+    assert!(pts[0].intensity > 0, "initial lit point outside keep-out stays lit");
+    assert_eq!(pts[1].intensity, 0, "first crossing (right -> left) must be blanked");
+    assert_eq!(pts[2].intensity, 0, "second crossing (left -> right) must ALSO be blanked");
+    assert_eq!(safety.telemetry().keep_out_blanked_points, 2);
+}
