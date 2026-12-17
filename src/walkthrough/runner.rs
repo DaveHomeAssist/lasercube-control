@@ -68,6 +68,8 @@ pub struct Settings {
     pub sfx_dir: Option<PathBuf>,
     /// Passed to `serve --camwatch-log`: the webcam verdicts `expect_cam` reads from `/api/live`.
     pub camwatch_log: Option<PathBuf>,
+    /// Passed to `serve --cam-url`: the native MJPEG detector (no Python), same `/api/live` verdicts.
+    pub cam_url: Option<String>,
     /// `--no-cam`: LIVE camera checks are skipped (logged) instead of failing the run.
     pub no_cam: bool,
 }
@@ -445,7 +447,9 @@ impl Runner {
         if self.s.mode.hardware {
             cmd.arg("--allow-usb");
         }
-        if let Some(p) = &self.s.camwatch_log {
+        if let Some(u) = &self.s.cam_url {
+            cmd.arg("--cam-url").arg(u);
+        } else if let Some(p) = &self.s.camwatch_log {
             cmd.arg("--camwatch-log").arg(p);
         }
         cmd.env("RUST_LOG", "debug").stdin(Stdio::null()).stdout(out).stderr(err);
@@ -457,7 +461,9 @@ impl Runner {
             self.s.osc_port,
             if self.s.mode.hardware { " --allow-usb" } else { "" }
         ));
-        if let Some(p) = &self.s.camwatch_log {
+        if let Some(u) = &self.s.cam_url {
+            self.log(&format!("server camera feed: --cam-url {u}"));
+        } else if let Some(p) = &self.s.camwatch_log {
             self.log(&format!("server camera feed: --camwatch-log {}", p.display()));
         }
         *SERVER.lock().unwrap() = Some(child);
@@ -796,7 +802,7 @@ impl Runner {
 
     fn cam_missing(&mut self, what: &str) -> Result<(), String> {
         if self.s.mode.live && !self.s.no_cam {
-            return Err(format!("no camera verdict in /api/live for '{what}' (run with --camwatch-log, or --no-cam to skip)"));
+            return Err(format!("no camera verdict in /api/live for '{what}' (run with --cam-url or --camwatch-log, or --no-cam to skip)"));
         }
         self.log(&format!("camera check skipped (no camera feed): {what}"));
         Ok(())

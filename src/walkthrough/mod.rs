@@ -19,7 +19,7 @@ use std::time::Duration;
 #[derive(Subcommand)]
 pub enum WalkCmd {
     /// Run a walkthrough (DRY RUN unless --live)
-    Run(RunArgs),
+    Run(Box<RunArgs>),
     /// Print every prompt in order with its status header and the time estimate
     Plan(ModeArgs),
     /// Check a step file in every mode without running anything
@@ -100,6 +100,9 @@ pub struct RunArgs {
     /// camwatch's camwatch.jsonl: passed to `serve --camwatch-log`, read back by expect_cam / relatch_check
     #[arg(long)]
     pub camwatch_log: Option<PathBuf>,
+    /// MJPEG webcam stream for the server's native detector (`serve --cam-url`, no Python), e.g. http://127.0.0.1:8770/stream
+    #[arg(long)]
+    pub cam_url: Option<String>,
     /// LIVE run without a camera feed: camera checks are logged as skipped instead of stopping the run
     #[arg(long)]
     pub no_cam: bool,
@@ -168,7 +171,7 @@ pub fn run_cli(cmd: WalkCmd) -> i32 {
                 1
             }
         },
-        WalkCmd::Run(a) => run(a),
+        WalkCmd::Run(a) => run(*a),
     }
 }
 
@@ -190,8 +193,8 @@ fn run(a: RunArgs) -> i32 {
         return 1;
     }
     let uses_cam = wt.steps.iter().any(|s| matches!(s.op, spec::Op::ExpectCam { .. } | spec::Op::RelatchCheck { .. }));
-    if mode.live && uses_cam && a.camwatch_log.is_none() && !a.no_cam {
-        eprintln!("this LIVE walkthrough checks the camera: pass --camwatch-log <camwatch.jsonl> (or --no-cam to log those checks as skipped)");
+    if mode.live && uses_cam && a.camwatch_log.is_none() && a.cam_url.is_none() && !a.no_cam {
+        eprintln!("this LIVE walkthrough checks the camera: pass --cam-url <MJPEG stream> or --camwatch-log <camwatch.jsonl> (or --no-cam to log those checks as skipped)");
         return 1;
     }
     if a.port == 8765 {
@@ -265,6 +268,7 @@ fn run(a: RunArgs) -> i32 {
         gate_tool,
         sfx_dir: a.sfx_dir.clone(),
         camwatch_log: a.camwatch_log.clone(),
+        cam_url: a.cam_url.clone(),
         no_cam: a.no_cam,
     };
     let runner = match Runner::new(wt, settings, prompter) {

@@ -550,3 +550,24 @@ fn live_session_v1_needs_full_power_and_a_camera_when_live() {
     assert!(String::from_utf8_lossy(&o.stderr).contains("--camwatch-log"));
     assert!(!port_answers(18_901));
 }
+
+#[test]
+fn dead_camera_stream_never_passes_a_camera_check() {
+    let ev = evidence("cam-url-dead");
+    std::fs::create_dir_all(&ev).unwrap();
+    let wt = ev.join("mini-cam.json");
+    std::fs::write(&wt, MINI_CAM).unwrap();
+    let out = Command::new(BIN)
+        .args(["walkthrough", "run"])
+        .arg(&wt)
+        .args(["--auto-confirm", "--auto-delay-ms", "100", "--port", "18911", "--osc-port", "19911"])
+        .args(["--cam-url", "http://127.0.0.1:9/stream", "--evidence"])
+        .arg(&ev)
+        .output()
+        .unwrap();
+    let tl = std::fs::read_to_string(ev.join("timeline.txt")).unwrap_or_default();
+    assert_eq!(out.status.code(), Some(2), "{tl}");
+    assert!(tl.contains("server camera feed: --cam-url http://127.0.0.1:9/stream"), "{tl}");
+    assert!(tl.contains("UNEXPECTED: cam wanted LIGHT"), "{tl}");
+    assert!(!port_answers(18_911));
+}

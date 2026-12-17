@@ -129,10 +129,12 @@ on purpose (it needs the lens, enclosure and fume extraction).
 
 The sweep reaches 100%, so the file raises `limits.cap_max` to 1.0 and every run needs
 `--allow-full-power` (without it, 50% stays the ceiling). The first LASER ON is still 10%.
-A LIVE run also needs the camera feed (camwatch writing `camwatch.jsonl`):
+A LIVE run also needs a camera feed for `/api/live`: `--cam-url` (the server's own MJPEG
+detector, no Python; Nick's webcam stream is `http://127.0.0.1:8770/stream`) or
+`--camwatch-log` (camwatch.py writing `camwatch.jsonl`):
 
 ```powershell
-.\target\release\lasercube-control.exe walkthrough run tools\walkthrough\live-session-v1.json --allow-full-power --hardware --live --camwatch-log <path to camwatch.jsonl>
+.\target\release\lasercube-control.exe walkthrough run tools\walkthrough\live-session-v1.json --allow-full-power --hardware --live --cam-url http://127.0.0.1:8770/stream
 # shorter dry run (simulator, auto Yes):
 .\target\release\lasercube-control.exe walkthrough run tools\walkthrough\live-session-v1.json --allow-full-power --auto-confirm --set idle_ms=500 --set usb_gap_ms=500
 ```
