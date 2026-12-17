@@ -62,6 +62,9 @@ enum Command {
         /// Optional audio input device name (or substring) when `--audio` is enabled.
         #[arg(long = "audio-device", value_name = "NAME")]
         audio_device: Option<String>,
+        /// Enable v2.0 multi-DAC routing through DacRouter (off by default).
+        #[arg(long = "multi-dac", default_value_t = false)]
+        multi_dac: bool,
     },
     /// Set, clear or show the structured PAUSE state (PAUSE.json: paused, set_at, set_by; no reason)
     Pause {
@@ -112,6 +115,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             midi_port,
             audio,
             audio_device,
+            multi_dac,
         } => {
             let dmx_cfg = match dmx {
                 Some(protocol) => {
@@ -143,6 +147,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 midi_port,
                 audio,
                 audio_device,
+                multi_dac,
             )
         }
         Command::Walkthrough { cmd } => std::process::exit(walkthrough::run_cli(cmd)),

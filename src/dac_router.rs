@@ -3,6 +3,7 @@
 //! to every DAC without a stalled or dropped DAC ever blocking, unblanking, or
 //! re-arming another.
 
+use crate::safety::{SafetyFilter, SharedSafety};
 use crate::usb_output::UsbOutputManager;
 use laser_dac::LaserPoint;
 use serde::Serialize;
@@ -26,6 +27,7 @@ pub struct DacOutputStatus {
     pub armed: bool,
     pub chunks_sent: u64,
     pub lit_chunks_sent: u64,
+    pub last_peak_intensity: u16,
     pub last_error: Option<String>,
 }
 
@@ -116,6 +118,7 @@ impl DacOutput for LaserCubeUsbOutput {
             armed: self.armed && !self.plane.is_blacked_out(),
             chunks_sent: self.chunks_sent,
             lit_chunks_sent: self.lit_chunks_sent,
+            last_peak_intensity: 0,
             last_error: st.last_error,
         }
     }
@@ -204,6 +207,7 @@ pub struct SimulatorDac {
     pps: u32,
     chunks_sent: u64,
     lit_chunks_sent: u64,
+    last_peak_intensity: u16,
     last_error: Option<String>,
 }
 
@@ -217,6 +221,7 @@ impl SimulatorDac {
             pps: 25_000,
             chunks_sent: 0,
             lit_chunks_sent: 0,
+            last_peak_intensity: 0,
             last_error: None,
         }
     }
@@ -240,6 +245,7 @@ impl DacOutput for SimulatorDac {
             armed: self.armed && connected && !self.plane.is_blacked_out(),
             chunks_sent: self.chunks_sent,
             lit_chunks_sent: self.lit_chunks_sent,
+            last_peak_intensity: self.last_peak_intensity,
             last_error: self.last_error.clone(),
         }
     }
@@ -288,9 +294,17 @@ impl DacOutput for SimulatorDac {
         // during a stall still blanks this chunk.
         if self.plane.is_blacked_out() || !self.armed {
             self.armed = false;
+            self.last_peak_intensity = 0;
             return Ok(());
         }
-        if points.iter().any(|p| p.intensity > 0 && (p.r > 0 || p.g > 0 || p.b > 0)) {
+        let peak = points
+            .iter()
+            .filter(|p| p.r > 0 || p.g > 0 || p.b > 0)
+            .map(|p| p.intensity)
+            .max()
+            .unwrap_or(0);
+        self.last_peak_intensity = peak;
+        if peak > 0 {
             self.lit_chunks_sent += 1;
         }
         Ok(())
@@ -335,14 +349,26 @@ impl DacRouter {
         &self.plane
     }
 
-    /// Add a DAC on its own isolated worker thread.
-    pub fn add_dac(&mut self, mut dac: Box<dyn DacOutput>) {
+    /// Add a DAC on its own isolated worker thread (no per-DAC `SafetyFilter`).
+    pub fn add_dac(&mut self, dac: Box<dyn DacOutput>) {
+        self.add_dac_inner(dac, None);
+    }
+
+    /// Add a DAC on its own isolated worker thread with a dedicated per-DAC
+    /// `SafetyFilter` enforcing dimmer, DMX/MIDI/audio gains, keep-in zone,
+    /// keep-out masks, and dwell guard before `dac.send_frame()`.
+    pub fn add_dac_with_safety(&mut self, dac: Box<dyn DacOutput>, safety: SharedSafety) {
+        self.add_dac_inner(dac, Some(SafetyFilter::new(safety)));
+    }
+
+    fn add_dac_inner(&mut self, mut dac: Box<dyn DacOutput>, mut filter: Option<SafetyFilter>) {
         let id = dac.id().to_string();
         let status = Arc::new(Mutex::new(dac.status()));
         let status_bg = status.clone();
         let (tx, rx) = mpsc::sync_channel::<DacCmd>(4);
 
         let handle = std::thread::spawn(move || {
+            let mut pps = 25_000u32;
             while let Ok(cmd) = rx.recv() {
                 match cmd {
                     DacCmd::Arm(reply) => {
@@ -355,13 +381,20 @@ impl DacRouter {
                         *status_bg.lock().unwrap() = dac.status();
                     }
                     DacCmd::Frame(pts) => {
-                        if let Err(_e) = dac.send_frame(&pts) {
+                        let res = if let Some(ref mut f) = filter {
+                            let mut filtered = (*pts).clone();
+                            f.apply(&mut filtered, pps);
+                            dac.send_frame(&filtered)
+                        } else {
+                            dac.send_frame(&pts)
+                        };
+                        if res.is_err() {
                             dac.disarm();
                         }
                         *status_bg.lock().unwrap() = dac.status();
                     }
-                    DacCmd::SetPps(pps) => {
-                        let _ = dac.set_pps(pps);
+                    DacCmd::SetPps(next_pps) => {
+                        pps = dac.set_pps(next_pps);
                         *status_bg.lock().unwrap() = dac.status();
                     }
                 }
@@ -376,6 +409,13 @@ impl DacRouter {
             status,
             handle: Some(handle),
         });
+    }
+
+    /// Arm every connected DAC (only after explicit operator LASER ON).
+    pub fn arm_all(&self) {
+        for w in &self.workers {
+            let _ = self.arm_dac(&w.id);
+        }
     }
 
     /// Global E-stop / blackout fan-out: trips the lock-free `BlackoutPlane`

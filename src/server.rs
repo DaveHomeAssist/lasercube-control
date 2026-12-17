@@ -86,6 +86,8 @@ pub struct AppState {
     pub inputs: Mutex<InputsTracker>,
     /// T115 throttle for audio beat cue-advance event logs (first, then 10 s summary).
     pub audio_cue_log: Mutex<AudioCueLogThrottle>,
+    /// T120 v2.0 multi-DAC router (off by default unless `--multi-dac` is passed).
+    pub multi_dac: Mutex<Option<crate::dac_router::DacRouter>>,
     /// How long lit data has been flowing, for the E-stop latch check.
     pub lit_clock: LitClock,
     pub inner: Mutex<EngineInner>,
@@ -196,6 +198,7 @@ impl AppState {
             audio: crate::audio::SharedAudio::default(),
             inputs: Mutex::new(InputsTracker::default()),
             audio_cue_log: Mutex::new(AudioCueLogThrottle::default()),
+            multi_dac: Mutex::new(None),
             lit_clock: LitClock::default(),
             inner: Mutex::new(EngineInner {
                 op_mode: OperatorMode::Show,
@@ -460,6 +463,11 @@ impl AppState {
     fn blackout_quiet(&self, reason: Option<&str>) {
         self.safety.disarm();
         self.safety.set_burn_motion(None);
+        if let Ok(router_guard) = self.multi_dac.lock() {
+            if let Some(router) = router_guard.as_ref() {
+                router.blackout_all();
+            }
+        }
         if let Ok(mut usb) = self.usb.lock() {
             // A hard blackout always sends SET_OUTPUT(0) to a live cube. Note it:
             // a US cube may re-latch and need the green RESET again.
@@ -538,6 +546,12 @@ impl AppState {
                     .safety
                     .transition(OutputState::Armed, OutputState::LaserOn)
                 {
+                    if let Ok(router_guard) = self.multi_dac.lock() {
+                        if let Some(router) = router_guard.as_ref() {
+                            router.plane().clear();
+                            router.arm_all();
+                        }
+                    }
                     self.log_event(source, "state", "LASER ON");
                 } else {
                     self.blackout_by(source, Some("LASER ON aborted: disarmed while arming"));
@@ -1003,16 +1017,30 @@ impl AppState {
         }
 
         // 5. Output.
-        if self.allow_usb {
+        let has_multi_dac = self.multi_dac.lock().unwrap().is_some();
+        if self.allow_usb || has_multi_dac {
             let t0 = Instant::now();
-            let (pts, _) = self.current_raw_frame();
+            let (pts, pps) = self.current_raw_frame();
             self.record_frame_build(t0.elapsed());
-            let usb = self.usb.lock().unwrap();
-            if usb.status().connected {
-                if self.safety.is_laser_on() {
-                    usb.send_frame(pts);
-                } else {
-                    usb.send_frame(vec![]);
+            if has_multi_dac {
+                if let Some(router) = self.multi_dac.lock().unwrap().as_ref() {
+                    router.set_pps_all(pps);
+                    let frame = if self.safety.is_laser_on() {
+                        Arc::new(pts.clone())
+                    } else {
+                        Arc::new(Vec::new())
+                    };
+                    router.send_frame_all(frame);
+                }
+            }
+            if self.allow_usb {
+                let usb = self.usb.lock().unwrap();
+                if usb.status().connected {
+                    if self.safety.is_laser_on() {
+                        usb.send_frame(pts);
+                    } else {
+                        usb.send_frame(vec![]);
+                    }
                 }
             }
         }
@@ -1199,6 +1227,8 @@ struct StateResponse {
     inputs: InputsSnapshot,
     /// T115 audio beat cue advance cadence (`0` = off).
     cue_advance_every_beats: u64,
+    /// T120 v2.0 multi-DAC statuses (empty when `--multi-dac` is off).
+    multi_dac: Vec<crate::dac_router::DacOutputStatus>,
     clip: Option<ClipSnapshot>,
     clip_frame: usize,
     point_count: usize,
@@ -1269,6 +1299,7 @@ pub fn run_server(
     midi_port: Option<String>,
     audio_enabled: bool,
     audio_device: Option<String>,
+    multi_dac: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let extra_hosts: Arc<[String]> = validate_allow_hosts(allow_usb, allow_host)?.into();
     let feedback_targets = resolve_targets(osc_feedback, osc_port)?;
@@ -1348,6 +1379,33 @@ pub fn run_server(
             log::warn!("Audio capture disabled: {e}");
             state.log_event(EventSource::Audio, "audio", format!("Audio capture failed to start: {e}"));
         }
+    }
+
+    if multi_dac {
+        let plane = crate::dac_router::BlackoutPlane::new();
+        let mut router = crate::dac_router::DacRouter::new(plane.clone());
+        router.add_dac_with_safety(
+            Box::new(crate::dac_router::SimulatorDac::new(
+                "sim-1",
+                plane.clone(),
+                crate::dac_router::SimDacFaults::connected(),
+            )),
+            state.safety.clone(),
+        );
+        router.add_dac_with_safety(
+            Box::new(crate::dac_router::SimulatorDac::new(
+                "sim-2",
+                plane,
+                crate::dac_router::SimDacFaults::connected(),
+            )),
+            state.safety.clone(),
+        );
+        *state.multi_dac.lock().unwrap() = Some(router);
+        state.log_event(
+            EventSource::Engine,
+            "engine",
+            "Multi-DAC routing enabled (sim-1, sim-2 behind DacRouter; per-DAC SafetyFilter)",
+        );
     }
 
     // UDP OSC receiver thread.
@@ -2171,6 +2229,13 @@ fn build_state_response(state: &AppState) -> StateResponse {
         tempo: inner.tempo.snapshot(crate::live::now_ms()),
         inputs: state.inputs_snapshot(),
         cue_advance_every_beats: state.modulation.lock().unwrap().cue_advance_every_beats(),
+        multi_dac: state
+            .multi_dac
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|r| r.statuses())
+            .unwrap_or_default(),
         clip: inner.clip.as_ref().map(|c| c.snapshot()),
         clip_frame: inner
             .clip
@@ -2529,7 +2594,7 @@ mod tests {
     #[test]
     fn run_server_refuses_allow_host_with_allow_usb_before_binding() {
         // Fails during argument validation: no USB connect, no socket bind.
-        let err = run_server(0, 0, true, &[], &["100.123.118.113:8765".to_string()], None, None, None, None, false, None).unwrap_err();
+        let err = run_server(0, 0, true, &[], &["100.123.118.113:8765".to_string()], None, None, None, None, false, None, false).unwrap_err();
         assert!(err.to_string().contains("cannot be combined with --allow-usb"), "{err}");
     }
 

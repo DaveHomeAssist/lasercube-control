@@ -179,3 +179,80 @@ fn dropped_dac_stays_disarmed_on_return() {
         "dropped DAC must emit zero lit chunks on return until explicitly re-armed"
     );
 }
+
+#[test]
+fn multi_dac_app_state_routes_safety_filtered_frames_and_blackout_darkens_both() {
+    use lasercube_control::events::EventSource;
+    use lasercube_control::live::NoCamera;
+    use lasercube_control::patterns::PatternKind;
+    use lasercube_control::safety::OutputState;
+    use lasercube_control::server::AppState;
+
+    let state = AppState::with_camera(false, 0, Box::new(NoCamera));
+    state.inner.lock().unwrap().pattern = PatternKind::TestGrid;
+    state.safety.set_dimmer(0.20);
+    state.safety.set_dmx_gain(0.50);
+
+    let plane = BlackoutPlane::new();
+    let mut router = DacRouter::new(plane.clone());
+    router.add_dac_with_safety(
+        Box::new(SimulatorDac::new("sim-1", plane.clone(), SimDacFaults::connected())),
+        state.safety.clone(),
+    );
+    router.add_dac_with_safety(
+        Box::new(SimulatorDac::new("sim-2", plane, SimDacFaults::connected())),
+        state.safety.clone(),
+    );
+    *state.multi_dac.lock().unwrap() = Some(router);
+
+    // Explicit two-step ARM -> LASER ON.
+    state.touch_heartbeat();
+    assert!(state.safety.transition(OutputState::Disarmed, OutputState::Armed));
+    state.laser_on_by(EventSource::Ui);
+    assert_eq!(state.safety.output_state(), OutputState::LaserOn);
+
+    // Feeder ticks route the safety-filtered frame to BOTH simulator DACs.
+    for _ in 0..4 {
+        state.touch_heartbeat();
+        state.feeder_tick();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let max_expected = (65535.0_f32 * 0.20 * 0.50).round() as u16;
+    assert!(wait_for(Duration::from_secs(1), || {
+        let g = state.multi_dac.lock().unwrap();
+        let sts = g.as_ref().unwrap().statuses();
+        sts.len() == 2 && sts.iter().all(|s| s.armed && s.lit_chunks_sent >= 1)
+    }));
+    let sts_lit = state.multi_dac.lock().unwrap().as_ref().unwrap().statuses();
+    for s in &sts_lit {
+        assert!(
+            s.last_peak_intensity > 0 && s.last_peak_intensity <= max_expected,
+            "DAC {} peak {} must be in 1..={max_expected}",
+            s.id,
+            s.last_peak_intensity
+        );
+    }
+
+    // One blackout darkens BOTH simulator DACs immediately.
+    state.blackout_by(EventSource::Ui, Some("multi-dac E-stop test"));
+    let lit_before: Vec<u64> = state
+        .multi_dac
+        .lock()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .statuses()
+        .iter()
+        .map(|s| s.lit_chunks_sent)
+        .collect();
+    for _ in 0..3 {
+        state.feeder_tick();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let sts_dark = state.multi_dac.lock().unwrap().as_ref().unwrap().statuses();
+    for (s, prev) in sts_dark.iter().zip(lit_before.iter()) {
+        assert!(!s.armed, "DAC {} must be disarmed after blackout", s.id);
+        assert_eq!(s.lit_chunks_sent, *prev, "DAC {} emitted lit chunk after blackout", s.id);
+    }
+}
