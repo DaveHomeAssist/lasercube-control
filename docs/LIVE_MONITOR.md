@@ -29,6 +29,13 @@ never changes output, disarms or disconnects. While the output is disarmed the
 session sends no samples, so there are no read-backs then; the output flag shown
 is the one read back by the safety check on connect or disarm.
 
+Every USB data transfer is bounded (T159): `max(500 ms, 4 x (ring + 64) / rate)`,
+so 500 ms at show rates and 3.3 s at 1 kpps (`usb_output::data_write_timeout`).
+A cube that stops accepting data is a write-timeout fault like an unplug:
+DISARMED at once, `usb_drops` counted, then `SET_OUTPUT(0)`, a ring clear and a
+`0x81` read-back (each logged), then the handle is dropped. Stock `laser-dac`
+0.14.2 waits forever here; see `vendor/laser-dac/PATCHES.md`.
+
 ## Verdict
 
 One plain-English line, checked in this order (`live::verdict`):
@@ -64,6 +71,8 @@ everything else, and red for `last_usb_error` text.
 | `last_frame_samples`, `last_frame_lit`, `lit_fraction` | samples in the last USB write, how many had any colour, and the fraction |
 | `peak_r`, `peak_g`, `peak_b` | highest R/G/B byte (0-255) sent over the last ~1 s; all 0 means black |
 | `last_usb_error`, `last_usb_error_at_ms`, `last_usb_error_age_ms` | last USB or read-back error, when it happened (Unix ms) and how long ago |
+| `usb_drops` | USB faults that ended an open session (unplug, write timeout, read-back fault) since the server started; kept across reconnects. A failed connect does not count (T159) |
+| `idle_ms_before_fault` | at the last drop, ms since the previous successful USB transfer; `null` until the first drop. Minutes = the link sat idle (DISARMED sends nothing), so suspect USB selective suspend; about the write timeout (500 ms at 25 kpps) = the cube stopped accepting data mid-stream (T153 field checklist) |
 | `updated_at_ms` | Unix ms of the last telemetry update |
 | `last_write_at_ms`, `data_age_ms` | Unix ms of the last USB data write, and its age when served |
 | `latched` | `true` when lit data has flowed for 3 s and a fresh camera frame taken since then reads `DARK`: most likely the US E-stop latch. Advisory, never a fault; always `false` without a camera |

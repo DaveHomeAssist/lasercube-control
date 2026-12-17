@@ -22,6 +22,11 @@
 //!   operator explicitly reconnects. (T47 option, OFF by default: see
 //!   `reconnect.rs`; when on, the feeder retries this same verified connect
 //!   with backoff and never arms.)
+//! - Every USB data transfer is bounded (T159, [`data_write_timeout`]; stock
+//!   `laser-dac` 0.14.2 waits forever, see `vendor/laser-dac/PATCHES.md`). A
+//!   cube that stops accepting data is a write-timeout fault: DISARMED first,
+//!   counted in `usb_drops`, then `SET_OUTPUT(0)`, ring clear and a `0x81`
+//!   read-back before the handle is dropped.
 
 use crate::live::{CubeStatus, LiveRecorder, SharedLive};
 use crate::safety::{SafetyFilter, SharedSafety};
@@ -55,13 +60,81 @@ pub struct UsbStatusSnapshot {
 pub enum TransportError {
     Fatal(String),
     Transient(String),
+    /// Fatal, but the cube is probably still on the bus: a bounded USB write
+    /// timed out (it stopped accepting data, T159). Handled like `Fatal`, and
+    /// the backend also tries `SET_OUTPUT(0)`, a ring clear and a `0x81`
+    /// read-back before it drops the handle.
+    Stalled(String),
 }
 
 impl std::fmt::Display for TransportError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            TransportError::Fatal(msg) | TransportError::Transient(msg) => write!(f, "{msg}"),
+            TransportError::Fatal(msg)
+            | TransportError::Transient(msg)
+            | TransportError::Stalled(msg) => write!(f, "{msg}"),
         }
+    }
+}
+
+/// Floor of the bound on one USB bulk data transfer (T159), and the bound
+/// itself at normal rates: 500 ms at 25 kpps is 15x the longest legitimate
+/// backpressure block there (ring + packet = 832 samples, 33 ms). Value from
+/// LASERBOT's T160 note (`docs/research/gen1-host-stop-midstream-and-write-timeout.md`);
+/// revisit after its `lit-stop` bench test on the real cube. Do not go below
+/// about 250 ms: a false timeout is a show drop (no auto-reconnect, D3).
+pub const USB_DATA_WRITE_TIMEOUT: Duration = Duration::from_millis(500);
+
+/// Margin on the longest legitimate block, `(ring + packet) / rate`, so low
+/// rates never time out (T160: 4x, so 3.33 s at the 1 kpps floor, where a
+/// fixed 500 ms would fault on every full-ring wait of up to 832 ms).
+pub const USB_DATA_WRITE_DRAIN_FACTOR: f64 = 4.0;
+
+/// Ring size assumed when the cube reports 0 (as upstream `laser-dac` PR #50):
+/// over 5x the 768 the Gen 1 reports, so an unknown ring errs long.
+const FALLBACK_RING_CAPACITY: u32 = 4096;
+
+/// Bound on one USB data transfer of `transfer_samples` samples while samples
+/// queued at `slowest_rate` (points/s) may still be in a ring of
+/// `ring_capacity`: `max(USB_DATA_WRITE_TIMEOUT, 4 x (ring + transfer) / rate)`.
+/// A transfer can be refused until the ring ahead of it has drained.
+pub fn data_write_timeout(ring_capacity: u32, transfer_samples: usize, slowest_rate: u32) -> Duration {
+    let ring = if ring_capacity == 0 { FALLBACK_RING_CAPACITY } else { ring_capacity };
+    let longest_block = (ring as f64 + transfer_samples as f64) / slowest_rate.max(1) as f64;
+    USB_DATA_WRITE_TIMEOUT.max(Duration::from_secs_f64(USB_DATA_WRITE_DRAIN_FACTOR * longest_block))
+}
+
+/// The slowest DAC rate any sample still in the cube's ring was queued at
+/// (upstream PR #50's `slowest_rate_in_ring`): the ring drains at that rate,
+/// so it sets the bound. Recomputed on every write, so a rate change applies
+/// at once; only a ring clear (every ARM does one) forgets a slower rate.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DataWriteBound {
+    /// 0 = unknown.
+    slowest_rate_in_ring: u32,
+}
+
+impl DataWriteBound {
+    /// A ring that may hold samples queued at `current_rate` (0 = unknown).
+    pub fn new(current_rate: u32) -> Self {
+        Self { slowest_rate_in_ring: current_rate }
+    }
+
+    /// Bound for each transfer of a write at `rate`; `rate` counts as queued
+    /// from here on.
+    pub fn for_write(&mut self, ring_capacity: u32, transfer_samples: usize, rate: u32) -> Duration {
+        self.slowest_rate_in_ring = match (self.slowest_rate_in_ring, rate) {
+            (0, r) => r,
+            (s, 0) => s,
+            (s, r) => s.min(r),
+        };
+        data_write_timeout(ring_capacity, transfer_samples, self.slowest_rate_in_ring)
+    }
+
+    /// The ring was cleared: it is empty, so only rates written from now on
+    /// count (every write programs its rate before sending samples).
+    pub fn ring_cleared(&mut self) {
+        self.slowest_rate_in_ring = 0;
     }
 }
 
@@ -100,12 +173,25 @@ struct RealLaserCubeTransport {
     /// Last live-monitor status read-back, reused by the listen log when fresh
     /// so the cube is not polled twice for the same information.
     last_status: Option<(Instant, Result<CubeStatus, String>)>,
+    /// T159: per-transfer data-write bound, set on the stream before each write.
+    bound: DataWriteBound,
 }
 
 impl RealLaserCubeTransport {
     fn open(device: rusb::Device<rusb::Context>) -> Result<Self, TransportError> {
-        let stream = LaserCubeStream::open(device).map_err(classify_usb_error)?;
-        Ok(Self { stream, last_diag: None, frames: 0, samples: 0, last_status: None })
+        let mut stream = LaserCubeStream::open(device).map_err(classify_usb_error)?;
+        // Never leave laser-dac's default (wait forever) in place, even before
+        // the first write sets the real bound. Leftover samples may still be
+        // queued at the cube's current rate.
+        let info = stream.info();
+        let mut bound = DataWriteBound::new(info.current_rate);
+        let first = bound.for_write(
+            info.ringbuffer_capacity,
+            info.bulk_packet_sample_count as usize,
+            info.current_rate,
+        );
+        stream.set_data_timeout(first);
+        Ok(Self { stream, last_diag: None, frames: 0, samples: 0, last_status: None, bound })
     }
 
     /// USB listen mode: about once a second while streaming, read back what the cube reports
@@ -200,10 +286,12 @@ fn classify_usb_error(err: UsbError) -> TransportError {
     }
 }
 
+/// A timed-out transfer (or, with the T159 patch, a partly accepted one) is a
+/// stalled cube, not a pulled cable.
 fn classify_write_error(err: UsbError) -> TransportError {
     match err {
         UsbError::Usb(rusb::Error::Timeout) => {
-            TransportError::Fatal("LaserCube USB write timeout (device stalled)".to_string())
+            TransportError::Stalled("LaserCube USB write timeout (device stalled)".to_string())
         }
         other => classify_usb_error(other),
     }
@@ -234,6 +322,17 @@ impl LaserCubeTransport for RealLaserCubeTransport {
         samples: &[LaserCubeUsbSample],
         pps: u32,
     ) -> Result<u32, TransportError> {
+        // T159: bound every bulk transfer of this write. laser-dac sends one
+        // transfer per bulk packet (64 samples), or the whole write if the cube
+        // reports no packet size.
+        let info = self.stream.info();
+        let transfer = match info.bulk_packet_sample_count {
+            0 => samples.len(),
+            n => n as usize,
+        };
+        let ring = info.ringbuffer_capacity;
+        let timeout = self.bound.for_write(ring, transfer, self.stream.effective_rate(pps));
+        self.stream.set_data_timeout(timeout);
         let rate = self
             .stream
             .write_frame(samples, pps)
@@ -245,11 +344,15 @@ impl LaserCubeTransport for RealLaserCubeTransport {
     }
 
     fn clear_ringbuffer(&mut self) -> Result<(), TransportError> {
-        self.stream.clear_ringbuffer().map_err(classify_usb_error)
+        self.stream.clear_ringbuffer().map_err(classify_usb_error)?;
+        self.bound.ring_cleared();
+        Ok(())
     }
 
     fn stop(&mut self) -> Result<(), TransportError> {
-        self.stream.stop().map_err(classify_usb_error)
+        self.stream.stop().map_err(classify_usb_error)?;
+        self.bound.ring_cleared();
+        Ok(())
     }
 
     fn read_status(&mut self) -> Result<CubeStatus, TransportError> {
@@ -282,6 +385,9 @@ pub struct VerifiedLaserCubeBackend {
     shared_error: Arc<Mutex<Option<String>>>,
     /// Live monitor telemetry (read-only observer; never affects output).
     live: LiveRecorder,
+    /// End of the last successful USB transfer of this session (open, any
+    /// control command or read-back, or a data write): `idle_ms_before_fault`.
+    last_ok_transfer: Option<Instant>,
 }
 
 impl VerifiedLaserCubeBackend {
@@ -301,6 +407,7 @@ impl VerifiedLaserCubeBackend {
             disconnected_flag,
             shared_error,
             live: LiveRecorder::new(SharedLive::new(true)),
+            last_ok_transfer: None,
         }
     }
 
@@ -322,17 +429,73 @@ impl VerifiedLaserCubeBackend {
         Self::with_opener(opener, safety, disconnected_flag, shared_error)
     }
 
+    /// A USB transfer just succeeded.
+    fn transfer_ok(&mut self) {
+        self.last_ok_transfer = Some(Instant::now());
+    }
+
     fn record_fault(&mut self, msg: String) -> DacError {
-        log::error!("{msg}");
+        self.fault(msg, false)
+    }
+
+    /// The fault path. Order matters (T160): DISARMED first so no lit sample
+    /// can follow, then the drop is counted, then (`stalled`: the cube is
+    /// probably still on the bus) `SET_OUTPUT(0)`, a ring clear even if that
+    /// failed, and a `0x81` read-back, each logged; then the handle is dropped
+    /// (the real stream's drop also sends `SET_OUTPUT(0)` and a ring clear,
+    /// best effort, and releases the interfaces). Never re-enables output.
+    fn fault(&mut self, msg: String, stalled: bool) -> DacError {
         self.safety.disarm();
+        // A fault that ends an open session is a USB drop. A failed open is
+        // only a failed connect.
+        let idle_ms = self.last_ok_transfer.map(|t| t.elapsed().as_millis() as u64);
+        if self.transport.is_some() {
+            let drops = self.live.live().record_drop(idle_ms);
+            let idle = idle_ms.map_or_else(|| "?".to_string(), |ms| ms.to_string());
+            log::error!("{msg} (usb_drops={drops}, idle_ms_before_fault={idle})");
+        } else {
+            log::error!("{msg}");
+        }
         self.live.live().record_error(&msg);
         self.live.live().set_connected(false);
         if let Ok(mut slot) = self.shared_error.lock() {
             *slot = Some(msg.clone());
         }
         self.disconnected_flag.store(true, Ordering::SeqCst);
-        self.transport = None;
+        if let Some(mut transport) = self.transport.take() {
+            if stalled {
+                self.safe_off_after_stall(transport.as_mut());
+            }
+        }
         DacError::disconnected(msg)
+    }
+
+    /// Best-effort safe-off on a stalled cube, each step bounded by the
+    /// control-endpoint timeout and logged. Read-only for the session state.
+    fn safe_off_after_stall(&mut self, transport: &mut dyn LaserCubeTransport) {
+        match transport.disable_output() {
+            Ok(()) => log::warn!("USB stall: SET_OUTPUT(0) sent"),
+            Err(e) => log::error!("USB stall: SET_OUTPUT(0) failed: {e}"),
+        }
+        match transport.clear_ringbuffer() {
+            Ok(()) => log::warn!("USB stall: ring buffer cleared (0x8D)"),
+            Err(e) => log::error!("USB stall: ring buffer clear (0x8D) failed: {e}"),
+        }
+        match transport.read_output_enabled() {
+            Ok(false) => {
+                log::warn!("USB stall: GET_OUTPUT (0x81) read back 0");
+                self.live.live().set_cube_output(false);
+                self.live.live().output_blanked();
+            }
+            Ok(true) => {
+                let msg = "USB stall: GET_OUTPUT (0x81) still reports 1 after SET_OUTPUT(0); \
+                           the cube's output may still be enabled: use the E-stop";
+                log::error!("{msg}");
+                self.live.live().set_cube_output(true);
+                self.live.live().record_error(msg);
+            }
+            Err(e) => log::error!("USB stall: GET_OUTPUT (0x81) read-back failed: {e}"),
+        }
     }
 
     fn disable_and_verify_zero(&mut self, context: &str) -> DacResult<()> {
@@ -345,8 +508,14 @@ impl VerifiedLaserCubeBackend {
                 "LaserCube SET_OUTPUT(0) failed during {context}: {err}"
             )));
         }
+        // `transport` still borrows `self.transport`: set the field directly.
+        self.last_ok_transfer = Some(Instant::now());
 
-        match transport.read_output_enabled() {
+        let readback = transport.read_output_enabled();
+        if readback.is_ok() {
+            self.last_ok_transfer = Some(Instant::now());
+        }
+        match readback {
             Ok(false) => {
                 self.live.live().set_cube_output(false);
                 self.live.live().output_blanked();
@@ -364,6 +533,7 @@ impl VerifiedLaserCubeBackend {
     fn handle_transport_error(&mut self, err: TransportError) -> DacError {
         match err {
             TransportError::Fatal(msg) => self.record_fault(msg),
+            TransportError::Stalled(msg) => self.fault(msg, true),
             TransportError::Transient(msg) => {
                 self.live.live().record_error(&msg);
                 DacError::disconnected(msg)
@@ -400,6 +570,8 @@ impl DacBackend for VerifiedLaserCubeBackend {
             self.caps.pps_max = max_rate;
         }
         self.transport = Some(transport);
+        // Opening read the device info back over the control endpoint.
+        self.transfer_ok();
 
         // Mandatory safety check: explicitly send SET_OUTPUT(0) and verify
         // GET_OUTPUT (0x81) == 0 before allowing the session to proceed.
@@ -432,6 +604,7 @@ impl DacBackend for VerifiedLaserCubeBackend {
             if let Err(err) = transport.clear_ringbuffer() {
                 return Err(self.handle_transport_error(err));
             }
+            self.transfer_ok();
         }
         Ok(())
     }
@@ -456,7 +629,10 @@ impl DacBackend for VerifiedLaserCubeBackend {
             .expect("transport checked above")
             .enable_output();
         match result {
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                self.transfer_ok();
+                Ok(())
+            }
             Err(err) => Err(self.handle_transport_error(err)),
         }
     }
@@ -476,12 +652,16 @@ impl FifoBackend for VerifiedLaserCubeBackend {
         match transport.write_frame(&self.point_buffer, pps) {
             Ok(effective_pps) => {
                 let now = Instant::now();
+                self.last_ok_transfer = Some(now);
                 self.estimator.record_send(now, n as u64, effective_pps);
                 self.live.record_write(&self.point_buffer, now);
                 // Live monitor read-back: read-only, and a failure only
                 // records the error; it never touches output or the session.
                 if self.live.status_due(now) {
                     let status = transport.read_status().map_err(|e| e.to_string());
+                    if status.is_ok() {
+                        self.last_ok_transfer = Some(Instant::now());
+                    }
                     self.live.record_status(status, now);
                 }
                 Ok(WriteOutcome::Written)
@@ -500,6 +680,7 @@ impl FifoBackend for VerifiedLaserCubeBackend {
         };
         match transport.clear_ringbuffer() {
             Ok(()) => {
+                self.transfer_ok();
                 self.estimator.reset(Instant::now());
                 Ok(())
             }
@@ -885,6 +1066,61 @@ mod tests {
         /// Every data write: completion time, sample count and the highest
         /// R/G/B byte in it.
         writes: Vec<MockWrite>,
+        /// T159: the cube stops accepting data (NAKs forever, still on the
+        /// bus). A data write blocks for the transfer bound the real transport
+        /// sets, then fails as a timed-out libusb transfer does.
+        stall_writes: bool,
+        /// T159: when the stalled write started.
+        stalled_at: Option<Instant>,
+        /// T159: SET_OUTPUT(0) fails (control endpoint wedged too).
+        fail_set_output_zero: bool,
+        /// T159: the per-transfer bound, tracked exactly as the real transport does.
+        bound: DataWriteBound,
+        /// T159: worst-case cube ring instead of plain pacing (None = pacing).
+        ring: Option<MockRing>,
+        /// T159: longest a single 64-sample transfer waited for ring room, and
+        /// the largest bound in force.
+        max_transfer_wait: Duration,
+        max_bound: Duration,
+        /// T159: (op, output state, usb_drops) at each SET_OUTPUT(0), ring
+        /// clear and 0x81 read-back, when `observe` is set.
+        seen: Vec<(MockOp, OutputState, u64)>,
+        observe: Option<(SharedSafety, SharedLive)>,
+    }
+
+    /// The Gen 1 ring (768 samples) under the worst acceptance the T160 note
+    /// allows for: a transfer that does not fit waits until the ring has
+    /// drained empty, so one transfer can block (ring) / rate (768 ms at 1 kpps).
+    /// Drains at the written rate, only while output is enabled.
+    #[derive(Clone, Debug)]
+    struct MockRing {
+        fill: f64,
+        at: Instant,
+    }
+
+    const MOCK_RING: u32 = 768;
+    const MOCK_PACKET: usize = 64;
+
+    impl MockState {
+        fn observe(&mut self, op: MockOp) {
+            if let Some((safety, live)) = &self.observe {
+                let seen = (op, safety.output_state(), live.snapshot().usb_drops);
+                self.seen.push(seen);
+            }
+        }
+
+        /// Drain the ring model up to now at `rate`.
+        fn drain(&mut self, rate: u32) {
+            let enabled = self.output_enabled;
+            if let Some(r) = self.ring.as_mut() {
+                let now = Instant::now();
+                if enabled {
+                    let drained = now.saturating_duration_since(r.at).as_secs_f64() * rate as f64;
+                    r.fill = (r.fill - drained).max(0.0);
+                }
+                r.at = now;
+            }
+        }
     }
 
     #[derive(Clone, Copy, Debug)]
@@ -911,6 +1147,15 @@ mod tests {
                 fail_status: false,
                 status_reads: 0,
                 writes: Vec::new(),
+                stall_writes: false,
+                stalled_at: None,
+                fail_set_output_zero: false,
+                bound: DataWriteBound::new(0),
+                ring: None,
+                max_transfer_wait: Duration::ZERO,
+                max_bound: Duration::ZERO,
+                seen: Vec::new(),
+                observe: None,
             }));
             (
                 Self {
@@ -935,17 +1180,23 @@ mod tests {
 
         fn disable_output(&mut self) -> Result<(), TransportError> {
             let mut s = self.state.lock().unwrap();
+            s.observe(MockOp::SetOutput(0));
+            s.ops.push(MockOp::SetOutput(0));
+            if s.fail_set_output_zero {
+                return Err(TransportError::Stalled("mock: SET_OUTPUT(0) timed out".into()));
+            }
             if !s.stuck_output_high {
                 s.output_enabled = false;
             }
-            s.ops.push(MockOp::SetOutput(0));
             Ok(())
         }
 
         fn read_output_enabled(&mut self) -> Result<bool, TransportError> {
             let mut s = self.state.lock().unwrap();
             let val = s.output_enabled;
-            s.ops.push(MockOp::GetOutput(if val { 1 } else { 0 }));
+            let op = MockOp::GetOutput(if val { 1 } else { 0 });
+            s.observe(op.clone());
+            s.ops.push(op);
             Ok(val)
         }
 
@@ -959,18 +1210,61 @@ mod tests {
                     "mock: LaserCube unplugged mid-write".to_string(),
                 ));
             }
-            // T141: block for `samples / pps` (at least 1 ms), like the real
-            // cube's bulk endpoint, which only accepts data as the ring drains.
-            // Unpaced, the BlockingFifo session thread wrote 512-sample chunks
-            // back to back: one core spinning per lit test and hundreds of MB
-            // of recorded samples, which starved the timing-sensitive tests
-            // running beside it on a 3- or 4-core CI runner. Sleep outside the
-            // lock so the test thread can always read the counters.
             let rate = pps.min(64_000);
-            std::thread::sleep(
-                Duration::from_secs_f64(samples.len() as f64 / rate.max(1) as f64)
-                    .max(Duration::from_millis(1)),
-            );
+            // T159: the bound the real transport would set for this write.
+            let (bound, stall, ring_model) = {
+                let mut s = self.state.lock().unwrap();
+                let bound = s.bound.for_write(MOCK_RING, MOCK_PACKET, rate);
+                s.max_bound = s.max_bound.max(bound);
+                (bound, s.stall_writes, s.ring.is_some())
+            };
+            let timed_out = || classify_write_error(UsbError::Usb(rusb::Error::Timeout));
+            if stall {
+                self.state.lock().unwrap().stalled_at = Some(Instant::now());
+                std::thread::sleep(bound);
+                return Err(timed_out());
+            }
+            if ring_model {
+                // One transfer per 64-sample bulk packet, each bounded like libusb.
+                for packet in samples.chunks(MOCK_PACKET) {
+                    let n = packet.len() as f64;
+                    let wait = {
+                        let mut s = self.state.lock().unwrap();
+                        s.drain(rate);
+                        let fill = s.ring.as_ref().map_or(0.0, |r| r.fill);
+                        if fill + n <= MOCK_RING as f64 {
+                            Duration::ZERO
+                        } else if !s.output_enabled {
+                            Duration::MAX
+                        } else {
+                            Duration::from_secs_f64(fill / rate.max(1) as f64)
+                        }
+                    };
+                    if wait > bound {
+                        std::thread::sleep(bound);
+                        return Err(timed_out());
+                    }
+                    std::thread::sleep(wait);
+                    let mut s = self.state.lock().unwrap();
+                    s.drain(rate);
+                    if let Some(r) = s.ring.as_mut() {
+                        r.fill += n;
+                    }
+                    s.max_transfer_wait = s.max_transfer_wait.max(wait);
+                }
+            } else {
+                // T141: block for `samples / pps` (at least 1 ms), like the real
+                // cube's bulk endpoint, which only accepts data as the ring drains.
+                // Unpaced, the BlockingFifo session thread wrote 512-sample chunks
+                // back to back: one core spinning per lit test and hundreds of MB
+                // of recorded samples, which starved the timing-sensitive tests
+                // running beside it on a 3- or 4-core CI runner. Sleep outside the
+                // lock so the test thread can always read the counters.
+                std::thread::sleep(
+                    Duration::from_secs_f64(samples.len() as f64 / rate.max(1) as f64)
+                        .max(Duration::from_millis(1)),
+                );
+            }
             let peak = samples
                 .iter()
                 .map(|x| x.red().max(x.green()).max(x.blue()))
@@ -983,7 +1277,14 @@ mod tests {
         }
 
         fn clear_ringbuffer(&mut self) -> Result<(), TransportError> {
-            self.state.lock().unwrap().ops.push(MockOp::ClearRingbuffer);
+            let mut s = self.state.lock().unwrap();
+            s.observe(MockOp::ClearRingbuffer);
+            s.ops.push(MockOp::ClearRingbuffer);
+            s.bound.ring_cleared();
+            if let Some(r) = s.ring.as_mut() {
+                r.fill = 0.0;
+                r.at = Instant::now();
+            }
             Ok(())
         }
 
@@ -1275,6 +1576,10 @@ mod tests {
     }
 
     fn connect_mock(state: &AppState) -> Arc<Mutex<MockState>> {
+        connect_mock_at(state, 25_000)
+    }
+
+    fn connect_mock_at(state: &AppState, pps: u32) -> Arc<Mutex<MockState>> {
         let (transport, mock) = MockTransport::new(true, false);
         let mut usb = state.usb.lock().unwrap();
         let backend = VerifiedLaserCubeBackend::with_opener(
@@ -1283,7 +1588,7 @@ mod tests {
             usb.disconnected_flag.clone(),
             usb.shared_error.clone(),
         );
-        usb.connect_with_backend("mock-lc".into(), "Mock LaserCube".into(), backend, 25_000)
+        usb.connect_with_backend("mock-lc".into(), "Mock LaserCube".into(), backend, pps)
             .expect("mock connect");
         assert!(usb.status().connected);
         mock
@@ -2478,5 +2783,249 @@ mod tests {
             );
         }
     }
-}
 
+    // --- T159: bounded USB data writes, usb_drops, idle_ms_before_fault ---
+
+    #[test]
+    fn t159_write_bound_is_500ms_at_show_rates_and_scales_at_low_rates() {
+        // Gen 1: ring 768, bulk packet 64.
+        assert_eq!(data_write_timeout(768, 64, 25_000), USB_DATA_WRITE_TIMEOUT);
+        assert_eq!(data_write_timeout(768, 64, 30_000), USB_DATA_WRITE_TIMEOUT);
+        let at_1k = data_write_timeout(768, 64, 1_000);
+        assert!((at_1k.as_secs_f64() - 3.328).abs() < 1e-6, "{at_1k:?}");
+        // A fixed 500 ms would fault at the 1 kpps floor: the longest
+        // legitimate block there (ring + packet) is 832 ms.
+        assert!(Duration::from_millis(832) > USB_DATA_WRITE_TIMEOUT);
+        for rate in [crate::safety::MIN_PPS, 1_664, 3_000, 6_656, 10_000, 25_000, 64_000] {
+            let longest = Duration::from_secs_f64(832.0 / rate as f64);
+            let t = data_write_timeout(768, 64, rate);
+            assert!(t >= USB_DATA_WRITE_TIMEOUT && t >= longest * 4, "{rate} pps: {t:?} vs {longest:?}");
+        }
+        // An unreported ring errs long; no packet size means one whole-write transfer.
+        assert!(data_write_timeout(0, 64, 1_000) > at_1k);
+        assert!(data_write_timeout(768, 512, 1_000) > at_1k);
+
+        // Recomputed on every write: a slower rate still in the ring holds
+        // the bound up until the ring is cleared (every ARM clears it).
+        let mut b = DataWriteBound::new(0);
+        assert_eq!(b.for_write(768, 64, 25_000), USB_DATA_WRITE_TIMEOUT);
+        assert_eq!(b.for_write(768, 64, 1_000), at_1k);
+        assert_eq!(b.for_write(768, 64, 25_000), at_1k, "1 kpps samples may still be queued");
+        b.ring_cleared();
+        assert_eq!(b.for_write(768, 64, 25_000), USB_DATA_WRITE_TIMEOUT);
+        // Leftover samples at the cube's rate when opened count too.
+        assert_eq!(DataWriteBound::new(1_000).for_write(768, 64, 25_000), at_1k);
+    }
+
+    /// Spec (T159): a data write that never completes (the cube stops
+    /// accepting data) faults the session within the bound plus a margin:
+    /// DISARMED, `usb_drops` = 1, `idle_ms_before_fault` set, the T160
+    /// safe-off order, the feeder's blackout, and no sample after it.
+    #[test]
+    fn t159_stalled_data_write_faults_disarms_counts_and_never_lights_again() {
+        let state = AppState::new(true, 0);
+        let mock = connect_mock(&state);
+        mock.lock().unwrap().observe = Some((state.safety.clone(), state.live.clone()));
+        live_on(&state);
+        assert!(tick_until(&state, WAIT, || lit_samples(&mock) > 0), "LASER ON never lit");
+        let before = state.live_snapshot();
+        assert_eq!((before.usb_drops, before.idle_ms_before_fault), (0, None));
+
+        let bound = data_write_timeout(MOCK_RING, MOCK_PACKET, 25_000);
+        assert_eq!(bound, USB_DATA_WRITE_TIMEOUT);
+        {
+            let mut m = mock.lock().unwrap();
+            m.ops.clear();
+            m.seen.clear();
+            m.stall_writes = true;
+        }
+        // The writer thread is now stuck in the stalled transfer; the feeder
+        // (heartbeat kept fresh) runs on. Margin: the chunk in flight (about
+        // 20 ms) plus scheduling on a loaded runner.
+        let margin = Duration::from_millis(1000);
+        let t0 = Instant::now();
+        let faulted = feed_until(&state, bound + margin, || state.live.snapshot().usb_drops >= 1);
+        assert!(faulted, "no USB fault {:?} after the cube stopped accepting data", t0.elapsed());
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed, "the fault did not disarm");
+        let stalled_at = mock.lock().unwrap().stalled_at.expect("no data write stalled");
+
+        // The feeder drops the session (joining the writer, so the safe-off
+        // has finished) and blacks out with the stall as the reason.
+        assert!(
+            feed_until(&state, WAIT, || state.usb.lock().unwrap().session.is_none()),
+            "the feeder never dropped the faulted session"
+        );
+        let s = state.live_snapshot();
+        assert_eq!(s.usb_drops, 1, "{s:?}");
+        let idle = s.idle_ms_before_fault.expect("idle_ms_before_fault not set");
+        assert!(idle >= bound.as_millis() as u64, "faulted {idle} ms after the last transfer, inside the {bound:?} bound");
+        assert!(idle < (bound + margin).as_millis() as u64, "faulted only after {idle} ms");
+        assert!(s.last_usb_error.as_deref().unwrap_or("").contains("write timeout"), "{s:?}");
+        assert!(!s.usb_connected);
+        assert_eq!(s.cube_output_enabled, Some(false), "safe-off read-back not reported");
+        let json = serde_json::to_value(&s).unwrap();
+        assert_eq!(json["usb_drops"], 1);
+        assert_eq!(json["idle_ms_before_fault"], idle);
+        let events = state.events.lock().unwrap().since(0);
+        assert!(
+            events.iter().any(|e| e.kind == "blackout" && e.message.contains("write timeout")),
+            "{events:?}"
+        );
+
+        // T160 order: DISARMED and counted before SET_OUTPUT(0), then the
+        // ring clear, then the 0x81 read-back. Never SET_OUTPUT(1).
+        let (ops, seen) = {
+            let m = mock.lock().unwrap();
+            (m.ops.clone(), m.seen.clone())
+        };
+        assert_eq!(ops, vec![MockOp::SetOutput(0), MockOp::ClearRingbuffer, MockOp::GetOutput(0)]);
+        for (op, out, drops) in &seen {
+            assert_eq!(*out, OutputState::Disarmed, "{op:?} sent while {out:?}");
+            assert_eq!(*drops, 1, "{op:?} sent before usb_drops counted");
+        }
+
+        // No sample of any kind after the stall, and nothing re-arms.
+        assert!(mock.lock().unwrap().writes.iter().all(|w| w.at <= stalled_at), "a write landed after the stall");
+        let (n, lit) = (write_count(&mock), lit_samples(&mock));
+        feed_for(&state, Duration::from_millis(300));
+        assert_eq!((write_count(&mock), lit_samples(&mock)), (n, lit), "samples sent after the fault");
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+        assert!(!state.usb.lock().unwrap().status().connected);
+        assert!(!mock.lock().unwrap().ops.contains(&MockOp::SetOutput(1)));
+    }
+
+    /// The T160 order holds on the backend alone (no feeder to disarm for
+    /// it), and the ring clear and `0x81` read-back still run when
+    /// SET_OUTPUT(0) itself fails.
+    #[test]
+    fn t159_stall_safe_off_disarms_first_and_clears_even_if_set_output_zero_fails() {
+        let (transport, mock) = MockTransport::new(true, false);
+        let safety = SharedSafety::default();
+        let live = SharedLive::new(true);
+        let disc = Arc::new(AtomicBool::new(false));
+        let err = Arc::new(Mutex::new(None));
+        let mut backend = VerifiedLaserCubeBackend::with_opener(
+            Box::new(move || Ok(Box::new(transport) as Box<dyn LaserCubeTransport>)),
+            safety.clone(),
+            disc.clone(),
+            err.clone(),
+        );
+        backend.set_live(live.clone());
+        backend.connect().unwrap();
+        safety.set_armed(true);
+        backend.set_shutter(true).unwrap();
+        {
+            let mut m = mock.lock().unwrap();
+            m.ops.clear();
+            m.observe = Some((safety.clone(), live.clone()));
+            m.stall_writes = true;
+            m.fail_set_output_zero = true;
+        }
+        let lit = vec![LaserPoint::new(0.1, 0.1, 65535, 0, 0, 65535); 64];
+        let t0 = Instant::now();
+        let res = backend.try_write_points(25_000, &lit);
+        assert!(res.is_err(), "a stalled write must fail");
+        assert!(t0.elapsed() >= USB_DATA_WRITE_TIMEOUT, "returned before the bound");
+        assert!(!safety.is_armed());
+        assert!(!backend.is_connected());
+        assert!(disc.load(Ordering::SeqCst));
+        assert!(err.lock().unwrap().as_deref().unwrap_or("").contains("write timeout"));
+
+        let m = mock.lock().unwrap();
+        // SET_OUTPUT(0) failed, so the clear still ran and 0x81 still reads 1.
+        assert_eq!(m.ops, vec![MockOp::SetOutput(0), MockOp::ClearRingbuffer, MockOp::GetOutput(1)]);
+        let order: Vec<MockOp> = m.seen.iter().map(|x| x.0.clone()).collect();
+        assert_eq!(order, m.ops);
+        assert!(
+            m.seen.iter().all(|(_, out, drops)| *out == OutputState::Disarmed && *drops == 1),
+            "safe-off ran before the disarm or the drop count: {:?}",
+            m.seen
+        );
+        assert!(m.samples.is_empty(), "the stalled write recorded samples");
+        drop(m);
+        let s = live.snapshot();
+        assert_eq!(s.usb_drops, 1);
+        assert!(s.idle_ms_before_fault.unwrap() >= USB_DATA_WRITE_TIMEOUT.as_millis() as u64);
+        // 0x81 still 1 after a stall: shown, so the operator reaches for the E-stop.
+        assert_eq!(s.cube_output_enabled, Some(true));
+        assert!(s.last_usb_error.as_deref().unwrap_or("").contains("still reports 1"), "{s:?}");
+    }
+
+    /// An unplug is a drop too (no stall safe-off); a failed open is not.
+    #[test]
+    fn t159_unplug_counts_a_drop_but_a_failed_open_does_not() {
+        let refused_state = AppState::new(true, 0);
+        let refused = refused_state.usb.lock().unwrap().connect_with_opener(
+            "mock-x".into(),
+            "Mock".into(),
+            Box::new(|| Err(TransportError::Fatal("mock: open refused".into()))),
+            25_000,
+        );
+        assert!(refused.is_err());
+        let s = refused_state.live.snapshot();
+        assert_eq!(s.usb_drops, 0, "a failed open counted as a drop");
+        assert!(s.last_usb_error.as_deref().unwrap_or("").contains("open refused"), "{s:?}");
+
+        let state = AppState::new(true, 0);
+        let mock = connect_mock(&state);
+        fault_out(&state, &mock);
+        let s = state.live_snapshot();
+        assert_eq!(s.usb_drops, 1, "{s:?}");
+        assert!(s.idle_ms_before_fault.is_some());
+
+        // The count is since start: a second session's drop adds to it.
+        let mock2 = connect_mock(&state);
+        assert_eq!(state.live.snapshot().usb_drops, 1, "reconnect reset usb_drops");
+        fault_out(&state, &mock2);
+        assert_eq!(state.live.snapshot().usb_drops, 2);
+    }
+
+    /// Normal paced streaming for several seconds never trips the bound, on
+    /// a cube with the worst acceptance T160 allows for (a transfer that does
+    /// not fit waits for the whole 768-sample ring to drain).
+    fn paced_stream_never_times_out(pps: u32, run: Duration) -> Duration {
+        let state = AppState::new(true, 0);
+        let mock = connect_mock_at(&state, pps);
+        mock.lock().unwrap().ring = Some(MockRing { fill: 0.0, at: Instant::now() });
+        state.inner.lock().unwrap().pattern = crate::patterns::PatternKind::TestGrid;
+        live_on(&state);
+        assert!(feed_until(&state, WAIT, || write_count(&mock) > 0), "{pps} pps: LASER ON never streamed");
+        let sent0 = mock.lock().unwrap().samples.len();
+        let t0 = Instant::now();
+        feed_for(&state, run);
+        let elapsed = t0.elapsed();
+        let s = state.live_snapshot();
+        let connected = state.usb.lock().unwrap().status().connected;
+        let out = state.safety.output_state();
+        let (sent, max_wait, max_bound) = {
+            let m = mock.lock().unwrap();
+            (m.samples.len() - sent0, m.max_transfer_wait, m.max_bound)
+        };
+        state.blackout(None);
+        assert_eq!(s.usb_drops, 0, "{pps} pps: normal streaming faulted: {:?}", s.last_usb_error);
+        assert_eq!(s.idle_ms_before_fault, None);
+        assert!(connected, "{pps} pps: the session dropped");
+        assert_eq!(out, OutputState::LaserOn);
+        // Kept streaming at about the rate (the ring absorbs the jitter).
+        let expected = pps as f64 * elapsed.as_secs_f64();
+        assert!(sent as f64 >= 0.5 * expected, "{pps} pps: {sent} samples in {elapsed:?}");
+        assert_eq!(max_bound, data_write_timeout(MOCK_RING, MOCK_PACKET, pps));
+        assert!(max_wait < max_bound, "{pps} pps: a transfer waited {max_wait:?} of a {max_bound:?} bound");
+        max_wait
+    }
+
+    #[test]
+    fn t159_paced_streaming_at_25_kpps_never_trips_the_bound() {
+        let max_wait = paced_stream_never_times_out(25_000, Duration::from_secs(3));
+        // Full-ring waits of about 31 ms against the 500 ms bound.
+        assert!(max_wait < Duration::from_millis(100), "{max_wait:?}");
+    }
+
+    #[test]
+    fn t159_paced_streaming_at_1_kpps_never_trips_the_bound() {
+        let max_wait = paced_stream_never_times_out(1_000, Duration::from_secs(4));
+        // The model really did block longer than a fixed 500 ms bound allows
+        // (about 768 ms per full ring at 1 kpps): only the rate term saves it.
+        assert!(max_wait > USB_DATA_WRITE_TIMEOUT, "{max_wait:?}");
+    }
+}

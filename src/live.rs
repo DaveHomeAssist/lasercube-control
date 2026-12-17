@@ -115,6 +115,14 @@ pub struct LiveTelemetry {
     pub last_usb_error_at_ms: Option<u64>,
     /// Age of `last_usb_error`, computed when served.
     pub last_usb_error_age_ms: Option<u64>,
+    /// USB faults that ended an open session (unplug, write timeout, read-back
+    /// fault) since the server started; kept across reconnects (T159).
+    pub usb_drops: u64,
+    /// At the last such fault: ms since the previous successful USB transfer.
+    /// Long (minutes) = the link sat idle, e.g. DISARMED: selective suspend is
+    /// likely; about the write timeout = the cube stopped accepting data
+    /// mid-stream (T153). None until the first drop.
+    pub idle_ms_before_fault: Option<u64>,
     /// Unix ms of the last update (write or read-back).
     pub updated_at_ms: Option<u64>,
     /// Unix ms of the last USB data write, and its age when served.
@@ -437,16 +445,31 @@ impl SharedLive {
         }
     }
 
-    /// Fresh session: clear counters and read-backs, keep the last error.
+    /// Fresh session: clear counters and read-backs, keep the last error and
+    /// the since-start drop record.
     pub fn reset_for_connect(&self) {
         self.update(|t| {
             *t = LiveTelemetry {
                 usb_allowed: t.usb_allowed,
                 last_usb_error: t.last_usb_error.take(),
                 last_usb_error_at_ms: t.last_usb_error_at_ms,
+                usb_drops: t.usb_drops,
+                idle_ms_before_fault: t.idle_ms_before_fault,
                 ..LiveTelemetry::default()
             };
         });
+    }
+
+    /// A USB fault ended an open session `idle_ms` after the previous
+    /// successful transfer. Returns the new `usb_drops`.
+    pub fn record_drop(&self, idle_ms: Option<u64>) -> u64 {
+        let mut drops = 0;
+        self.update(|t| {
+            t.usb_drops += 1;
+            t.idle_ms_before_fault = idle_ms;
+            drops = t.usb_drops;
+        });
+        drops
     }
 
     pub fn set_connected(&self, connected: bool) {
@@ -787,6 +810,23 @@ mod tests {
         let s = live.snapshot();
         assert!(s.last_usb_error.as_deref().unwrap().contains("pipe"));
         assert_eq!(s.ring_free, Some(400));
+    }
+
+    #[test]
+    fn usb_drops_count_since_start_and_survive_reconnect() {
+        let live = SharedLive::new(true);
+        let s = live.snapshot();
+        assert_eq!((s.usb_drops, s.idle_ms_before_fault), (0, None));
+        assert_eq!(live.record_drop(Some(600_000)), 1);
+        live.reset_for_connect();
+        assert_eq!(live.record_drop(Some(512)), 2);
+        live.reset_for_connect();
+        let s = live.snapshot();
+        assert_eq!((s.usb_drops, s.idle_ms_before_fault), (2, Some(512)));
+        // Additive JSON fields on /api/live.
+        let json = serde_json::to_value(&s).unwrap();
+        assert_eq!(json["usb_drops"], 2);
+        assert_eq!(json["idle_ms_before_fault"], 512);
     }
 
     #[test]

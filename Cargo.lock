@@ -623,8 +623,6 @@ dependencies = [
 [[package]]
 name = "laser-dac"
 version = "0.14.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e3a57894928d015b3fd5e27d698acd1b6728bb2278028eafcd3a09f17d168069"
 dependencies = [
  "bitflags 2.13.2",
  "byteorder",
