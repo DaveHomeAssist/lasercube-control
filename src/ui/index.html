@@ -2,181 +2,580 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>LaserCube Control v1 — Operator Console</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>LaserCube Control v1 · Operator Console</title>
+<link rel="icon" href="data:," />
 <style>
   :root {
-    --bg: #0b0e14; --panel: #131823; --panel2: #0f141e; --border: #232c3d;
-    --text: #e6edf3; --muted: #8b949e; --safe: #2ea043; --warn: #d29922;
-    --danger: #f85149; --accent: #58a6ff;
+    --bg: #07080b;
+    --glass: rgba(16, 19, 26, 0.62);
+    --hair: rgba(196, 210, 232, 0.09);
+    --hair-hi: rgba(196, 210, 232, 0.18);
+    --ink: #e3e9f2;
+    --ink-2: #aab4c3;
+    --muted: #6f7988;
+    --dim: #3c434e;
+    --safe: #8eb3c8;          /* calm steel: Disarmed */
+    --safe-dim: rgba(142, 179, 200, 0.14);
+    --amber: #ffb020;         /* the one accent: Armed (step 1, output still blanked) */
+    --amber-dim: rgba(255, 176, 32, 0.14);
+    --red: #ff1f2d;           /* reserved: LASER ON + blackout only */
+    --red-deep: #c4000f;
+    --cond: "Avenir Next Condensed", "DIN Condensed", "Bahnschrift SemiCondensed", "Bahnschrift", "Roboto Condensed", "Arial Narrow", sans-serif-condensed, system-ui, sans-serif;
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+    --t: 150ms;
+    --pad: 14px;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body {
-    height: 100dvh; overflow: hidden; background: var(--bg); color: var(--text);
-    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
-    font-size: 12px;
+    height: 100%;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--cond);
+    font-size: 13px;
+    -webkit-font-smoothing: antialiased;
   }
-  .shell { display: grid; grid-template-rows: 52px 1fr; height: 100dvh; }
-  header {
-    display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    padding: 0 14px; border-bottom: 1px solid var(--border); background: var(--panel);
+  body {
+    /* faint scanlines + hairline grid, like a rack display under haze */
+    background:
+      repeating-linear-gradient(0deg, rgba(255,255,255,0.016) 0 1px, transparent 1px 3px),
+      linear-gradient(rgba(150,170,200,0.025) 1px, transparent 1px) 0 0 / 48px 48px,
+      linear-gradient(90deg, rgba(150,170,200,0.025) 1px, transparent 1px) 0 0 / 48px 48px,
+      radial-gradient(120% 80% at 50% 0%, #0d1016 0%, var(--bg) 60%);
   }
-  .h-left, .h-right { display: flex; align-items: center; gap: 8px; }
+  .mono { font-family: var(--mono); font-variant-numeric: tabular-nums slashed-zero; }
+  .label {
+    font-family: var(--cond); font-weight: 600; font-size: 11px;
+    text-transform: uppercase; letter-spacing: 0.16em; color: var(--muted);
+  }
+
+  .shell { height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr); }
+
+  /* ---------- Status bar: avionics strip ---------- */
+  header.status {
+    display: flex; align-items: stretch;
+    border-bottom: 1px solid var(--hair);
+    background: linear-gradient(180deg, rgba(20,24,32,0.85), rgba(10,12,16,0.85));
+    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    min-height: 60px;
+  }
+  .brand {
+    display: flex; align-items: center; gap: 12px;
+    padding: 0 18px; border-right: 1px solid var(--hair); white-space: nowrap;
+  }
+  .brand-mark {
+    width: 22px; height: 22px; border-radius: 4px; border: 1px solid var(--hair-hi);
+    background:
+      linear-gradient(135deg, transparent 46%, rgba(255,60,40,0.7) 47% 49%, transparent 50%),
+      linear-gradient(45deg, transparent 46%, rgba(40,255,90,0.6) 47% 49%, transparent 50%),
+      linear-gradient(90deg, transparent 47%, rgba(80,60,255,0.8) 48% 52%, transparent 53%);
+  }
+  .brand-name { font-weight: 700; font-size: 15px; letter-spacing: 0.2em; text-transform: uppercase; }
+  .brand-sub { display: block; font-size: 10px; letter-spacing: 0.18em; color: var(--muted); text-transform: uppercase; }
+  .badges { display: flex; align-items: center; gap: 8px; padding: 0 14px; border-right: 1px solid var(--hair); }
   .pill {
-    padding: 3px 8px; border-radius: 999px; font-size: 10px; font-weight: 700;
-    text-transform: uppercase; letter-spacing: 0.05em;
+    display: inline-flex; align-items: center; height: 28px; padding: 0 11px;
+    border-radius: 3px; white-space: nowrap;
+    font-family: var(--cond); font-size: 12px; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 0.18em;
+    border: 1px solid var(--hair-hi);
+    transition: background var(--t) var(--ease), color var(--t) var(--ease), border-color var(--t) var(--ease), box-shadow var(--t) var(--ease);
   }
-  .pill-sim { background: #1f2d3d; color: var(--accent); border: 1px solid #2f4b6e; }
-  .pill-disarmed { background: #193022; color: #56d364; border: 1px solid var(--safe); }
-  .pill-armed { background: #33270d; color: #f0b72f; border: 1px solid var(--warn); }
-  .pill-on { background: #3d1619; color: #ff7b72; border: 1px solid var(--danger); }
-  main { display: grid; grid-template-columns: 1fr 370px; min-height: 0; }
+  .pill-sim { color: var(--ink-2); background: rgba(255,255,255,0.03); }
+  .pill-disarmed { color: var(--safe); background: var(--safe-dim); border-color: rgba(142,179,200,0.35); }
+  .pill-armed { color: #1a1204; background: var(--amber); border-color: var(--amber); }
+  .pill-on {
+    color: #fff; background: var(--red); border-color: var(--red);
+    box-shadow: 0 0 0 1px rgba(255,31,45,0.4), 0 0 18px rgba(255,31,45,0.55);
+  }
+
+  .telemetry {
+    flex: 1; display: flex; align-items: stretch; min-width: 0;
+  }
+  .cell {
+    display: flex; flex-direction: column; justify-content: center; gap: 3px;
+    padding: 6px 14px; border-right: 1px solid var(--hair); min-width: 0;
+  }
+  .cell .v {
+    font-family: var(--mono); font-variant-numeric: tabular-nums slashed-zero;
+    font-size: 15px; color: var(--ink); white-space: nowrap;
+  }
+  .cell .v b { font-weight: 400; }
+  .cell .v small { font-size: 10px; color: var(--muted); margin-left: 3px; }
+  .cell.meter-cell { min-width: 160px; }
+  .meter { position: relative; height: 4px; width: 100%; background: rgba(255,255,255,0.06); border-radius: 2px; overflow: hidden; }
+  .meter > i {
+    position: absolute; inset: 0 auto 0 0; width: 0%;
+    background: linear-gradient(90deg, rgba(142,179,200,0.5), var(--ink));
+    transition: width 160ms var(--ease);
+  }
+  .meter.over > i { background: repeating-linear-gradient(135deg, #fff 0 4px, #9aa5b5 4px 8px); }
+  .unit {
+    margin-left: auto;
+    display: flex; flex-direction: column; justify-content: center; align-items: flex-end;
+    padding: 0 18px; gap: 3px; white-space: nowrap;
+    font-family: var(--mono); font-size: 11px; color: var(--muted);
+  }
+  .hb {
+    display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+    background: var(--safe); box-shadow: 0 0 8px rgba(142,179,200,0.7);
+    margin-right: 6px; vertical-align: 1px;
+    animation: breathe 2.4s ease-in-out infinite;
+  }
+  .hb.tripped { background: transparent; border: 1.5px solid #fff; box-shadow: none; animation: none; }
+  @keyframes breathe {
+    0%, 100% { opacity: 0.35; transform: scale(0.85); }
+    50% { opacity: 1; transform: scale(1); }
+  }
+  #wdStat.tripped { color: #fff; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+
+  /* ---------- Main ---------- */
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 380px; min-height: 0; min-width: 0; }
+
   .stage {
-    display: flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: 8px; padding: 10px 14px; min-height: 0;
+    position: relative; min-height: 0; min-width: 0; padding: 18px;
+    container-type: size; display: grid; place-items: center;
   }
-  .hud {
-    display: flex; flex-wrap: wrap; gap: 12px; font-family: ui-monospace, Menlo, monospace;
-    font-size: 11px; color: var(--muted); background: var(--panel);
-    padding: 5px 12px; border-radius: 6px; border: 1px solid var(--border);
+  .frame {
+    position: relative;
+    width: min(100cqw - 36px, 100cqh - 36px);
+    aspect-ratio: 1;
+    border-radius: 6px;
+    border: 1px solid var(--hair-hi);
+    background: #020306;
+    box-shadow: 0 0 0 1px rgba(0,0,0,0.6), 0 24px 60px rgba(0,0,0,0.55);
+    transition: box-shadow 180ms var(--ease), border-color 180ms var(--ease);
   }
-  canvas {
-    width: min(100%, calc(100dvh - 114px)); height: min(100%, calc(100dvh - 114px));
-    background: #05070a; border: 1px solid var(--border); border-radius: 8px;
+  canvas#scope { display: block; width: 100%; height: 100%; border-radius: 6px; }
+  .frame::after {
+    content: ""; position: absolute; inset: 0; border-radius: 6px; pointer-events: none;
+    background:
+      radial-gradient(120% 120% at 50% 50%, transparent 55%, rgba(0,0,0,0.55) 100%),
+      linear-gradient(160deg, rgba(255,255,255,0.035), transparent 35%);
   }
+  .corner {
+    position: absolute; z-index: 2; pointer-events: none;
+    font-family: var(--cond); font-size: 10px; font-weight: 600;
+    letter-spacing: 0.18em; text-transform: uppercase; color: var(--muted);
+  }
+  .corner.tl { top: 10px; left: 12px; }
+  .corner.tr { top: 10px; right: 12px; }
+  .corner.bl { bottom: 10px; left: 12px; }
+  .corner.br { bottom: 10px; right: 12px; font-family: var(--mono); letter-spacing: 0.04em; text-transform: none; }
+  #eventMsg {
+    position: absolute; z-index: 2; left: 12px; right: 12px; bottom: 30px;
+    font-family: var(--mono); font-size: 11px; color: var(--ink);
+    text-align: center; pointer-events: none; text-shadow: 0 1px 2px #000;
+  }
+  .stage-msg {
+    position: absolute; z-index: 2; left: 50%; top: 50%;
+    transform: translate(-50%, -50%); pointer-events: none; text-align: center; white-space: nowrap;
+    font-family: var(--cond); font-weight: 600;
+    text-transform: uppercase; letter-spacing: 0.28em; font-size: 12px; color: var(--muted);
+    padding: 8px 14px; border: 1px solid var(--hair); border-radius: 3px; background: rgba(5,6,9,0.6);
+    transition: opacity 180ms var(--ease);
+  }
+  .stage-msg b { display: block; font-size: 15px; color: var(--safe); letter-spacing: 0.3em; margin-bottom: 3px; }
+  .live-tag {
+    position: absolute; z-index: 3; top: 10px; left: 50%; transform: translateX(-50%);
+    display: none; padding: 4px 12px; border-radius: 2px;
+    background: var(--red); color: #fff;
+    font-family: var(--cond); font-weight: 800; font-size: 12px; letter-spacing: 0.3em; white-space: nowrap;
+  }
+
+  /* state skins: the frame rim tells the story */
+  body[data-state="armed"] .frame { border-color: rgba(255,176,32,0.55); box-shadow: 0 0 0 1px rgba(255,176,32,0.25), 0 0 26px rgba(255,176,32,0.12), 0 24px 60px rgba(0,0,0,0.55); }
+  body[data-state="armed"] .stage-msg b { color: var(--amber); }
+  body[data-state="laser_on"] .frame {
+    border-color: var(--red);
+    box-shadow: 0 0 0 2px rgba(255,31,45,0.85), 0 0 34px 4px rgba(255,31,45,0.45), 0 0 90px 10px rgba(255,31,45,0.18);
+    animation: rim 1.6s ease-in-out infinite;
+  }
+  body[data-state="laser_on"] .stage-msg { opacity: 0; }
+  body[data-state="laser_on"] .live-tag { display: block; }
+  @keyframes rim {
+    0%, 100% { box-shadow: 0 0 0 2px rgba(255,31,45,0.85), 0 0 30px 3px rgba(255,31,45,0.40), 0 0 80px 8px rgba(255,31,45,0.14); }
+    50%      { box-shadow: 0 0 0 2px rgba(255,31,45,1),    0 0 42px 6px rgba(255,31,45,0.55), 0 0 110px 14px rgba(255,31,45,0.22); }
+  }
+
+  /* ---------- Side console ---------- */
   aside {
-    border-left: 1px solid var(--border); background: var(--panel);
-    padding: 10px 12px; display: flex; flex-direction: column; gap: 10px;
-    overflow-y: auto; min-height: 0;
+    border-left: 1px solid var(--hair);
+    background: linear-gradient(180deg, rgba(14,17,23,0.75), rgba(9,11,15,0.75));
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    display: grid; grid-template-rows: minmax(0, 1fr) auto;
+    min-height: 0; min-width: 0;
   }
-  .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-  .tab { padding: 7px; font-weight: 600; background: var(--panel2); border: 1px solid var(--border); border-radius: 6px; color: var(--muted); cursor: pointer; }
-  .tab.active { background: #1d2a3d; color: var(--text); border-color: var(--accent); }
-  .tab.burn.active { background: #33191b; color: #ff7b72; border-color: var(--danger); }
-  .section { border: 1px solid var(--border); border-radius: 8px; padding: 9px 10px; display: flex; flex-direction: column; gap: 7px; background: var(--panel2); }
-  .section h2 { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
-  .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .controls {
+    min-height: 0; overflow-y: auto; overscroll-behavior-y: contain;
+    scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: var(--dim) transparent;
+    padding: var(--pad);
+    display: flex; flex-direction: column; gap: 12px;
+  }
+  .section {
+    border: 1px solid var(--hair); border-radius: 4px; background: var(--glass);
+    padding: 10px 12px 8px; display: flex; flex-direction: column; gap: 2px;
+  }
+  .section h2 {
+    font-family: var(--cond); font-size: 11px; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 0.2em; color: var(--ink-2);
+    padding-bottom: 6px; margin-bottom: 4px; border-bottom: 1px solid var(--hair);
+    display: flex; justify-content: space-between; align-items: baseline; gap: 8px;
+  }
+  .section h2 .hint { color: var(--muted); font-weight: 600; letter-spacing: 0.12em; font-size: 10px; text-align: right; }
+  .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 22px; }
+  .field { display: flex; flex-direction: column; }
+  .field .row { margin-top: 6px; }
+  label { color: var(--ink-2); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.14em; }
+  .row > .mono { font-size: 13px; color: var(--ink); }
+
+  /* mode tabs */
+  .tabs { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--hair-hi); border-radius: 3px; overflow: hidden; flex: none; }
+  .tab { border: 0; border-radius: 0; color: var(--muted); background: rgba(255,255,255,0.02); }
+  .tab + .tab { border-left: 1px solid var(--hair-hi); }
+  .tab.active { color: var(--ink); background: rgba(196,210,232,0.12); box-shadow: inset 0 -2px 0 var(--ink); }
+  .tab.burn.active { color: #0a0b0e; background: var(--ink); box-shadow: none; }
+
+  /* cue pads */
   .cues { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
   .cue {
-    padding: 8px 4px; border-radius: 6px; border: 1px solid var(--border);
-    background: #0d1117; color: var(--text); font-size: 11px; font-weight: 600; cursor: pointer;
-    text-align: center;
+    min-height: 52px; padding: 6px; text-align: left;
+    display: flex; align-items: flex-end;
+    font-size: 11px; letter-spacing: 0.1em; line-height: 1.2;
+    color: var(--ink-2); background: rgba(0,0,0,0.3);
   }
-  .cue.active { border-color: var(--accent); background: #162336; }
-  input[type="range"] { width: 100%; accent-color: var(--accent); }
-  select, button, textarea {
-    background: #0d1117; color: var(--text); border: 1px solid var(--border);
-    border-radius: 6px; padding: 5px 8px; font-size: 11px; cursor: pointer;
+  .cue.active {
+    color: var(--ink); border-color: rgba(220,232,250,0.75);
+    background: linear-gradient(180deg, rgba(196,210,232,0.16), rgba(196,210,232,0.04));
+    box-shadow: inset 0 0 0 1px rgba(220,232,250,0.25), 0 0 14px rgba(196,210,232,0.12);
   }
-  textarea { width: 100%; height: 54px; font-family: ui-monospace, Menlo, monospace; font-size: 10px; resize: none; cursor: text; }
-  button:disabled { opacity: 0.4; cursor: not-allowed; }
-  .btn-arm { background: #33270d; border-color: var(--warn); color: #f0b72f; font-weight: 700; }
-  .btn-on { background: #3d1619; border-color: var(--danger); color: #ff7b72; font-weight: 700; }
-  .btn-blackout { background: var(--danger); border: none; color: #fff; font-weight: 800; padding: 7px 12px; letter-spacing: 0.04em; }
-  .mono { font-family: ui-monospace, Menlo, monospace; }
+
+  /* range: 44px hit area, hairline track */
+  input[type="range"] { -webkit-appearance: none; appearance: none; width: 100%; height: 44px; background: transparent; cursor: pointer; }
+  input[type="range"]::-webkit-slider-runnable-track { height: 2px; border-radius: 1px; background: linear-gradient(90deg, rgba(196,210,232,0.55), rgba(196,210,232,0.12)); }
+  input[type="range"]::-moz-range-track { height: 2px; background: rgba(196,210,232,0.25); }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none;
+    width: 14px; height: 22px; margin-top: -10px; border-radius: 2px;
+    background: linear-gradient(180deg, #f1f4f9, #9ea8b8);
+    border: 1px solid rgba(0,0,0,0.6);
+    box-shadow: 0 0 0 1px rgba(255,255,255,0.08), 0 2px 6px rgba(0,0,0,0.6);
+    transition: transform 120ms var(--ease);
+  }
+  input[type="range"]::-moz-range-thumb { width: 14px; height: 22px; border-radius: 2px; background: linear-gradient(180deg, #f1f4f9, #9ea8b8); border: 1px solid #000; }
+  input[type="range"]:active::-webkit-slider-thumb { transform: scaleY(1.08); }
+
+  select {
+    -webkit-appearance: none; appearance: none;
+    min-height: 44px; min-width: 0; flex: 1; max-width: 230px;
+    padding: 0 34px 0 12px;
+    background:
+      linear-gradient(45deg, transparent 50%, var(--ink-2) 50%) right 16px center / 5px 5px no-repeat,
+      linear-gradient(-45deg, transparent 50%, var(--ink-2) 50%) right 11px center / 5px 5px no-repeat,
+      rgba(0,0,0,0.35);
+    color: var(--ink); border: 1px solid var(--hair-hi); border-radius: 3px;
+    font-family: var(--cond); font-size: 13px; font-weight: 600; letter-spacing: 0.06em; cursor: pointer;
+  }
+  select option { background: #0d1016; color: var(--ink); }
+  textarea {
+    width: 100%; height: 58px; resize: none;
+    padding: 8px 10px; margin-top: 6px;
+    background: rgba(0,0,0,0.4); color: var(--ink);
+    border: 1px solid var(--hair-hi); border-radius: 3px;
+    font-family: var(--mono); font-size: 11px;
+  }
+  textarea::placeholder { color: var(--muted); }
+
+  /* checkboxes as 44px rows with a hardware toggle */
+  .toggles { display: grid; grid-template-columns: 1fr 1fr; column-gap: 10px; }
+  .toggle { min-height: 44px; display: flex; align-items: center; }
+  .toggle label { display: flex; align-items: center; gap: 10px; cursor: pointer; width: 100%; min-height: 44px; }
+  .toggle input[type="checkbox"] {
+    -webkit-appearance: none; appearance: none; flex: none;
+    width: 34px; height: 18px; border-radius: 9px;
+    background: rgba(255,255,255,0.06); border: 1px solid var(--hair-hi);
+    position: relative; cursor: pointer;
+    transition: background var(--t) var(--ease), border-color var(--t) var(--ease);
+  }
+  .toggle input[type="checkbox"]::after {
+    content: ""; position: absolute; top: 2px; left: 2px;
+    width: 12px; height: 12px; border-radius: 50%; background: var(--muted);
+    transition: transform var(--t) var(--ease), background var(--t) var(--ease);
+  }
+  .toggle input[type="checkbox"]:checked { background: rgba(142,179,200,0.25); border-color: rgba(142,179,200,0.6); }
+  .toggle input[type="checkbox"]:checked::after { transform: translateX(16px); background: var(--ink); }
+
+  button {
+    min-height: 44px; padding: 0 12px;
+    background: rgba(255,255,255,0.03); color: var(--ink);
+    border: 1px solid var(--hair-hi); border-radius: 3px;
+    font-family: var(--cond); font-size: 13px; font-weight: 700;
+    letter-spacing: 0.14em; text-transform: uppercase; cursor: pointer;
+    transition: background var(--t) var(--ease), color var(--t) var(--ease), border-color var(--t) var(--ease), transform 120ms var(--ease), box-shadow var(--t) var(--ease);
+  }
+  button:hover:not(:disabled) { background: rgba(255,255,255,0.07); }
+  button:active:not(:disabled) { transform: translateY(1px); }
+  button:disabled { opacity: 0.38; cursor: not-allowed; }
+  .btn-row { display: flex; gap: 6px; margin-top: 6px; }
+  .btn-row > button { flex: 1; padding: 0 8px; font-size: 12px; letter-spacing: 0.1em; }
+  /* Start Burn: hazard stripes in neutral tones (red stays reserved) */
+  .btn-burn:not(:disabled) {
+    color: #0a0b0e; border-color: #e9eef6;
+    background: repeating-linear-gradient(135deg, #e9eef6 0 8px, #b9c3d2 8px 16px);
+  }
+  .burn-status { font-family: var(--mono); font-size: 11px; color: var(--ink-2); }
+
+  :focus { outline: none; }
+  :focus-visible { outline: 2px solid #f4f7fb; outline-offset: 2px; }
+  input[type="range"]:focus-visible { outline-offset: -2px; border-radius: 3px; }
+
+  /* ---------- Arming + blackout dock (never scrolls away) ---------- */
+  .dock {
+    padding: 12px var(--pad) max(var(--pad), env(safe-area-inset-bottom));
+    border-top: 1px solid var(--hair); background: rgba(7,8,11,0.85);
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .arming { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .arming-head { display: flex; justify-content: space-between; align-items: baseline; }
+  .btn-arm { color: var(--ink-2); }
+  body[data-state="armed"] .btn-arm,
+  body[data-state="laser_on"] .btn-arm { color: var(--amber); border-color: rgba(255,176,32,0.6); background: var(--amber-dim); }
+  .btn-on { color: var(--ink-2); }
+  body[data-state="armed"] .btn-on:not(:disabled) {
+    color: #1a1204; background: var(--amber); border-color: var(--amber);
+    box-shadow: 0 0 18px rgba(255,176,32,0.35);
+  }
+  body[data-state="laser_on"] .btn-on:disabled { opacity: 1; color: #fff; background: var(--red-deep); border-color: var(--red); }
+
+  .btn-blackout {
+    position: relative; min-height: 72px; width: 100%;
+    background: linear-gradient(180deg, #ff2b38, #c9000f);
+    border: 1px solid #ff5a63; color: #fff;
+    font-size: 19px; font-weight: 800; letter-spacing: 0.26em; border-radius: 4px;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.3), inset 0 -2px 0 rgba(0,0,0,0.25), 0 6px 22px rgba(255,31,45,0.28);
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  }
+  .btn-blackout:hover:not(:disabled) { background: linear-gradient(180deg, #ff3e4a, #d30012); }
+  .btn-blackout small { font-size: 10px; font-weight: 700; letter-spacing: 0.24em; opacity: 0.9; }
+  .btn-blackout:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+  .kbd { font-family: var(--mono); font-size: 10px; padding: 1px 5px; border: 1px solid rgba(255,255,255,0.5); border-radius: 2px; letter-spacing: 0.04em; }
+
+  #usbState { font-size: 11px; color: var(--ink-2); }
+  .usb-btns { display: flex; gap: 6px; }
+
+  /* ---------- Ultrawide 32:9 : real columns, not stretch ---------- */
+  @media (min-aspect-ratio: 21/9) and (min-width: 1800px) {
+    main { grid-template-columns: minmax(0, 1fr) 1120px; }
+    aside { grid-template-columns: minmax(0, 1fr) 360px; grid-template-rows: minmax(0, 1fr); }
+    .controls {
+      display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: auto minmax(0, 1fr);
+      align-content: stretch; padding: 18px; gap: 14px;
+    }
+    .controls > .tabs { grid-column: 1; grid-row: 1; }
+    .controls > #panelShow, .controls > #panelBurn { grid-column: 1; grid-row: 2; }
+    .controls > .safety { grid-column: 2; grid-row: 1 / span 2; }
+    .controls > #usbSection { grid-column: 1; }
+    .dock { border-top: 0; border-left: 1px solid var(--hair); justify-content: flex-start; padding: 18px; }
+    .dock .btn-blackout { margin-top: auto; min-height: 120px; }
+  }
+
+  @media (max-height: 820px) and (min-width: 721px) {
+    .controls { gap: 8px; padding: 10px; }
+    .section { padding: 8px 10px 4px; }
+    .cue { min-height: 44px; }
+  }
+
+  @media (max-width: 1180px) and (min-width: 721px) {
+    .unit { display: none; }
+    .cell { padding: 6px 10px; }
+    .cell.meter-cell { min-width: 120px; }
+    .c-mask { display: none; }
+  }
+  @media (max-width: 720px) {
+    :root { --pad: 10px; }
+    header.status { flex-wrap: wrap; min-height: 0; }
+    .brand { padding: 8px 10px; border-right: 0; flex: 1; }
+    .brand-sub { display: none; }
+    .brand-name { font-size: 13px; letter-spacing: 0.16em; }
+    .badges { border-right: 0; padding: 0 10px; gap: 6px; }
+    .pill { height: 26px; padding: 0 8px; font-size: 11px; letter-spacing: 0.14em; }
+    .unit { display: none; }
+    .telemetry {
+      flex-basis: 100%; display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 1px; background: var(--hair); border-top: 1px solid var(--hair);
+    }
+    .cell { padding: 5px 8px; gap: 2px; border-right: 0; background: #0b0d12; }
+    .cell .v { font-size: 12px; }
+    .cell .label { font-size: 9px; letter-spacing: 0.12em; }
+    .cell.meter-cell { min-width: 0; }
+    .c-osc { order: 1; }
+    .c-pts { order: 2; grid-column: span 2; }
+    .c-ring, .c-wd { order: 2; }
+    .c-mask, .c-zone { display: none; }
+    .corner.tl, .corner.tr, .corner.bl { display: none; }
+    .stage-msg { font-size: 10px; letter-spacing: 0.18em; padding: 6px 10px; }
+    .stage-msg b { font-size: 13px; }
+
+    main { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; }
+    aside { display: contents; }
+    .stage { height: min(100vw, 36dvh); padding: 8px; }
+    .frame { width: min(100cqw - 16px, 100cqh - 16px); }
+    #eventMsg { top: 10px; bottom: auto; font-size: 10px; }
+    .controls { border-top: 1px solid var(--hair); background: rgba(9,11,15,0.6); gap: 8px; }
+    .section { padding: 8px 10px 4px; }
+    .cue { min-height: 44px; }
+    .dock { gap: 8px; padding-top: 8px; }
+    .arming-head { display: none; }
+    .btn-blackout { min-height: 64px; font-size: 17px; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition-duration: 0ms !important; animation: none !important; }
+    .hb { opacity: 1; }
+  }
 </style>
 </head>
-<body>
+<body data-state="disarmed">
 <div class="shell">
-  <header>
-    <div class="h-left">
-      <b style="font-size:13px">LaserCube v1</b>
-      <span id="modePill" class="pill pill-sim">SIMULATOR</span>
-      <span id="statePill" class="pill pill-disarmed">DISARMED</span>
-      <button id="btnArm" class="btn-arm">1. ARM</button>
-      <button id="btnLaserOn" class="btn-on" disabled>2. LASER ON</button>
-      <button id="btnBlackout" class="btn-blackout">BLACKOUT (SPACE)</button>
+  <header class="status" aria-label="Status">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <div>
+        <span class="brand-name">LaserCube v1</span>
+        <span class="brand-sub">Operator Console</span>
+      </div>
     </div>
-    <div class="h-right mono" style="font-size:11px;color:var(--muted)">
-      <span>FW 3.7 · Ring 768</span>
-      <span>OSC:<b id="oscStat">9000</b></span>
-      <span>WD:<b id="wdStat">OK</b></span>
+    <div class="badges">
+      <span id="modePill" class="pill pill-sim">SIMULATOR</span>
+      <span id="statePill" class="pill pill-disarmed" role="status" aria-live="polite">DISARMED</span>
+    </div>
+    <div class="telemetry">
+      <div class="cell"><span class="label">Link</span><span class="v" id="tLink">SIM</span></div>
+      <div class="cell"><span class="label">PPS</span><span class="v"><b id="hudPps">25000</b></span></div>
+      <div class="cell"><span class="label">FPS</span><span class="v"><b id="hudFps">0</b></span></div>
+      <div class="cell meter-cell c-pts" title="Points per frame against the budget for 30 fps at the current PPS">
+        <span class="label">Pts / Frame</span>
+        <span class="v"><b id="hudPts">0</b><small>/ <span id="tBudget">833</span></small></span>
+        <span class="meter" id="ptsMeter" aria-hidden="true"><i></i></span>
+      </div>
+      <div class="cell meter-cell c-ring" title="Ring buffer fill (768 sample device buffer). The engine does not report fill yet.">
+        <span class="label">Ring Buffer</span>
+        <span class="v">N/A<small>/ 768</small></span>
+        <span class="meter" aria-hidden="true"><i></i></span>
+      </div>
+      <div class="cell c-wd"><span class="label">Watchdog</span><span class="v"><span class="hb" id="hbDot" aria-hidden="true"></span><b id="wdStat">OK</b></span></div>
+      <div class="cell c-osc"><span class="label">OSC</span><span class="v"><b id="oscStat">9000</b></span></div>
+      <div class="cell c-zone"><span class="label">Zone / Dwell</span><span class="v"><b id="hudClip">0</b><small>/</small> <b id="hudDwell">0</b></span></div>
+      <div class="cell c-mask"><span class="label">Mask Blk</span><span class="v"><b id="hudMask">0</b></span></div>
+    </div>
+    <div class="unit">
+      <span>UNIT LC207200086</span>
+      <span>FW 3.7 · RING 768</span>
     </div>
   </header>
+
   <main>
-    <section class="stage">
-      <div class="hud">
-        <span>PTS: <b id="hudPts">0</b></span>
-        <span>PPS: <b id="hudPps">25000</b></span>
-        <span>FPS: <b id="hudFps">0</b></span>
-        <span>ZONE BLK: <b id="hudClip">0</b></span>
-        <span>MASK BLK: <b id="hudMask">0</b></span>
-        <span>DWELL BLK: <b id="hudDwell">0</b></span>
-        <span id="eventMsg" style="color:var(--warn)"></span>
+    <section class="stage" aria-label="Post-filter beam preview">
+      <div class="frame">
+        <canvas id="scope" width="1024" height="1024" aria-label="Post-filter preview of the laser output"></canvas>
+        <span class="corner tl">Preview · Post-Filter</span>
+        <span class="corner tr">635 · 520 · 445 nm</span>
+        <span class="corner bl">Keep-in zone</span>
+        <span class="corner br" id="zoneRead">±0.50</span>
+        <div id="eventMsg" role="status" aria-live="polite"></div>
+        <div class="stage-msg"><b id="stageMsgHead">Disarmed</b><span id="stageMsgSub">Output blanked</span></div>
+        <div class="live-tag" aria-hidden="true">LASER ON</div>
       </div>
-      <canvas id="scope" width="800" height="800"></canvas>
     </section>
-    <aside>
-      <div class="tabs">
-        <button id="tabShow" class="tab active">Show Mode</button>
-        <button id="tabBurn" class="tab burn">Burn / Engrave</button>
-      </div>
 
-      <!-- SHOW MODE PANEL -->
-      <div id="panelShow" class="section">
-        <h2>Cue Pad Grid (OSC /lasercube/cue/1..9)</h2>
-        <div id="cueGrid" class="cues"></div>
-      </div>
+    <aside aria-label="Controls">
+      <div class="controls" tabindex="0" aria-label="Mode, cue and safety controls">
+        <div class="tabs">
+          <button id="tabShow" class="tab active">Show Mode</button>
+          <button id="tabBurn" class="tab burn">Burn / Engrave</button>
+        </div>
 
-      <!-- BURN MODE PANEL -->
-      <div id="panelBurn" class="section" style="display:none">
-        <h2>Burn / Engraving Mode (Separately Gated)</h2>
-        <label><input id="burnGate" type="checkbox" /> Confirm Class 4 Burn Safety &amp; Enclosure</label>
-        <div class="row">
-          <label>Spectrum</label>
-          <select id="burnSpec">
-            <option value="blue_only445nm">Blue 445nm (~700mW)</option>
-            <option value="full_rgb">Full RGB (1.2W)</option>
-          </select>
+        <!-- SHOW MODE PANEL -->
+        <div id="panelShow" class="section">
+          <h2>Cue Pad Grid <span class="hint">OSC /lasercube/cue/1..9</span></h2>
+          <div id="cueGrid" class="cues"></div>
         </div>
-        <div>
-          <div class="row"><label>Vector Speed (units/s)</label><span class="mono" id="burnSpdVal">0.15</span></div>
-          <input id="burnSpd" type="range" min="2" max="100" value="15" />
-        </div>
-        <div class="row">
-          <button id="btnFramePrev" disabled style="flex:1">Framing Preview (&le;5%)</button>
-          <button id="btnBurnStart" class="btn-on" disabled style="flex:1">Start Burn</button>
-          <button id="btnBurnStop">Stop</button>
-        </div>
-        <textarea id="burnSvg" placeholder="Paste SVG vector paths..."></textarea>
-        <button id="btnLoadSvg">Load SVG Path</button>
-      </div>
 
-      <!-- SAFETY & GEOMETRY -->
-      <div class="section">
-        <h2>Output &amp; Safety Filter</h2>
-        <div>
-          <div class="row"><label>Master Dimmer</label><span class="mono" id="dimVal">10%</span></div>
-          <input id="dimmer" type="range" min="0" max="100" value="10" />
+        <!-- BURN MODE PANEL -->
+        <div id="panelBurn" class="section" style="display:none">
+          <h2>Burn / Engraving <span class="hint">Separately gated</span></h2>
+          <div class="row toggle">
+            <label><input id="burnGate" type="checkbox" /> Confirm Class 4 Burn Safety &amp; Enclosure</label>
+          </div>
+          <div class="row" style="min-height:44px">
+            <label for="burnSpec">Spectrum</label>
+            <select id="burnSpec">
+              <option value="blue_only445nm">Blue 445nm (~700mW)</option>
+              <option value="full_rgb">Full RGB (1.2W)</option>
+            </select>
+          </div>
+          <div class="field">
+            <div class="row"><label for="burnSpd">Vector Speed (units/s)</label><span class="mono" id="burnSpdVal">0.15</span></div>
+            <input id="burnSpd" type="range" min="2" max="100" value="15" />
+          </div>
+          <div class="btn-row">
+            <button id="btnFramePrev" disabled>Framing (&le;5%)</button>
+            <button id="btnBurnStart" class="btn-burn" disabled>Start Burn</button>
+            <button id="btnBurnStop">Stop</button>
+          </div>
+          <textarea id="burnSvg" placeholder="Paste SVG vector paths..." aria-label="SVG vector paths"></textarea>
+          <div class="btn-row">
+            <button id="btnLoadSvg">Load SVG Path</button>
+          </div>
+          <div class="row" style="margin-top:6px"><span class="label">Job</span><span class="burn-status" id="burnStatus">idle</span></div>
         </div>
-        <div>
-          <div class="row"><label>Scan Rate (max 25 kpps)</label><span class="mono" id="ppsVal">25000</span></div>
-          <input id="pps" type="range" min="1000" max="25000" step="500" value="25000" />
-        </div>
-        <div>
-          <div class="row"><label>Keep-In Horizon (Y min)</label><span class="mono" id="yminVal">-0.50</span></div>
-          <input id="ymin" type="range" min="-100" max="80" step="5" value="-50" />
-        </div>
-        <div class="row">
-          <label><input id="flipX" type="checkbox" /> Flip X</label>
-          <label><input id="flipY" type="checkbox" /> Flip Y</label>
-          <label><input id="camMask" type="checkbox" /> Camera Keep-Out</label>
-        </div>
-        <div class="row">
-          <label><input id="dwellGuard" type="checkbox" checked /> Dwell Guard</label>
-          <label><input id="showBlank" type="checkbox" /> Blanked Jumps</label>
-        </div>
-      </div>
 
-      <div id="usbSection" class="section" style="display:none">
-        <h2>Hardware USB (--allow-usb)</h2>
-        <div class="row">
-          <span class="mono" id="usbState" style="color:var(--muted)">Disconnected</span>
-          <div style="display:flex;gap:5px">
-            <button id="btnUsbConn">Connect</button>
-            <button id="btnUsbDisc">Disconnect</button>
+        <!-- SAFETY & GEOMETRY -->
+        <div class="section safety">
+          <h2>Output &amp; Safety Filter <span class="hint">Post-filter preview</span></h2>
+          <div class="field">
+            <div class="row"><label for="dimmer">Master Dimmer</label><span class="mono" id="dimVal">10%</span></div>
+            <input id="dimmer" type="range" min="0" max="100" value="10" />
+          </div>
+          <div class="field">
+            <div class="row"><label for="pps">Scan Rate · max 25 kpps</label><span class="mono" id="ppsVal">25000</span></div>
+            <input id="pps" type="range" min="1000" max="25000" step="500" value="25000" />
+          </div>
+          <div class="field">
+            <div class="row"><label for="ymin">Keep-In Horizon · Y min</label><span class="mono" id="yminVal">-0.50</span></div>
+            <input id="ymin" type="range" min="-100" max="80" step="5" value="-50" />
+          </div>
+          <div class="toggles">
+            <div class="toggle"><label><input id="flipX" type="checkbox" /> Flip X</label></div>
+            <div class="toggle"><label><input id="flipY" type="checkbox" /> Flip Y</label></div>
+            <div class="toggle"><label><input id="camMask" type="checkbox" /> Camera Keep-Out</label></div>
+            <div class="toggle"><label><input id="dwellGuard" type="checkbox" checked /> Dwell Guard</label></div>
+            <div class="toggle"><label><input id="showBlank" type="checkbox" /> Blanked Jumps</label></div>
           </div>
         </div>
+
+        <div id="usbSection" class="section" style="display:none">
+          <h2>Hardware USB <span class="hint">--allow-usb</span></h2>
+          <div class="row" style="min-height:44px">
+            <span class="mono" id="usbState">Disconnected</span>
+            <div class="usb-btns">
+              <button id="btnUsbConn">Connect</button>
+              <button id="btnUsbDisc">Disconnect</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="dock">
+        <div class="arming-head"><span class="label">Two-Step Output</span><span class="label">Arm, then Laser On</span></div>
+        <div class="arming">
+          <button id="btnArm" class="btn-arm">1. ARM</button>
+          <button id="btnLaserOn" class="btn-on" disabled>2. LASER ON</button>
+        </div>
+        <button id="btnBlackout" class="btn-blackout" aria-keyshortcuts="Space Escape">BLACKOUT<small><span class="kbd">SPACE</span> / <span class="kbd">ESC</span> · ALL OUTPUT OFF</small></button>
       </div>
     </aside>
   </main>
@@ -243,6 +642,13 @@ document.querySelectorAll('input[type="range"]').forEach(el => {
   window.addEventListener(type, () => { dragging = null; });
 });
 
+// Keyboard path for the toggles: Space is the blackout key, so Enter flips a focused toggle.
+document.querySelectorAll('input[type="checkbox"]').forEach(el => {
+  el.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); el.click(); }
+  });
+});
+
 function syncControls(s) {
   const put = (id, value) => {
     if (id === dragging) return;
@@ -301,6 +707,224 @@ document.getElementById('btnUsbDisc').onclick = async () => { state = await post
 
 function toPx(x, y) { return [(x + 1) * 0.5 * canvas.width, (1 - (y + 1) * 0.5) * canvas.height]; }
 
+// ---------- Display-only helpers (no engine traffic) ----------
+const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+// Numbers tick toward their new value over ~160 ms instead of jumping.
+const shown = {};
+function tick(id, target, decimals) {
+  const el = document.getElementById(id);
+  const fmt = v => decimals ? v.toFixed(decimals) : String(Math.round(v));
+  const prev = shown[id];
+  if (reduceMotion.matches || !prev || !isFinite(prev.value)) {
+    shown[id] = { value: target, target, raf: 0 };
+    el.textContent = fmt(target);
+    return;
+  }
+  if (prev.target === target) return;
+  cancelAnimationFrame(prev.raf);
+  const from = prev.value, t0 = performance.now(), dur = 160;
+  const rec = { value: from, target, raf: 0 };
+  shown[id] = rec;
+  const step = (now) => {
+    const k = Math.min(1, (now - t0) / dur);
+    const e = 1 - Math.pow(1 - k, 3);
+    rec.value = from + (target - from) * e;
+    el.textContent = fmt(k < 1 ? rec.value : target);
+    if (k < 1) rec.raf = requestAnimationFrame(step); else rec.value = target;
+  };
+  rec.raf = requestAnimationFrame(step);
+}
+
+// Map the three diode channels to their real wavelengths (linear light), then encode to sRGB.
+const R635 = [1.0, 0.033, 0.0];
+const G520 = [0.03, 1.0, 0.02];
+const B445 = [0.045, 0.0, 1.0];
+function enc(v) { v = v < 0 ? 0 : v > 1 ? 1 : v; return Math.round(255 * Math.pow(v, 1 / 2.2)); }
+function beamColor(p) {
+  const r = p.r / 255, g = p.g / 255, b = p.b / 255;
+  return `rgb(${enc(r * R635[0] + g * G520[0] + b * B445[0])},${enc(r * R635[1] + g * G520[1] + b * B445[1])},${enc(r * R635[2] + g * G520[2] + b * B445[2])})`;
+}
+
+// Beam layer with persistence: older frames fade out like a scanner in haze.
+const beamLayer = document.createElement('canvas');
+beamLayer.width = canvas.width;
+beamLayer.height = canvas.height;
+const bctx = beamLayer.getContext('2d');
+const CANVAS_FONT = '600 20px "Avenir Next Condensed", "DIN Condensed", "Arial Narrow", sans-serif';
+
+function hatch(x, y, w, h, fill, line) {
+  ctx.save();
+  ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+  ctx.fillStyle = fill; ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = line; ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let i = x - h; i < x + w + h; i += 16) { ctx.moveTo(i, y + h); ctx.lineTo(i + h, y); }
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawScope(s) {
+  const W = canvas.width, H = canvas.height;
+
+  // 1. Fade the previous beams (trails), or clear them when motion is reduced.
+  bctx.globalCompositeOperation = 'source-over';
+  bctx.globalAlpha = 1;
+  if (reduceMotion.matches) {
+    bctx.clearRect(0, 0, W, H);
+  } else {
+    bctx.globalCompositeOperation = 'destination-out';
+    bctx.fillStyle = 'rgba(0,0,0,0.42)';
+    bctx.fillRect(0, 0, W, H);
+  }
+
+  // 2. Additive beams, grouped by color: halo, bloom, body and core passes.
+  const pts = s.preview;
+  const groups = new Map();
+  for (let i = 1; i < pts.length; i++) {
+    const b = pts[i];
+    if (!b.lit) continue;
+    const a = pts[i - 1];
+    const key = beamColor(b);
+    let path = groups.get(key);
+    if (!path) { path = new Path2D(); groups.set(key, path); }
+    const [ax, ay] = toPx(a.x, a.y);
+    const [bx, by] = toPx(b.x, b.y);
+    path.moveTo(ax, ay);
+    path.lineTo(bx, by);
+  }
+  bctx.globalCompositeOperation = 'lighter';
+  bctx.lineCap = 'round';
+  bctx.lineJoin = 'round';
+  const passes = [[18, 0.05], [8, 0.14], [3, 0.55], [1.4, 0.95]];
+  for (const [color, path] of groups) {
+    bctx.strokeStyle = color;
+    for (const [w, a] of passes) {
+      bctx.globalAlpha = a;
+      bctx.lineWidth = w;
+      bctx.stroke(path);
+    }
+  }
+  bctx.globalAlpha = 1;
+  bctx.globalCompositeOperation = 'source-over';
+
+  // 3. Base: deep black, graticule.
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = '#020306';
+  ctx.fillRect(0, 0, W, H);
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = 'rgba(150,170,200,0.055)';
+  ctx.beginPath();
+  for (let i = 1; i < 10; i++) {
+    const p = Math.round((i / 10) * W) + 0.5;
+    ctx.moveTo(p, 0); ctx.lineTo(p, H);
+    ctx.moveTo(0, p); ctx.lineTo(W, p);
+  }
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(170,190,220,0.12)';
+  ctx.beginPath();
+  ctx.moveTo(W / 2 + 0.5, 0); ctx.lineTo(W / 2 + 0.5, H);
+  ctx.moveTo(0, H / 2 + 0.5); ctx.lineTo(W, H / 2 + 0.5);
+  ctx.stroke();
+  ctx.font = CANVAS_FONT;
+
+  // 4. Below the horizon floor: neutral hatch (red stays reserved for LASER ON).
+  const [, hy] = toPx(0, s.safety.y_min);
+  if (hy < H) {
+    hatch(0, hy, W, H - hy, 'rgba(120,132,150,0.07)', 'rgba(150,162,180,0.10)');
+    ctx.strokeStyle = 'rgba(200,212,232,0.35)';
+    ctx.setLineDash([2, 6]);
+    ctx.beginPath(); ctx.moveTo(0, hy + 0.5); ctx.lineTo(W, hy + 0.5); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = 'rgba(200,212,232,0.45)';
+    ctx.fillText('HORIZON FLOOR', 18, Math.min(H - 12, hy + 28));
+  }
+
+  // 5. Keep-in zone: hairline with corner brackets.
+  const [x0, y0] = toPx(s.safety.x_min, s.safety.y_max);
+  const [x1, y1] = toPx(s.safety.x_max, s.safety.y_min);
+  ctx.strokeStyle = 'rgba(196,214,240,0.22)';
+  ctx.setLineDash([4, 6]);
+  ctx.strokeRect(x0 + 0.5, y0 + 0.5, x1 - x0, y1 - y0);
+  ctx.setLineDash([]);
+  ctx.strokeStyle = 'rgba(220,232,250,0.7)';
+  ctx.lineWidth = 2;
+  const c = Math.min(22, (x1 - x0) / 4, (y1 - y0) / 4);
+  ctx.beginPath();
+  ctx.moveTo(x0, y0 + c); ctx.lineTo(x0, y0); ctx.lineTo(x0 + c, y0);
+  ctx.moveTo(x1 - c, y0); ctx.lineTo(x1, y0); ctx.lineTo(x1, y0 + c);
+  ctx.moveTo(x1, y1 - c); ctx.lineTo(x1, y1); ctx.lineTo(x1 - c, y1);
+  ctx.moveTo(x0 + c, y1); ctx.lineTo(x0, y1); ctx.lineTo(x0, y1 - c);
+  ctx.stroke();
+  ctx.lineWidth = 1;
+
+  // 6. Keep-out masks: dense neutral hatch with a solid outline.
+  (s.safety.keep_out_masks || []).forEach(m => {
+    const [mx0, my0] = toPx(m.x_min, m.y_max);
+    const [mx1, my1] = toPx(m.x_max, m.y_min);
+    hatch(mx0, my0, mx1 - mx0, my1 - my0, 'rgba(160,172,190,0.10)', 'rgba(220,230,245,0.28)');
+    ctx.strokeStyle = 'rgba(230,238,250,0.8)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(mx0, my0, mx1 - mx0, my1 - my0);
+    ctx.lineWidth = 1;
+    ctx.fillStyle = 'rgba(230,238,250,0.75)';
+    ctx.fillText(('KEEP-OUT ' + (m.label || '')).toUpperCase().trim(), mx0, my0 - 8);
+  });
+
+  // 7. Optional blanked jumps.
+  if (document.getElementById('showBlank').checked) {
+    ctx.strokeStyle = 'rgba(150,160,175,0.3)';
+    ctx.setLineDash([3, 4]);
+    ctx.beginPath();
+    for (let i = 1; i < pts.length; i++) {
+      const b = pts[i];
+      if (b.lit) continue;
+      const a = pts[i - 1];
+      const [ax, ay] = toPx(a.x, a.y);
+      const [bx, by] = toPx(b.x, b.y);
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // 8. Composite the glowing beams on top.
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.drawImage(beamLayer, 0, 0);
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+function decorate(s) {
+  const st = s.output_state === 'laser_on' ? 'laser_on' : (s.output_state === 'armed' ? 'armed' : 'disarmed');
+  if (document.body.dataset.state !== st) document.body.dataset.state = st;
+
+  const head = document.getElementById('stageMsgHead');
+  const sub = document.getElementById('stageMsgSub');
+  if (st === 'armed') { head.textContent = 'Armed'; sub.textContent = 'Output blanked · Laser On ready'; }
+  else { head.textContent = 'Disarmed'; sub.textContent = 'Output blanked'; }
+
+  document.getElementById('tLink').textContent = s.allow_usb ? (s.usb.connected ? 'USB UP' : 'USB DOWN') : 'SIM';
+
+  const budget = Math.max(1, Math.round(s.pps / 30));
+  document.getElementById('tBudget').textContent = budget;
+  const frac = s.point_count / budget;
+  const meter = document.getElementById('ptsMeter');
+  meter.firstElementChild.style.width = Math.min(100, frac * 100).toFixed(1) + '%';
+  meter.classList.toggle('over', frac > 1);
+
+  document.getElementById('hbDot').classList.toggle('tripped', !s.watchdog_ok);
+  document.getElementById('wdStat').classList.toggle('tripped', !s.watchdog_ok);
+  document.getElementById('zoneRead').textContent =
+    `X ${s.safety.x_min.toFixed(2)}..${s.safety.x_max.toFixed(2)}  Y ${s.safety.y_min.toFixed(2)}..${s.safety.y_max.toFixed(2)}`;
+  if (s.burn) {
+    const b = s.burn;
+    document.getElementById('burnStatus').textContent =
+      String(b.status).replace(/_/g, ' ') + (b.status === 'idle' ? '' : ` · pass ${b.current_pass} · ${Number(b.elapsed_secs || 0).toFixed(1)} s`);
+  }
+}
+
 function render() {
   if (!state) return;
   const s = state;
@@ -340,12 +964,12 @@ function render() {
   document.getElementById('btnFramePrev').disabled = !s.burn.gate_confirmed;
   document.getElementById('btnBurnStart').disabled = !s.burn.gate_confirmed;
 
-  document.getElementById('hudPts').textContent = s.point_count;
-  document.getElementById('hudPps').textContent = s.pps;
-  document.getElementById('hudFps').textContent = s.est_fps.toFixed(1);
-  document.getElementById('hudClip').textContent = s.telemetry.zone_clipped_points;
-  document.getElementById('hudMask').textContent = s.telemetry.keep_out_blanked_points;
-  document.getElementById('hudDwell').textContent = s.telemetry.dwell_blanked_points;
+  tick('hudPts', s.point_count, 0);
+  tick('hudPps', s.pps, 0);
+  tick('hudFps', s.est_fps, 1);
+  tick('hudClip', s.telemetry.zone_clipped_points, 0);
+  tick('hudMask', s.telemetry.keep_out_blanked_points, 0);
+  tick('hudDwell', s.telemetry.dwell_blanked_points, 0);
 
   const usbSec = document.getElementById('usbSection');
   usbSec.style.display = s.allow_usb ? 'flex' : 'none';
@@ -353,44 +977,8 @@ function render() {
     document.getElementById('usbState').textContent = s.usb.connected ? (s.usb.device_id || 'Connected') : 'Disconnected';
   }
 
-  ctx.fillStyle = '#05070a';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-  // Horizon floor danger shading
-  const [, hy] = toPx(0, s.safety.y_min);
-  ctx.fillStyle = 'rgba(248, 81, 73, 0.08)';
-  ctx.fillRect(0, hy, canvas.width, canvas.height - hy);
-
-  // Keep-in safety rectangle
-  const [x0, y0] = toPx(s.safety.x_min, s.safety.y_max);
-  const [x1, y1] = toPx(s.safety.x_max, s.safety.y_min);
-  ctx.strokeStyle = 'rgba(88, 166, 255, 0.4)'; ctx.lineWidth = 1.5;
-  ctx.setLineDash([6, 4]); ctx.strokeRect(x0, y0, x1 - x0, y1 - y0); ctx.setLineDash([]);
-
-  // Keep-out masks
-  (s.safety.keep_out_masks || []).forEach(m => {
-    const [mx0, my0] = toPx(m.x_min, m.y_max);
-    const [mx1, my1] = toPx(m.x_max, m.y_min);
-    ctx.fillStyle = 'rgba(248, 81, 73, 0.18)';
-    ctx.fillRect(mx0, my0, mx1 - mx0, my1 - my0);
-    ctx.strokeStyle = 'rgba(248, 81, 73, 0.7)';
-    ctx.strokeRect(mx0, my0, mx1 - mx0, my1 - my0);
-  });
-
-  // Post-filter laser beam preview
-  const showBlank = document.getElementById('showBlank').checked;
-  const pts = s.preview;
-  for (let i = 1; i < pts.length; i++) {
-    const a = pts[i - 1], b = pts[i];
-    const [ax, ay] = toPx(a.x, a.y), [bx, by] = toPx(b.x, b.y);
-    if (b.lit) {
-      ctx.strokeStyle = `rgb(${b.r},${b.g},${b.b})`; ctx.lineWidth = 2.5;
-      ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
-    } else if (showBlank) {
-      ctx.strokeStyle = 'rgba(139, 148, 158, 0.25)'; ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
-    }
-  }
+  decorate(s);
+  drawScope(s);
 }
 
 async function poll() {
