@@ -1,63 +1,142 @@
-//! Zero-dependency local HTTP operator server, watchdog, and USB frame feeder.
+//! Local HTTP operator API, UDP OSC receiver, safety watchdog, and 60 Hz frame feeder (v1).
 
+use crate::burn::{BeamSpectrum, BurnConfig, BurnController, BurnSnapshot, BurnStatus};
+use crate::cues::{default_cue_pads, CuePad};
+use crate::osc::{decode_osc_packet, OscCommand};
 use crate::patterns::{generate_pattern, PatternKind};
-use crate::safety::{is_lit, SafetyConfig, SafetyFilter, SafetyTelemetrySnapshot, SharedSafety};
+use crate::safety::{
+    is_lit, OutputState, SafetyConfig, SafetyFilter, SafetyTelemetrySnapshot, SharedSafety,
+};
+use crate::svg_path::{
+    build_framing_preview, compute_bounds, parse_svg_polylines, resample_constant_velocity,
+    Polyline,
+};
 use crate::usb_output::{UsbOutputManager, UsbStatusSnapshot};
+use laser_dac::LaserPoint;
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const INDEX_HTML: &str = include_str!("ui/index.html");
 const WATCHDOG_TIMEOUT: Duration = Duration::from_millis(1500);
+const DEFAULT_BURN_SVG: &str =
+    r##"<svg><rect x="10" y="10" width="80" height="80" stroke="#0000ff"/><path d="M 20 50 L 80 50 M 50 20 L 50 80" stroke="#0000ff"/></svg>"##;
+
+#[derive(Copy, Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum OperatorMode {
+    #[default]
+    Show,
+    Burn,
+}
 
 pub struct AppState {
     pub safety: SharedSafety,
     pub allow_usb: bool,
+    pub osc_port: u16,
     pub usb: Mutex<UsbOutputManager>,
     pub inner: Mutex<EngineInner>,
 }
 
 pub struct EngineInner {
+    pub op_mode: OperatorMode,
+    pub cues: Vec<CuePad>,
+    pub active_cue: usize,
     pub pattern: PatternKind,
     pub pps: u32,
-    pub unlock_ready: bool,
+    pub burn: BurnController,
+    pub burn_polylines: Vec<Polyline>,
     pub last_heartbeat: Instant,
     pub start_time: Instant,
-    pub last_watchdog_trip: Option<String>,
+    pub last_event: Option<String>,
+    pub osc_listening: bool,
 }
 
 impl AppState {
-    pub fn new(allow_usb: bool) -> Arc<Self> {
+    pub fn new(allow_usb: bool, osc_port: u16) -> Arc<Self> {
         let now = Instant::now();
         let safety = SharedSafety::default();
         let usb = UsbOutputManager::new(allow_usb, safety.clone());
+        let burn_polylines = parse_svg_polylines(DEFAULT_BURN_SVG, 0.35).unwrap_or_default();
         Arc::new(Self {
             safety,
             allow_usb,
+            osc_port,
             usb: Mutex::new(usb),
             inner: Mutex::new(EngineInner {
+                op_mode: OperatorMode::Show,
+                cues: default_cue_pads(),
+                active_cue: 1,
                 pattern: PatternKind::TestGrid,
                 pps: 25_000,
-                unlock_ready: false,
+                burn: BurnController::default(),
+                burn_polylines,
                 last_heartbeat: now,
                 start_time: now,
-                last_watchdog_trip: None,
+                last_event: None,
+                osc_listening: false,
             }),
         })
     }
 
-    pub fn disarm_all(&self, reason: Option<&str>) {
+    pub fn blackout(&self, reason: Option<&str>) {
         self.safety.disarm();
         if let Ok(mut usb) = self.usb.lock() {
             usb.disarm();
         }
         let mut inner = self.inner.lock().unwrap();
-        inner.unlock_ready = false;
-        if let Some(r) = reason {
-            inner.last_watchdog_trip = Some(r.to_string());
+        if matches!(
+            inner.burn.status,
+            BurnStatus::Running | BurnStatus::FramingPreview | BurnStatus::Cooldown
+        ) {
+            inner.burn.abort();
         }
+        if let Some(r) = reason {
+            inner.last_event = Some(r.to_string());
+        }
+    }
+
+    pub fn set_operator_mode(&self, mode: OperatorMode) {
+        // Switching operator modes ALWAYS disarms first.
+        self.blackout(Some(&format!("Switched to {:?} mode (auto-disarmed)", mode)));
+        let mut inner = self.inner.lock().unwrap();
+        inner.op_mode = mode;
+        if mode == OperatorMode::Show {
+            inner.burn.reset_idle();
+        }
+    }
+
+    pub fn trigger_cue(&self, cue_id: usize) {
+        let mut inner = self.inner.lock().unwrap();
+        if let Some(pat) = inner.cues.iter().find(|c| c.id == cue_id).map(|c| c.pattern) {
+            inner.active_cue = cue_id;
+            inner.pattern = pat;
+        }
+    }
+
+    fn current_raw_frame(&self) -> (Vec<LaserPoint>, u32) {
+        let inner = self.inner.lock().unwrap();
+        let phase = (inner.start_time.elapsed().as_secs_f32() * 0.25) % 1.0;
+        let pps = inner.pps;
+
+        let pts = match inner.op_mode {
+            OperatorMode::Show => generate_pattern(inner.pattern, phase),
+            OperatorMode::Burn => match inner.burn.status {
+                BurnStatus::FramingPreview => compute_bounds(&inner.burn_polylines)
+                    .map(|b| build_framing_preview(b, inner.burn.config.framing_power_cap))
+                    .unwrap_or_else(|| vec![LaserPoint::blanked(0.0, 0.0)]),
+                BurnStatus::Running => resample_constant_velocity(
+                    &inner.burn_polylines,
+                    pps,
+                    inner.burn.config.speed_units_per_sec,
+                    inner.burn.config.spectrum == BeamSpectrum::BlueOnly445nm,
+                ),
+                _ => vec![LaserPoint::blanked(0.0, 0.0)],
+            },
+        };
+        (pts, pps)
     }
 }
 
@@ -74,16 +153,22 @@ struct PreviewPoint {
 #[derive(Serialize)]
 struct StateResponse {
     mode: &'static str,
+    op_mode: OperatorMode,
     allow_usb: bool,
     usb: UsbStatusSnapshot,
+    output_state: OutputState,
     armed: bool,
-    unlock_ready: bool,
     watchdog_ok: bool,
-    last_watchdog_trip: Option<String>,
+    osc_port: u16,
+    osc_listening: bool,
+    last_event: Option<String>,
+    cues: Vec<CuePad>,
+    active_cue: usize,
     pattern: PatternKind,
     pps: u32,
     safety: SafetyConfig,
     telemetry: SafetyTelemetrySnapshot,
+    burn: BurnSnapshot,
     point_count: usize,
     est_fps: f32,
     preview: Vec<PreviewPoint>,
@@ -97,26 +182,43 @@ struct ConfigUpdate {
 }
 
 #[derive(Deserialize)]
-struct UnlockUpdate {
-    unlock: bool,
+struct ModeUpdate {
+    op_mode: OperatorMode,
 }
 
-pub fn run_server(port: u16, allow_usb: bool) -> Result<(), Box<dyn std::error::Error>> {
-    let state = AppState::new(allow_usb);
+#[derive(Deserialize)]
+struct CueTrigger {
+    id: usize,
+}
+
+#[derive(Deserialize)]
+struct BurnUpdate {
+    gate_confirmed: Option<bool>,
+    action: Option<String>,
+    config: Option<BurnConfig>,
+    svg: Option<String>,
+}
+
+pub fn run_server(
+    port: u16,
+    osc_port: u16,
+    allow_usb: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let state = AppState::new(allow_usb, osc_port);
 
     if allow_usb {
         let mut usb = state.usb.lock().unwrap();
         if let Err(e) = usb.connect(25_000) {
-            log::info!("USB not connected at startup ({e}); use Connect USB in the UI once plugged in");
+            log::info!("USB not connected at startup ({e}); use Connect USB in the UI");
         }
     }
 
-    // Ctrl+C handler: always disarm and stop USB cleanly before exit.
+    // Ctrl+C handler: blackout + clean USB disconnect.
     {
         let s = state.clone();
         let _ = ctrlc::set_handler(move || {
-            log::warn!("Ctrl+C received — disarming and closing USB");
-            s.disarm_all(Some("Ctrl+C shutdown"));
+            log::warn!("Ctrl+C received — blackout & shutdown");
+            s.blackout(Some("Ctrl+C shutdown"));
             if let Ok(mut usb) = s.usb.lock() {
                 usb.disconnect();
             }
@@ -124,43 +226,67 @@ pub fn run_server(port: u16, allow_usb: bool) -> Result<(), Box<dyn std::error::
         });
     }
 
-    // Background 60 Hz frame feeder + safety watchdog thread.
+    // UDP OSC receiver thread.
+    {
+        let s = state.clone();
+        std::thread::spawn(move || {
+            let bind_addr = format!("127.0.0.1:{osc_port}");
+            match UdpSocket::bind(&bind_addr) {
+                Ok(sock) => {
+                    s.inner.lock().unwrap().osc_listening = true;
+                    log::info!("OSC receiver listening on udp://{bind_addr}");
+                    let mut buf = [0u8; 1024];
+                    while let Ok((len, _)) = sock.recv_from(&mut buf) {
+                        if let Some(cmd) = decode_osc_packet(&buf[..len]) {
+                            match cmd {
+                                OscCommand::Blackout => s.blackout(Some("OSC /lasercube/blackout")),
+                                OscCommand::Cue(n) => s.trigger_cue(n),
+                                OscCommand::Dimmer(d) => s.safety.set_dimmer(d),
+                                OscCommand::Mode(m) => match m.as_str() {
+                                    "burn" => s.set_operator_mode(OperatorMode::Burn),
+                                    _ => s.set_operator_mode(OperatorMode::Show),
+                                },
+                            }
+                        }
+                    }
+                }
+                Err(e) => log::warn!("OSC bind failed on {bind_addr}: {e}"),
+            }
+        });
+    }
+
+    // Background 60 Hz frame feeder + safety & burn watchdog thread.
     {
         let s = state.clone();
         std::thread::spawn(move || loop {
             std::thread::sleep(Duration::from_millis(16));
 
-            // 1. Check USB disconnect event -> force full disarm + clear unlock
-            let usb_disconnected = s.usb.lock().unwrap().take_disconnect_event();
-            if usb_disconnected {
-                s.disarm_all(Some("USB disconnected — auto-disarmed"));
+            if s.usb.lock().unwrap().take_disconnect_event() {
+                s.blackout(Some("USB disconnected — auto-blackout"));
             }
 
-            // 2. Check UI heartbeat watchdog while armed
             if s.safety.is_armed() {
                 let expired = {
                     let inner = s.inner.lock().unwrap();
                     inner.last_heartbeat.elapsed() > WATCHDOG_TIMEOUT
                 };
                 if expired {
-                    log::warn!("UI heartbeat watchdog expired (>1500ms) — auto-disarmed");
-                    s.disarm_all(Some("Watchdog timeout (>1500ms without UI heartbeat)"));
+                    log::warn!("UI heartbeat watchdog expired (>1500ms) — auto-blackout");
+                    s.blackout(Some("Watchdog timeout (>1500ms without UI heartbeat)"));
                 }
             }
 
-            // 3. Feed latest frame to live USB session if connected
+            let burn_expired = s.inner.lock().unwrap().burn.check_watchdog_expired();
+            if burn_expired {
+                s.blackout(Some("Burn job watchdog expired — auto-blackout"));
+            }
+
             if s.allow_usb {
-                let (pattern, phase) = {
-                    let inner = s.inner.lock().unwrap();
-                    (
-                        inner.pattern,
-                        (inner.start_time.elapsed().as_secs_f32() * 0.25) % 1.0,
-                    )
-                };
+                let (pts, _) = s.current_raw_frame();
                 let usb = s.usb.lock().unwrap();
                 if usb.status().connected {
-                    if s.safety.is_armed() {
-                        usb.send_frame(generate_pattern(pattern, phase));
+                    if s.safety.is_laser_on() {
+                        usb.send_frame(pts);
                     } else {
                         usb.send_frame(vec![]);
                     }
@@ -171,14 +297,10 @@ pub fn run_server(port: u16, allow_usb: bool) -> Result<(), Box<dyn std::error::
 
     let addr = format!("127.0.0.1:{port}");
     let listener = TcpListener::bind(&addr)?;
-    println!("lasercube-control operator UI running at http://{addr}");
+    println!("lasercube-control v1 operator UI running at http://{addr}");
     println!(
-        "Mode: {} | Default state: DISARMED | Press Ctrl+C to stop",
-        if allow_usb {
-            "USB-ENABLED (explicit two-step arm required)"
-        } else {
-            "SIMULATOR-ONLY"
-        }
+        "Mode: {} | OSC: udp://127.0.0.1:{osc_port} | State: DISARMED",
+        if allow_usb { "USB-ENABLED" } else { "SIMULATOR-ONLY" }
     );
 
     for stream in listener.incoming() {
@@ -221,7 +343,7 @@ fn check_request(
     headers: &RequestHeaders,
     port: u16,
 ) -> Result<(), (&'static str, &'static str)> {
-    if method == "POST" && path == "/api/disarm" {
+    if method == "POST" && (path == "/api/disarm" || path == "/api/blackout") {
         return Ok(());
     }
 
@@ -280,8 +402,7 @@ fn handle_connection(mut stream: TcpStream, state: &AppState, port: u16) -> std:
     if parts.len() < 2 {
         return Ok(());
     }
-    let method = parts[0];
-    let path = parts[1];
+    let (method, path) = (parts[0], parts[1]);
 
     let mut content_length = 0usize;
     let mut headers = RequestHeaders::default();
@@ -306,7 +427,7 @@ fn handle_connection(mut stream: TcpStream, state: &AppState, port: u16) -> std:
         }
     }
 
-    let mut body = vec![0u8; content_length.min(65536)];
+    let mut body = vec![0u8; content_length.min(262_144)];
     if !body.is_empty() {
         reader.read_exact(&mut body)?;
     }
@@ -321,16 +442,8 @@ fn handle_connection(mut stream: TcpStream, state: &AppState, port: u16) -> std:
     }
 
     match (method, path) {
-        ("GET", "/") => send_response(
-            &mut stream,
-            "200 OK",
-            "text/html; charset=utf-8",
-            INDEX_HTML.as_bytes(),
-        ),
-        ("GET", "/api/state") => {
-            let json = serde_json::to_vec(&build_state_response(state)).unwrap_or_default();
-            send_response(&mut stream, "200 OK", "application/json", &json)
-        }
+        ("GET", "/") => send_response(&mut stream, "200 OK", "text/html; charset=utf-8", INDEX_HTML.as_bytes()),
+        ("GET", "/api/state") => send_json(&mut stream, &build_state_response(state)),
         ("POST", "/api/config") => {
             if let Ok(update) = serde_json::from_slice::<ConfigUpdate>(&body) {
                 if let Some(cfg) = update.safety {
@@ -341,73 +454,97 @@ fn handle_connection(mut stream: TcpStream, state: &AppState, port: u16) -> std:
                     inner.pattern = p;
                 }
                 if let Some(pps) = update.pps {
-                    let clamped = state.usb.lock().unwrap().set_pps(pps);
-                    inner.pps = clamped;
+                    inner.pps = state.usb.lock().unwrap().set_pps(pps);
                 }
             }
-            let json = serde_json::to_vec(&build_state_response(state)).unwrap_or_default();
-            send_response(&mut stream, "200 OK", "application/json", &json)
+            send_json(&mut stream, &build_state_response(state))
         }
-        ("POST", "/api/unlock") => {
-            if let Ok(req) = serde_json::from_slice::<UnlockUpdate>(&body) {
+        ("POST", "/api/mode") => {
+            if let Ok(req) = serde_json::from_slice::<ModeUpdate>(&body) {
+                state.set_operator_mode(req.op_mode);
+            }
+            send_json(&mut stream, &build_state_response(state))
+        }
+        ("POST", "/api/cue") => {
+            if let Ok(req) = serde_json::from_slice::<CueTrigger>(&body) {
+                state.trigger_cue(req.id);
+            }
+            send_json(&mut stream, &build_state_response(state))
+        }
+        ("POST", "/api/arm_step") => {
+            // Step 1: DISARMED -> ARMED (still blanked)
+            state.inner.lock().unwrap().last_heartbeat = Instant::now();
+            state.safety.set_output_state(OutputState::Armed);
+            send_json(&mut stream, &build_state_response(state))
+        }
+        ("POST", "/api/laser_on") => {
+            // Step 2: ARMED -> LASER_ON
+            if state.safety.output_state() == OutputState::Armed {
+                state.inner.lock().unwrap().last_heartbeat = Instant::now();
+                state.inner.lock().unwrap().last_event = None;
+                match state.usb.lock().unwrap().arm() {
+                    Ok(()) => state.safety.set_output_state(OutputState::LaserOn),
+                    Err(e) => state.blackout(Some(&e)),
+                }
+            }
+            send_json(&mut stream, &build_state_response(state))
+        }
+        ("POST", "/api/blackout") | ("POST", "/api/disarm") => {
+            state.blackout(None);
+            send_json(&mut stream, &build_state_response(state))
+        }
+        ("POST", "/api/burn") => {
+            if let Ok(req) = serde_json::from_slice::<BurnUpdate>(&body) {
                 let mut inner = state.inner.lock().unwrap();
-                inner.unlock_ready = req.unlock;
-                if !req.unlock {
-                    drop(inner);
-                    state.disarm_all(None);
+                if let Some(g) = req.gate_confirmed {
+                    inner.burn.gate_confirmed = g;
+                    if !g {
+                        inner.burn.reset_idle();
+                    }
+                }
+                if let Some(cfg) = req.config {
+                    inner.burn.config = cfg.sanitized();
+                }
+                if let Some(svg) = req.svg {
+                    match parse_svg_polylines(&svg, 0.35) {
+                        Ok(pls) => inner.burn_polylines = pls,
+                        Err(e) => inner.last_event = Some(e),
+                    }
+                }
+                if let Some(act) = req.action {
+                    match act.as_str() {
+                        "framing" if inner.burn.gate_confirmed => {
+                            inner.burn.status = BurnStatus::FramingPreview;
+                            inner.burn.started_at = Some(Instant::now());
+                        }
+                        "start" if inner.burn.gate_confirmed => {
+                            inner.burn.status = BurnStatus::Running;
+                            inner.burn.current_pass = 1;
+                            inner.burn.started_at = Some(Instant::now());
+                        }
+                        "stop" => inner.burn.reset_idle(),
+                        _ => {}
+                    }
                 }
             }
-            let json = serde_json::to_vec(&build_state_response(state)).unwrap_or_default();
-            send_response(&mut stream, "200 OK", "application/json", &json)
-        }
-        ("POST", "/api/arm") => {
-            let can_arm = {
-                let mut inner = state.inner.lock().unwrap();
-                if inner.unlock_ready {
-                    inner.last_heartbeat = Instant::now();
-                    inner.last_watchdog_trip = None;
-                    true
-                } else {
-                    false
-                }
-            };
-            if can_arm {
-                let usb_ok = state.usb.lock().unwrap().arm();
-                match usb_ok {
-                    Ok(()) => state.safety.set_armed(true),
-                    Err(e) => state.disarm_all(Some(&e)),
-                }
-            }
-            let json = serde_json::to_vec(&build_state_response(state)).unwrap_or_default();
-            send_response(&mut stream, "200 OK", "application/json", &json)
-        }
-        ("POST", "/api/disarm") => {
-            state.disarm_all(None);
-            let json = serde_json::to_vec(&build_state_response(state)).unwrap_or_default();
-            send_response(&mut stream, "200 OK", "application/json", &json)
+            send_json(&mut stream, &build_state_response(state))
         }
         ("POST", "/api/usb/connect") => {
-            state.disarm_all(None);
+            state.blackout(None);
             let pps = state.inner.lock().unwrap().pps;
             if let Err(e) = state.usb.lock().unwrap().connect(pps) {
-                let mut inner = state.inner.lock().unwrap();
-                inner.last_watchdog_trip = Some(e);
+                state.inner.lock().unwrap().last_event = Some(e);
             }
-            let json = serde_json::to_vec(&build_state_response(state)).unwrap_or_default();
-            send_response(&mut stream, "200 OK", "application/json", &json)
+            send_json(&mut stream, &build_state_response(state))
         }
         ("POST", "/api/usb/disconnect") => {
-            state.disarm_all(None);
+            state.blackout(None);
             state.usb.lock().unwrap().disconnect();
-            let json = serde_json::to_vec(&build_state_response(state)).unwrap_or_default();
-            send_response(&mut stream, "200 OK", "application/json", &json)
+            send_json(&mut stream, &build_state_response(state))
         }
         ("POST", "/api/heartbeat") => {
-            {
-                let mut inner = state.inner.lock().unwrap();
-                inner.last_heartbeat = Instant::now();
-            }
-            let json = format!("{{\"armed\":{}}}", state.safety.is_armed());
+            state.inner.lock().unwrap().last_heartbeat = Instant::now();
+            let json = format!("{{\"armed\":{}}}", state.safety.is_laser_on());
             send_response(&mut stream, "200 OK", "application/json", json.as_bytes())
         }
         _ => send_response(&mut stream, "404 Not Found", "text/plain", b"Not Found"),
@@ -415,22 +552,7 @@ fn handle_connection(mut stream: TcpStream, state: &AppState, port: u16) -> std:
 }
 
 fn build_state_response(state: &AppState) -> StateResponse {
-    let (pattern, pps, unlock_ready, watchdog_ok, phase, last_watchdog_trip) = {
-        let inner = state.inner.lock().unwrap();
-        let phase = (inner.start_time.elapsed().as_secs_f32() * 0.25) % 1.0;
-        (
-            inner.pattern,
-            inner.pps,
-            inner.unlock_ready,
-            inner.last_heartbeat.elapsed() <= WATCHDOG_TIMEOUT,
-            phase,
-            inner.last_watchdog_trip.clone(),
-        )
-    };
-
-    let usb = state.usb.lock().unwrap().status();
-
-    let mut raw = generate_pattern(pattern, phase);
+    let (mut raw, pps) = state.current_raw_frame();
     let mut filter = SafetyFilter::new(state.safety.clone());
     filter.apply(&mut raw, pps);
 
@@ -455,6 +577,10 @@ fn build_state_response(state: &AppState) -> StateResponse {
         })
         .collect();
 
+    let usb = state.usb.lock().unwrap().status();
+    let inner = state.inner.lock().unwrap();
+    let out_state = state.safety.output_state();
+
     StateResponse {
         mode: if state.allow_usb && usb.connected {
             "usb-live"
@@ -463,20 +589,31 @@ fn build_state_response(state: &AppState) -> StateResponse {
         } else {
             "simulator"
         },
+        op_mode: inner.op_mode,
         allow_usb: state.allow_usb,
         usb,
-        armed: state.safety.is_armed(),
-        unlock_ready,
-        watchdog_ok,
-        last_watchdog_trip,
-        pattern,
+        output_state: out_state,
+        armed: out_state == OutputState::LaserOn,
+        watchdog_ok: inner.last_heartbeat.elapsed() <= WATCHDOG_TIMEOUT,
+        osc_port: state.osc_port,
+        osc_listening: inner.osc_listening,
+        last_event: inner.last_event.clone(),
+        cues: inner.cues.clone(),
+        active_cue: inner.active_cue,
+        pattern: inner.pattern,
         pps,
         safety: state.safety.config(),
         telemetry: state.safety.telemetry(),
+        burn: inner.burn.snapshot(),
         point_count,
         est_fps,
         preview,
     }
+}
+
+fn send_json<T: Serialize>(stream: &mut TcpStream, value: &T) -> std::io::Result<()> {
+    let json = serde_json::to_vec(value).unwrap_or_default();
+    send_response(stream, "200 OK", "application/json", &json)
 }
 
 fn send_response(

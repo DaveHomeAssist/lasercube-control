@@ -3,146 +3,94 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>LaserCube Control — Safety Simulator</title>
+<title>LaserCube Control v1 — Operator Console</title>
 <style>
   :root {
-    --bg: #0b0e14;
-    --panel: #131823;
-    --border: #232c3d;
-    --text: #e6edf3;
-    --muted: #8b949e;
-    --safe: #2ea043;
-    --warn: #d29922;
-    --danger: #f85149;
-    --accent: #58a6ff;
+    --bg: #0b0e14; --panel: #131823; --panel2: #0f141e; --border: #232c3d;
+    --text: #e6edf3; --muted: #8b949e; --safe: #2ea043; --warn: #d29922;
+    --danger: #f85149; --accent: #58a6ff;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body {
-    height: 100dvh;
-    overflow: hidden;
-    background: var(--bg);
-    color: var(--text);
+    height: 100dvh; overflow: hidden; background: var(--bg); color: var(--text);
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
-    font-size: 13px;
+    font-size: 12px;
   }
-  .shell {
-    display: grid;
-    grid-template-rows: 48px 1fr;
-    height: 100dvh;
-  }
+  .shell { display: grid; grid-template-rows: 52px 1fr; height: 100dvh; }
   header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 0 16px;
-    border-bottom: 1px solid var(--border);
-    background: var(--panel);
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 0 14px; border-bottom: 1px solid var(--border); background: var(--panel);
   }
-  .title { font-weight: 600; letter-spacing: 0.02em; display: flex; align-items: center; gap: 10px; }
+  .h-left, .h-right { display: flex; align-items: center; gap: 8px; }
   .pill {
-    padding: 3px 9px;
-    border-radius: 999px;
-    font-size: 11px;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
+    padding: 3px 8px; border-radius: 999px; font-size: 10px; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 0.05em;
   }
   .pill-sim { background: #1f2d3d; color: var(--accent); border: 1px solid #2f4b6e; }
-  .pill-disarmed { background: #193022; color: #56d364; border: 1px solid #2ea043; }
-  .pill-armed { background: #3d1619; color: #ff7b72; border: 1px solid var(--danger); }
-  main {
-    display: grid;
-    grid-template-columns: 1fr 340px;
-    min-height: 0;
-  }
+  .pill-disarmed { background: #193022; color: #56d364; border: 1px solid var(--safe); }
+  .pill-armed { background: #33270d; color: #f0b72f; border: 1px solid var(--warn); }
+  .pill-on { background: #3d1619; color: #ff7b72; border: 1px solid var(--danger); }
+  main { display: grid; grid-template-columns: 1fr 370px; min-height: 0; }
   .stage {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 10px;
-    padding: 12px 16px;
-    min-height: 0;
-  }
-  canvas {
-    width: min(100%, calc(100dvh - 118px));
-    height: min(100%, calc(100dvh - 118px));
-    background: #05070a;
-    border: 1px solid var(--border);
-    border-radius: 8px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 8px; padding: 10px 14px; min-height: 0;
   }
   .hud {
-    display: flex;
-    gap: 14px;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 11px;
-    color: var(--muted);
-    background: rgba(19, 24, 35, 0.9);
-    padding: 5px 12px;
-    border-radius: 6px;
-    border: 1px solid var(--border);
+    display: flex; flex-wrap: wrap; gap: 12px; font-family: ui-monospace, Menlo, monospace;
+    font-size: 11px; color: var(--muted); background: var(--panel);
+    padding: 5px 12px; border-radius: 6px; border: 1px solid var(--border);
+  }
+  canvas {
+    width: min(100%, calc(100dvh - 114px)); height: min(100%, calc(100dvh - 114px));
+    background: #05070a; border: 1px solid var(--border); border-radius: 8px;
   }
   aside {
-    border-left: 1px solid var(--border);
-    background: var(--panel);
-    padding: 14px;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    overflow-y: auto;
+    border-left: 1px solid var(--border); background: var(--panel);
+    padding: 10px 12px; display: flex; flex-direction: column; gap: 10px;
+    overflow-y: auto; min-height: 0;
   }
-  .section {
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 10px 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-  .section h2 {
-    font-size: 11px;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--muted);
-  }
+  .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .tab { padding: 7px; font-weight: 600; background: var(--panel2); border: 1px solid var(--border); border-radius: 6px; color: var(--muted); cursor: pointer; }
+  .tab.active { background: #1d2a3d; color: var(--text); border-color: var(--accent); }
+  .tab.burn.active { background: #33191b; color: #ff7b72; border-color: var(--danger); }
+  .section { border: 1px solid var(--border); border-radius: 8px; padding: 9px 10px; display: flex; flex-direction: column; gap: 7px; background: var(--panel2); }
+  .section h2 { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
   .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-  label { color: var(--muted); font-size: 12px; }
+  .cues { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .cue {
+    padding: 8px 4px; border-radius: 6px; border: 1px solid var(--border);
+    background: #0d1117; color: var(--text); font-size: 11px; font-weight: 600; cursor: pointer;
+    text-align: center;
+  }
+  .cue.active { border-color: var(--accent); background: #162336; }
   input[type="range"] { width: 100%; accent-color: var(--accent); }
-  select, button {
-    background: #0d1117;
-    color: var(--text);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 6px 10px;
-    font-size: 12px;
-    cursor: pointer;
+  select, button, textarea {
+    background: #0d1117; color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 5px 8px; font-size: 11px; cursor: pointer;
   }
+  textarea { width: 100%; height: 54px; font-family: ui-monospace, Menlo, monospace; font-size: 10px; resize: none; cursor: text; }
   button:disabled { opacity: 0.4; cursor: not-allowed; }
-  .btn-arm { background: #3d1619; border-color: var(--danger); color: #ff7b72; font-weight: 600; }
-  .btn-unlock { background: #33270d; border-color: var(--warn); color: #f0b72f; font-weight: 600; }
-  .btn-panic {
-    background: var(--danger);
-    border: none;
-    color: #fff;
-    font-weight: 700;
-    font-size: 14px;
-    padding: 12px;
-    letter-spacing: 0.04em;
-    margin-top: auto;
-  }
-  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .btn-arm { background: #33270d; border-color: var(--warn); color: #f0b72f; font-weight: 700; }
+  .btn-on { background: #3d1619; border-color: var(--danger); color: #ff7b72; font-weight: 700; }
+  .btn-blackout { background: var(--danger); border: none; color: #fff; font-weight: 800; padding: 7px 12px; letter-spacing: 0.04em; }
+  .mono { font-family: ui-monospace, Menlo, monospace; }
 </style>
 </head>
 <body>
 <div class="shell">
   <header>
-    <div class="title">
-      <span>LaserCube 1.2W Control</span>
+    <div class="h-left">
+      <b style="font-size:13px">LaserCube v1</b>
       <span id="modePill" class="pill pill-sim">SIMULATOR</span>
-      <span id="armPill" class="pill pill-disarmed">DISARMED</span>
+      <span id="statePill" class="pill pill-disarmed">DISARMED</span>
+      <button id="btnArm" class="btn-arm">1. ARM</button>
+      <button id="btnLaserOn" class="btn-on" disabled>2. LASER ON</button>
+      <button id="btnBlackout" class="btn-blackout">BLACKOUT (SPACE)</button>
     </div>
-    <div class="mono" style="font-size:11px;color:var(--muted)">
-      Unit: LC207200086 · USB 431FD0D000000335 · Watchdog: <span id="wdStatus">OK</span>
+    <div class="h-right mono" style="font-size:11px;color:var(--muted)">
+      <span>FW 3.7 · Ring 768</span>
+      <span>OSC:<b id="oscStat">9000</b></span>
+      <span>WD:<b id="wdStat">OK</b></span>
     </div>
   </header>
   <main>
@@ -150,74 +98,86 @@
       <div class="hud">
         <span>PTS: <b id="hudPts">0</b></span>
         <span>PPS: <b id="hudPps">25000</b></span>
-        <span>EST FPS: <b id="hudFps">0</b></span>
-        <span>CLIPPED: <b id="hudClip">0</b></span>
+        <span>FPS: <b id="hudFps">0</b></span>
+        <span>ZONE BLK: <b id="hudClip">0</b></span>
+        <span>MASK BLK: <b id="hudMask">0</b></span>
         <span>DWELL BLK: <b id="hudDwell">0</b></span>
+        <span id="eventMsg" style="color:var(--warn)"></span>
       </div>
       <canvas id="scope" width="800" height="800"></canvas>
     </section>
     <aside>
-      <div class="section">
-        <h2>Pattern &amp; Scan Rate</h2>
+      <div class="tabs">
+        <button id="tabShow" class="tab active">Show Mode</button>
+        <button id="tabBurn" class="tab burn">Burn / Engrave</button>
+      </div>
+
+      <!-- SHOW MODE PANEL -->
+      <div id="panelShow" class="section">
+        <h2>Cue Pad Grid (OSC /lasercube/cue/1..9)</h2>
+        <div id="cueGrid" class="cues"></div>
+      </div>
+
+      <!-- BURN MODE PANEL -->
+      <div id="panelBurn" class="section" style="display:none">
+        <h2>Burn / Engraving Mode (Separately Gated)</h2>
+        <label><input id="burnGate" type="checkbox" /> Confirm Class 4 Burn Safety &amp; Enclosure</label>
         <div class="row">
-          <label for="pattern">Pattern</label>
-          <select id="pattern">
-            <option value="test_grid">Test Grid (RGBW)</option>
-            <option value="circle">RGB Circle</option>
-            <option value="horizon_fan">Horizon Fan</option>
-            <option value="rgb_bars">RGB Bars</option>
-            <option value="blank">Blank (Park)</option>
+          <label>Spectrum</label>
+          <select id="burnSpec">
+            <option value="blue_only445nm">Blue 445nm (~700mW)</option>
+            <option value="full_rgb">Full RGB (1.2W)</option>
           </select>
+        </div>
+        <div>
+          <div class="row"><label>Vector Speed (units/s)</label><span class="mono" id="burnSpdVal">0.15</span></div>
+          <input id="burnSpd" type="range" min="2" max="100" value="15" />
+        </div>
+        <div class="row">
+          <button id="btnFramePrev" disabled style="flex:1">Framing Preview (&le;5%)</button>
+          <button id="btnBurnStart" class="btn-on" disabled style="flex:1">Start Burn</button>
+          <button id="btnBurnStop">Stop</button>
+        </div>
+        <textarea id="burnSvg" placeholder="Paste SVG vector paths..."></textarea>
+        <button id="btnLoadSvg">Load SVG Path</button>
+      </div>
+
+      <!-- SAFETY & GEOMETRY -->
+      <div class="section">
+        <h2>Output &amp; Safety Filter</h2>
+        <div>
+          <div class="row"><label>Master Dimmer</label><span class="mono" id="dimVal">10%</span></div>
+          <input id="dimmer" type="range" min="0" max="100" value="10" />
         </div>
         <div>
           <div class="row"><label>Scan Rate (max 25 kpps)</label><span class="mono" id="ppsVal">25000</span></div>
           <input id="pps" type="range" min="1000" max="25000" step="500" value="25000" />
         </div>
-      </div>
-
-      <div class="section">
-        <h2>Safety Filter (Post-Filter Preview)</h2>
         <div>
-          <div class="row"><label>Master Brightness Cap</label><span class="mono" id="brightVal">10%</span></div>
-          <input id="bright" type="range" min="0" max="100" step="1" value="10" />
-        </div>
-        <div>
-          <div class="row"><label>Horizon Floor (Y min)</label><span class="mono" id="yminVal">-0.50</span></div>
+          <div class="row"><label>Keep-In Horizon (Y min)</label><span class="mono" id="yminVal">-0.50</span></div>
           <input id="ymin" type="range" min="-100" max="80" step="5" value="-50" />
         </div>
-        <div>
-          <div class="row"><label>Scan Bound (X/Y max)</label><span class="mono" id="boundVal">0.50</span></div>
-          <input id="bound" type="range" min="10" max="100" step="5" value="50" />
+        <div class="row">
+          <label><input id="flipX" type="checkbox" /> Flip X</label>
+          <label><input id="flipY" type="checkbox" /> Flip Y</label>
+          <label><input id="camMask" type="checkbox" /> Camera Keep-Out</label>
         </div>
         <div class="row">
-          <label><input id="dwellGuard" type="checkbox" checked /> Static-Beam Dwell Guard (10ms)</label>
-        </div>
-        <div class="row">
-          <label><input id="showBlank" type="checkbox" /> Show Blanked Jumps</label>
+          <label><input id="dwellGuard" type="checkbox" checked /> Dwell Guard</label>
+          <label><input id="showBlank" type="checkbox" /> Blanked Jumps</label>
         </div>
       </div>
 
       <div id="usbSection" class="section" style="display:none">
-        <h2>USB Hardware (--allow-usb)</h2>
+        <h2>Hardware USB (--allow-usb)</h2>
         <div class="row">
-          <span class="mono" id="usbState" style="font-size:11px;color:var(--muted)">Disconnected</span>
-          <div style="display:flex;gap:6px">
-            <button id="btnUsbConnect">Connect</button>
-            <button id="btnUsbDisconnect">Disconnect</button>
+          <span class="mono" id="usbState" style="color:var(--muted)">Disconnected</span>
+          <div style="display:flex;gap:5px">
+            <button id="btnUsbConn">Connect</button>
+            <button id="btnUsbDisc">Disconnect</button>
           </div>
         </div>
       </div>
-
-      <div class="section">
-        <h2>Two-Step Arming</h2>
-        <div class="row">
-          <button id="btnUnlock" class="btn-unlock" style="flex:1">1. Unlock</button>
-          <button id="btnArm" class="btn-arm" style="flex:1" disabled>2. ARM</button>
-        </div>
-        <div id="tripMsg" style="font-size:11px;color:var(--warn);min-height:14px"></div>
-      </div>
-
-      <button id="btnPanic" class="btn-panic">SPACE / ESC — PANIC STOP (DISARM)</button>
     </aside>
   </main>
 </div>
@@ -226,6 +186,7 @@
 const canvas = document.getElementById('scope');
 const ctx = canvas.getContext('2d');
 let state = null;
+let cuesBuilt = false;
 
 // The controls mirror the engine (GET /api/state), never their HTML defaults,
 // so a reload or a second tab cannot show a brightness cap the engine is not using.
@@ -242,44 +203,37 @@ async function post(url, body) {
   return res.json();
 }
 
-async function pushConfig() {
-  // Until the engine state has loaded, never push the HTML defaults over it.
+async function pushSafety() {
   if (!state) return;
   const mySeq = ++editSeq;
-  const bound = Number(document.getElementById('bound').value) / 100;
-  const ymin = Number(document.getElementById('ymin').value) / 100;
-  const bright = Number(document.getElementById('bright').value) / 100;
+  const dim = Number(document.getElementById('dimmer').value) / 100;
   const pps = Number(document.getElementById('pps').value);
-  const pattern = document.getElementById('pattern').value;
-  const dwell = document.getElementById('dwellGuard').checked;
-
+  const ymin = Number(document.getElementById('ymin').value) / 100;
+  const masks = document.getElementById('camMask').checked
+    ? [{ label: 'Camera', x_min: -0.15, x_max: 0.15, y_min: -0.15, y_max: 0.15 }]
+    : [];
+  document.getElementById('dimVal').textContent = Math.round(dim * 100) + '%';
   document.getElementById('ppsVal').textContent = pps;
-  document.getElementById('brightVal').textContent = Math.round(bright * 100) + '%';
   document.getElementById('yminVal').textContent = ymin.toFixed(2);
-  document.getElementById('boundVal').textContent = bound.toFixed(2);
-
   const next = await post('/api/config', {
-    pattern,
     pps,
     safety: {
-      // Start from the engine's own values so fields with no control here keep them.
       ...state.safety,
-      brightness_cap: bright,
-      x_min: -bound,
-      x_max: bound,
-      y_min: Math.min(ymin, bound),
-      y_max: bound,
-      dwell_guard_enabled: dwell
+      brightness_cap: dim,
+      flip_x: document.getElementById('flipX').checked,
+      flip_y: document.getElementById('flipY').checked,
+      y_min: ymin,
+      keep_out_masks: masks,
+      dwell_guard_enabled: document.getElementById('dwellGuard').checked
     }
   });
-  // A newer edit is already on its way; its response will update the page.
   if (mySeq !== editSeq) return;
   state = next;
   render();
 }
 
-['pattern', 'pps', 'bright', 'ymin', 'bound', 'dwellGuard'].forEach(id => {
-  document.getElementById(id).addEventListener('input', pushConfig);
+['dimmer', 'pps', 'ymin', 'flipX', 'flipY', 'camMask', 'dwellGuard'].forEach(id => {
+  document.getElementById(id).addEventListener('input', pushSafety);
 });
 
 document.querySelectorAll('input[type="range"]').forEach(el => {
@@ -289,130 +243,152 @@ document.querySelectorAll('input[type="range"]').forEach(el => {
   window.addEventListener(type, () => { dragging = null; });
 });
 
-// Show the values the engine is actually applying, after its own clamping.
 function syncControls(s) {
   const put = (id, value) => {
-    if (id === dragging) return; // don't yank a slider out from under the pointer
+    if (id === dragging) return;
     const el = document.getElementById(id);
+    if (!el) return;
     if (el.type === 'checkbox') el.checked = value;
     else if (el.value !== String(value)) el.value = String(value);
   };
-  put('pattern', s.pattern);
+  put('dimmer', Math.round(s.safety.brightness_cap * 100));
   put('pps', s.pps);
-  put('bright', Math.round(s.safety.brightness_cap * 100));
   put('ymin', Math.round(s.safety.y_min * 100));
-  put('bound', Math.round(s.safety.x_max * 100));
+  put('flipX', s.safety.flip_x);
+  put('flipY', s.safety.flip_y);
+  put('camMask', (s.safety.keep_out_masks || []).length > 0);
   put('dwellGuard', s.safety.dwell_guard_enabled);
 
+  document.getElementById('dimVal').textContent = Math.round(s.safety.brightness_cap * 100) + '%';
   document.getElementById('ppsVal').textContent = s.pps;
-  document.getElementById('brightVal').textContent = Math.round(s.safety.brightness_cap * 100) + '%';
   document.getElementById('yminVal').textContent = s.safety.y_min.toFixed(2);
-  document.getElementById('boundVal').textContent = s.safety.x_max.toFixed(2);
 }
 
-document.getElementById('btnUnlock').addEventListener('click', async () => {
-  const next = !(state && state.unlock_ready);
-  state = await post('/api/unlock', { unlock: next });
-  render();
-});
-
-document.getElementById('btnArm').addEventListener('click', async () => {
-  state = await post('/api/arm');
-  render();
-});
-
-document.getElementById('btnUsbConnect').addEventListener('click', async () => {
-  state = await post('/api/usb/connect');
-  render();
-});
-
-document.getElementById('btnUsbDisconnect').addEventListener('click', async () => {
-  state = await post('/api/usb/disconnect');
-  render();
-});
-
-async function panicStop() {
-  state = await post('/api/disarm');
-  render();
-}
-
-document.getElementById('btnPanic').addEventListener('click', panicStop);
-window.addEventListener('keydown', (e) => {
-  if (e.code === 'Space' || e.code === 'Escape') {
-    e.preventDefault();
-    panicStop();
+document.getElementById('btnArm').onclick = async () => { state = await post('/api/arm_step'); render(); };
+document.getElementById('btnLaserOn').onclick = async () => { state = await post('/api/laser_on'); render(); };
+async function blackout() { state = await post('/api/blackout'); render(); }
+document.getElementById('btnBlackout').onclick = blackout;
+window.addEventListener('keydown', e => {
+  if ((e.code === 'Space' || e.code === 'Escape') && document.activeElement.tagName !== 'TEXTAREA') {
+    e.preventDefault(); blackout();
   }
 });
 
-function toPx(x, y) {
-  return [(x + 1) * 0.5 * canvas.width, (1 - (y + 1) * 0.5) * canvas.height];
-}
+document.getElementById('tabShow').onclick = async () => { state = await post('/api/mode', { op_mode: 'show' }); render(); };
+document.getElementById('tabBurn').onclick = async () => { state = await post('/api/mode', { op_mode: 'burn' }); render(); };
+
+document.getElementById('burnGate').onchange = async () => {
+  state = await post('/api/burn', { gate_confirmed: document.getElementById('burnGate').checked }); render();
+};
+document.getElementById('burnSpd').oninput = async () => {
+  const spd = Number(document.getElementById('burnSpd').value) / 100;
+  document.getElementById('burnSpdVal').textContent = spd.toFixed(2);
+  state = await post('/api/burn', { config: {
+    spectrum: document.getElementById('burnSpec').value,
+    speed_units_per_sec: spd, passes: 1, cooldown_secs: 3.0, max_job_secs: 60.0, framing_power_cap: 0.05
+  }}); render();
+};
+document.getElementById('burnSpec').onchange = document.getElementById('burnSpd').oninput;
+document.getElementById('btnFramePrev').onclick = async () => { state = await post('/api/burn', { action: 'framing' }); render(); };
+document.getElementById('btnBurnStart').onclick = async () => { state = await post('/api/burn', { action: 'start' }); render(); };
+document.getElementById('btnBurnStop').onclick = async () => { state = await post('/api/burn', { action: 'stop' }); render(); };
+document.getElementById('btnLoadSvg').onclick = async () => {
+  const svg = document.getElementById('burnSvg').value;
+  if (svg.trim()) { state = await post('/api/burn', { svg }); render(); }
+};
+document.getElementById('btnUsbConn').onclick = async () => { state = await post('/api/usb/connect'); render(); };
+document.getElementById('btnUsbDisc').onclick = async () => { state = await post('/api/usb/disconnect'); render(); };
+
+function toPx(x, y) { return [(x + 1) * 0.5 * canvas.width, (1 - (y + 1) * 0.5) * canvas.height]; }
 
 function render() {
   if (!state) return;
   const s = state;
   syncControls(s);
-  document.getElementById('modePill').textContent = s.mode.toUpperCase();
-  const armPill = document.getElementById('armPill');
-  armPill.textContent = s.armed ? 'ARMED' : 'DISARMED';
-  armPill.className = 'pill ' + (s.armed ? 'pill-armed' : 'pill-disarmed');
-  document.getElementById('wdStatus').textContent = s.watchdog_ok ? 'OK' : 'TRIPPED';
-  document.getElementById('btnArm').disabled = !s.unlock_ready || s.armed;
-  document.getElementById('btnUnlock').textContent = s.unlock_ready ? '1. Unlocked ✓' : '1. Unlock';
-  document.getElementById('tripMsg').textContent = s.last_watchdog_trip || '';
-
-  const usbSec = document.getElementById('usbSection');
-  usbSec.style.display = s.allow_usb ? 'flex' : 'none';
-  if (s.allow_usb) {
-    document.getElementById('usbState').textContent = s.usb.connected
-      ? (s.usb.device_id || 'Connected')
-      : (s.usb.last_error || 'Disconnected');
+  if (!cuesBuilt && s.cues) {
+    const grid = document.getElementById('cueGrid');
+    grid.innerHTML = '';
+    s.cues.forEach(c => {
+      const b = document.createElement('button');
+      b.className = 'cue'; b.id = 'cue-' + c.id;
+      b.textContent = `${c.id}. ${c.label}`;
+      b.onclick = async () => { state = await post('/api/cue', { id: c.id }); render(); };
+      grid.appendChild(b);
+    });
+    cuesBuilt = true;
   }
+  s.cues.forEach(c => {
+    const el = document.getElementById('cue-' + c.id);
+    if (el) el.className = 'cue' + (s.active_cue === c.id ? ' active' : '');
+  });
+
+  document.getElementById('modePill').textContent = s.mode.toUpperCase();
+  const sp = document.getElementById('statePill');
+  sp.textContent = s.output_state.replace('_', ' ').toUpperCase();
+  sp.className = 'pill ' + (s.output_state === 'laser_on' ? 'pill-on' : s.output_state === 'armed' ? 'pill-armed' : 'pill-disarmed');
+  document.getElementById('btnLaserOn').disabled = s.output_state !== 'armed';
+  document.getElementById('wdStat').textContent = s.watchdog_ok ? 'OK' : 'TRIP';
+  document.getElementById('oscStat').textContent = s.osc_listening ? s.osc_port : 'OFF';
+  document.getElementById('eventMsg').textContent = s.last_event || '';
+
+  const isBurn = s.op_mode === 'burn';
+  document.getElementById('tabShow').className = 'tab' + (!isBurn ? ' active' : '');
+  document.getElementById('tabBurn').className = 'tab burn' + (isBurn ? ' active' : '');
+  document.getElementById('panelShow').style.display = isBurn ? 'none' : 'flex';
+  document.getElementById('panelBurn').style.display = isBurn ? 'flex' : 'none';
+  document.getElementById('burnGate').checked = s.burn.gate_confirmed;
+  document.getElementById('btnFramePrev').disabled = !s.burn.gate_confirmed;
+  document.getElementById('btnBurnStart').disabled = !s.burn.gate_confirmed;
 
   document.getElementById('hudPts').textContent = s.point_count;
   document.getElementById('hudPps').textContent = s.pps;
   document.getElementById('hudFps').textContent = s.est_fps.toFixed(1);
   document.getElementById('hudClip').textContent = s.telemetry.zone_clipped_points;
+  document.getElementById('hudMask').textContent = s.telemetry.keep_out_blanked_points;
   document.getElementById('hudDwell').textContent = s.telemetry.dwell_blanked_points;
+
+  const usbSec = document.getElementById('usbSection');
+  usbSec.style.display = s.allow_usb ? 'flex' : 'none';
+  if (s.allow_usb) {
+    document.getElementById('usbState').textContent = s.usb.connected ? (s.usb.device_id || 'Connected') : 'Disconnected';
+  }
 
   ctx.fillStyle = '#05070a';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  // Horizon danger zone shading (below y_min)
+  // Horizon floor danger shading
   const [, hy] = toPx(0, s.safety.y_min);
   ctx.fillStyle = 'rgba(248, 81, 73, 0.08)';
   ctx.fillRect(0, hy, canvas.width, canvas.height - hy);
 
-  // Safe scan-zone rectangle
+  // Keep-in safety rectangle
   const [x0, y0] = toPx(s.safety.x_min, s.safety.y_max);
   const [x1, y1] = toPx(s.safety.x_max, s.safety.y_min);
-  ctx.strokeStyle = 'rgba(88, 166, 255, 0.35)';
-  ctx.lineWidth = 1.5;
-  ctx.setLineDash([6, 4]);
-  ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
-  ctx.setLineDash([]);
+  ctx.strokeStyle = 'rgba(88, 166, 255, 0.4)'; ctx.lineWidth = 1.5;
+  ctx.setLineDash([6, 4]); ctx.strokeRect(x0, y0, x1 - x0, y1 - y0); ctx.setLineDash([]);
 
-  // Render exact post-filter preview points
+  // Keep-out masks
+  (s.safety.keep_out_masks || []).forEach(m => {
+    const [mx0, my0] = toPx(m.x_min, m.y_max);
+    const [mx1, my1] = toPx(m.x_max, m.y_min);
+    ctx.fillStyle = 'rgba(248, 81, 73, 0.18)';
+    ctx.fillRect(mx0, my0, mx1 - mx0, my1 - my0);
+    ctx.strokeStyle = 'rgba(248, 81, 73, 0.7)';
+    ctx.strokeRect(mx0, my0, mx1 - mx0, my1 - my0);
+  });
+
+  // Post-filter laser beam preview
   const showBlank = document.getElementById('showBlank').checked;
   const pts = s.preview;
   for (let i = 1; i < pts.length; i++) {
     const a = pts[i - 1], b = pts[i];
-    const [ax, ay] = toPx(a.x, a.y);
-    const [bx, by] = toPx(b.x, b.y);
+    const [ax, ay] = toPx(a.x, a.y), [bx, by] = toPx(b.x, b.y);
     if (b.lit) {
-      ctx.strokeStyle = `rgb(${b.r},${b.g},${b.b})`;
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.moveTo(ax, ay);
-      ctx.lineTo(bx, by);
-      ctx.stroke();
+      ctx.strokeStyle = `rgb(${b.r},${b.g},${b.b})`; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
     } else if (showBlank) {
-      ctx.strokeStyle = 'rgba(139, 148, 158, 0.25)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(ax, ay);
-      ctx.lineTo(bx, by);
-      ctx.stroke();
+      ctx.strokeStyle = 'rgba(139, 148, 158, 0.25)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
     }
   }
 }
@@ -422,13 +398,11 @@ async function poll() {
   try {
     const res = await fetch('/api/state');
     const next = await res.json();
-    // A local edit happened while this request was out; that edit's own response wins.
     if (seq !== editSeq) return;
     state = next;
     render();
   } catch (_) {}
 }
-
 setInterval(() => { post('/api/heartbeat').catch(() => {}); }, 250);
 setInterval(poll, 50);
 poll();

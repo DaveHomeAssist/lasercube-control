@@ -1,13 +1,18 @@
+mod burn;
+mod cues;
+mod ilda;
+mod osc;
 mod patterns;
 mod probe;
 mod safety;
 mod server;
+mod svg_path;
 mod usb_output;
 
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
-#[command(name = "lasercube-control", about = "Safety-first control & simulator for LaserCube Gen 1 USB")]
+#[command(name = "lasercube-control", about = "Safety-first v1 operator console and offline simulator for LaserCube Gen 1 USB")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -15,14 +20,17 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Read-only USB hardware probe (firmware, max rate, ring buffer; NEVER enables output)
+    /// Strictly read-only Interface 0 USB probe (firmware, max rate, ring buffer; zero mutations)
     ProbeInfo,
-    /// Launch local web operator UI and safety simulator (boots DISARMED)
+    /// Launch local viewport-locked operator UI, simulator, and OSC receiver (boots DISARMED)
     Serve {
-        /// Localhost port for the operator UI
+        /// Localhost HTTP port for the operator UI
         #[arg(long, default_value_t = 8765)]
         port: u16,
-        /// Allow USB output mode (still boots DISARMED and requires two-step arming)
+        /// UDP port for OSC receiver (/lasercube/cue/<n>, /blackout, /dimmer, /mode)
+        #[arg(long, default_value_t = 9000)]
+        osc_port: u16,
+        /// Allow USB output mode (still boots DISARMED and requires ARM -> LASER ON)
         #[arg(long, default_value_t = false)]
         allow_usb: bool,
     },
@@ -34,6 +42,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     match cli.command {
         Command::ProbeInfo => probe::run_probe_info(),
-        Command::Serve { port, allow_usb } => server::run_server(port, allow_usb),
+        Command::Serve {
+            port,
+            osc_port,
+            allow_usb,
+        } => server::run_server(port, osc_port, allow_usb),
     }
 }

@@ -1,7 +1,4 @@
-//! Deterministic vector test patterns sized for Gen 1 1.2W AT-25K scanners.
-//!
-//! At 25 kpps, staying under ~400 points/frame keeps frame rate >= 60 FPS
-//! with crisp corners and clean blanking jumps.
+//! Built-in 25 kpps Show Mode vector generators (fans, tunnels, sheets, polygons, text).
 
 use laser_dac::LaserPoint;
 use serde::{Deserialize, Serialize};
@@ -15,35 +12,37 @@ pub enum PatternKind {
     TestGrid,
     Circle,
     HorizonFan,
+    Tunnel,
+    LiquidSheet,
+    Polygon,
     RgbBars,
+    VectorText,
 }
 
-/// Generate a complete frame for the requested pattern.
-/// `phase` is an animation phase in `0.0..1.0`.
 pub fn generate_pattern(kind: PatternKind, phase: f32) -> Vec<LaserPoint> {
     match kind {
         PatternKind::Blank => vec![LaserPoint::blanked(0.0, 0.0)],
         PatternKind::TestGrid => build_test_grid(),
         PatternKind::Circle => build_circle(phase),
         PatternKind::HorizonFan => build_horizon_fan(phase),
+        PatternKind::Tunnel => build_tunnel(phase),
+        PatternKind::LiquidSheet => build_liquid_sheet(phase),
+        PatternKind::Polygon => build_polygon(phase, 6),
         PatternKind::RgbBars => build_rgb_bars(),
+        PatternKind::VectorText => build_vector_text("LASER"),
     }
 }
 
-/// Append a blanked jump from the last point to `(tx, ty)` plus a short settle dwell.
 fn blank_jump(out: &mut Vec<LaserPoint>, tx: f32, ty: f32) {
     let (fx, fy) = out.last().map(|p| (p.x, p.y)).unwrap_or((0.0, 0.0));
-    let steps = 6;
-    for i in 1..=steps {
-        let t = i as f32 / steps as f32;
+    for i in 1..=6 {
+        let t = i as f32 / 6.0;
         out.push(LaserPoint::blanked(fx + (tx - fx) * t, fy + (ty - fy) * t));
     }
-    // 2-point settle dwell before lighting
     out.push(LaserPoint::blanked(tx, ty));
     out.push(LaserPoint::blanked(tx, ty));
 }
 
-/// Append a lit line segment with interpolated points and end-corner dwell.
 fn lit_line(
     out: &mut Vec<LaserPoint>,
     x0: f32,
@@ -66,7 +65,6 @@ fn lit_line(
             65535,
         ));
     }
-    // 2-point corner dwell
     out.push(LaserPoint::new(x1, y1, r, g, b, 65535));
     out.push(LaserPoint::new(x1, y1, r, g, b, 65535));
 }
@@ -74,18 +72,13 @@ fn lit_line(
 fn build_test_grid() -> Vec<LaserPoint> {
     let mut pts = Vec::with_capacity(260);
     let s = 0.45;
-    // Outer square: white top, green right, blue bottom, red left
     blank_jump(&mut pts, -s, s);
     lit_line(&mut pts, -s, s, s, s, 28, 65535, 65535, 65535);
     lit_line(&mut pts, s, s, s, -s, 28, 0, 65535, 0);
     lit_line(&mut pts, s, -s, -s, -s, 28, 0, 0, 65535);
     lit_line(&mut pts, -s, -s, -s, s, 28, 65535, 0, 0);
-
-    // Horizontal crosshair (cyan)
     blank_jump(&mut pts, -0.25, 0.0);
     lit_line(&mut pts, -0.25, 0.0, 0.25, 0.0, 20, 0, 65535, 65535);
-
-    // Vertical crosshair (yellow)
     blank_jump(&mut pts, 0.0, -0.25);
     lit_line(&mut pts, 0.0, -0.25, 0.0, 0.25, 20, 65535, 65535, 0);
     pts
@@ -93,35 +86,125 @@ fn build_test_grid() -> Vec<LaserPoint> {
 
 fn build_circle(phase: f32) -> Vec<LaserPoint> {
     let n = 180;
-    let r = 0.42;
-    let mut pts = Vec::with_capacity(n);
-    for i in 0..n {
-        let frac = i as f32 / n as f32;
-        let a = (frac + phase) * TAU;
-        let (cr, cg, cb) = hue_rgb((frac + phase) % 1.0);
-        pts.push(LaserPoint::new(r * a.cos(), r * a.sin(), cr, cg, cb, 65535));
-    }
-    pts
+    let r = 0.45;
+    (0..n)
+        .map(|i| {
+            let frac = i as f32 / n as f32;
+            let a = (frac + phase) * TAU;
+            let (cr, cg, cb) = hue_rgb((frac + phase) % 1.0);
+            LaserPoint::new(r * a.cos(), r * a.sin(), cr, cg, cb, 65535)
+        })
+        .collect()
 }
 
 fn build_horizon_fan(phase: f32) -> Vec<LaserPoint> {
     let mut pts = Vec::with_capacity(180);
-    let y = 0.25 + 0.12 * (phase * TAU).sin();
-    blank_jump(&mut pts, -0.45, y);
-    lit_line(&mut pts, -0.45, y, 0.45, y, 90, 0, 65535, 65535);
-    blank_jump(&mut pts, -0.35, y + 0.15);
-    lit_line(&mut pts, -0.35, y + 0.15, 0.35, y + 0.15, 60, 65535, 0, 65535);
+    let y = 0.20 + 0.14 * (phase * TAU).sin();
+    blank_jump(&mut pts, -0.50, y);
+    lit_line(&mut pts, -0.50, y, 0.50, y, 80, 0, 65535, 65535);
+    blank_jump(&mut pts, -0.38, y + 0.16);
+    lit_line(&mut pts, -0.38, y + 0.16, 0.38, y + 0.16, 60, 65535, 0, 65535);
+    pts
+}
+
+fn build_tunnel(phase: f32) -> Vec<LaserPoint> {
+    let mut pts = Vec::with_capacity(280);
+    for ring in 0..3 {
+        let p = (phase + ring as f32 / 3.0) % 1.0;
+        let rad = 0.12 + p * 0.42;
+        let (cr, cg, cb) = hue_rgb(p);
+        let n = 72;
+        blank_jump(&mut pts, rad, 0.0);
+        for i in 0..=n {
+            let a = (i as f32 / n as f32) * TAU;
+            pts.push(LaserPoint::new(rad * a.cos(), rad * a.sin(), cr, cg, cb, 65535));
+        }
+    }
+    pts
+}
+
+fn build_liquid_sheet(phase: f32) -> Vec<LaserPoint> {
+    let mut pts = Vec::with_capacity(180);
+    let n = 150;
+    blank_jump(&mut pts, -0.50, 0.15);
+    for i in 0..=n {
+        let frac = i as f32 / n as f32;
+        let x = -0.50 + frac * 1.0;
+        let y = 0.15 + 0.18 * ((frac * 2.5 + phase) * TAU).sin() * ((frac * 1.0 - phase) * TAU).cos();
+        let (cr, cg, cb) = hue_rgb((frac + phase) % 1.0);
+        pts.push(LaserPoint::new(x, y, cr, cg, cb, 65535));
+    }
+    pts
+}
+
+fn build_polygon(phase: f32, sides: usize) -> Vec<LaserPoint> {
+    let mut pts = Vec::with_capacity(240);
+    let rad = 0.44;
+    let rot = phase * TAU;
+    let verts: Vec<(f32, f32)> = (0..=sides)
+        .map(|i| {
+            let a = rot + (i as f32 / sides as f32) * TAU;
+            (rad * a.cos(), rad * a.sin())
+        })
+        .collect();
+    blank_jump(&mut pts, verts[0].0, verts[0].1);
+    for (idx, seg) in verts.windows(2).enumerate() {
+        let (cr, cg, cb) = hue_rgb(idx as f32 / sides as f32);
+        lit_line(&mut pts, seg[0].0, seg[0].1, seg[1].0, seg[1].1, 28, cr, cg, cb);
+    }
     pts
 }
 
 fn build_rgb_bars() -> Vec<LaserPoint> {
     let mut pts = Vec::with_capacity(160);
-    blank_jump(&mut pts, -0.4, 0.3);
-    lit_line(&mut pts, -0.4, 0.3, 0.4, 0.3, 36, 65535, 0, 0);
-    blank_jump(&mut pts, -0.4, 0.0);
-    lit_line(&mut pts, -0.4, 0.0, 0.4, 0.0, 36, 0, 65535, 0);
-    blank_jump(&mut pts, -0.4, -0.3);
-    lit_line(&mut pts, -0.4, -0.3, 0.4, -0.3, 36, 0, 0, 65535);
+    blank_jump(&mut pts, -0.42, 0.30);
+    lit_line(&mut pts, -0.42, 0.30, 0.42, 0.30, 36, 65535, 0, 0);
+    blank_jump(&mut pts, -0.42, 0.0);
+    lit_line(&mut pts, -0.42, 0.0, 0.42, 0.0, 36, 0, 65535, 0);
+    blank_jump(&mut pts, -0.42, -0.30);
+    lit_line(&mut pts, -0.42, -0.30, 0.42, -0.30, 36, 0, 0, 65535);
+    pts
+}
+
+/// Minimal single-stroke vector font (budgeted <= 400 pts for 5-letter label).
+fn build_vector_text(text: &str) -> Vec<LaserPoint> {
+    let mut pts = Vec::with_capacity(320);
+    let chars: Vec<char> = text.chars().take(6).collect();
+    let w = 0.14;
+    let gap = 0.04;
+    let total_w = chars.len() as f32 * (w + gap) - gap;
+    let mut x0 = -total_w * 0.5;
+    let y0 = -0.12;
+    let h = 0.24;
+
+    for ch in chars {
+        let strokes: &[&[(f32, f32)]] = match ch {
+            'L' => &[&[(0.0, 1.0), (0.0, 0.0), (1.0, 0.0)]],
+            'A' => &[&[(0.0, 0.0), (0.5, 1.0), (1.0, 0.0)], &[(0.2, 0.4), (0.8, 0.4)]],
+            'S' => &[&[(1.0, 1.0), (0.0, 1.0), (0.0, 0.5), (1.0, 0.5), (1.0, 0.0), (0.0, 0.0)]],
+            'E' => &[&[(1.0, 1.0), (0.0, 1.0), (0.0, 0.0), (1.0, 0.0)], &[(0.0, 0.5), (0.8, 0.5)]],
+            'R' => &[&[(0.0, 0.0), (0.0, 1.0), (0.9, 1.0), (0.9, 0.5), (0.0, 0.5)], &[(0.4, 0.5), (1.0, 0.0)]],
+            _ => &[&[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (0.0, 0.0)]],
+        };
+        for stroke in strokes {
+            let p0 = stroke[0];
+            blank_jump(&mut pts, x0 + p0.0 * w, y0 + p0.1 * h);
+            for seg in stroke.windows(2) {
+                lit_line(
+                    &mut pts,
+                    x0 + seg[0].0 * w,
+                    y0 + seg[0].1 * h,
+                    x0 + seg[1].0 * w,
+                    y0 + seg[1].1 * h,
+                    8,
+                    0,
+                    65535,
+                    20000,
+                );
+            }
+        }
+        x0 += w + gap;
+    }
     pts
 }
 
@@ -137,11 +220,7 @@ fn hue_rgb(h: f32) -> (u16, u16, u16) {
         4 => (x, 0.0, c),
         _ => (c, 0.0, x),
     };
-    (
-        (r * 65535.0) as u16,
-        (g * 65535.0) as u16,
-        (b * 65535.0) as u16,
-    )
+    ((r * 65535.0) as u16, (g * 65535.0) as u16, (b * 65535.0) as u16)
 }
 
 #[cfg(test)]
@@ -155,7 +234,11 @@ mod tests {
             PatternKind::TestGrid,
             PatternKind::Circle,
             PatternKind::HorizonFan,
+            PatternKind::Tunnel,
+            PatternKind::LiquidSheet,
+            PatternKind::Polygon,
             PatternKind::RgbBars,
+            PatternKind::VectorText,
         ] {
             let pts = generate_pattern(kind, 0.25);
             assert!(!pts.is_empty());
