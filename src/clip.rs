@@ -162,6 +162,43 @@ fn sequence_key(name: &str) -> (String, u64, String) {
     }
 }
 
+/// Most extra points held on one vertex (4 at 25 kpps = 0.16 ms, far below
+/// the 10 ms dwell guard).
+pub const CORNER_DWELL_MAX: usize = 4;
+
+/// Extra lit points to hold on a vertex for a turn of `deg` degrees (T88):
+/// none under 30°, then one more per 30°, capped at [`CORNER_DWELL_MAX`].
+pub fn corner_dwell_for_turn(deg: f32) -> usize {
+    if !deg.is_finite() || deg < 30.0 {
+        0
+    } else {
+        ((deg / 30.0) as usize).min(CORNER_DWELL_MAX)
+    }
+}
+
+/// Per-vertex corner dwell counts for a polyline (index-aligned with its
+/// points). End points get none, except the closing vertex of a closed path.
+pub fn corner_points(pts: &[(f32, f32)]) -> Vec<usize> {
+    let n = pts.len();
+    let mut out = vec![0; n];
+    let turn = |a: (f32, f32), b: (f32, f32), c: (f32, f32)| {
+        let (ux, uy, vx, vy) = (b.0 - a.0, b.1 - a.1, c.0 - b.0, c.1 - b.1);
+        let (lu, lv) = ((ux * ux + uy * uy).sqrt(), (vx * vx + vy * vy).sqrt());
+        if lu < 1e-6 || lv < 1e-6 {
+            return 0.0;
+        }
+        ((ux * vx + uy * vy) / (lu * lv)).clamp(-1.0, 1.0).acos().to_degrees()
+    };
+    for i in 1..n.saturating_sub(1) {
+        out[i] = corner_dwell_for_turn(turn(pts[i - 1], pts[i], pts[i + 1]));
+    }
+    let closed = n >= 4 && (pts[0].0 - pts[n - 1].0).abs() < 1e-6 && (pts[0].1 - pts[n - 1].1).abs() < 1e-6;
+    if closed {
+        out[n - 1] = corner_dwell_for_turn(turn(pts[n - 2], pts[0], pts[1]));
+    }
+    out
+}
+
 /// Greedy nearest-neighbour drawing order (T81): from `start`, repeatedly take
 /// the undrawn path whose nearer end is closest, running it reversed when its
 /// last point is the nearer end. Returns `(index, reversed)`. Ties keep file
@@ -220,7 +257,11 @@ pub fn svg_show_frame(polylines: &[Polyline], budget: usize) -> Vec<LaserPoint> 
         .flat_map(|p| p.points.windows(2).map(|w| seg_len(w[0], w[1])))
         .sum::<f32>()
         .max(1e-6);
-    let lit_budget = budget.saturating_sub(paths.len() * (JUMP + 1)).max(paths.len() * 2);
+    // Corner dwell points come out of the lit budget, so the frame size holds.
+    let corner_total: usize = paths.iter().map(|p| corner_points(&p.points).iter().sum::<usize>()).sum();
+    let lit_budget = budget
+        .saturating_sub(paths.len() * (JUMP + 1) + corner_total)
+        .max(paths.len() * 2);
     let spacing = total / lit_budget as f32;
 
     let mut out = Vec::with_capacity(budget + 16);
@@ -249,12 +290,17 @@ pub fn svg_show_frame(polylines: &[Polyline], budget: usize) -> Vec<LaserPoint> 
         }
         let (r, g, b) = pl.color;
         out.push(LaserPoint::new(start.0, start.1, r, g, b, 65535));
-        for w in pts.windows(2) {
+        let dwell = corner_points(pts);
+        for (k, w) in pts.windows(2).enumerate() {
             let (a, c) = (w[0], w[1]);
             let n = (seg_len(a, c) / spacing).round().max(1.0) as usize;
             for s in 1..=n {
                 let t = s as f32 / n as f32;
                 out.push(LaserPoint::new(a.0 + (c.0 - a.0) * t, a.1 + (c.1 - a.1) * t, r, g, b, 65535));
+            }
+            // T88: hold the beam on a sharp vertex so the galvos reach it.
+            for _ in 0..dwell[k + 1] {
+                out.push(LaserPoint::new(c.0, c.1, r, g, b, 65535));
             }
         }
         pos = *pts.last().unwrap();
@@ -488,5 +534,39 @@ mod tests {
             assert_eq!(seen, (0..12).collect::<Vec<_>>(), "every path drawn once");
             assert!(jump_travel(&refs, &nn, (0.0, 0.0)) <= jump_travel(&refs, &file, (0.0, 0.0)) + 1e-4);
         }
+    }
+
+    #[test]
+    fn corner_dwell_holds_sharp_vertices_only() {
+        assert_eq!(corner_dwell_for_turn(0.0), 0);
+        assert_eq!(corner_dwell_for_turn(20.0), 0);
+        assert_eq!(corner_dwell_for_turn(90.0), 3);
+        assert_eq!(corner_dwell_for_turn(180.0), CORNER_DWELL_MAX);
+        assert_eq!(corner_dwell_for_turn(f32::NAN), 0);
+        // Straight line: no dwell anywhere.
+        assert_eq!(corner_points(&[(0.0, 0.0), (0.2, 0.0), (0.4, 0.0)]), vec![0, 0, 0]);
+        // Closed square: every corner, including the closing one, gets 3.
+        let sq = [(-0.4, -0.4), (0.4, -0.4), (0.4, 0.4), (-0.4, 0.4), (-0.4, -0.4)];
+        assert_eq!(corner_points(&sq), vec![0, 3, 3, 3, 3]);
+
+        // In a frame: the 90° vertex appears 1 + 3 times, the budget holds.
+        let frame = svg_show_frame(&[pl(&sq)], SVG_FRAME_POINTS);
+        let at = |x: f32, y: f32| frame.iter().filter(|p| p.r > 0 && (p.x - x).abs() < 1e-6 && (p.y - y).abs() < 1e-6).count();
+        assert_eq!(at(0.4, 0.4), 4, "corner held");
+        assert!(frame.len() <= SVG_FRAME_POINTS + 16, "{} points", frame.len());
+
+        // Never near the Show dwell guard: the longest run of identical lit
+        // points lasts well under 10 ms at 25 kpps.
+        let mut run = 1;
+        let mut longest = 1;
+        for w in frame.windows(2) {
+            if w[0].x == w[1].x && w[0].y == w[1].y && w[1].r > 0 {
+                run += 1;
+                longest = longest.max(run);
+            } else {
+                run = 1;
+            }
+        }
+        assert!(longest as f32 / 25_000.0 * 1000.0 < 1.0, "{longest} points held");
     }
 }
