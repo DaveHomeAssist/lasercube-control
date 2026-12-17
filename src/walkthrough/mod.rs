@@ -5,6 +5,7 @@
 pub mod http;
 pub mod pause;
 pub mod prompt;
+pub mod receipt;
 pub mod report;
 pub mod runner;
 pub mod spec;

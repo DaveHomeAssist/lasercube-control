@@ -1026,6 +1026,11 @@ impl Runner {
             }
             Err(e) => eprintln!("report.md not written: {e}"),
         }
+        // Safety receipt (T92): receipt.json + receipt.md, every run.
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        if let Err(e) = super::receipt::write(&self.s.evidence, super::receipt::local_pause_lines(&cwd)) {
+            eprintln!("receipt not written: {e}");
+        }
         if passed {
             Outcome::Passed
         } else {

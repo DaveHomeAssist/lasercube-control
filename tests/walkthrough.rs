@@ -693,16 +693,27 @@ fn venue_profile_runs_six_prechecks_in_the_simulator() {
             .output()
             .expect("run walkthrough");
         let tl = std::fs::read_to_string(ev.join("timeline.txt")).unwrap_or_default();
-        (out.status.code().unwrap_or(-1), tl)
+        (out.status.code().unwrap_or(-1), tl, ev)
     };
-    let (code_v, tl_v) = run("venue", 18_991);
+    let (code_v, tl_v, ev_v) = run("venue", 18_991);
     assert_eq!(code_v, 0, "{tl_v}");
     assert!(!tl_v.contains("--allow-usb"), "{tl_v}");
-    let (code_s, tl_s) = run("solo", 18_993);
+    let (code_s, tl_s, _) = run("solo", 18_993);
     assert_eq!(code_s, 0, "{tl_s}");
     let asks = |tl: &str| tl.lines().filter(|l| l.contains("ASK #")).count();
     assert_eq!(asks(&tl_v), asks(&tl_s) + 2, "venue adds exactly 2 checks");
     assert!(tl_v.contains("spotter") && tl_v.contains("beam zone"), "{tl_v}");
+    // T92: every run writes a safety receipt (JSON + Markdown) that round-trips.
+    let rj: lasercube_control::walkthrough::receipt::Receipt =
+        serde_json::from_slice(&std::fs::read(ev_v.join("receipt.json")).expect("receipt.json written")).expect("receipt parses");
+    assert_eq!(rj.result, "passed");
+    assert_eq!(rj.walkthrough, "venue-first-light");
+    assert_eq!(rj.checks.len(), asks(&tl_v));
+    assert!(rj.checks.iter().all(|c| !c.answer.is_empty()), "every check answered");
+    assert!(!rj.blackouts.is_empty(), "blackouts recorded");
+    assert_eq!(serde_json::from_str::<lasercube_control::walkthrough::receipt::Receipt>(&serde_json::to_string(&rj).unwrap()).unwrap(), rj);
+    let md = std::fs::read_to_string(ev_v.join("receipt.md")).expect("receipt.md written");
+    assert!(md.contains("🟢 PASSED") && md.contains("## Checks"), "{md}");
     // A profile and a file together is refused.
     let both = Command::new(BIN)
         .args(["walkthrough", "plan", "--profile", "solo"])

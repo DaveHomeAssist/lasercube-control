@@ -237,3 +237,7 @@ check as a preflight in another walkthrough, copy its `camera_check` step(s) in 
 
 In `--prompter window` the REMAIN cell counts the time estimate down live (`-m:ss`). It restarts at each new prompt.
 
+## Safety receipt (T92)
+
+Every run (dry runs too) writes `receipt.json` and `receipt.md` into its evidence folder, next to `report.md`. They hold the walkthrough, operator, mode, start and end UTC, result and reason, and every check with its question, answer, stage and answer time. They also hold each blackout with its time, the `/api/live` camera and relatch readings the runner logged, and any local PAUSED line found when the run ended. The JSON format is `lasercube-safety-receipt` v1 (`src/walkthrough/receipt.rs`).
+
