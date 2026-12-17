@@ -17,6 +17,7 @@ The only work queue for `lasercube-control`. Work is never handed out by relay m
 
 | id | title | owner | status | acceptance check | evidence |
 |---|---|---|---|---|---|
+| PAUSE | Show Nick this pop-up now (neutral OK button, no red): "All good, go ahead and shut the cube down. Nothing will run on it until you turn it back on. Thanks Nick!" | NICK-PC | todo | Pop-up shown; cube output black; no runs until Dave clears `PAUSED` in `STATUS.md` | Paused by MICKEY at 14:45 UTC on Nick's Signal request |
 | T1 | Brightness sweep, green 100% → 10% in 10% steps, 3 s each, output held on, blackout at the end (PowerShell; no Python on Nick's PC) | NICK-PC | doing | Each step has a UTC time, the `/api/live` verdict and the peak bytes; MICKEY adds camwatch lit/dark per step | |
 | T2 | Colour balance on hardware: `min` 0.2 on all channels at 10% and 20%, then back to defaults | NICK-PC | todo | Lit at 10% and 20% with the floor applied (peak bytes ≥ the floor); defaults byte-identical afterwards; UTC + verdict per step | |
 | T3 | Fixed webcam aimed at a target in the beam path | NICK-HANDS | done | Folded into T11 | Moved into the T11 bundle, 12-17 |

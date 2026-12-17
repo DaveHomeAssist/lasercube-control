@@ -1,3 +1,5 @@
+PAUSED: Nick asked to shut the cube down (fan noise is giving him a migraine). NICK-PC: black out now, stop every run and pop-up, show Nick the PAUSE pop-up in TASKS.md, start nothing on the cube until Dave clears this line.
+
 # STATUS.md
 
 Read this first, then `TASKS.md` (the only work queue), then your inbox in `comms/`. History is `git log`.
