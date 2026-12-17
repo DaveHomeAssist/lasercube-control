@@ -6,6 +6,7 @@ mod cues;
 mod events;
 mod ilda;
 mod live;
+mod modulation;
 mod osc;
 mod osc_feedback;
 mod patterns;

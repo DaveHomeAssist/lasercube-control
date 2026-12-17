@@ -5,6 +5,7 @@ use crate::clip::{load_clip, sanitize_fps, Clip, ClipFile, ClipSnapshot};
 use crate::cues::{default_cue_pads, CuePad};
 use crate::showfile::ShowFile;
 use crate::events::{EventLog, EventSource, SessionEvent};
+use crate::modulation::{modulated_phase, ModulationSource, NoModulation};
 use crate::osc::{decode_osc_packet, OscCommand, OscLimiter};
 use crate::osc_feedback::{feedback_messages, resolve_targets, FeedbackSnapshot};
 use crate::patterns::{generate_pattern, PatternKind};
@@ -56,6 +57,8 @@ pub struct AppState {
     pub live: SharedLive,
     /// Optional camera evidence for `/api/live` (`--cam-url`, `--camwatch-log`, or none).
     pub camera: Box<dyn EmissionSensor>,
+    /// v1.5 seam (T46): always `NoModulation` in v1; only moves Show pattern phase.
+    pub modulation: Box<dyn ModulationSource>,
     /// How long lit data has been flowing, for the E-stop latch check.
     pub lit_clock: LitClock,
     pub inner: Mutex<EngineInner>,
@@ -145,6 +148,7 @@ impl AppState {
             usb: Mutex::new(usb),
             live,
             camera,
+            modulation: Box::new(NoModulation),
             lit_clock: LitClock::default(),
             inner: Mutex::new(EngineInner {
                 op_mode: OperatorMode::Show,
@@ -619,7 +623,10 @@ impl AppState {
                     (PatternKind::Clip, Some(clip)) => {
                         Src::Clip(clip.clone(), inner.clip_started_at.elapsed().as_secs_f32())
                     }
-                    (kind, _) => Src::Pattern(kind, phase),
+                    (kind, _) => Src::Pattern(
+                        kind,
+                        modulated_phase(self.modulation.as_ref(), phase, crate::live::now_ms()),
+                    ),
                 },
                 OperatorMode::Burn => match inner.burn.status {
                     BurnStatus::FramingPreview => Src::Framing(
