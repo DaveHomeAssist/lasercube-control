@@ -409,6 +409,41 @@ async function goLive(page) {
       await page.evaluate(() => { document.getElementById('cbDetails').open = false; });
     }
 
+    // ---- T50: text contrast (WCAG AA) at the three sizes ----
+    {
+      const audit = () => {
+        const parse = c => { const m = c.match(/rgba?\(([^)]+)\)/); if (!m) return null; const p = m[1].split(/[ ,/]+/).filter(Boolean).map(Number); return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1]; };
+        const lum = ([r, g, b]) => { const f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+        const over = (top, bot) => { const a = top[3]; return [0, 1, 2].map(i => top[i] * a + bot[i] * (1 - a)).concat(1); };
+        const bgOf = el => { const stack = []; for (let a = el; a; a = a.parentElement) { const c = parse(getComputedStyle(a).backgroundColor); if (c && c[3] > 0) { stack.push(c); if (c[3] >= 1) break; } } let base = [5, 7, 10, 1]; for (let i = stack.length - 1; i >= 0; i--) base = over(stack[i], base); return base; };
+        const out = []; const seen = new Set();
+        const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        while (w.nextNode()) {
+          const t = w.currentNode; if (!t.textContent.trim()) continue;
+          const el = t.parentElement; if (seen.has(el)) continue; seen.add(el);
+          const cs = getComputedStyle(el); const r = el.getBoundingClientRect();
+          if (!r.width || cs.visibility === 'hidden' || +cs.opacity === 0 || r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth) continue;
+          let op = 1; for (let a = el; a; a = a.parentElement) op *= +getComputedStyle(a).opacity;
+          if (el.closest('[disabled]') || el.closest('[aria-disabled="true"]')) continue; // disabled controls are exempt
+          const bg = bgOf(el); let fg = parse(cs.color); fg = over([fg[0], fg[1], fg[2], fg[3] * op], bg);
+          const L1 = lum(fg), L2 = lum(bg); const ratio = (Math.max(L1, L2) + 0.05) / (Math.min(L1, L2) + 0.05);
+          const size = parseFloat(cs.fontSize), bold = +cs.fontWeight >= 700; const large = size >= 24 || (bold && size >= 18.66);
+          const need = large ? 3 : 4.5;
+          if (ratio < need) out.push({ el: (el.id ? '#' + el.id : el.tagName.toLowerCase() + '.' + [...el.classList].join('.')), text: t.textContent.trim().slice(0, 28), color: cs.color, ratio: +ratio.toFixed(2), need, size });
+        }
+        return out;
+      };
+      await page.evaluate(() => document.querySelectorAll('details').forEach(d => d.open = true));
+      for (const [w, h] of [[1440, 900], [375, 812], [2560, 720]]) {
+        await page.setViewportSize({ width: w, height: h });
+        await sleep(250);
+        const bad = await page.evaluate(audit);
+        check(`All visible text meets WCAG AA contrast at ${w}x${h}`, bad.length === 0,
+          bad.length ? `${bad.length}: ` + bad.slice(0, 4).map(x => `${x.el} "${x.text}" ${x.ratio}<${x.need}`).join('; ') : 'none below AA');
+      }
+      await page.setViewportSize({ width: 1440, height: 900 });
+    }
+
     // ---- T49: telemetry sparklines ----
     {
       await page.waitForTimeout(1600);
