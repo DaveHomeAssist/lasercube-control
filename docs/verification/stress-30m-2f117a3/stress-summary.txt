@@ -1,0 +1,1 @@
+[stress] DONE in 1800.01s | artnet=79200 (seen=True) | audio_onsets=3574 bpm=140.625 | midi_enabled=True midi_seen=True | frame_build_max=87us/4000us overruns=0 poll_errors=0 live_faults=0 unexpected_blackouts=0

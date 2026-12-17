@@ -1,0 +1,54 @@
+{
+  "duration_target_s": 1800.0,
+  "server_log": "docs/verification/stress-30m-2f117a3/server.log",
+  "artnet_packets": 79200,
+  "heartbeats": 7069,
+  "state_polls": 1790,
+  "frame_build_us_max": 87,
+  "frame_build_budget_us": 4000,
+  "frame_build_overruns": 0,
+  "poll_errors": 0,
+  "live_faults": 0,
+  "ring_free_min": null,
+  "ring_capacity": null,
+  "unexpected_blackouts": 0,
+  "dmx_signal_seen": true,
+  "midi_enabled": true,
+  "midi_signal_seen": true,
+  "audio_enabled": true,
+  "audio_onsets_final": 3574,
+  "audio_bpm_final": 140.625,
+  "safety_events": [
+    {
+      "id": 4,
+      "rev": 4,
+      "unix_ms": 1797528865512,
+      "t_secs": 0.008947334,
+      "source": "ui",
+      "kind": "blackout",
+      "message": "Blackout: show file loading",
+      "count": 1
+    },
+    {
+      "id": 6,
+      "rev": 6,
+      "unix_ms": 1797528865512,
+      "t_secs": 0.00985875,
+      "source": "ui",
+      "kind": "state",
+      "message": "ARMED (output still blanked)",
+      "count": 1
+    },
+    {
+      "id": 7,
+      "rev": 7,
+      "unix_ms": 1797528865513,
+      "t_secs": 0.010222,
+      "source": "ui",
+      "kind": "state",
+      "message": "LASER ON",
+      "count": 1
+    }
+  ],
+  "elapsed_s": 1800.01
+}
