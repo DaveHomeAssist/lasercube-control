@@ -2,6 +2,7 @@ mod patterns;
 mod probe;
 mod safety;
 mod server;
+mod usb_output;
 
 use clap::{Parser, Subcommand};
 

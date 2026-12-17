@@ -1,7 +1,8 @@
-//! Zero-dependency local HTTP operator server and watchdog thread.
+//! Zero-dependency local HTTP operator server, watchdog, and USB frame feeder.
 
 use crate::patterns::{generate_pattern, PatternKind};
 use crate::safety::{is_lit, SafetyConfig, SafetyFilter, SafetyTelemetrySnapshot, SharedSafety};
+use crate::usb_output::{UsbOutputManager, UsbStatusSnapshot};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -14,6 +15,7 @@ const WATCHDOG_TIMEOUT: Duration = Duration::from_millis(1500);
 pub struct AppState {
     pub safety: SharedSafety,
     pub allow_usb: bool,
+    pub usb: Mutex<UsbOutputManager>,
     pub inner: Mutex<EngineInner>,
 }
 
@@ -29,9 +31,12 @@ pub struct EngineInner {
 impl AppState {
     pub fn new(allow_usb: bool) -> Arc<Self> {
         let now = Instant::now();
+        let safety = SharedSafety::default();
+        let usb = UsbOutputManager::new(allow_usb, safety.clone());
         Arc::new(Self {
-            safety: SharedSafety::default(),
+            safety,
             allow_usb,
+            usb: Mutex::new(usb),
             inner: Mutex::new(EngineInner {
                 pattern: PatternKind::TestGrid,
                 pps: 25_000,
@@ -45,6 +50,9 @@ impl AppState {
 
     pub fn disarm_all(&self, reason: Option<&str>) {
         self.safety.disarm();
+        if let Ok(mut usb) = self.usb.lock() {
+            usb.disarm();
+        }
         let mut inner = self.inner.lock().unwrap();
         inner.unlock_ready = false;
         if let Some(r) = reason {
@@ -67,6 +75,7 @@ struct PreviewPoint {
 struct StateResponse {
     mode: &'static str,
     allow_usb: bool,
+    usb: UsbStatusSnapshot,
     armed: bool,
     unlock_ready: bool,
     watchdog_ok: bool,
@@ -95,21 +104,39 @@ struct UnlockUpdate {
 pub fn run_server(port: u16, allow_usb: bool) -> Result<(), Box<dyn std::error::Error>> {
     let state = AppState::new(allow_usb);
 
-    // Ctrl+C handler: always disarm cleanly before exit.
+    if allow_usb {
+        let mut usb = state.usb.lock().unwrap();
+        if let Err(e) = usb.connect(25_000) {
+            log::info!("USB not connected at startup ({e}); use Connect USB in the UI once plugged in");
+        }
+    }
+
+    // Ctrl+C handler: always disarm and stop USB cleanly before exit.
     {
         let s = state.clone();
         let _ = ctrlc::set_handler(move || {
-            log::warn!("Ctrl+C received — disarming and exiting");
+            log::warn!("Ctrl+C received — disarming and closing USB");
             s.disarm_all(Some("Ctrl+C shutdown"));
+            if let Ok(mut usb) = s.usb.lock() {
+                usb.disconnect();
+            }
             std::process::exit(0);
         });
     }
 
-    // Watchdog thread: auto-disarm if UI heartbeat stops while armed.
+    // Background 60 Hz frame feeder + safety watchdog thread.
     {
         let s = state.clone();
         std::thread::spawn(move || loop {
-            std::thread::sleep(Duration::from_millis(100));
+            std::thread::sleep(Duration::from_millis(16));
+
+            // 1. Check USB disconnect event -> force full disarm + clear unlock
+            let usb_disconnected = s.usb.lock().unwrap().take_disconnect_event();
+            if usb_disconnected {
+                s.disarm_all(Some("USB disconnected — auto-disarmed"));
+            }
+
+            // 2. Check UI heartbeat watchdog while armed
             if s.safety.is_armed() {
                 let expired = {
                     let inner = s.inner.lock().unwrap();
@@ -120,6 +147,25 @@ pub fn run_server(port: u16, allow_usb: bool) -> Result<(), Box<dyn std::error::
                     s.disarm_all(Some("Watchdog timeout (>1500ms without UI heartbeat)"));
                 }
             }
+
+            // 3. Feed latest frame to live USB session if connected
+            if s.allow_usb {
+                let (pattern, phase) = {
+                    let inner = s.inner.lock().unwrap();
+                    (
+                        inner.pattern,
+                        (inner.start_time.elapsed().as_secs_f32() * 0.25) % 1.0,
+                    )
+                };
+                let usb = s.usb.lock().unwrap();
+                if usb.status().connected {
+                    if s.safety.is_armed() {
+                        usb.send_frame(generate_pattern(pattern, phase));
+                    } else {
+                        usb.send_frame(vec![]);
+                    }
+                }
+            }
         });
     }
 
@@ -128,7 +174,11 @@ pub fn run_server(port: u16, allow_usb: bool) -> Result<(), Box<dyn std::error::
     println!("lasercube-control operator UI running at http://{addr}");
     println!(
         "Mode: {} | Default state: DISARMED | Press Ctrl+C to stop",
-        if allow_usb { "USB-ENABLED (explicit arm required)" } else { "SIMULATOR-ONLY" }
+        if allow_usb {
+            "USB-ENABLED (explicit two-step arm required)"
+        } else {
+            "SIMULATOR-ONLY"
+        }
     );
 
     for stream in listener.incoming() {
@@ -181,7 +231,12 @@ fn handle_connection(mut stream: TcpStream, state: &AppState) -> std::io::Result
     }
 
     match (method, path) {
-        ("GET", "/") => send_response(&mut stream, "200 OK", "text/html; charset=utf-8", INDEX_HTML.as_bytes()),
+        ("GET", "/") => send_response(
+            &mut stream,
+            "200 OK",
+            "text/html; charset=utf-8",
+            INDEX_HTML.as_bytes(),
+        ),
         ("GET", "/api/state") => {
             let json = serde_json::to_vec(&build_state_response(state)).unwrap_or_default();
             send_response(&mut stream, "200 OK", "application/json", &json)
@@ -191,13 +246,13 @@ fn handle_connection(mut stream: TcpStream, state: &AppState) -> std::io::Result
                 if let Some(cfg) = update.safety {
                     state.safety.set_config(cfg);
                 }
-                let cfg = state.safety.config();
                 let mut inner = state.inner.lock().unwrap();
                 if let Some(p) = update.pattern {
                     inner.pattern = p;
                 }
                 if let Some(pps) = update.pps {
-                    inner.pps = cfg.clamp_pps(pps, None);
+                    let clamped = state.usb.lock().unwrap().set_pps(pps);
+                    inner.pps = clamped;
                 }
             }
             let json = serde_json::to_vec(&build_state_response(state)).unwrap_or_default();
@@ -208,7 +263,8 @@ fn handle_connection(mut stream: TcpStream, state: &AppState) -> std::io::Result
                 let mut inner = state.inner.lock().unwrap();
                 inner.unlock_ready = req.unlock;
                 if !req.unlock {
-                    state.safety.disarm();
+                    drop(inner);
+                    state.disarm_all(None);
                 }
             }
             let json = serde_json::to_vec(&build_state_response(state)).unwrap_or_default();
@@ -226,13 +282,33 @@ fn handle_connection(mut stream: TcpStream, state: &AppState) -> std::io::Result
                 }
             };
             if can_arm {
-                state.safety.set_armed(true);
+                let usb_ok = state.usb.lock().unwrap().arm();
+                match usb_ok {
+                    Ok(()) => state.safety.set_armed(true),
+                    Err(e) => state.disarm_all(Some(&e)),
+                }
             }
             let json = serde_json::to_vec(&build_state_response(state)).unwrap_or_default();
             send_response(&mut stream, "200 OK", "application/json", &json)
         }
         ("POST", "/api/disarm") => {
             state.disarm_all(None);
+            let json = serde_json::to_vec(&build_state_response(state)).unwrap_or_default();
+            send_response(&mut stream, "200 OK", "application/json", &json)
+        }
+        ("POST", "/api/usb/connect") => {
+            state.disarm_all(None);
+            let pps = state.inner.lock().unwrap().pps;
+            if let Err(e) = state.usb.lock().unwrap().connect(pps) {
+                let mut inner = state.inner.lock().unwrap();
+                inner.last_watchdog_trip = Some(e);
+            }
+            let json = serde_json::to_vec(&build_state_response(state)).unwrap_or_default();
+            send_response(&mut stream, "200 OK", "application/json", &json)
+        }
+        ("POST", "/api/usb/disconnect") => {
+            state.disarm_all(None);
+            state.usb.lock().unwrap().disconnect();
             let json = serde_json::to_vec(&build_state_response(state)).unwrap_or_default();
             send_response(&mut stream, "200 OK", "application/json", &json)
         }
@@ -262,6 +338,8 @@ fn build_state_response(state: &AppState) -> StateResponse {
         )
     };
 
+    let usb = state.usb.lock().unwrap().status();
+
     let mut raw = generate_pattern(pattern, phase);
     let mut filter = SafetyFilter::new(state.safety.clone());
     filter.apply(&mut raw, pps);
@@ -288,8 +366,15 @@ fn build_state_response(state: &AppState) -> StateResponse {
         .collect();
 
     StateResponse {
-        mode: if state.allow_usb { "usb" } else { "simulator" },
+        mode: if state.allow_usb && usb.connected {
+            "usb-live"
+        } else if state.allow_usb {
+            "usb-idle"
+        } else {
+            "simulator"
+        },
         allow_usb: state.allow_usb,
+        usb,
         armed: state.safety.is_armed(),
         unlock_ready,
         watchdog_ok,
@@ -304,7 +389,12 @@ fn build_state_response(state: &AppState) -> StateResponse {
     }
 }
 
-fn send_response(stream: &mut TcpStream, status: &str, content_type: &str, body: &[u8]) -> std::io::Result<()> {
+fn send_response(
+    stream: &mut TcpStream,
+    status: &str,
+    content_type: &str,
+    body: &[u8],
+) -> std::io::Result<()> {
     let header = format!(
         "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
         body.len()
