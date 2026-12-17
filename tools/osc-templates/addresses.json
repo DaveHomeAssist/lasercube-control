@@ -13,6 +13,7 @@
     { "address": "/lasercube/cue/8", "args": "", "effect": "Cue pad 8: LASER Text" },
     { "address": "/lasercube/cue/9", "args": "", "effect": "Cue pad 9: Blank / Park" },
     { "address": "/lasercube/cue/10", "args": "", "effect": "Cue pad 10: Clip Player (plays the loaded .ild / .svg clip)" },
+    { "address": "/lasercube/cue/11", "args": "", "effect": "Cue pad 11: ILDA Test (built-in ILDA test pattern)" },
     { "address": "/lasercube/dimmer", "args": "f 0.0..1.0", "example": 0.25, "effect": "Master dimmer as a float (clamped to 0..1)" },
     { "address": "/lasercube/dimmer", "args": "i 0..100", "example": 25, "effect": "Master dimmer as a percent integer" },
     { "address": "/lasercube/mode", "args": "s show|burn", "example": "show", "effect": "Switch mode; always disarms first" },

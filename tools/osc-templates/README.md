@@ -16,11 +16,11 @@ Every address here is listed in [`addresses.json`](addresses.json). The test `os
 | Address | Argument | Effect |
 | --- | --- | --- |
 | `/lasercube/blackout` | none | Instant blackout and DISARM |
-| `/lasercube/cue/1` … `/lasercube/cue/10` | none | Select cue pad 1 to 10 (10 = Clip Player) |
+| `/lasercube/cue/1` … `/lasercube/cue/11` | none | Select cue pad 1 to 11 (10 = Clip Player, 11 = ILDA Test) |
 | `/lasercube/dimmer` | float `0.0`–`1.0`, or int `0`–`100` | Master dimmer |
 | `/lasercube/mode` | string `show` or `burn` | Switch mode (disarms first) |
 
-Cue pads: 1 Test Grid · 2 RGB Circle · 3 Horizon Fan · 4 Tunnel · 5 Liquid Sheet · 6 Hex Polygon · 7 RGB Bars · 8 LASER Text · 9 Blank / Park · 10 Clip Player.
+Cue pads: 1 Test Grid · 2 RGB Circle · 3 Horizon Fan · 4 Tunnel · 5 Liquid Sheet · 6 Hex Polygon · 7 RGB Bars · 8 LASER Text · 9 Blank / Park · 10 Clip Player · 11 ILDA Test.
 
 ## Bitfocus Companion, Stream Deck XL page (8 × 4)
 
@@ -33,8 +33,8 @@ row 1   CUE 1        CUE 2        CUE 3        CUE 4        CUE 5        DIM 10%
         Test Grid    RGB Circle   Horizon Fan  Tunnel       Liquid Sh.   f 0.10       f 0.25       (red)
 row 2   CUE 6        CUE 7        CUE 8        CUE 9        CUE 10       DIM 50%      DIM 100%     BLACKOUT
         Hex Polygon  RGB Bars     LASER Text   Blank/Park   Clip Player  f 0.50       f 1.00       (red)
-row 3   MODE SHOW    MODE BURN    (spare)      (spare)      (spare)      DIM 0%       (spare)      BLACKOUT
-        s show       s burn                                              f 0.00                    (red)
+row 3   MODE SHOW    MODE BURN    CUE 11       (spare)      (spare)      DIM 0%       (spare)      BLACKOUT
+        s show       s burn       ILDA Test                              f 0.00                    (red)
 row 4   STATE        DIMMER       USB          WATCHDOG     LAST EVENT   (spare)      (spare)      BLACKOUT
         feedback     feedback     feedback     feedback     feedback                               (red)
 ```
