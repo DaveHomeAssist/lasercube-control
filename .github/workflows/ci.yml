@@ -94,3 +94,36 @@ jobs:
             dist/${{ matrix.artifact }}.zip
           if-no-files-found: error
           retention-days: 30
+
+  ui-acceptance:
+    name: UI acceptance (simulator, Chromium)
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build debug binary (simulator; --allow-usb is never passed)
+        run: cargo build
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Playwright and Chromium
+        run: |
+          npm install --no-save --no-package-lock playwright@1
+          npx playwright install chromium
+
+      - name: Run UI acceptance
+        env:
+          LC_PORT: 28765
+          LC_OSC_PORT: 29000
+        run: node scripts/ui_acceptance.js
