@@ -18,9 +18,11 @@
 param(
   [string]$Ev = '',
   [switch]$DryRun,
-  [int]$PopupTimeoutSec = 300
+  [int]$PopupTimeoutSec = 300,
+  [string[]]$Phases = @('A', 'B', 'C', 'D', 'E', 'F')
 )
 $ErrorActionPreference = 'Stop'
+$Phases = @($Phases -split ',' | ForEach-Object { $_.Trim().ToUpper() } | Where-Object { $_ })
 $Repo = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $Exe = Join-Path $Repo 'target\release\lasercube-control.exe'
 $Probe = Join-Path $Repo 'target\release\examples\light_probe.exe'
@@ -46,6 +48,8 @@ function State { Invoke-RestMethod "$B/api/state" -TimeoutSec 3 }
 function Live { Invoke-RestMethod "$B/api/live" -TimeoutSec 3 }
 function Cfg { (Invoke-RestMethod "$B/api/config" -TimeoutSec 3).safety }
 function SetCfg([scriptblock]$edit) { $c = Cfg; & $edit $c; Post '/api/config' @{ safety = $c } | Out-Null }
+# camwatch only counts green-dominant pixels (G - max(R,B) >= 30), so every lit step it must judge is green-only.
+function Green { SetCfg { param($c) $c.color_balance.r.max = 0.0; $c.color_balance.b.max = 0.0 } }
 
 # ---- heartbeat on its own runspace thread, so blocking pop-ups never trip the watchdog ----
 $hbFlag = [hashtable]::Synchronized(@{ run = $true; pause = $false; last = [DateTime]::MinValue; url = "$B/api/heartbeat"; origin = $B })
@@ -155,7 +159,7 @@ function Run-Probe($variant, $secs, $why) {
   $t0 = Now
   if ($DryRun) { Note 'D' "probe $variant" $t0 "(dry run: skipped) $why"; return }
   $o = Join-Path $Ev "probe-$variant.txt"
-  & $Probe $variant $secs 128 white *> $o
+  & $Probe $variant $secs 128 green *> $o
   $lines = Get-Content $o | Where-Object { $_ -match 'opened|SET_OUTPUT|LIT START|IDLE|LIT END|panicked|not found' } | ForEach-Object { ($_ -replace '^\S+\s+', '').Trim() }
   Note 'D' "probe $variant" $t0 ("$why :: " + ($lines -join ' ; '))
 }
@@ -172,16 +176,20 @@ try {
 
   if (-not (GatePopup)) { throw 'gate not done: nothing fired' }
 
+  $hbFlag.pause = $false
+  Log "LASER ON -> $(LaserOn)"
+
   # ---------- A: sweep ----------
+  if ($Phases -contains 'A') {
   Mark 'start' 'A brightness sweep'
   SetCfg { param($c) $c.color_balance.r.max = 0.0; $c.color_balance.b.max = 0.0 }   # T1: green only (B restores all channels)
-  $hbFlag.pause = $false
-  Log "A  LASER ON -> $(LaserOn)"
   foreach ($lv in 1.0, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1) {
     Step 'A' ("sweep {0:P0}" -f $lv) 3 ([scriptblock]::Create("SetCfg { param(`$c) `$c.brightness_cap = $lv }"))
   }
 
+  }
   # ---------- B: T2 color balance ----------
+  if ($Phases -contains 'B') {
   Mark 'start' 'B color balance'
   foreach ($cap in 0.1, 0.2) {
     Step 'B' ("defaults @ {0:P0}" -f $cap) 4 ([scriptblock]::Create("SetCfg { param(`$c) `$c.brightness_cap = $cap; foreach (`$ch in 'r','g','b') { `$c.color_balance.`$ch.min = 0.0; `$c.color_balance.`$ch.max = 1.0; `$c.color_balance.`$ch.gamma = 1.0 } }"))
@@ -189,7 +197,10 @@ try {
   }
   Step 'B' 'defaults restored @ 50%' 3 { SetCfg { param($c) $c.brightness_cap = 0.5; foreach ($ch in 'r', 'g', 'b') { $c.color_balance.$ch.min = 0.0; $c.color_balance.$ch.max = 1.0; $c.color_balance.$ch.gamma = 1.0 } } }
 
+  }
   # ---------- C: v1 feature pass, output stays on ----------
+  if ($Phases -contains 'C') {
+  Green; SetCfg { param($c) $c.brightness_cap = 0.5 }
   Mark 'start' 'C feature pass'
   foreach ($id in 1..9) { Step 'C' "cue pad $id" 3 ([scriptblock]::Create("Post '/api/cue' '{""id"":$id}' | Out-Null")) $(if ($id -eq 9) { 'blank/park: expect dark, output still on' }) }
   $svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect x="20" y="20" width="60" height="60" fill="none" stroke="#ffffff"/><path d="M20 20 L80 80 M80 20 L20 80" stroke="#00ff00"/></svg>'
@@ -210,7 +221,9 @@ try {
   Step 'C' 'keep-out mask: centre square' 3 { SetCfg { param($c) $c.keep_out_masks = @(@{ label = 'session-test'; x_min = -0.4; x_max = 0.4; y_min = -0.4; y_max = 0.4 }) } } 'lit should drop'
   Step 'C' 'keep-out restored' 2 { SetCfg { param($c) $c.keep_out_masks = @() } }
 
+  }
   # ---------- D: re-latch probes, server stopped ----------
+  if ($Phases -contains 'D') {
   Mark 'start' 'D re-latch probes'
   Post '/api/cue' '{"id":9}' | Out-Null; Start-Sleep 1   # blank samples queued before the process ends
   $hbFlag.pause = $true
@@ -222,9 +235,12 @@ try {
   Start-Sleep 2
   Run-Probe 'off-on' 6 'R3 SET_OUTPUT(0) 3 s then SET_OUTPUT(1), lit 6 s'
 
+  }
   # ---------- E: reconnect, then turn-off features ----------
+  if ($Phases -contains 'E') {
   Mark 'start' 'E reconnect + blackout latencies'
   Start-Server; Set-HbTarget
+  Green
   Post '/api/cue' '{"id":1}' | Out-Null; SetCfg { param($c) $c.brightness_cap = 0.5 }
   $hbFlag.pause = $false
   Step 'E' 'R4 server reconnect + LASER ON 50%' 5 { Log "E  LASER ON -> $(LaserOn)" } 'connect sends SET_OUTPUT(0)'
@@ -244,28 +260,32 @@ try {
     Start-Sleep 2
   }
 
+  }
   # ---------- F: Nick, hands at the unit ----------
+  if ($Phases -contains 'F') {
+  Green
   Mark 'start' 'F USB replug, E-stop, burn framing'
   LaserOn | Out-Null; Start-Sleep 2
   Step 'F' 'grid ON before USB replug' 2 $null
   $r = Popup "USB TEST`n`nPull the USB cable out of the LaserCube.`nCount to 5.`nPlug it back in.`n`nThen click DONE." 'LaserCube session - step 2 of 4'
-  if ($r -ne 'Yes') { throw "USB step answered $r" }
+  if ($r -notin 'Yes', 'OK') { throw "USB step answered $r" }
   $t0 = Now; for ($i = 0; $i -lt 20 -and -not (Live).usb_connected; $i++) { try { Post '/api/usb/connect' '{}' | Out-Null } catch {}; Start-Sleep 2 }
   Note 'F' 'USB replugged' $t0 "usb_connected=$((Live).usb_connected)"
   Step 'F' 'R5 after replug: LASER ON (no GREEN)' 6 { LaserOn | Out-Null } 'camwatch: light back = replug does not latch'
   $r = Popup "E-STOP TEST`n`n1. If the light is OFF right now:`n   $ARM`n2. With the light ON, press the red E-stop IN.`n   The light must go out instantly.`n3. Pull the E-stop back OUT.`n`nThen click DONE." 'LaserCube session - step 3 of 4'
-  if ($r -ne 'Yes') { throw "E-stop step answered $r" }
+  if ($r -notin 'Yes', 'OK') { throw "E-stop step answered $r" }
   $t0 = Now; Blackout
   Post '/api/mode' '{"op_mode":"burn"}' | Out-Null
   Post '/api/burn' '{"gate_confirmed":true}' | Out-Null
   Post '/api/burn' '{"action":"framing"}' | Out-Null
   Note 'F' 'E-stop done; burn mode + framing queued' $t0 "state=$((State).output_state)"
   $r = Popup "LAST STEP: BURN FRAMING PREVIEW (no burning)`n`n$ARM`n`nThen click DONE. A dim outline shows for about 6 seconds, then it goes dark." 'LaserCube session - step 4 of 4'
-  if ($r -ne 'Yes') { throw "framing step answered $r" }
+  if ($r -notin 'Yes', 'OK') { throw "framing step answered $r" }
   Step 'F' 'burn framing preview (no job)' 6 { Log "F  LASER ON -> $(LaserOn)" } 'framing_power_cap applies'
   Blackout; Post '/api/burn' '{"action":"stop"}' | Out-Null; Post '/api/mode' '{"op_mode":"show"}' | Out-Null
   Log 'F  blackout, burn stopped, Show mode'
   Popup "ALL DONE. Thank you, Nick!`n`nTurn both keys OFF and press the E-stop IN." 'LaserCube session - finished' | Out-Null
+  }
 }
 catch { Log "STOPPED: $($_.Exception.Message)" }
 finally {
