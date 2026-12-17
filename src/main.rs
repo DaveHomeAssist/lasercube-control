@@ -53,6 +53,9 @@ enum Command {
         /// Local IPv4 interface to bind for DMX receive (default 0.0.0.0).
         #[arg(long = "dmx-bind", default_value = "0.0.0.0")]
         dmx_bind: std::net::Ipv4Addr,
+        /// Optional MIDI input port name (or substring) for v1.5 MIDI learn and clock (off by default).
+        #[arg(long = "midi-port", value_name = "NAME")]
+        midi_port: Option<String>,
     },
     /// Set, clear or show the structured PAUSE state (PAUSE.json: paused, set_at, set_by; no reason)
     Pause {
@@ -91,6 +94,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             dmx_universe,
             dmx_address,
             dmx_bind,
+            midi_port,
         } => {
             let dmx_cfg = match dmx {
                 Some(protocol) => {
@@ -119,6 +123,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 camwatch_log,
                 cam_url,
                 dmx_cfg,
+                midi_port,
             )
         }
         Command::Walkthrough { cmd } => std::process::exit(walkthrough::run_cli(cmd)),

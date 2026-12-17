@@ -28,6 +28,8 @@ pub enum EventSource {
     Osc,
     /// A DMX lighting console (Art-Net or sACN).
     Dmx,
+    /// A MIDI controller (midir).
+    Midi,
     /// The engine itself (startup, USB, shutdown).
     Engine,
     /// A safety watchdog (UI heartbeat or burn job).

@@ -9,6 +9,7 @@
 //! A clip loaded into the Clip Player cue is not part of the file.
 
 use crate::cues::CuePad;
+use crate::midi::{MidiMapping, MAX_MIDI_MAPPINGS};
 use crate::safety::SafetyConfig;
 use serde::{Deserialize, Serialize};
 
@@ -32,6 +33,9 @@ pub struct ShowFile {
     pub active_cue: usize,
     pub pps: u32,
     pub safety: SafetyConfig,
+    /// Optional v1.5 MIDI learn mappings saved alongside the show.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub midi_mappings: Vec<MidiMapping>,
 }
 
 impl ShowFile {
@@ -69,6 +73,17 @@ impl ShowFile {
         }
         self.name = self.name.trim().chars().take(80).collect();
         self.safety = self.safety.sanitized();
+        if self.midi_mappings.len() > MAX_MIDI_MAPPINGS {
+            return Err(format!(
+                "show file has {} MIDI mappings (max {MAX_MIDI_MAPPINGS})",
+                self.midi_mappings.len()
+            ));
+        }
+        let mut validated_midi = Vec::with_capacity(self.midi_mappings.len());
+        for m in self.midi_mappings {
+            validated_midi.push(m.validated()?);
+        }
+        self.midi_mappings = validated_midi;
         Ok(self)
     }
 
@@ -102,6 +117,7 @@ mod tests {
             active_cue: 1,
             pps: 25_000,
             safety: SafetyConfig::default(),
+            midi_mappings: Vec::new(),
         }
     }
 

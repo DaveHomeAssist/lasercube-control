@@ -7,6 +7,7 @@ pub mod dmx;
 pub mod events;
 pub mod ilda;
 pub mod live;
+pub mod midi;
 pub mod modulation;
 pub mod osc;
 pub mod osc_feedback;
