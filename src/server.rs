@@ -79,6 +79,8 @@ pub struct AppState {
     pub midi: Arc<Mutex<crate::midi::MidiEngine>>,
     /// v1.5 Audio-reactive telemetry (T110; off unless `--audio` is passed).
     pub audio: crate::audio::SharedAudio,
+    /// v1.5 Unified external-input status tracker for `/api/state.inputs` (T112).
+    pub inputs: Mutex<InputsTracker>,
     /// How long lit data has been flowing, for the E-stop latch check.
     pub lit_clock: LitClock,
     pub inner: Mutex<EngineInner>,
@@ -187,6 +189,7 @@ impl AppState {
             modulation: Box::new(NoModulation),
             midi: Arc::new(Mutex::new(crate::midi::MidiEngine::default())),
             audio: crate::audio::SharedAudio::default(),
+            inputs: Mutex::new(InputsTracker::default()),
             lit_clock: LitClock::default(),
             inner: Mutex::new(EngineInner {
                 op_mode: OperatorMode::Show,
@@ -619,6 +622,41 @@ impl AppState {
         }
     }
 
+    /// Snapshot of `/api/state.inputs` for DMX, MIDI, and audio (T112).
+    pub fn inputs_snapshot(&self) -> InputsSnapshot {
+        let now = crate::live::now_ms();
+        let tracker = self.inputs.lock().unwrap().clone();
+        let mapping_count = self.midi.lock().unwrap().mappings.len();
+        let audio_snap = self.audio.snapshot();
+        let age = |ts: Option<u64>| ts.map(|t| now.saturating_sub(t));
+        InputsSnapshot {
+            dmx: DmxInputSnapshot {
+                enabled: tracker.dmx_enabled,
+                source: tracker.dmx_source,
+                signal_age_ms: age(tracker.dmx_last_signal_ms),
+                gain: self.safety.dmx_gain(),
+                last_loss_event: tracker.dmx_last_loss,
+            },
+            midi: MidiInputSnapshot {
+                enabled: tracker.midi_enabled,
+                source: tracker.midi_source,
+                signal_age_ms: age(tracker.midi_last_signal_ms),
+                gain: self.safety.midi_gain(),
+                mapping_count,
+                last_loss_event: tracker.midi_last_loss,
+            },
+            audio: AudioInputSnapshot {
+                enabled: tracker.audio_enabled,
+                source: tracker.audio_source,
+                signal_age_ms: age(tracker.audio_last_signal_ms),
+                gain: self.safety.audio_gain(),
+                bpm: audio_snap.bpm,
+                onsets: audio_snap.onset_seq,
+                last_loss_event: tracker.audio_last_loss,
+            },
+        }
+    }
+
     /// Snapshot of live USB telemetry enriched with active color balance and
     /// optional camera evidence (latch check included).
     pub fn live_snapshot(&self) -> LiveTelemetry {
@@ -956,6 +994,59 @@ pub fn spawn_watchdog(state: Arc<AppState>) -> std::thread::JoinHandle<()> {
     })
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct InputsTracker {
+    pub dmx_enabled: bool,
+    pub dmx_source: Option<String>,
+    pub dmx_last_signal_ms: Option<u64>,
+    pub dmx_last_loss: Option<String>,
+    pub midi_enabled: bool,
+    pub midi_source: Option<String>,
+    pub midi_last_signal_ms: Option<u64>,
+    pub midi_last_loss: Option<String>,
+    pub audio_enabled: bool,
+    pub audio_source: Option<String>,
+    pub audio_last_signal_ms: Option<u64>,
+    pub audio_last_loss: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct DmxInputSnapshot {
+    pub enabled: bool,
+    pub source: Option<String>,
+    pub signal_age_ms: Option<u64>,
+    pub gain: f32,
+    pub last_loss_event: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct MidiInputSnapshot {
+    pub enabled: bool,
+    pub source: Option<String>,
+    pub signal_age_ms: Option<u64>,
+    pub gain: f32,
+    pub mapping_count: usize,
+    pub last_loss_event: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct AudioInputSnapshot {
+    pub enabled: bool,
+    pub source: Option<String>,
+    pub signal_age_ms: Option<u64>,
+    pub gain: f32,
+    pub bpm: Option<f32>,
+    pub onsets: u64,
+    pub last_loss_event: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct InputsSnapshot {
+    pub dmx: DmxInputSnapshot,
+    pub midi: MidiInputSnapshot,
+    pub audio: AudioInputSnapshot,
+}
+
 #[derive(Serialize)]
 struct PreviewPoint {
     x: f32,
@@ -1004,6 +1095,8 @@ struct StateResponse {
     burn: BurnSnapshot,
     /// T107 tap-tempo clock (timing only).
     tempo: TempoSnapshot,
+    /// T112 unified DMX / MIDI / audio input telemetry block.
+    inputs: InputsSnapshot,
     clip: Option<ClipSnapshot>,
     clip_frame: usize,
     point_count: usize,
@@ -1973,6 +2066,7 @@ fn build_state_response(state: &AppState) -> StateResponse {
         telemetry: state.safety.telemetry(),
         burn: inner.burn.snapshot_with(burn_pass_secs),
         tempo: inner.tempo.snapshot(crate::live::now_ms()),
+        inputs: state.inputs_snapshot(),
         clip: inner.clip.as_ref().map(|c| c.snapshot()),
         clip_frame: inner
             .clip

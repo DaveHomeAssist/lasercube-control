@@ -389,11 +389,16 @@ impl MidiEngine {
 
 /// Apply MIDI actions to `AppState`. Never arms, never turns LASER ON, never writes `SafetyConfig`.
 pub fn apply_midi_actions(state: &AppState, actions: &[MidiAction]) {
+    let now = crate::live::now_ms();
+    if !actions.is_empty() {
+        state.inputs.lock().unwrap().midi_last_signal_ms = Some(now);
+    }
     for action in actions {
         match action {
             MidiAction::SelectCue(id) => state.trigger_cue_by(EventSource::Midi, *id),
             MidiAction::Blackout(reason) => {
                 state.safety.set_midi_gain(0.0);
+                state.inputs.lock().unwrap().midi_last_loss = Some(reason.clone());
                 state.blackout_by(EventSource::Midi, Some(reason));
             }
             MidiAction::SetGain(g) => state.safety.set_midi_gain(*g),
@@ -446,6 +451,11 @@ pub fn spawn_midi_listener(
                         (),
                     ) {
                         Ok(c) => {
+                            {
+                                let mut inp = state.inputs.lock().unwrap();
+                                inp.midi_enabled = true;
+                                inp.midi_source = Some(resolved.clone());
+                            }
                             state.log_event(
                                 EventSource::Midi,
                                 "midi",
@@ -460,11 +470,9 @@ pub fn spawn_midi_listener(
                     }
                 }
                 (Some(prev), None) => {
-                    state.log_event(
-                        EventSource::Midi,
-                        "midi",
-                        format!("MIDI LOST: {prev} (waiting for reconnect)"),
-                    );
+                    let msg = format!("MIDI LOST: {prev} (waiting for reconnect)");
+                    state.inputs.lock().unwrap().midi_last_loss = Some(msg.clone());
+                    state.log_event(EventSource::Midi, "midi", msg);
                     _conn = None;
                     connected_port = None;
                 }

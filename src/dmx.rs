@@ -599,12 +599,22 @@ impl DmxProcessor {
 
 /// Apply DMX actions to `AppState`. Never arms, never turns LASER ON, never writes `SafetyConfig`.
 pub fn apply_dmx_actions(state: &AppState, actions: &[DmxAction]) {
+    let now = crate::live::now_ms();
     for action in actions {
         match action {
-            DmxAction::SetGain(g) => state.safety.set_dmx_gain(*g),
-            DmxAction::SelectCue(id) => state.trigger_cue_by(EventSource::Dmx, *id),
+            DmxAction::SetGain(g) => {
+                state.safety.set_dmx_gain(*g);
+                if *g > 0.0 {
+                    state.inputs.lock().unwrap().dmx_last_signal_ms = Some(now);
+                }
+            }
+            DmxAction::SelectCue(id) => {
+                state.inputs.lock().unwrap().dmx_last_signal_ms = Some(now);
+                state.trigger_cue_by(EventSource::Dmx, *id);
+            }
             DmxAction::BlackoutDisarm(reason) => {
                 state.safety.set_dmx_gain(0.0);
+                state.inputs.lock().unwrap().dmx_last_loss = Some(reason.clone());
                 state.blackout_by(EventSource::Dmx, Some(reason));
             }
         }
@@ -637,6 +647,11 @@ pub fn spawn_dmx_receiver(state: Arc<AppState>, cfg: DmxConfig) -> Result<std::t
     let universe = cfg.universe;
     let protocol = cfg.protocol;
     let start_address = cfg.start_address;
+    {
+        let mut inp = state.inputs.lock().unwrap();
+        inp.dmx_enabled = true;
+        inp.dmx_source = Some(format!("{protocol:?} u{universe} a{start_address}"));
+    }
     state.log_event(
         EventSource::Dmx,
         "dmx",

@@ -410,6 +410,15 @@ impl AudioAnalyzer {
 pub fn apply_audio_snapshot(state: &AppState, snap: &AudioSnapshot) {
     state.safety.set_audio_gain(snap.gain);
     state.audio.publish(snap);
+    let mut inp = state.inputs.lock().unwrap();
+    if snap.active {
+        inp.audio_enabled = true;
+    }
+    if !snap.silent && snap.gain > 0.0 {
+        inp.audio_last_signal_ms = Some(crate::live::now_ms());
+    } else if snap.silent {
+        inp.audio_last_loss = Some("Audio silence (fail dark)".to_string());
+    }
 }
 
 /// Open a `cpal` input stream (mic, virtual cable, or system loopback if
@@ -450,6 +459,11 @@ pub fn spawn_audio_capture(
 
             // Start dark until audio arrives.
             state.safety.set_audio_gain(0.0);
+            {
+                let mut inp = state.inputs.lock().unwrap();
+                inp.audio_enabled = true;
+                inp.audio_source = Some(resolved_name.clone());
+            }
             state.log_event(
                 EventSource::Audio,
                 "audio",
@@ -460,12 +474,10 @@ pub fn spawn_audio_capture(
             let err_state = state.clone();
             let err_fn = move |err: cpal::StreamError| {
                 err_state.safety.set_audio_gain(0.0);
-                log::warn!("AUDIO LOST (fail dark): {err}");
-                err_state.log_event(
-                    EventSource::Audio,
-                    "audio",
-                    format!("AUDIO LOST (fail dark): {err}"),
-                );
+                let msg = format!("AUDIO LOST (fail dark): {err}");
+                err_state.inputs.lock().unwrap().audio_last_loss = Some(msg.clone());
+                log::warn!("{msg}");
+                err_state.log_event(EventSource::Audio, "audio", msg);
             };
 
             let stream = match supported.sample_format() {
