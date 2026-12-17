@@ -169,6 +169,88 @@ jobs:
 
           Compress-Archive -Path $stage -DestinationPath "dist/${{ matrix.artifact }}.zip" -Force
 
+      - name: Smoke test macOS DMG .app bundle (simulator)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          MNT="$(mktemp -d /tmp/lasercube-dmg-smoke.XXXXXX)"
+          SERVER_PID=""
+          cleanup() {
+            if [[ -n "$SERVER_PID" ]] && kill -0 "$SERVER_PID" 2>/dev/null; then
+              kill "$SERVER_PID" 2>/dev/null || true
+              wait "$SERVER_PID" 2>/dev/null || true
+            fi
+            hdiutil detach "$MNT" -force >/dev/null 2>&1 || true
+            rm -rf "$MNT"
+          }
+          trap cleanup EXIT
+
+          hdiutil attach -nobrowse -readonly -mountpoint "$MNT" "dist/${{ matrix.artifact }}.dmg"
+          APP="$MNT/LaserCube Control.app"
+          test -x "$APP/Contents/MacOS/lasercube-control"
+          test -x "$APP/Contents/MacOS/launch"
+          codesign --verify --deep --strict "$APP"
+
+          "$APP/Contents/MacOS/lasercube-control" serve --port 18765 --osc-port 19000 >/tmp/lasercube-smoke.log 2>&1 &
+          SERVER_PID=$!
+
+          BODY=""
+          for _ in $(seq 1 40); do
+            if BODY="$(curl -fsS -m 2 http://127.0.0.1:18765/api/state 2>/dev/null)"; then
+              break
+            fi
+            sleep 0.15
+          done
+          if [[ -z "$BODY" ]]; then
+            echo "ERROR: /api/state did not respond"
+            cat /tmp/lasercube-smoke.log || true
+            exit 1
+          fi
+          echo "$BODY" | grep -q '"output_state":"disarmed"'
+          echo "$BODY" | grep -q '"allow_usb":false'
+          echo "macOS DMG .app smoke test OK (DISARMED simulator)"
+
+      - name: Smoke test Windows portable zip (simulator)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $smokeDir = Join-Path $PWD 'dist/smoke-win'
+          if (Test-Path $smokeDir) { Remove-Item -Recurse -Force $smokeDir }
+          Expand-Archive -Path "dist/${{ matrix.artifact }}.zip" -DestinationPath $smokeDir -Force
+
+          $inner = Join-Path $smokeDir "${{ matrix.artifact }}"
+          $exe = Join-Path $inner 'lasercube-control.exe'
+          $cmd = Join-Path $inner 'Launch LaserCube Control.cmd'
+          if (-not (Test-Path $exe)) { throw "Missing $exe in zip" }
+          if (-not (Test-Path $cmd)) { throw "Missing $cmd in zip" }
+
+          $proc = Start-Process -FilePath $exe -ArgumentList 'serve','--port','18765','--osc-port','19000' -WorkingDirectory $inner -NoNewWindow -PassThru
+          try {
+            $resp = $null
+            for ($i = 0; $i -lt 40; $i++) {
+              try {
+                $resp = Invoke-WebRequest -Uri 'http://127.0.0.1:18765/api/state' -UseBasicParsing -TimeoutSec 2
+                if ($resp.StatusCode -eq 200) { break }
+              } catch {
+                Start-Sleep -Milliseconds 150
+              }
+            }
+            if (-not $resp -or $resp.StatusCode -ne 200) {
+              throw '/api/state did not respond with HTTP 200'
+            }
+            $state = $resp.Content | ConvertFrom-Json
+            if ($state.output_state -ne 'disarmed') { throw "Expected output_state=disarmed, got $($state.output_state)" }
+            if ($state.allow_usb -ne $false) { throw "Expected allow_usb=false, got $($state.allow_usb)" }
+            Write-Host 'Windows portable zip smoke test OK (DISARMED simulator)'
+          } finally {
+            if ($proc -and -not $proc.HasExited) {
+              Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            }
+            Remove-Item -Recurse -Force $smokeDir -ErrorAction SilentlyContinue
+          }
+
       - name: Upload build archive
         uses: actions/upload-artifact@v4
         with:
