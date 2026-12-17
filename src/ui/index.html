@@ -154,6 +154,16 @@
     transition: width 160ms var(--ease);
   }
   .meter.over > i { background: repeating-linear-gradient(135deg, #fff 0 4px, #9aa5b5 4px 8px); }
+  .unit.sim span:first-child { color: var(--amber); }
+  .telemetry .v.warn b { color: var(--amber); }
+  .c-osc.warn { box-shadow: inset 0 -2px 0 var(--amber); }
+  .floor-badge {
+    margin: 4px 0 2px; padding: 4px 8px; border: 1px solid var(--amber); border-radius: 3px;
+    background: var(--amber-dim); color: var(--amber);
+    font-family: var(--cond); font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+  }
+  .floor-badge[hidden], .pill-floor[hidden] { display: none; }
+  .pill-floor { color: var(--amber); border-color: var(--amber); background: var(--amber-dim); }
   .unit {
     margin-left: auto;
     display: flex; flex-direction: column; justify-content: center; align-items: flex-end;
@@ -531,6 +541,7 @@
     </div>
     <div class="badges">
       <span id="modePill" class="pill pill-sim">SIMULATOR</span>
+      <span id="floorPill" class="pill pill-floor" title="Colour-balance min floor is above 0: lit channels can exceed the master dimmer" hidden>FLOOR</span>
       <span id="statePill" class="pill pill-disarmed" role="status" aria-live="polite">DISARMED</span>
     </div>
     <div class="telemetry">
@@ -552,9 +563,9 @@
       <div class="cell c-zone"><span class="label">Zone / Dwell</span><span class="v"><b id="hudClip">0</b><small>/</small> <b id="hudDwell">0</b></span></div>
       <div class="cell c-mask"><span class="label">Mask Blk</span><span class="v"><b id="hudMask">0</b></span></div>
     </div>
-    <div class="unit">
-      <span>UNIT LC207200086</span>
-      <span>FW 3.7 · RING 768</span>
+    <div class="unit" id="unitBox" title="What the console is driving: the simulator, or the USB cube the engine actually connected to">
+      <span id="unitLine1">SIMULATOR</span>
+      <span id="unitLine2">NO HARDWARE</span>
     </div>
   </header>
 
@@ -665,6 +676,7 @@
           <h2>Output &amp; Safety Filter <span class="hint">Post-filter preview</span></h2>
           <div class="field">
             <div class="row"><label for="dimmer">Master Dimmer</label><span class="mono" id="dimVal">10%</span></div>
+            <div class="floor-badge" id="floorBadge" role="status" aria-live="polite" hidden></div>
             <input id="dimmer" type="range" min="0" max="100" value="10" />
           </div>
           <div class="field">
@@ -1263,10 +1275,41 @@ function render() {
   document.getElementById('wdStat').textContent = s.watchdog_ok ? 'OK' : 'TRIP';
   const oscEl = document.getElementById('oscStat');
   const fb = s.osc_feedback || [];
-  oscEl.textContent = (s.osc_listening ? s.osc_port : 'OFF') + (fb.length ? ' ⇄' : '');
-  oscEl.parentElement.parentElement.title = fb.length
+  const oscFailed = !s.osc_listening && !!s.osc_error;
+  oscEl.textContent = (s.osc_listening ? s.osc_port : oscFailed ? 'BIND FAIL' : 'OFF') + (fb.length ? ' ⇄' : '');
+  oscEl.parentElement.classList.toggle('warn', oscFailed);
+  oscEl.parentElement.parentElement.classList.toggle('warn', oscFailed);
+  oscEl.parentElement.parentElement.title = oscFailed
+    ? `${s.osc_error} · OSC cues, blackout, dimmer and mode are NOT being received`
+    : fb.length
     ? `OSC in on udp ${s.osc_port} · status feedback to ${fb.join(', ')}`
     : `OSC in on udp ${s.osc_port} · no status feedback (start with --osc-feedback HOST:PORT)`;
+
+  // Header unit box: never claim hardware the engine is not driving.
+  const unitBox = document.getElementById('unitBox');
+  const isSim = s.mode === 'simulator';
+  unitBox.classList.toggle('sim', isSim);
+  if (isSim) {
+    document.getElementById('unitLine1').textContent = 'SIMULATOR';
+    document.getElementById('unitLine2').textContent = 'NO HARDWARE';
+  } else {
+    const lv = s.live || {};
+    document.getElementById('unitLine1').textContent =
+      s.usb && s.usb.connected ? (s.usb.device_name || 'LASERCUBE USB') : 'USB · NOT CONNECTED';
+    document.getElementById('unitLine2').textContent =
+      `FW ${lv.firmware || '-'} · RING ${lv.ring_capacity || '-'}`;
+  }
+
+  // Colour-balance floor: a min above 0 lifts every lit channel to at least that
+  // level, so the master dimmer is no longer a hard power cap.
+  const cb = s.safety && s.safety.color_balance;
+  const floors = cb ? [['R', cb.r.min], ['G', cb.g.min], ['B', cb.b.min]].filter(([, m]) => m > 0) : [];
+  const fbEl = document.getElementById('floorBadge');
+  fbEl.hidden = floors.length === 0;
+  document.getElementById('floorPill').hidden = floors.length === 0;
+  fbEl.textContent = floors.length
+    ? `Colour floor ${floors.map(([c, m]) => `${c} ${Math.round(m * 100)}%`).join(' · ')} · dimmer is not a hard cap`
+    : '';
   if (typeof s.events_rev === 'number' && s.events_rev > logRev) pollEvents();
   document.getElementById('eventMsg').textContent = s.last_event || '';
 

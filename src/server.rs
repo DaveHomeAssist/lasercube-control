@@ -105,6 +105,8 @@ pub struct EngineInner {
     pub burn_tick_at: Instant,
     pub last_event: Option<String>,
     pub osc_listening: bool,
+    /// Why the OSC receiver is not listening (bind failure), shown in the UI.
+    pub osc_error: Option<String>,
     /// Loaded `.ild` / `.svg` clip for the Show Mode player.
     pub clip: Option<Arc<Clip>>,
     /// Clip playback clock (restarted on Play / cue).
@@ -152,6 +154,7 @@ impl AppState {
                 burn_tick_at: now,
                 last_event: None,
                 osc_listening: false,
+                osc_error: None,
                 clip: None,
                 clip_started_at: now,
             }),
@@ -704,6 +707,7 @@ struct StateResponse {
     watchdog_ok: bool,
     osc_port: u16,
     osc_listening: bool,
+    osc_error: Option<String>,
     osc_feedback: Vec<String>,
     events_rev: u64,
     last_event: Option<String>,
@@ -856,7 +860,9 @@ pub fn run_server(
                 }
                 Err(e) => {
                     log::warn!("OSC bind failed on {bind_addr}: {e}");
-                    s.log_event(EventSource::Engine, "engine", format!("OSC receiver failed to bind {bind_addr}: {e}"));
+                    let msg = format!("OSC receiver failed to bind {bind_addr}: {e}");
+                    s.inner.lock().unwrap().osc_error = Some(msg.clone());
+                    s.log_event(EventSource::Engine, "engine", msg);
                 }
             }
         });
@@ -1452,6 +1458,7 @@ fn build_state_response(state: &AppState) -> StateResponse {
         watchdog_ok: state.heartbeat_age() <= WATCHDOG_TIMEOUT,
         osc_port: state.osc_port,
         osc_listening: inner.osc_listening,
+        osc_error: inner.osc_error.clone(),
         osc_feedback,
         events_rev,
         last_event: inner.last_event.clone(),
@@ -1847,6 +1854,18 @@ mod tests {
         let anything = headers(Some("evil.example"), Some("https://example.com"), Some("text/plain"));
         assert!(check_request("POST", "/api/disarm", &anything, PORT, &[]).is_ok());
         assert!(check_request("POST", "/api/disarm", &RequestHeaders::default(), PORT, &[]).is_ok());
+    }
+
+    #[test]
+    fn state_reports_osc_bind_failure() {
+        let state = AppState::new(false, 0);
+        let v = serde_json::to_value(build_state_response(&state)).unwrap();
+        assert_eq!(v["osc_error"], serde_json::Value::Null);
+        assert_eq!(v["osc_listening"], false);
+        state.inner.lock().unwrap().osc_error =
+            Some("OSC receiver failed to bind 127.0.0.1:9000: Address already in use".into());
+        let v = serde_json::to_value(build_state_response(&state)).unwrap();
+        assert!(v["osc_error"].as_str().unwrap().contains("failed to bind"));
     }
 
     #[test]

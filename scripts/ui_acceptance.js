@@ -68,6 +68,54 @@ async function goLive(page) {
     await page.goto(BASE);
     await page.waitForFunction(() => document.getElementById('statePill').textContent.length > 0);
 
+    // ---- Honesty: simulator header, colour-balance floor badge, OSC bind failure ----
+    {
+      const unit = await page.evaluate(() => [
+        document.getElementById('unitLine1').textContent, document.getElementById('unitLine2').textContent,
+      ].join(' / '));
+      check('Header says SIMULATOR, not the unit serial/firmware', /SIMULATOR/.test(unit) && !/LC207200086|FW 3\.7/.test(unit), unit);
+
+      const badgeHidden = () => page.evaluate(() => document.getElementById('floorBadge').hidden);
+      check('Colour-floor badge hidden at default balance', await badgeHidden());
+      const cfg0 = (await state(page)).safety;
+      const withFloor = JSON.parse(JSON.stringify(cfg0));
+      withFloor.color_balance.b.min = 0.12;
+      await api(page, 'POST', '/api/config', { safety: withFloor });
+      await page.waitForFunction(() => !document.getElementById('floorBadge').hidden, null, { timeout: 3000 }).catch(() => {});
+      const badge = await page.evaluate(() => ({ hidden: document.getElementById('floorBadge').hidden, text: document.getElementById('floorBadge').textContent }));
+      check('Colour-floor badge shows when a min floor is above 0', !badge.hidden && /B 12%/.test(badge.text) && /not a hard cap/i.test(badge.text), badge.text);
+      check('Header FLOOR pill shows when a min floor is above 0', await page.evaluate(() => !document.getElementById('floorPill').hidden));
+      await api(page, 'POST', '/api/config', { safety: cfg0 });
+      await page.waitForFunction(() => document.getElementById('floorBadge').hidden, null, { timeout: 3000 }).catch(() => {});
+      check('Colour-floor badge clears when the floor returns to 0', await badgeHidden());
+      check('Header FLOOR pill clears when the floor returns to 0', await page.evaluate(() => document.getElementById('floorPill').hidden));
+
+      const oscOk = await page.evaluate(() => document.getElementById('oscStat').textContent);
+      check('OSC cell shows the port when listening', oscOk.startsWith(String(OSC_PORT)), oscOk);
+
+      // A second engine whose OSC port is already taken must say so in the strip.
+      const dgram = require('dgram');
+      const blocker = dgram.createSocket('udp4');
+      const P2 = PORT + 1, OSC2 = OSC_PORT + 1;
+      await new Promise((res, rej) => blocker.bind(OSC2, '127.0.0.1', res).on('error', rej));
+      const srv2 = spawn(BIN, ['serve', '--port', String(P2), '--osc-port', String(OSC2)], { stdio: 'ignore', env: { ...process.env, RUST_LOG: 'warn' } });
+      try {
+        await sleep(700);
+        const p2 = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+        await p2.goto(`http://127.0.0.1:${P2}`);
+        await p2.waitForFunction(() => /BIND FAIL/.test(document.getElementById('oscStat').textContent), null, { timeout: 3000 }).catch(() => {});
+        const o = await p2.evaluate(() => {
+          const b = document.getElementById('oscStat');
+          return { text: b.textContent, warn: b.parentElement.classList.contains('warn'), title: b.parentElement.parentElement.title };
+        });
+        check('OSC bind failure shows in the telemetry strip', /BIND FAIL/.test(o.text) && o.warn && /failed to bind/.test(o.title), `${o.text} · ${o.title}`);
+        await p2.close();
+      } finally {
+        srv2.kill('SIGINT');
+        blocker.close();
+      }
+    }
+
     // ---- Gap 1: Esc blacks out from every focus, including the Burn SVG textarea ----
     await api(page, 'POST', '/api/mode', { op_mode: 'burn' });
     await sleep(150);
