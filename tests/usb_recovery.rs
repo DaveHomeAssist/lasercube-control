@@ -273,8 +273,9 @@ impl EmissionSensor for FakeEmissionSensor {
 fn new_test_app(cube: Arc<Mutex<FakeCubeState>>) -> Arc<AppState> {
     let sensor = Box::new(FakeEmissionSensor { cube });
     let state = AppState::with_camera(true, 0, sensor);
-    // Use an isolated temp dir so any PAUSED file in the workspace never interferes.
-    *state.pause_dir.lock().unwrap() = Some(std::env::temp_dir());
+    // Use an isolated (empty, never created) dir so no PAUSED file or STATUS.md,
+    // in the workspace or the shared temp dir, ever interferes.
+    *state.pause_dir.lock().unwrap() = Some(std::env::temp_dir().join("lc-usb-recovery-no-pause-flag"));
     // Use TestGrid at 25 kpps so frames contain many lit points under load.
     {
         let mut inner = state.inner.lock().unwrap();
@@ -313,6 +314,13 @@ fn arm_and_laser_on(state: &Arc<AppState>) {
     state.laser_on_by(EventSource::Ui);
 }
 
+/// T141: deadline for "this must happen" waits. Generous for a loaded 3- or
+/// 4-core CI runner; a passing wait returns as soon as its condition holds.
+const WAIT: Duration = Duration::from_secs(5);
+
+/// Run the feeder (heartbeat + tick) until `pred` holds or `timeout` passes.
+/// Checks once more after the deadline, so a thread descheduled past it still
+/// sees a condition that became true meanwhile.
 fn tick_until(state: &Arc<AppState>, timeout: Duration, mut pred: impl FnMut() -> bool) -> bool {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
@@ -323,7 +331,7 @@ fn tick_until(state: &Arc<AppState>, timeout: Duration, mut pred: impl FnMut() -
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    false
+    pred()
 }
 
 /// Point 1: Under load (25 kpps full frame, LASER ON), unplug -> DISARMED within
@@ -340,7 +348,7 @@ fn p1_unplug_under_load_disarms_and_stops_writes() {
 
     // Wait for lit samples to stream under load at 25 kpps.
     assert!(
-        tick_until(&state, Duration::from_secs(2), || {
+        tick_until(&state, WAIT, || {
             cube.lock().unwrap().lit_writes >= 2
         }),
         "expected lit writes while streaming under load"
@@ -350,15 +358,22 @@ fn p1_unplug_under_load_disarms_and_stops_writes() {
     cube.lock().unwrap().simulate_unplug();
 
     // Wait for the FrameSession thread to hit the write error and flip unplugged.
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + WAIT;
     while !cube.lock().unwrap().unplugged && Instant::now() < deadline {
         state.touch_heartbeat();
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(cube.lock().unwrap().unplugged, "transport should have observed unplug");
 
-    // Allow the backend error handler to set disconnected_flag, then run ONE feeder tick.
-    std::thread::sleep(Duration::from_millis(20));
+    // Let the backend error handler finish (it sets disconnected_flag, then the
+    // session thread ends), then run ONE feeder tick. T141: wait for the
+    // session to end instead of a fixed 20 ms, which a loaded runner can
+    // overrun. No feeder tick runs while waiting.
+    let deadline = Instant::now() + WAIT;
+    while state.usb.lock().unwrap().status().connected && Instant::now() < deadline {
+        state.touch_heartbeat();
+        std::thread::sleep(Duration::from_millis(5));
+    }
     state.touch_heartbeat();
     let writes_at_unplug = cube.lock().unwrap().total_writes;
     state.feeder_tick();
@@ -409,7 +424,7 @@ fn p2_camera_goes_dark_on_unplug_and_stays_dark_until_rearm() {
     connect_fake(&state, &cube, 25_000).expect("initial connect");
     arm_and_laser_on(&state);
 
-    assert!(tick_until(&state, Duration::from_secs(2), || {
+    assert!(tick_until(&state, WAIT, || {
         cube.lock().unwrap().lit_writes >= 2
             && state.live_snapshot().cube_output_enabled == Some(true)
     }));
@@ -423,7 +438,7 @@ fn p2_camera_goes_dark_on_unplug_and_stays_dark_until_rearm() {
 
     // Unplug mid-stream.
     cube.lock().unwrap().simulate_unplug();
-    assert!(tick_until(&state, Duration::from_secs(2), || {
+    assert!(tick_until(&state, WAIT, || {
         state.safety.output_state() == OutputState::Disarmed && !state.usb.lock().unwrap().status().connected
     }));
 
@@ -450,7 +465,7 @@ fn p2_camera_goes_dark_on_unplug_and_stays_dark_until_rearm() {
 
     // Re-arm -> LASER ON: camera returns to LIGHT.
     arm_and_laser_on(&state);
-    assert!(tick_until(&state, Duration::from_secs(2), || {
+    assert!(tick_until(&state, WAIT, || {
         cube.lock().unwrap().lit_writes >= 2
             && state.live_snapshot().cube_output_enabled == Some(true)
     }));
@@ -473,14 +488,14 @@ fn p3_replug_in_manual_mode_stays_disconnected_and_refuses_laser_on() {
 
     connect_fake(&state, &cube, 25_000).expect("initial connect");
     arm_and_laser_on(&state);
-    assert!(tick_until(&state, Duration::from_secs(2), || {
+    assert!(tick_until(&state, WAIT, || {
         cube.lock().unwrap().lit_writes >= 2
             && state.live_snapshot().cube_output_enabled == Some(true)
     }));
 
     // Unplug and let feeder disarm + disconnect.
     cube.lock().unwrap().simulate_unplug();
-    assert!(tick_until(&state, Duration::from_secs(2), || {
+    assert!(tick_until(&state, WAIT, || {
         state.safety.output_state() == OutputState::Disarmed && !state.usb.lock().unwrap().status().connected
     }));
 
@@ -518,14 +533,14 @@ fn p4_reconnect_sends_set_output_0_verifies_0x81_no_stale_replay() {
     let state = new_test_app(cube.clone());
     connect_fake(&state, &cube, 25_000).expect("initial connect");
     arm_and_laser_on(&state);
-    assert!(tick_until(&state, Duration::from_secs(2), || {
+    assert!(tick_until(&state, WAIT, || {
         cube.lock().unwrap().lit_writes >= 2
             && state.live_snapshot().cube_output_enabled == Some(true)
     }));
 
     // Drop USB mid-stream while lit samples were flowing.
     cube.lock().unwrap().simulate_unplug();
-    assert!(tick_until(&state, Duration::from_secs(2), || {
+    assert!(tick_until(&state, WAIT, || {
         state.safety.output_state() == OutputState::Disarmed && !state.usb.lock().unwrap().status().connected
     }));
 
@@ -579,14 +594,14 @@ fn p5_rearm_after_reconnect_sends_set_output_1_and_streams_lit_samples() {
     let state = new_test_app(cube.clone());
     connect_fake(&state, &cube, 25_000).expect("initial connect");
     arm_and_laser_on(&state);
-    assert!(tick_until(&state, Duration::from_secs(2), || {
+    assert!(tick_until(&state, WAIT, || {
         cube.lock().unwrap().lit_writes >= 2
             && state.live_snapshot().cube_output_enabled == Some(true)
     }));
 
     // Unplug -> disconnect -> replug -> reconnect.
     cube.lock().unwrap().simulate_unplug();
-    assert!(tick_until(&state, Duration::from_secs(2), || {
+    assert!(tick_until(&state, WAIT, || {
         !state.usb.lock().unwrap().status().connected
     }));
     cube.lock().unwrap().simulate_replug_fw37();
@@ -598,7 +613,7 @@ fn p5_rearm_after_reconnect_sends_set_output_1_and_streams_lit_samples() {
     assert_eq!(state.safety.output_state(), OutputState::LaserOn);
 
     assert!(
-        tick_until(&state, Duration::from_secs(2), || {
+        tick_until(&state, WAIT, || {
             let live = state.live_snapshot();
             cube.lock().unwrap().first_lit_at.is_some()
                 && live.cube_output_enabled == Some(true)
@@ -635,13 +650,13 @@ fn p6_reconnect_restores_configured_dac_rate_after_cube_reset() {
     let state = new_test_app(cube.clone());
     connect_fake(&state, &cube, 25_000).expect("initial connect");
     arm_and_laser_on(&state);
-    assert!(tick_until(&state, Duration::from_secs(2), || {
+    assert!(tick_until(&state, WAIT, || {
         cube.lock().unwrap().last_write_pps == Some(25_000)
     }));
 
     // Drop and replug: simulate cube resetting internal DAC rate to 30,000 pps.
     cube.lock().unwrap().simulate_unplug();
-    assert!(tick_until(&state, Duration::from_secs(2), || {
+    assert!(tick_until(&state, WAIT, || {
         !state.usb.lock().unwrap().status().connected
     }));
     cube.lock().unwrap().simulate_replug_fw37();
@@ -652,7 +667,7 @@ fn p6_reconnect_restores_configured_dac_rate_after_cube_reset() {
     assert_eq!(configured_pps, 25_000);
     connect_fake(&state, &cube, configured_pps).expect("reconnect");
     arm_and_laser_on(&state);
-    assert!(tick_until(&state, Duration::from_secs(2), || {
+    assert!(tick_until(&state, WAIT, || {
         cube.lock().unwrap().lit_writes >= 1
     }));
 
@@ -684,7 +699,7 @@ fn p7_five_consecutive_disconnect_recovery_cycles_and_outage_cap() {
 
         arm_and_laser_on(&state);
         assert!(
-            tick_until(&state, Duration::from_secs(2), || {
+            tick_until(&state, WAIT, || {
                 cube.lock().unwrap().lit_writes >= 1
             }),
             "cycle {cycle}: expected lit writes on {pat:?}"
@@ -693,7 +708,7 @@ fn p7_five_consecutive_disconnect_recovery_cycles_and_outage_cap() {
         // Mid-frame unplug.
         cube.lock().unwrap().simulate_unplug();
         assert!(
-            tick_until(&state, Duration::from_secs(2), || {
+            tick_until(&state, WAIT, || {
                 state.safety.output_state() == OutputState::Disarmed
                     && !state.usb.lock().unwrap().status().connected
             }),
@@ -770,13 +785,13 @@ fn p8_auto_reconnect_policy_backoff_cancel_and_never_arms() {
 
     connect_fake(&state, &cube, 25_000).expect("initial connect");
     arm_and_laser_on(&state);
-    assert!(tick_until(&state, Duration::from_secs(2), || {
+    assert!(tick_until(&state, WAIT, || {
         cube.lock().unwrap().lit_writes >= 1
     }));
 
     // Unplug -> feeder disarms and arms the reconnect policy.
     cube.lock().unwrap().simulate_unplug();
-    assert!(tick_until(&state, Duration::from_secs(2), || {
+    assert!(tick_until(&state, WAIT, || {
         !state.usb.lock().unwrap().status().connected
             && state.reconnect.lock().unwrap().pending()
     }));
@@ -784,7 +799,7 @@ fn p8_auto_reconnect_policy_backoff_cancel_and_never_arms() {
     // Replug: auto-reconnect succeeds on a subsequent feeder tick, staying DISARMED.
     cube.lock().unwrap().simulate_replug_fw37();
     assert!(
-        tick_until(&state, Duration::from_secs(2), || {
+        tick_until(&state, WAIT, || {
             state.usb.lock().unwrap().status().connected
         }),
         "auto-reconnect should reconnect after replug"
@@ -855,7 +870,7 @@ fn t123_multi_dac_usb_recovery_and_byte_identical_samples() {
         arm_and_laser_on(&state);
         // Wait for enough lit writes that the full static TestGrid frame has
         // streamed completely, independent of startup chunk alignment.
-        assert!(tick_until(&state, Duration::from_secs(2), || {
+        assert!(tick_until(&state, WAIT, || {
             cube.lock().unwrap().lit_writes >= 12
                 && state.live_snapshot().cube_output_enabled == Some(true)
         }));
@@ -873,7 +888,7 @@ fn t123_multi_dac_usb_recovery_and_byte_identical_samples() {
 
         // Unplug mid-stream -> DISARMED + disconnected + sibling DACs blacked out.
         cube.lock().unwrap().simulate_unplug();
-        assert!(tick_until(&state, Duration::from_secs(2), || {
+        assert!(tick_until(&state, WAIT, || {
             let disarmed = state.safety.output_state() == OutputState::Disarmed
                 && !state.usb.lock().unwrap().status().connected;
             let plane_tripped = !multi_dac

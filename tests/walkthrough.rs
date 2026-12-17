@@ -41,6 +41,9 @@ fn dry_run(name: &str, port: u16, extra: &[&str]) -> (i32, String, serde_json::V
     (out.status.code().unwrap_or(-1), timeline, result)
 }
 
+/// Every test in this binary uses its own fixed ports (engine `port`, OSC
+/// `port + 1000`, window `port + 1`): tests run in parallel threads, so a shared
+/// port would let one test's server answer another's `port_answers` check.
 fn port_answers(port: u16) -> bool {
     std::net::TcpStream::connect(("127.0.0.1", port)).is_ok()
 }
@@ -134,7 +137,7 @@ fn webcam_check_passes_and_never_starts_the_laser_server() {
 #[test]
 fn webcam_check_stops_when_no_camera_is_found() {
     let cam = fake_camera("fail", "FAIL");
-    let (code, tl, res) = dry_run("webcam-check.json", 18_851, &["--camera-script", cam.to_str().unwrap()]);
+    let (code, tl, res) = dry_run("webcam-check.json", 18_855, &["--camera-script", cam.to_str().unwrap()]);
     assert_eq!(code, 2, "{tl}");
     assert_eq!(res["result"], "stopped");
     assert!(res["reason"].as_str().unwrap().contains("no video capture device"), "{res}");
@@ -153,18 +156,18 @@ fn unsafe_command_lines_are_refused() {
             .code()
     };
     // Auto-confirm can never answer a LIVE run.
-    assert_eq!(run(&["--live", "--hardware", "--auto-confirm", "--port", "18841"]), Some(1));
+    assert_eq!(run(&["--live", "--hardware", "--auto-confirm", "--port", "18845"]), Some(1));
     // LIVE needs the real cube.
-    assert_eq!(run(&["--live", "--port", "18842"]), Some(1));
+    assert_eq!(run(&["--live", "--port", "18846"]), Some(1));
     // The everyday engine port is off limits.
     assert_eq!(run(&["--auto-confirm", "--port", "8765"]), Some(1));
     // First light above 10% is refused, even from the command line.
-    assert_eq!(run(&["--auto-confirm", "--port", "18843", "--set", "ramp=0.2,0.3"]), Some(1));
+    assert_eq!(run(&["--auto-confirm", "--port", "18847", "--set", "ramp=0.2,0.3"]), Some(1));
     // The keys-OFF unplug test refuses --live.
     let a = Command::new(BIN)
         .args(["walkthrough", "run"])
         .arg(file("checklist-a-step5-unplug.json"))
-        .args(["--live", "--hardware", "--port", "18844"])
+        .args(["--live", "--hardware", "--port", "18848"])
         .output()
         .unwrap();
     assert_eq!(a.status.code(), Some(1));

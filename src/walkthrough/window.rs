@@ -257,27 +257,38 @@ fn handle(mut stream: TcpStream, sh: &Mutex<Shared>, port: u16, sfx_dir: Option<
     }
 }
 
+/// For tests: send one whole request and read the reply to EOF.
+///
+/// T141: the request goes out in a single write. `write!` on a raw
+/// `TcpStream` sends each formatted piece separately; on a loaded runner the
+/// pieces can arrive far apart, and if the handler's 2 s read timeout fires
+/// between them it closes the socket with the rest of the request still
+/// arriving, which Windows answers with a reset (os error 10054).
+#[cfg(test)]
+fn exchange(port: u16, request: &str) -> String {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    s.write_all(request.as_bytes()).unwrap();
+    let mut t = String::new();
+    s.read_to_string(&mut t).unwrap();
+    t
+}
+
 /// For tests: the JSON the page would see.
 #[cfg(test)]
 fn get(port: u16, path: &str) -> Value {
-    let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
-    write!(s, "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n").unwrap();
-    let mut t = String::new();
-    s.read_to_string(&mut t).unwrap();
+    let t = exchange(port, &format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"));
     serde_json::from_str(t.split_once("\r\n\r\n").unwrap().1).unwrap_or(Value::Null)
 }
 
 #[cfg(test)]
 fn post(port: u16, origin: &str, body: &str) -> u16 {
-    let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
-    write!(
-        s,
-        "POST /answer HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: {origin}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    )
-    .unwrap();
-    let mut t = String::new();
-    s.read_to_string(&mut t).unwrap();
+    let t = exchange(
+        port,
+        &format!(
+            "POST /answer HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: {origin}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        ),
+    );
     t.split_whitespace().nth(1).unwrap().parse().unwrap()
 }
 
@@ -349,15 +360,9 @@ mod tests {
     fn page_is_served_and_foreign_hosts_are_refused() {
         let w = WindowPrompter::start(0, None, true).unwrap();
         let p = port_of(&w);
-        let mut s = TcpStream::connect(("127.0.0.1", p)).unwrap();
-        write!(s, "GET / HTTP/1.1\r\nHost: evil.example:{p}\r\n\r\n").unwrap();
-        let mut t = String::new();
-        s.read_to_string(&mut t).unwrap();
-        assert!(t.starts_with("HTTP/1.1 403"));
-        let mut s = TcpStream::connect(("127.0.0.1", p)).unwrap();
-        write!(s, "GET / HTTP/1.1\r\nHost: 127.0.0.1:{p}\r\n\r\n").unwrap();
-        let mut t = String::new();
-        s.read_to_string(&mut t).unwrap();
+        let t = exchange(p, &format!("GET / HTTP/1.1\r\nHost: evil.example:{p}\r\n\r\n"));
+        assert!(t.starts_with("HTTP/1.1 403"), "{t}");
+        let t = exchange(p, &format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{p}\r\n\r\n"));
         assert!(t.contains("RUNNER LOST"));
     }
 }

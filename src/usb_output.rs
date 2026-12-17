@@ -882,9 +882,6 @@ mod tests {
         /// When true, status read-backs fail (output must be unaffected).
         fail_status: bool,
         status_reads: u32,
-        /// When true, `write_frame` blocks for `samples / pps`, like the real
-        /// cube's bulk endpoint, which only accepts data as the ring drains.
-        pace: bool,
         /// Every data write: completion time, sample count and the highest
         /// R/G/B byte in it.
         writes: Vec<MockWrite>,
@@ -913,7 +910,6 @@ mod tests {
                 ring_stuck: false,
                 fail_status: false,
                 status_reads: 0,
-                pace: false,
                 writes: Vec::new(),
             }));
             (
@@ -958,21 +954,23 @@ mod tests {
             samples: &[LaserCubeUsbSample],
             pps: u32,
         ) -> Result<u32, TransportError> {
-            let pace = {
-                let s = self.state.lock().unwrap();
-                if s.fail_writes {
-                    return Err(TransportError::Fatal(
-                        "mock: LaserCube unplugged mid-write".to_string(),
-                    ));
-                }
-                s.pace
-            };
-            let rate = pps.min(64_000);
-            if pace {
-                std::thread::sleep(Duration::from_secs_f64(
-                    samples.len() as f64 / rate.max(1) as f64,
+            if self.state.lock().unwrap().fail_writes {
+                return Err(TransportError::Fatal(
+                    "mock: LaserCube unplugged mid-write".to_string(),
                 ));
             }
+            // T141: block for `samples / pps` (at least 1 ms), like the real
+            // cube's bulk endpoint, which only accepts data as the ring drains.
+            // Unpaced, the BlockingFifo session thread wrote 512-sample chunks
+            // back to back: one core spinning per lit test and hundreds of MB
+            // of recorded samples, which starved the timing-sensitive tests
+            // running beside it on a 3- or 4-core CI runner. Sleep outside the
+            // lock so the test thread can always read the counters.
+            let rate = pps.min(64_000);
+            std::thread::sleep(
+                Duration::from_secs_f64(samples.len() as f64 / rate.max(1) as f64)
+                    .max(Duration::from_millis(1)),
+            );
             let peak = samples
                 .iter()
                 .map(|x| x.red().max(x.green()).max(x.blue()))
@@ -1231,14 +1229,16 @@ mod tests {
         safety.set_output_state(OutputState::LaserOn);
         let grid = crate::patterns::generate_pattern(crate::patterns::PatternKind::TestGrid, 0.0);
         assert!(grid.iter().any(crate::safety::is_lit), "pattern itself has lit points");
-        for _ in 0..40 {
-            mgr.send_frame(grid.clone());
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        let (lit, total) = {
+        let counts = || {
             let s = state.lock().unwrap();
             (s.samples.iter().filter(|x| x.red() > 0 || x.green() > 0 || x.blue() > 0).count(), s.samples.len())
         };
+        // Keep feeding frames until a lit sample lands (or the deadline passes).
+        wait_until(WAIT, || {
+            mgr.send_frame(grid.clone());
+            counts().0 > 0
+        });
+        let (lit, total) = counts();
         mgr.disconnect();
         assert!(total > 0, "nothing written");
         assert!(lit > 0, "LASER ON at 30% wrote {total} samples, none lit");
@@ -1591,11 +1591,7 @@ mod tests {
         state.safety.set_output_state(OutputState::Armed);
         laser_on_must_return(&state);
         assert_eq!(state.safety.output_state(), OutputState::LaserOn);
-        for _ in 0..60 {
-            state.touch_heartbeat();
-            state.feeder_tick();
-            std::thread::sleep(Duration::from_millis(8));
-        }
+        tick_until(&state, WAIT, || lit_samples(&mock) > 0);
         let (lit, total) = {
             let s = mock.lock().unwrap();
             (s.samples.iter().filter(|x| x.red() > 0 || x.green() > 0 || x.blue() > 0).count(), s.samples.len())
@@ -1627,7 +1623,8 @@ mod tests {
         let state = AppState::new(true, 0);
         let mock = connect_mock(&state);
         live_on(&state);
-        run_feeder(&state, 10);
+        // Lit samples only flow once the arm sequence (clear ring, SET_OUTPUT(1)) is done.
+        assert!(tick_until(&state, WAIT, || lit_samples(&mock) > 0), "LASER ON never lit");
         mock.lock().unwrap().ops.clear();
 
         for id in [2, 4, 11, 1] {
@@ -1638,18 +1635,27 @@ mod tests {
         run_feeder(&state, 5);
         state.safety.set_dimmer(0.30);
         assert!(state.soft_blank_by(crate::events::EventSource::Ui, Some("stage change")));
+        let soft_at = Instant::now();
         assert_eq!(state.safety.output_state(), OutputState::Armed);
         let lit_before = lit_samples(&mock);
-        run_feeder(&state, 20);
-        // Blanked: nothing lit went out after the soft blank settled.
+        // Settled: a dark chunk landed after the soft blank. Only the chunk in
+        // flight at the soft blank may still be lit; every later one is
+        // produced blanked.
+        let settled = tick_until(&state, WAIT, || {
+            mock.lock().unwrap().writes.iter().any(|w| w.at > soft_at && w.peak == 0)
+        });
+        assert!(settled, "no dark chunk after the soft blank");
+        // Blanked: nothing lit went out after the soft blank settled (over at
+        // least three more chunks, so the check is never vacuous on a slow runner).
         mock.lock().unwrap().samples.clear();
-        run_feeder(&state, 10);
+        let n0 = write_count(&mock);
+        assert!(tick_until(&state, WAIT, || write_count(&mock) >= n0 + 3), "output stopped after the soft blank");
         assert_eq!(lit_samples(&mock), 0, "soft blank still wrote lit samples");
         assert!(lit_before > 0);
 
         // Resume is LASER ON again, still without SET_OUTPUT(0).
         laser_on_must_return(&state);
-        run_feeder(&state, 20);
+        tick_until(&state, WAIT, || lit_samples(&mock) > 0);
         assert!(lit_samples(&mock) > 0, "LASER ON after a soft blank wrote nothing lit");
 
         let m = mock.lock().unwrap();
@@ -1669,16 +1675,14 @@ mod tests {
         let state = AppState::new(true, 0);
         let mock = connect_mock(&state);
         live_on(&state);
-        run_feeder(&state, 5);
+        // Lit and streaming: the arm sequence is done before the blackout.
+        assert!(tick_until(&state, WAIT, || lit_samples(&mock) > 0), "LASER ON never lit");
         assert!(state.live_snapshot().relatch_risk.is_none());
         mock.lock().unwrap().ops.clear();
 
         state.blackout_by(crate::events::EventSource::Ui, None);
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while !mock.lock().unwrap().ops.contains(&MockOp::SetOutput(0)) {
-            assert!(Instant::now() < deadline, "hard BLACKOUT never sent SET_OUTPUT(0)");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        let sent = wait_until(WAIT, || mock.lock().unwrap().ops.contains(&MockOp::SetOutput(0)));
+        assert!(sent, "hard BLACKOUT never sent SET_OUTPUT(0)");
         assert_eq!(state.safety.output_state(), OutputState::Disarmed);
         assert!(!mock.lock().unwrap().output_enabled);
         let note = state.live_snapshot().relatch_risk.expect("relatch note after hard blackout");
@@ -1743,19 +1747,25 @@ mod tests {
     }
 
     /// Light the cube on a mock, then make its next write fail (an unplug) and
-    /// let the feeder handle the fault.
-    fn fault_out(state: &Arc<AppState>, mock: &Arc<Mutex<MockState>>) {
+    /// let the feeder handle the fault. Returns the start of the feeder tick
+    /// that handled it (and armed any reconnect backoff): a lower bound on the
+    /// fault time that holds however late this thread is scheduled.
+    fn fault_out(state: &Arc<AppState>, mock: &Arc<Mutex<MockState>>) -> Instant {
         live_on(state);
         mock.lock().unwrap().fail_writes = true;
-        let deadline = Instant::now() + Duration::from_secs(3);
-        while state.usb.lock().unwrap().status().connected {
-            assert!(Instant::now() < deadline, "mock session never dropped");
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let tick_at = Instant::now();
             state.touch_heartbeat();
             state.feeder_tick();
+            // The feeder drops the session once it has handled the fault.
+            if state.usb.lock().unwrap().session.is_none() {
+                assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+                return tick_at;
+            }
+            assert!(Instant::now() < deadline, "mock session never dropped");
             std::thread::sleep(Duration::from_millis(5));
         }
-        state.feeder_tick();
-        assert_eq!(state.safety.output_state(), OutputState::Disarmed);
     }
 
     type Mocks = Arc<Mutex<Vec<Arc<Mutex<MockState>>>>>;
@@ -1804,23 +1814,30 @@ mod tests {
         *state.reconnect.lock().unwrap() = crate::reconnect::ReconnectPolicy::new(40, 400);
         let mock = connect_mock(&state);
         let (mocks, calls) = mock_connector(&state, 2);
-        fault_out(&state, &mock);
-        let fault_at = Instant::now();
+        let fault_tick = fault_out(&state, &mock);
 
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + WAIT;
+        let mut ticks = Vec::new();
         while !state.usb.lock().unwrap().status().connected {
             assert!(Instant::now() < deadline, "never reconnected");
             assert_ne!(state.safety.output_state(), OutputState::LaserOn);
+            ticks.push(Instant::now());
             state.touch_heartbeat();
             state.feeder_tick();
             std::thread::sleep(Duration::from_millis(4));
         }
         // Two failures then success, spaced 40 ms, 80 ms, 160 ms apart (backoff).
+        // T141: each gap is measured from the start of the feeder tick that made
+        // the previous attempt. The policy stamps its clock inside that tick, so
+        // the gap is at least the backoff however long this thread was
+        // preempted between the stamp and the connector call (the old reference,
+        // the previous call itself, failed a correct policy under load).
         let calls = calls.lock().unwrap().clone();
         assert_eq!(calls.len(), 3);
-        assert!(calls[0].duration_since(fault_at) >= Duration::from_millis(30));
-        assert!(calls[1].duration_since(calls[0]) >= Duration::from_millis(75));
-        assert!(calls[2].duration_since(calls[1]) >= Duration::from_millis(155));
+        let tick_of = |c: Instant| *ticks.iter().rev().find(|&&t| t <= c).expect("call outside a feeder tick");
+        assert!(calls[0].duration_since(fault_tick) >= Duration::from_millis(30));
+        assert!(calls[1].duration_since(tick_of(calls[0])) >= Duration::from_millis(75));
+        assert!(calls[2].duration_since(tick_of(calls[1])) >= Duration::from_millis(155));
 
         // Never armed: DISARMED, SET_OUTPUT(0) + 0x81 == 0 on the new cube, no SET_OUTPUT(1).
         run_feeder(&state, 5);
@@ -1855,7 +1872,10 @@ mod tests {
             let state = AppState::new(true, 0);
             let _mock = connect_mock(&state);
             live_on(&state);
-            run_feeder(&state, 10);
+            tick_until(&state, WAIT, || {
+                let live = state.live_snapshot();
+                live.cube_output_enabled == Some(true) && live.last_frame_lit > 0
+            });
             let before = state.live_snapshot();
             assert_eq!(before.cube_output_enabled, Some(true), "{before:?}");
             assert!(before.last_frame_lit > 0);
@@ -1901,7 +1921,7 @@ mod tests {
             .lock()
             .unwrap()
             .send_frame(vec![LaserPoint::blanked(0.0, 0.0); 64]);
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + WAIT;
         while state.usb.lock().unwrap().status().connected {
             assert!(Instant::now() < deadline, "mock session never dropped");
             std::thread::sleep(Duration::from_millis(5));
@@ -1986,6 +2006,44 @@ mod tests {
         }
     }
 
+    /// T141: deadline for "this must happen" waits. Generous for a loaded
+    /// 3-core CI runner; a passing wait returns as soon as its condition holds.
+    const WAIT: Duration = Duration::from_secs(5);
+
+    /// Poll `pred` every 5 ms until it holds or `timeout` passes. Checks once
+    /// more after the deadline, so a thread descheduled past it still sees a
+    /// condition that became true meanwhile.
+    fn wait_until(timeout: Duration, mut pred: impl FnMut() -> bool) -> bool {
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline {
+            if pred() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        pred()
+    }
+
+    /// Run the 60 Hz feeder (heartbeat + tick) until `pred` holds or `timeout`
+    /// passes, instead of a fixed tick count that assumes a fast machine.
+    fn tick_until(state: &AppState, timeout: Duration, mut pred: impl FnMut() -> bool) -> bool {
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline {
+            state.touch_heartbeat();
+            state.feeder_tick();
+            if pred() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(16));
+        }
+        pred()
+    }
+
+    /// Number of data writes recorded so far (an index into `writes`).
+    fn write_count(mock: &Arc<Mutex<MockState>>) -> usize {
+        mock.lock().unwrap().writes.len()
+    }
+
     /// (total samples written, lit samples written) since the last clear.
     fn written(mock: &Arc<Mutex<MockState>>) -> (usize, usize) {
         let st = mock.lock().unwrap();
@@ -2010,7 +2068,7 @@ mod tests {
         assert_eq!(state.safety.output_state(), OutputState::LaserOn);
         state.safety.set_dimmer(0.3);
         mock.lock().unwrap().samples.clear();
-        run_feeder(&state, 30);
+        tick_until(&state, WAIT, || written(&mock).1 > 0);
 
         let (total, lit) = written(&mock);
         state.blackout(None);
@@ -2026,10 +2084,14 @@ mod tests {
 
         state.safety.set_output_state(OutputState::Armed);
         laser_on_must_return(&state);
-        run_feeder(&state, 5);
+        assert!(tick_until(&state, WAIT, || written(&mock).1 > 0), "LASER ON never lit");
+        mock.lock().unwrap().ops.clear();
         state.blackout(None);
         assert_eq!(state.safety.output_state(), OutputState::Disarmed);
-        run_feeder(&state, 5);
+        // The session thread handles the disarm (SET_OUTPUT(0)) only after the
+        // chunk it was writing has landed, so from here nothing lit can follow.
+        let disarmed = tick_until(&state, WAIT, || mock.lock().unwrap().ops.contains(&MockOp::SetOutput(0)));
+        assert!(disarmed, "blackout never reached the session");
         mock.lock().unwrap().samples.clear();
         run_feeder(&state, 5);
         assert_eq!(written(&mock).1, 0, "DISARMED must write only black samples");
@@ -2038,7 +2100,7 @@ mod tests {
         laser_on_must_return(&state);
         state.safety.set_dimmer(0.3);
         mock.lock().unwrap().samples.clear();
-        run_feeder(&state, 30);
+        tick_until(&state, WAIT, || written(&mock).1 > 0);
         let (total, lit) = written(&mock);
         state.blackout(None);
         assert!(lit > 0, "re-armed LASER ON wrote {total} samples, all black");
@@ -2067,8 +2129,19 @@ mod tests {
 
         laser_on_must_return(&state);
         state.safety.set_dimmer(0.3);
-        run_feeder(&state, 70);
-        let s = state.live.snapshot();
+        // Stream until the monitor has seen lit writes and two status
+        // read-backs (one every 400 ms), however slowly this runner goes.
+        let mut s = state.live.snapshot();
+        tick_until(&state, WAIT, || {
+            s = state.live.snapshot();
+            s.cube_output_enabled == Some(true)
+                && s.peak_r.max(s.peak_g).max(s.peak_b) > 0
+                && s.lit_fraction > 0.0
+                && s.ring_draining == Some(true)
+                && s.samples_per_sec > 0.0
+                && mock.lock().unwrap().status_reads >= 2
+                && s.verdict == live::V_CONSUMING
+        });
         assert_eq!(s.cube_output_enabled, Some(true));
         assert!(s.peak_r.max(s.peak_g).max(s.peak_b) > 0, "{s:?}");
         assert!(s.lit_fraction > 0.0);
@@ -2083,11 +2156,8 @@ mod tests {
         // Blackout: SET_OUTPUT(0) is verified by a 0x81 read-back, which the
         // live monitor reports straight away.
         state.blackout(None);
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while state.live.snapshot().cube_output_enabled != Some(false) {
-            assert!(Instant::now() < deadline, "blackout read-back never reached telemetry");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        let off = wait_until(WAIT, || state.live.snapshot().cube_output_enabled == Some(false));
+        assert!(off, "blackout read-back never reached telemetry");
         assert_eq!(state.live.snapshot().verdict, live::V_OUTPUT_OFF);
 
         state.usb.lock().unwrap().disconnect();
@@ -2104,8 +2174,12 @@ mod tests {
         state.safety.set_output_state(OutputState::Armed);
         laser_on_must_return(&state);
         state.safety.set_dimmer(0.3);
-        run_feeder(&state, 70);
-        let s = state.live.snapshot();
+        // Needs two status read-backs (400 ms apart) that show no drain.
+        let mut s = state.live.snapshot();
+        tick_until(&state, WAIT, || {
+            s = state.live.snapshot();
+            s.ring_draining == Some(false) && s.verdict == live::V_STUCK
+        });
         state.blackout(None);
         assert_eq!(s.ring_draining, Some(false), "{s:?}");
         assert_eq!(s.verdict, live::V_STUCK);
@@ -2120,10 +2194,18 @@ mod tests {
         state.safety.set_output_state(OutputState::Armed);
         laser_on_must_return(&state);
         state.safety.set_dimmer(0.3);
-        run_feeder(&state, 10); // let the arm sequence (clear ring, SET_OUTPUT(1)) finish
-        mock.lock().unwrap().ops.clear();
-        mock.lock().unwrap().samples.clear();
-        run_feeder(&state, 40);
+        // Lit samples only flow once the arm sequence (clear ring, SET_OUTPUT(1)) is done.
+        assert!(tick_until(&state, WAIT, || written(&mock).1 > 0), "LASER ON never lit");
+        let reads_before = {
+            let mut m = mock.lock().unwrap();
+            m.ops.clear();
+            m.samples.clear();
+            m.status_reads
+        };
+        // At least two failed read-backs (one every 400 ms) inside the window.
+        tick_until(&state, WAIT, || {
+            mock.lock().unwrap().status_reads >= reads_before + 2 && written(&mock).1 > 0
+        });
         let s = state.live.snapshot();
         let (total, lit) = written(&mock);
         let ops = mock.lock().unwrap().ops.clone();
@@ -2150,7 +2232,8 @@ mod tests {
             LaserPoint::new(0.1, 0.1, 65535, 0, 0, 65535),
             LaserPoint::new(0.2, 0.1, 65535, 0, 0, 65535),
         ]);
-        std::thread::sleep(Duration::from_millis(100));
+        // A stuck frame never lights, however long we wait.
+        wait_until(WAIT, || written(&mock).1 > 0);
         let (total, lit) = written(&mock);
         state.blackout(None);
         assert!(lit > 0, "single frame after connect wrote {total} samples, all black");
@@ -2205,8 +2288,8 @@ mod tests {
 
         let state = AppState::new(true, 0);
         let mock = connect_mock(&state);
-        // Real cube pacing: a 512-point chunk takes ~20 ms to drain at 25 kpps.
-        mock.lock().unwrap().pace = true;
+        // The mock paces like the real cube: a 512-point chunk takes ~20 ms
+        // to drain at 25 kpps.
         let api = Api::new(serve_http(&state));
         state.inner.lock().unwrap().pattern = crate::patterns::PatternKind::TestGrid;
         state.safety.set_dimmer(0.10);
@@ -2225,8 +2308,47 @@ mod tests {
                 }
             })
         };
-        std::thread::sleep(Duration::from_millis(300)); // arm sequence done, stream steady
+        // T141: a scheduling witness. It takes no engine lock, so nothing the
+        // engine does can hold it up; it only records when this test process
+        // got CPU time. The stall check below discounts the stretches where
+        // even the witness was not scheduled (a loaded CI runner or VM pause,
+        // not the engine).
+        let witness = {
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                let mut ran = Vec::new();
+                while !stop.load(Ordering::SeqCst) {
+                    ran.push(Instant::now());
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                ran.push(Instant::now());
+                ran
+            })
+        };
+        // Arm sequence done, stream steady: lit chunks at 10% are landing.
+        let lit_at_10 = peak_byte_at(0.10);
+        let steady = wait_until(WAIT, || mock.lock().unwrap().writes.iter().filter(|w| w.peak == lit_at_10).count() >= 3);
+        assert!(steady, "LASER ON at 10% never streamed");
         let ops_before = mock.lock().unwrap().ops.len();
+
+        // T141: hold each value until at least `DWELL_CHUNKS` chunks landed
+        // after its ack, and at least 250 ms as before, giving up after 3 s.
+        // A fixed 250 ms sleep assumed ~12 chunks; a loaded CI runner sometimes
+        // wrote 2 or fewer, leaving no settled chunk to check. If chunks
+        // really stop, the stall check below reports it.
+        const DWELL_MIN: Duration = Duration::from_millis(250);
+        const DWELL_CHUNKS: usize = 6;
+        let dwell = |since: Instant| {
+            let deadline = since + Duration::from_secs(3);
+            loop {
+                let now = Instant::now();
+                let landed = mock.lock().unwrap().writes.iter().filter(|w| w.at > since).count();
+                if (now >= since + DWELL_MIN && landed >= DWELL_CHUNKS) || now >= deadline {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
 
         let t0 = Instant::now();
         // T51: each change is known only to land somewhere between the request
@@ -2242,7 +2364,7 @@ mod tests {
             (0.10, DimmerVia::Ui),
         ];
         for (cap, via) in steps {
-            std::thread::sleep(Duration::from_millis(250));
+            dwell(marks.last().expect("t0 mark").1);
             let req = Instant::now();
             let post = |with_pps: bool| {
                 let st = api.state().expect("GET /api/state");
@@ -2271,10 +2393,11 @@ mod tests {
             }
             marks.push((req, Instant::now(), cap));
         }
-        std::thread::sleep(Duration::from_millis(250));
+        dwell(marks.last().expect("last mark").1);
         let t_end = Instant::now();
         stop.store(true, Ordering::SeqCst);
         feeder.join().unwrap();
+        let ran = witness.join().unwrap();
         let (writes, ops) = {
             let m = mock.lock().unwrap();
             let w: Vec<MockWrite> = m.writes.iter().copied().filter(|w| w.at >= t0 && w.at <= t_end).collect();
@@ -2290,19 +2413,31 @@ mod tests {
 
         // 1. No stall: chunks keep landing about every 20 ms. A 1 s stall (the
         //    hardware symptom) is far outside the margin for test scheduling.
+        //    T141: a gap counts only for the time the process was demonstrably
+        //    running, i.e. minus the witness's own silences of 50 ms or more
+        //    inside it. A real stall (the session thread blocked while the
+        //    process runs, as in the 1 s held config lock) still counts in full.
+        let unscheduled = |a: Instant, b: Instant| -> Duration {
+            ran.windows(2)
+                .filter(|p| p[1] - p[0] >= Duration::from_millis(50))
+                .map(|p| p[1].min(b).saturating_duration_since(p[0].max(a)))
+                .sum()
+        };
         let mut prev = t0;
-        let mut worst = (Duration::ZERO, t0);
+        let mut worst = (Duration::ZERO, Duration::ZERO, t0);
         for w in writes.iter().map(|w| w.at).chain([t_end]) {
-            if w - prev > worst.0 {
-                worst = (w - prev, prev);
+            let scheduled = (w - prev).saturating_sub(unscheduled(prev, w));
+            if scheduled > worst.0 {
+                worst = (scheduled, w - prev, prev);
             }
             prev = w;
         }
         assert!(
             worst.0 < Duration::from_millis(250),
-            "USB output stalled for {:?} starting {:?} into the dimmer steps",
+            "USB output stalled for {:?} of scheduled time ({:?} wall) starting {:?} into the dimmer steps",
             worst.0,
-            worst.1 - t0
+            worst.1,
+            worst.2 - t0
         );
         let sent: usize = writes.iter().map(|w| w.samples).sum();
         assert!(sent > 0);
