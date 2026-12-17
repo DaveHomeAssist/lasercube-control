@@ -27,8 +27,8 @@ import threading
 import time
 import urllib.request
 
-URL = os.environ.get("CAMREC_URL", "http://100.123.118.113:8770/stream")
-HERE = os.environ.get("CAMREC_DIR", os.path.expanduser("~/Downloads/LaserCube/recordings"))
+URL = "http://100.123.118.113:8770/stream"
+HERE = os.path.dirname(os.path.abspath(__file__))
 LOCAL = HERE
 ICLOUD = os.path.expanduser("~/Library/Mobile Documents/com~apple~CloudDocs/LaserCube Recordings")
 CAMLOG = os.path.expanduser("~/Code/_worktrees/lasercube-control/camwatch/tools/camwatch/out/camwatch.jsonl")
@@ -151,6 +151,8 @@ def cam_light() -> bool:
             f.seek(0, 2)
             f.seek(max(0, f.tell() - 4000))
             last = f.read().splitlines()[-1]
+        if os.path.exists(os.path.join(HERE, "cam-trigger-off")):
+            return False  # camwatch false positives (T17); Taildrop markers and rec.start still work
         d = json.loads(last)
         age = (utc() - dt.datetime.fromisoformat(d["ts"])).total_seconds()
         if age > 15 or d.get("verdict") != "LIGHT":
@@ -174,7 +176,6 @@ def take_flags(pattern: str) -> list[str]:
 
 
 def main() -> None:
-    os.makedirs(HERE, exist_ok=True)
     os.makedirs(ICLOUD, exist_ok=True)
     s = Stream()
     s.start()
