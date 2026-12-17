@@ -256,3 +256,207 @@ fn multi_dac_app_state_routes_safety_filtered_frames_and_blackout_darkens_both()
         assert_eq!(s.lit_chunks_sent, *prev, "DAC {} emitted lit chunk after blackout", s.id);
     }
 }
+
+#[test]
+fn blackout_calls_software_disarm_then_hard_cut_on_every_dac() {
+    let plane = BlackoutPlane::new();
+    let mut router = DacRouter::new(plane.clone());
+
+    let f1 = SimDacFaults::connected();
+    let f2 = SimDacFaults::connected();
+    router.add_dac(Box::new(SimulatorDac::new("sim-a", plane.clone(), f1.clone())));
+    router.add_dac(Box::new(SimulatorDac::new("sim-b", plane, f2.clone())));
+
+    router.arm_dac("sim-a").unwrap();
+    router.arm_dac("sim-b").unwrap();
+    router.send_frame_all(lit_frame());
+    assert!(wait_for(Duration::from_secs(1), || {
+        router.statuses().iter().all(|s| s.lit_chunks_sent >= 1)
+    }));
+
+    router.blackout_all();
+    assert!(wait_for(Duration::from_secs(1), || {
+        router
+            .statuses()
+            .iter()
+            .all(|s| !s.armed && !s.faulted && s.hard_cuts == 1)
+    }));
+
+    assert_eq!(f1.events(), vec!["arm", "disarm", "hard_cut_ok"]);
+    assert_eq!(f2.events(), vec!["arm", "disarm", "hard_cut_ok"]);
+}
+
+#[test]
+fn hard_cut_error_marks_dac_faulted_and_stays_disarmed() {
+    let plane = BlackoutPlane::new();
+    let mut router = DacRouter::new(plane.clone());
+
+    let f_bad = SimDacFaults::connected();
+    let f_ok = SimDacFaults::connected();
+    f_bad.set_fail_hard_cut(true);
+
+    router.add_dac(Box::new(SimulatorDac::new("sim-bad", plane.clone(), f_bad.clone())));
+    router.add_dac(Box::new(SimulatorDac::new("sim-ok", plane.clone(), f_ok.clone())));
+
+    router.arm_dac("sim-bad").unwrap();
+    router.arm_dac("sim-ok").unwrap();
+
+    router.blackout_all();
+    assert!(wait_for(Duration::from_secs(1), || {
+        let sts = router.statuses();
+        let bad = sts.iter().find(|s| s.id == "sim-bad").unwrap();
+        let ok = sts.iter().find(|s| s.id == "sim-ok").unwrap();
+        bad.faulted && !bad.armed && bad.last_error.is_some() && !ok.faulted && !ok.armed && ok.hard_cuts == 1
+    }));
+
+    assert_eq!(f_bad.events(), vec!["arm", "disarm", "hard_cut_err"]);
+    assert_eq!(f_ok.events(), vec!["arm", "disarm", "hard_cut_ok"]);
+
+    // Clearing the plane must still refuse to re-arm the faulted DAC, while the
+    // healthy sibling can re-arm normally.
+    plane.clear();
+    assert!(router.arm_dac("sim-bad").is_err(), "faulted DAC must stay disarmed");
+    let bad = router.statuses().into_iter().find(|s| s.id == "sim-bad").unwrap();
+    assert!(bad.faulted && !bad.armed);
+    assert!(router.arm_dac("sim-ok").is_ok(), "healthy sibling should re-arm");
+}
+
+#[test]
+fn usb_path_sends_exactly_one_set_output_zero_on_blackout() {
+    use lasercube_control::dac_router::SharedLaserCubeUsbOutput;
+    use lasercube_control::events::EventSource;
+    use lasercube_control::live::{CubeStatus, NoCamera};
+    use lasercube_control::patterns::PatternKind;
+    use lasercube_control::safety::OutputState;
+    use lasercube_control::server::AppState;
+    use lasercube_control::usb_output::{LaserCubeTransport, TransportError};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    struct CountingUsbTransport {
+        output_enabled: Arc<AtomicBool>,
+        set_output_zeros: Arc<AtomicUsize>,
+        set_output_ones: Arc<AtomicUsize>,
+    }
+
+    impl LaserCubeTransport for CountingUsbTransport {
+        fn disable_output(&mut self) -> Result<(), TransportError> {
+            self.output_enabled.store(false, Ordering::SeqCst);
+            self.set_output_zeros.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+        fn enable_output(&mut self) -> Result<(), TransportError> {
+            self.output_enabled.store(true, Ordering::SeqCst);
+            self.set_output_ones.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+        fn read_output_enabled(&mut self) -> Result<bool, TransportError> {
+            Ok(self.output_enabled.load(Ordering::SeqCst))
+        }
+        fn clear_ringbuffer(&mut self) -> Result<(), TransportError> {
+            Ok(())
+        }
+        fn max_dac_rate(&self) -> u32 {
+            64_000
+        }
+        fn write_frame(
+            &mut self,
+            samples: &[laser_dac::lasercube_usb::Sample],
+            _pps: u32,
+        ) -> Result<u32, TransportError> {
+            std::thread::sleep(Duration::from_millis(2));
+            Ok(samples.len() as u32)
+        }
+        fn stop(&mut self) -> Result<(), TransportError> {
+            Ok(())
+        }
+        fn read_status(&mut self) -> Result<CubeStatus, TransportError> {
+            Ok(CubeStatus {
+                firmware: "3.7".to_string(),
+                output_enabled: self.output_enabled.load(Ordering::SeqCst),
+                ring_free: 700,
+                ring_capacity: 768,
+                dac_rate: 25_000,
+                min_dac_value: 0,
+                max_dac_value: 4095,
+            })
+        }
+    }
+
+    let output_enabled = Arc::new(AtomicBool::new(true));
+    let set_output_zeros = Arc::new(AtomicUsize::new(0));
+    let set_output_ones = Arc::new(AtomicUsize::new(0));
+
+    let state = AppState::with_camera(true, 0, Box::new(NoCamera));
+    *state.pause_dir.lock().unwrap() = Some(std::env::temp_dir());
+    state.inner.lock().unwrap().pattern = PatternKind::TestGrid;
+    state.safety.set_dimmer(0.25);
+
+    {
+        let oe = output_enabled.clone();
+        let z = set_output_zeros.clone();
+        let o = set_output_ones.clone();
+        state
+            .usb
+            .lock()
+            .unwrap()
+            .connect_with_opener(
+                "counting-usb".to_string(),
+                "Counting Fake Cube".to_string(),
+                Box::new(move || {
+                    Ok(Box::new(CountingUsbTransport {
+                        output_enabled: oe,
+                        set_output_zeros: z,
+                        set_output_ones: o,
+                    }) as Box<dyn LaserCubeTransport>)
+                }),
+                25_000,
+            )
+            .expect("connect fake USB cube");
+    }
+
+    let plane = BlackoutPlane::new();
+    let mut router = DacRouter::new(plane.clone());
+    router.add_dac(Box::new(SharedLaserCubeUsbOutput::new(
+        "lasercube-usb-0",
+        state.usb.clone(),
+        state.safety.clone(),
+        plane.clone(),
+    )));
+    router.add_dac_with_safety(
+        Box::new(SimulatorDac::new("sim-1", plane, SimDacFaults::connected())),
+        state.safety.clone(),
+    );
+    *state.multi_dac.lock().unwrap() = Some(router);
+
+    // Explicit two-step ARM -> LASER ON.
+    state.touch_heartbeat();
+    assert!(state.safety.transition(OutputState::Disarmed, OutputState::Armed));
+    state.laser_on_by(EventSource::Ui);
+    assert!(wait_for(Duration::from_secs(2), || {
+        state.touch_heartbeat();
+        state.feeder_tick();
+        set_output_ones.load(Ordering::SeqCst) == 1
+    }));
+
+    // Reset the SET_OUTPUT(0) counter right before blackout so we count only
+    // what blackout itself sends on the USB wire.
+    set_output_zeros.store(0, Ordering::SeqCst);
+
+    state.blackout_by(EventSource::Ui, Some("T133 hard cut check"));
+
+    assert!(wait_for(Duration::from_secs(2), || {
+        let g = state.multi_dac.lock().unwrap();
+        let sts = g.as_ref().unwrap().statuses();
+        sts.iter().all(|s| !s.armed && s.hard_cuts == 1)
+            && !output_enabled.load(Ordering::SeqCst)
+    }));
+    // Give the USB session thread a brief moment so any duplicate SET_OUTPUT(0)
+    // would show up if it existed.
+    std::thread::sleep(Duration::from_millis(40));
+
+    assert_eq!(
+        set_output_zeros.load(Ordering::SeqCst),
+        1,
+        "USB path must send exactly one SET_OUTPUT(0) on blackout"
+    );
+}
