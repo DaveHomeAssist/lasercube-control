@@ -157,6 +157,110 @@ impl DacOutput for LaserCubeUsbOutput {
     }
 }
 
+/// Adapter wrapping a shared `Arc<Mutex<UsbOutputManager>>` behind `DacOutput`
+/// so the live USB LaserCube can sit inside `DacRouter` when `--multi-dac` is on
+/// without duplicating `SafetyFilter` (since `UsbOutputManager`'s `FrameSession`
+/// already runs `SafetyFilter`).
+pub struct SharedLaserCubeUsbOutput {
+    id: String,
+    manager: Arc<Mutex<UsbOutputManager>>,
+    safety: SharedSafety,
+    chunks_sent: u64,
+    lit_chunks_sent: u64,
+    last_peak_intensity: u16,
+    plane: BlackoutPlane,
+}
+
+impl SharedLaserCubeUsbOutput {
+    pub fn new(
+        id: impl Into<String>,
+        manager: Arc<Mutex<UsbOutputManager>>,
+        safety: SharedSafety,
+        plane: BlackoutPlane,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            manager,
+            safety,
+            chunks_sent: 0,
+            lit_chunks_sent: 0,
+            last_peak_intensity: 0,
+            plane,
+        }
+    }
+}
+
+impl DacOutput for SharedLaserCubeUsbOutput {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn kind(&self) -> DacOutputKind {
+        DacOutputKind::LaserCubeUsb
+    }
+
+    fn status(&self) -> DacOutputStatus {
+        let st = self.manager.lock().unwrap().status();
+        DacOutputStatus {
+            id: self.id.clone(),
+            kind: DacOutputKind::LaserCubeUsb,
+            connected: st.connected,
+            armed: st.connected && self.safety.is_laser_on() && !self.plane.is_blacked_out(),
+            chunks_sent: self.chunks_sent,
+            lit_chunks_sent: self.lit_chunks_sent,
+            last_peak_intensity: self.last_peak_intensity,
+            last_error: st.last_error,
+        }
+    }
+
+    fn arm(&mut self) -> Result<(), String> {
+        if self.plane.is_blacked_out() {
+            return Err("blackout plane is active".to_string());
+        }
+        // `AppState::laser_on_by` already armed `UsbOutputManager` synchronously
+        // before transitioning to `LaserOn`; avoid sending a duplicate SET_OUTPUT(1).
+        if self.safety.is_laser_on() {
+            return Ok(());
+        }
+        self.manager.lock().unwrap().arm()
+    }
+
+    fn disarm(&mut self) {
+        self.last_peak_intensity = 0;
+        self.manager.lock().unwrap().disarm();
+    }
+
+    fn send_frame(&mut self, points: &[LaserPoint]) -> Result<(), String> {
+        self.chunks_sent += 1;
+        let mgr = self.manager.lock().unwrap();
+        if !mgr.status().connected {
+            self.last_peak_intensity = 0;
+            return Ok(());
+        }
+        if self.plane.is_blacked_out() || !self.safety.is_laser_on() {
+            self.last_peak_intensity = 0;
+            mgr.send_frame(Vec::new());
+            return Ok(());
+        }
+        let peak = points
+            .iter()
+            .filter(|p| p.r > 0 || p.g > 0 || p.b > 0)
+            .map(|p| p.intensity)
+            .max()
+            .unwrap_or(0);
+        self.last_peak_intensity = peak;
+        if peak > 0 {
+            self.lit_chunks_sent += 1;
+        }
+        mgr.send_frame(points.to_vec());
+        Ok(())
+    }
+
+    fn set_pps(&mut self, pps: u32) -> u32 {
+        self.manager.lock().unwrap().set_pps(pps)
+    }
+}
+
 /// Fault-injection controls for a `SimulatorDac` (used in multi-DAC tests).
 #[derive(Clone, Default)]
 pub struct SimDacFaults {

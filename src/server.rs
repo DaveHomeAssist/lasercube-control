@@ -70,7 +70,7 @@ pub struct AppState {
     pub safety: SharedSafety,
     pub allow_usb: bool,
     pub osc_port: u16,
-    pub usb: Mutex<UsbOutputManager>,
+    pub usb: Arc<Mutex<UsbOutputManager>>,
     /// Live monitor telemetry, readable without the `usb` lock.
     pub live: SharedLive,
     /// Optional camera evidence for `/api/live` (`--cam-url`, `--camwatch-log`, or none).
@@ -192,7 +192,7 @@ impl AppState {
             safety,
             allow_usb,
             osc_port,
-            usb: Mutex::new(usb),
+            usb: Arc::new(Mutex::new(usb)),
             live,
             camera,
             modulation: Mutex::new(Box::new(NoModulation)),
@@ -242,6 +242,39 @@ impl AppState {
             epoch: now,
             heartbeat_ms: AtomicU64::new(0),
         })
+    }
+
+    /// T123: Enable `--multi-dac` routing by putting the USB LaserCube itself
+    /// (plus two simulator DACs) behind `DacRouter`. When not called, the
+    /// single-DAC path stays completely untouched.
+    pub fn enable_multi_dac(&self) {
+        let plane = crate::dac_router::BlackoutPlane::new();
+        let mut router = crate::dac_router::DacRouter::new(plane.clone());
+        if self.allow_usb {
+            router.add_dac(Box::new(crate::dac_router::SharedLaserCubeUsbOutput::new(
+                "usb-lasercube",
+                self.usb.clone(),
+                self.safety.clone(),
+                plane.clone(),
+            )));
+        }
+        router.add_dac_with_safety(
+            Box::new(crate::dac_router::SimulatorDac::new(
+                "sim-1",
+                plane.clone(),
+                crate::dac_router::SimDacFaults::connected(),
+            )),
+            self.safety.clone(),
+        );
+        router.add_dac_with_safety(
+            Box::new(crate::dac_router::SimulatorDac::new(
+                "sim-2",
+                plane,
+                crate::dac_router::SimDacFaults::connected(),
+            )),
+            self.safety.clone(),
+        );
+        *self.multi_dac.lock().unwrap() = Some(router);
     }
 
     /// Record one entry in the session event log.
@@ -1054,29 +1087,32 @@ impl AppState {
 
         // 5. Output.
         let has_multi_dac = self.multi_dac.lock().unwrap().is_some();
-        if self.allow_usb || has_multi_dac {
+        if has_multi_dac {
+            // T123: When --multi-dac is on, the USB cube itself sits inside DacRouter,
+            // so all DACs share one unified output path.
             let t0 = Instant::now();
             let (pts, pps) = self.current_raw_frame();
             self.record_frame_build(t0.elapsed());
-            if has_multi_dac {
-                if let Some(router) = self.multi_dac.lock().unwrap().as_ref() {
-                    router.set_pps_all(pps);
-                    let frame = if self.safety.is_laser_on() {
-                        Arc::new(pts.clone())
-                    } else {
-                        Arc::new(Vec::new())
-                    };
-                    router.send_frame_all(frame);
-                }
+            if let Some(router) = self.multi_dac.lock().unwrap().as_ref() {
+                router.set_pps_all(pps);
+                let frame = if self.safety.is_laser_on() {
+                    Arc::new(pts)
+                } else {
+                    Arc::new(Vec::new())
+                };
+                router.send_frame_all(frame);
             }
-            if self.allow_usb {
-                let usb = self.usb.lock().unwrap();
-                if usb.status().connected {
-                    if self.safety.is_laser_on() {
-                        usb.send_frame(pts);
-                    } else {
-                        usb.send_frame(vec![]);
-                    }
+        } else if self.allow_usb {
+            // Single-DAC path: completely untouched when --multi-dac is off.
+            let t0 = Instant::now();
+            let (pts, _) = self.current_raw_frame();
+            self.record_frame_build(t0.elapsed());
+            let usb = self.usb.lock().unwrap();
+            if usb.status().connected {
+                if self.safety.is_laser_on() {
+                    usb.send_frame(pts);
+                } else {
+                    usb.send_frame(vec![]);
                 }
             }
         }
@@ -1461,29 +1497,11 @@ pub fn run_server(
     }
 
     if multi_dac {
-        let plane = crate::dac_router::BlackoutPlane::new();
-        let mut router = crate::dac_router::DacRouter::new(plane.clone());
-        router.add_dac_with_safety(
-            Box::new(crate::dac_router::SimulatorDac::new(
-                "sim-1",
-                plane.clone(),
-                crate::dac_router::SimDacFaults::connected(),
-            )),
-            state.safety.clone(),
-        );
-        router.add_dac_with_safety(
-            Box::new(crate::dac_router::SimulatorDac::new(
-                "sim-2",
-                plane,
-                crate::dac_router::SimDacFaults::connected(),
-            )),
-            state.safety.clone(),
-        );
-        *state.multi_dac.lock().unwrap() = Some(router);
+        state.enable_multi_dac();
         state.log_event(
             EventSource::Engine,
             "engine",
-            "Multi-DAC routing enabled (sim-1, sim-2 behind DacRouter; per-DAC SafetyFilter)",
+            "Multi-DAC routing enabled (USB + sim-1 + sim-2 behind DacRouter)",
         );
     }
 

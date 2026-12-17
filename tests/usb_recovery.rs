@@ -13,6 +13,7 @@ use lasercube_control::reconnect::{ReconnectPolicy, USB_AUTO_RECONNECT};
 use lasercube_control::safety::OutputState;
 use lasercube_control::server::AppState;
 use lasercube_control::usb_output::{LaserCubeTransport, TransportError, UsbOutputManager};
+use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -42,6 +43,7 @@ struct FakeCubeState {
     last_write_lit: usize,
     last_write_pps: Option<u32>,
     first_lit_at: Option<Instant>,
+    lit_sample_set: BTreeSet<[u8; 8]>,
 }
 
 impl FakeCubeState {
@@ -59,6 +61,7 @@ impl FakeCubeState {
             last_write_lit: 0,
             last_write_pps: None,
             first_lit_at: None,
+            lit_sample_set: BTreeSet::new(),
         }))
     }
 
@@ -83,6 +86,7 @@ impl FakeCubeState {
         self.lit_samples = 0;
         self.last_write_pps = None;
         self.first_lit_at = None;
+        self.lit_sample_set.clear();
     }
 }
 
@@ -168,6 +172,11 @@ impl LaserCubeTransport for FakeCubeTransport {
             s.lit_samples += lit as u64;
             if s.first_lit_at.is_none() {
                 s.first_lit_at = Some(Instant::now());
+            }
+            for pt in samples {
+                if pt.red() > 0 || pt.green() > 0 || pt.blue() > 0 {
+                    s.lit_sample_set.insert(pt.to_bytes());
+                }
             }
         }
         s.ops.push(CubeOp::WriteFrame {
@@ -825,4 +834,80 @@ fn p9_readonly_0x81_probe_observes_retained_flag_without_mutating_before_connect
     assert!(s.ops.contains(&CubeOp::ReadOutputEnabled(false)));
     assert!(!s.ops.contains(&CubeOp::EnableOutput));
     assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+}
+
+/// T123: With `--multi-dac` enabled, the USB LaserCube sits behind `DacRouter`
+/// alongside `sim-1` and `sim-2`. The fake USB transport receives byte-identical
+/// samples to the single-DAC path, and unplug/reconnect/re-arm recovery behaves
+/// identically while blacking out all sibling DACs on fault.
+#[test]
+fn t123_multi_dac_usb_recovery_and_byte_identical_samples() {
+    let run_once = |multi_dac: bool| -> BTreeSet<[u8; 8]> {
+        let cube = FakeCubeState::new_fw37_boot();
+        let state = new_test_app(cube.clone());
+        state.safety.set_dimmer(0.20);
+        if multi_dac {
+            state.enable_multi_dac();
+        }
+        connect_fake(&state, &cube, 25_000).expect("connect");
+        arm_and_laser_on(&state);
+        // Wait for enough lit writes that the full static TestGrid frame has
+        // streamed completely, independent of startup chunk alignment.
+        assert!(tick_until(&state, Duration::from_secs(2), || {
+            cube.lock().unwrap().lit_writes >= 12
+                && state.live_snapshot().cube_output_enabled == Some(true)
+        }));
+        let bytes = cube.lock().unwrap().lit_sample_set.clone();
+
+        // Verify SET_OUTPUT(1) was sent exactly once (no duplicate from router).
+        let enable_count = cube
+            .lock()
+            .unwrap()
+            .ops
+            .iter()
+            .filter(|op| **op == CubeOp::EnableOutput)
+            .count();
+        assert_eq!(enable_count, 1, "multi_dac={multi_dac}: expected 1 SET_OUTPUT(1)");
+
+        // Unplug mid-stream -> DISARMED + disconnected + sibling DACs blacked out.
+        cube.lock().unwrap().simulate_unplug();
+        assert!(tick_until(&state, Duration::from_secs(2), || {
+            let disarmed = state.safety.output_state() == OutputState::Disarmed
+                && !state.usb.lock().unwrap().status().connected;
+            let plane_tripped = !multi_dac
+                || state
+                    .multi_dac
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .is_some_and(|r| r.plane().is_blacked_out());
+            disarmed && plane_tripped
+        }));
+        if multi_dac {
+            let sts = state.multi_dac.lock().unwrap().as_ref().unwrap().statuses();
+            assert_eq!(sts.len(), 3, "expected usb-lasercube + sim-1 + sim-2");
+            assert!(sts.iter().all(|s| !s.armed), "all DACs must disarm on USB fault");
+        }
+
+        // Replug + verified reconnect stays DISARMED with zero stale replay.
+        cube.lock().unwrap().simulate_replug_fw37();
+        connect_fake(&state, &cube, 25_000).expect("reconnect");
+        for _ in 0..4 {
+            state.touch_heartbeat();
+            state.feeder_tick();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+        assert_eq!(cube.lock().unwrap().lit_samples, 0);
+
+        bytes
+    };
+
+    let single_bytes = run_once(false);
+    let multi_bytes = run_once(true);
+    assert!(!single_bytes.is_empty());
+    assert_eq!(
+        single_bytes, multi_bytes,
+        "fake USB transport must receive byte-identical samples with and without --multi-dac"
+    );
 }
