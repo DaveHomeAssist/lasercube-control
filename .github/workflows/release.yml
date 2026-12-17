@@ -41,6 +41,16 @@ jobs:
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
 
+      - name: Check THIRD-PARTY-NOTICES and disallow asio (T132)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: python3 -I tools/licenses/check_notices.py --check
+
+      - name: Check THIRD-PARTY-NOTICES and disallow asio (T132)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: python -I tools/licenses/check_notices.py --check
+
       - name: Clippy (-D warnings)
         run: cargo clippy --all-targets -- -D warnings
 
@@ -65,7 +75,7 @@ jobs:
           mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
           cp "target/release/${{ matrix.bin }}" "$APP/Contents/MacOS/lasercube-control"
           chmod +x "$APP/Contents/MacOS/lasercube-control"
-          cp README.md STATUS.md "$APP/Contents/Resources/"
+          cp README.md STATUS.md THIRD-PARTY-NOTICES "$APP/Contents/Resources/"
           cp -R tools/walkthrough "$APP/Contents/Resources/walkthrough"
 
           cat > "$APP/Contents/MacOS/launch" <<'EOF'
@@ -141,7 +151,7 @@ jobs:
           STAGE="dist/${{ matrix.artifact }}"
           mkdir -p "$STAGE"
           cp "target/release/${{ matrix.bin }}" "$STAGE/"
-          cp README.md STATUS.md "$STAGE/"
+          cp README.md STATUS.md THIRD-PARTY-NOTICES "$STAGE/"
           cp -R tools/walkthrough "$STAGE/walkthrough"
           tar -czf "dist/${{ matrix.artifact }}.tar.gz" -C dist "${{ matrix.artifact }}"
 
@@ -153,7 +163,7 @@ jobs:
           $stage = "dist/${{ matrix.artifact }}"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "target/release/${{ matrix.bin }}" "$stage/"
-          Copy-Item README.md, STATUS.md "$stage/"
+          Copy-Item README.md, STATUS.md, THIRD-PARTY-NOTICES "$stage/"
           Copy-Item -Recurse tools/walkthrough "$stage/walkthrough"
           if (Test-Path tools/nick-pc) {
             Copy-Item -Recurse tools/nick-pc "$stage/nick-pc"
@@ -196,6 +206,9 @@ jobs:
           APP="$MNT/LaserCube Control.app"
           test -x "$APP/Contents/MacOS/lasercube-control"
           test -x "$APP/Contents/MacOS/launch"
+          test -f "$APP/Contents/Resources/THIRD-PARTY-NOTICES"
+          grep -q "LGPL-2.1" "$APP/Contents/Resources/THIRD-PARTY-NOTICES"
+          grep -q "https://github.com/libusb/libusb" "$APP/Contents/Resources/THIRD-PARTY-NOTICES"
           codesign --verify --deep --strict "$APP"
 
           "$APP/Contents/MacOS/lasercube-control" serve --port 18765 --osc-port 19000 >/tmp/lasercube-smoke.log 2>&1 &
@@ -229,8 +242,13 @@ jobs:
           $inner = Join-Path $smokeDir "${{ matrix.artifact }}"
           $exe = Join-Path $inner 'lasercube-control.exe'
           $cmd = Join-Path $inner 'Launch LaserCube Control.cmd'
+          $notices = Join-Path $inner 'THIRD-PARTY-NOTICES'
           if (-not (Test-Path $exe)) { throw "Missing $exe in zip" }
           if (-not (Test-Path $cmd)) { throw "Missing $cmd in zip" }
+          if (-not (Test-Path $notices)) { throw "Missing $notices in zip" }
+          $noticesText = Get-Content -Raw $notices
+          if ($noticesText -notmatch 'LGPL-2\.1') { throw "THIRD-PARTY-NOTICES missing LGPL-2.1" }
+          if ($noticesText -notmatch 'https://github\.com/libusb/libusb') { throw "THIRD-PARTY-NOTICES missing libusb source URL" }
 
           $proc = Start-Process -FilePath $exe -ArgumentList 'serve','--port','18765','--osc-port','19000' -WorkingDirectory $inner -NoNewWindow -PassThru
           try {
