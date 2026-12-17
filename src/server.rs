@@ -1048,6 +1048,7 @@ struct BurnUpdate {
     svg: Option<String>,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn run_server(
     port: u16,
     osc_port: u16,
@@ -1056,6 +1057,7 @@ pub fn run_server(
     allow_host: &[String],
     camwatch_log: Option<PathBuf>,
     cam_url: Option<String>,
+    dmx: Option<crate::dmx::DmxConfig>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let extra_hosts: Arc<[String]> = validate_allow_hosts(allow_usb, allow_host)?.into();
     let feedback_targets = resolve_targets(osc_feedback, osc_port)?;
@@ -1118,6 +1120,13 @@ pub fn run_server(
             }
             std::process::exit(0);
         });
+    }
+
+    if let Some(dmx_cfg) = dmx {
+        if let Err(e) = crate::dmx::spawn_dmx_receiver(state.clone(), dmx_cfg) {
+            log::warn!("DMX receiver disabled: {e}");
+            state.log_event(EventSource::Dmx, "dmx", format!("DMX receiver failed to start: {e}"));
+        }
     }
 
     // UDP OSC receiver thread.
@@ -2283,7 +2292,7 @@ mod tests {
     #[test]
     fn run_server_refuses_allow_host_with_allow_usb_before_binding() {
         // Fails during argument validation: no USB connect, no socket bind.
-        let err = run_server(0, 0, true, &[], &["100.123.118.113:8765".to_string()], None, None).unwrap_err();
+        let err = run_server(0, 0, true, &[], &["100.123.118.113:8765".to_string()], None, None, None).unwrap_err();
         assert!(err.to_string().contains("cannot be combined with --allow-usb"), "{err}");
     }
 

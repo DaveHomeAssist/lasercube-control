@@ -1,4 +1,4 @@
-use lasercube_control::{pause, probe, server, walkthrough};
+use lasercube_control::{dmx, pause, probe, server, walkthrough};
 
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
@@ -41,6 +41,18 @@ enum Command {
         /// beam/light detection in `/api/live` (no Python required).
         #[arg(long = "cam-url", value_name = "URL")]
         cam_url: Option<String>,
+        /// Optional DMX receiver protocol (`artnet` or `sacn`, off by default). Never arms.
+        #[arg(long = "dmx", value_enum)]
+        dmx: Option<dmx::DmxProtocol>,
+        /// DMX universe (default: 0 for Art-Net, 1 for sACN).
+        #[arg(long = "dmx-universe")]
+        dmx_universe: Option<u16>,
+        /// 1-based DMX start address for the 16-channel profile (1..=497).
+        #[arg(long = "dmx-address", default_value_t = 1)]
+        dmx_address: u16,
+        /// Local IPv4 interface to bind for DMX receive (default 0.0.0.0).
+        #[arg(long = "dmx-bind", default_value = "0.0.0.0")]
+        dmx_bind: std::net::Ipv4Addr,
     },
     /// Set, clear or show the structured PAUSE state (PAUSE.json: paused, set_at, set_by; no reason)
     Pause {
@@ -75,15 +87,40 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             allow_host,
             camwatch_log,
             cam_url,
-        } => server::run_server(
-            port,
-            osc_port,
-            allow_usb,
-            &osc_feedback,
-            &allow_host,
-            camwatch_log,
-            cam_url,
-        ),
+            dmx,
+            dmx_universe,
+            dmx_address,
+            dmx_bind,
+        } => {
+            let dmx_cfg = match dmx {
+                Some(protocol) => {
+                    let default_uni = match protocol {
+                        dmx::DmxProtocol::Artnet => 0,
+                        dmx::DmxProtocol::Sacn => 1,
+                    };
+                    Some(
+                        dmx::DmxConfig {
+                            protocol,
+                            universe: dmx_universe.unwrap_or(default_uni),
+                            start_address: dmx_address,
+                            bind_ip: dmx_bind,
+                        }
+                        .validated()?,
+                    )
+                }
+                None => None,
+            };
+            server::run_server(
+                port,
+                osc_port,
+                allow_usb,
+                &osc_feedback,
+                &allow_host,
+                camwatch_log,
+                cam_url,
+                dmx_cfg,
+            )
+        }
         Command::Walkthrough { cmd } => std::process::exit(walkthrough::run_cli(cmd)),
         Command::Pause { action, by, dir } => {
             let dir = dir.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));

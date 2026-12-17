@@ -26,6 +26,8 @@ pub enum EventSource {
     Ui,
     /// An OSC client (Companion, QLab, Millumin).
     Osc,
+    /// A DMX lighting console (Art-Net or sACN).
+    Dmx,
     /// The engine itself (startup, USB, shutdown).
     Engine,
     /// A safety watchdog (UI heartbeat or burn job).

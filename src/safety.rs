@@ -615,6 +615,9 @@ pub struct SharedSafety {
     /// Planned vector speed (f32 bits, units/s) of the running Burn job, or 0
     /// when no job is running. Selects the stall guard in the dwell check.
     burn_speed_bits: Arc<AtomicU32>,
+    /// External DMX intensity multiplier (f32 bits in `0.0..=1.0`; 1.0 when DMX is off).
+    /// Always multiplied with `brightness_cap`, so DMX can never exceed the master dimmer.
+    dmx_gain_bits: Arc<AtomicU32>,
 }
 
 impl Default for SharedSafety {
@@ -636,6 +639,7 @@ impl SharedSafety {
             keep_out_blanked_points: Arc::new(AtomicU64::new(0)),
             dwell_blanked_points: Arc::new(AtomicU64::new(0)),
             burn_speed_bits: Arc::new(AtomicU32::new(0)),
+            dmx_gain_bits: Arc::new(AtomicU32::new(1.0_f32.to_bits())),
         }
     }
 
@@ -740,6 +744,18 @@ impl SharedSafety {
         sanitize_brightness(f32::from_bits(self.brightness_bits.load(Ordering::SeqCst)))
     }
 
+    /// Set the external DMX gain multiplier (`0.0..=1.0`, NaN -> `0.0`).
+    /// Never modifies `SafetyConfig` and never exceeds `brightness_cap`.
+    pub fn set_dmx_gain(&self, gain: f32) {
+        let g = sanitize_brightness(gain);
+        self.dmx_gain_bits.store(g.to_bits(), Ordering::SeqCst);
+    }
+
+    /// External DMX gain multiplier (`0.0..=1.0`, default `1.0` when DMX is off).
+    pub fn dmx_gain(&self) -> f32 {
+        sanitize_brightness(f32::from_bits(self.dmx_gain_bits.load(Ordering::SeqCst)))
+    }
+
     pub fn telemetry(&self) -> SafetyTelemetrySnapshot {
         let st = self.output_state();
         SafetyTelemetrySnapshot {
@@ -812,9 +828,9 @@ impl SafetyFilter {
     pub fn apply(&mut self, points: &mut [LaserPoint], pps: u32) {
         let laser_on = self.shared.is_laser_on();
         let config_current = self.refresh_config();
-        // Lock-free, read once per chunk: a dimmer change lands on the next
-        // chunk without pausing the stream.
-        let brightness = self.shared.brightness_cap();
+        // Lock-free, read once per chunk: a dimmer or DMX gain change lands on
+        // the next chunk without pausing the stream.
+        let brightness = self.shared.brightness_cap() * self.shared.dmx_gain();
         let cfg = &self.cfg;
 
         self.shared

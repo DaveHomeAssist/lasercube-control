@@ -115,6 +115,8 @@ jobs:
             <string>13.0</string>
             <key>NSHighResolutionCapable</key>
             <true/>
+            <key>NSLocalNetworkUsageDescription</key>
+            <string>LaserCube Control uses the local network to receive optional Art-Net, sACN, and OSC lighting control messages.</string>
           </dict>
           </plist>
           EOF

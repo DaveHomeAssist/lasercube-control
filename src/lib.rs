@@ -3,6 +3,7 @@ pub mod cam;
 pub mod clip;
 pub mod color_presets;
 pub mod cues;
+pub mod dmx;
 pub mod events;
 pub mod ilda;
 pub mod live;
