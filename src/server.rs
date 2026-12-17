@@ -965,6 +965,8 @@ struct StateResponse {
     clip_frame: usize,
     point_count: usize,
     est_fps: f32,
+    /// `est_fps` below [`FLICKER_WARN_HZ`]: the frame visibly flickers (T82).
+    flicker_warn: bool,
     preview: Vec<PreviewPoint>,
 }
 
@@ -1739,6 +1741,14 @@ pub fn framing_green_byte(level: f32, dimmer: f32) -> u8 {
     ((v * 255 + 32767) / 65535) as u8
 }
 
+/// Below this many frames per second a scanned frame visibly flickers (T82).
+pub const FLICKER_WARN_HZ: f32 = 20.0;
+
+/// Frames per second when `points` are drawn at `pps`.
+pub fn frame_rate_hz(pps: u32, points: usize) -> f32 {
+    pps as f32 / points.max(1) as f32
+}
+
 fn build_state_response(state: &AppState) -> StateResponse {
     let t0 = Instant::now();
     let (mut raw, pps) = state.current_raw_frame();
@@ -1750,7 +1760,7 @@ fn build_state_response(state: &AppState) -> StateResponse {
     }
 
     let point_count = raw.len().max(1);
-    let est_fps = pps as f32 / point_count as f32;
+    let est_fps = frame_rate_hz(pps, point_count);
 
     let stride = raw.len().div_ceil(MAX_PREVIEW_POINTS).max(1);
     let preview = raw
@@ -1826,6 +1836,7 @@ fn build_state_response(state: &AppState) -> StateResponse {
             .unwrap_or(0),
         point_count,
         est_fps,
+        flicker_warn: est_fps < FLICKER_WARN_HZ,
         preview,
     }
 }
@@ -2444,6 +2455,20 @@ mod tests {
         assert!(took > WATCHDOG_TIMEOUT, "tripped early: {took:?}");
         assert!(took <= WATCHDOG_TIMEOUT + WATCHDOG_POLL + SCHED_ALLOWANCE, "tripped late: {took:?}");
     }
+    #[test]
+    fn flicker_warning_tracks_points_per_frame() {
+        assert_eq!(frame_rate_hz(25_000, 500), 50.0);
+        assert_eq!(frame_rate_hz(25_000, 1250), 20.0);
+        assert!(frame_rate_hz(25_000, 1251) < FLICKER_WARN_HZ);
+        assert!(frame_rate_hz(25_000, 1250) >= FLICKER_WARN_HZ);
+        assert_eq!(frame_rate_hz(25_000, 0), 25_000.0);
+        // The live state reports the flag with est_fps.
+        let st = AppState::new(false, 0);
+        let r = build_state_response(&st);
+        assert_eq!(r.flicker_warn, r.est_fps < FLICKER_WARN_HZ);
+        assert!(!r.flicker_warn, "built-in default cue must not flicker ({} Hz)", r.est_fps);
+    }
+
     #[test]
     fn framing_outline_is_visible_on_the_wire_and_never_above_the_dimmer() {
         // T64: Nick's run sent green 6/255 (5% framing x 50% dimmer).

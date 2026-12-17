@@ -162,8 +162,52 @@ fn sequence_key(name: &str) -> (String, u64, String) {
     }
 }
 
+/// Greedy nearest-neighbour drawing order (T81): from `start`, repeatedly take
+/// the undrawn path whose nearer end is closest, running it reversed when its
+/// last point is the nearer end. Returns `(index, reversed)`. Ties keep file
+/// order, so the result is deterministic. O(n^2), fine for Show frames.
+pub fn order_paths_nearest(paths: &[&Polyline], start: (f32, f32)) -> Vec<(usize, bool)> {
+    let d2 = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).powi(2) + (a.1 - b.1).powi(2);
+    let mut left: Vec<usize> = (0..paths.len()).collect();
+    let mut out = Vec::with_capacity(paths.len());
+    let mut pos = start;
+    while !left.is_empty() {
+        let mut best = (0usize, false, f32::INFINITY);
+        for (k, &i) in left.iter().enumerate() {
+            let pts = &paths[i].points;
+            let (f, l) = (pts[0], pts[pts.len() - 1]);
+            let (df, dl) = (d2(pos, f), d2(pos, l));
+            if df < best.2 {
+                best = (k, false, df);
+            }
+            if dl < best.2 {
+                best = (k, true, dl);
+            }
+        }
+        let i = left.remove(best.0);
+        let pts = &paths[i].points;
+        pos = if best.1 { pts[0] } else { pts[pts.len() - 1] };
+        out.push((i, best.1));
+    }
+    out
+}
+
+/// Total blanked travel for a drawing order, starting at `start`.
+pub fn jump_travel(paths: &[&Polyline], order: &[(usize, bool)], start: (f32, f32)) -> f32 {
+    let mut pos = start;
+    let mut sum = 0.0;
+    for &(i, rev) in order {
+        let pts = &paths[i].points;
+        let (f, l) = if rev { (pts[pts.len() - 1], pts[0]) } else { (pts[0], pts[pts.len() - 1]) };
+        sum += ((f.0 - pos.0).powi(2) + (f.1 - pos.1).powi(2)).sqrt();
+        pos = l;
+    }
+    sum
+}
+
 /// Render SVG polylines as one Show frame of about `budget` points: lit points
-/// spread evenly by path length, 6-point blanked jumps between paths.
+/// spread evenly by path length, 6-point blanked jumps between paths, paths
+/// drawn in nearest-neighbour order (T81).
 pub fn svg_show_frame(polylines: &[Polyline], budget: usize) -> Vec<LaserPoint> {
     const JUMP: usize = 6;
     let paths: Vec<&Polyline> = polylines.iter().filter(|p| p.points.len() >= 2).collect();
@@ -181,15 +225,31 @@ pub fn svg_show_frame(polylines: &[Polyline], budget: usize) -> Vec<LaserPoint> 
 
     let mut out = Vec::with_capacity(budget + 16);
     let mut pos = (0.0f32, 0.0f32);
-    for pl in paths {
-        let start = pl.points[0];
+    // Greedy is not optimal, so never ship an order worse than the file's.
+    let file_order: Vec<(usize, bool)> = (0..paths.len()).map(|i| (i, false)).collect();
+    let nn = order_paths_nearest(&paths, pos);
+    let order = if jump_travel(&paths, &nn, pos) <= jump_travel(&paths, &file_order, pos) {
+        nn
+    } else {
+        file_order
+    };
+    for (i, rev) in order {
+        let pl = paths[i];
+        let reversed: Vec<(f32, f32)>;
+        let pts: &[(f32, f32)] = if rev {
+            reversed = pl.points.iter().rev().copied().collect();
+            &reversed
+        } else {
+            &pl.points
+        };
+        let start = pts[0];
         for j in 1..=JUMP {
             let t = j as f32 / JUMP as f32;
             out.push(LaserPoint::blanked(pos.0 + (start.0 - pos.0) * t, pos.1 + (start.1 - pos.1) * t));
         }
         let (r, g, b) = pl.color;
         out.push(LaserPoint::new(start.0, start.1, r, g, b, 65535));
-        for w in pl.points.windows(2) {
+        for w in pts.windows(2) {
             let (a, c) = (w[0], w[1]);
             let n = (seg_len(a, c) / spacing).round().max(1.0) as usize;
             for s in 1..=n {
@@ -197,7 +257,7 @@ pub fn svg_show_frame(polylines: &[Polyline], budget: usize) -> Vec<LaserPoint> 
                 out.push(LaserPoint::new(a.0 + (c.0 - a.0) * t, a.1 + (c.1 - a.1) * t, r, g, b, 65535));
             }
         }
-        pos = *pl.points.last().unwrap();
+        pos = *pts.last().unwrap();
     }
     out
 }
@@ -361,5 +421,72 @@ mod tests {
         .is_err());
         assert_eq!(sanitize_fps(f32::NAN), DEFAULT_CLIP_FPS);
         assert_eq!(sanitize_fps(500.0), 60.0);
+    }
+
+    fn pl(pts: &[(f32, f32)]) -> Polyline {
+        Polyline { points: pts.to_vec(), color: (65535, 65535, 65535) }
+    }
+
+    #[test]
+    fn nearest_order_cuts_travel_and_keeps_lit_geometry() {
+        // Drawn in a bad file order: far, near, middle, and one path stored
+        // "backwards" relative to where the beam ends up.
+        let src = vec![
+            pl(&[(0.8, 0.8), (0.9, 0.8)]),
+            pl(&[(0.0, 0.1), (0.1, 0.1)]),
+            pl(&[(0.5, 0.4), (0.3, 0.3)]),
+            pl(&[(-0.6, -0.6), (-0.5, -0.5), (-0.4, -0.6)]),
+        ];
+        let refs: Vec<&Polyline> = src.iter().collect();
+        let file: Vec<(usize, bool)> = (0..refs.len()).map(|i| (i, false)).collect();
+        let nn = order_paths_nearest(&refs, (0.0, 0.0));
+        let (a, b) = (jump_travel(&refs, &file, (0.0, 0.0)), jump_travel(&refs, &nn, (0.0, 0.0)));
+        assert!(b < a * 0.8, "nearest {b} vs file {a}");
+        assert_eq!(nn[0], (1, false));
+        assert_eq!(nn[1], (2, true), "middle path runs reversed from its near end");
+        assert_eq!(order_paths_nearest(&refs, (0.0, 0.0)), nn, "deterministic");
+
+        // Same lit points as drawing the paths one by one in file order.
+        let key = |p: &LaserPoint| ((p.x * 1e4).round() as i32, (p.y * 1e4).round() as i32);
+        let lit = |v: &[LaserPoint]| {
+            let mut k: Vec<_> = v.iter().filter(|p| p.r > 0 || p.g > 0 || p.b > 0).map(key).collect();
+            k.sort();
+            k.dedup();
+            k
+        };
+        let frame = svg_show_frame(&src, 400);
+        let mut each: Vec<LaserPoint> = Vec::new();
+        // Per-path frames use the same spacing only for one path, so compare
+        // the vertex set, which must appear lit in both.
+        for p in &src {
+            for &(x, y) in &p.points {
+                each.push(LaserPoint::new(x, y, 65535, 65535, 65535, 65535));
+            }
+        }
+        let got = lit(&frame);
+        for v in lit(&each) {
+            assert!(got.binary_search(&v).is_ok(), "vertex {v:?} missing");
+        }
+    }
+
+    #[test]
+    fn nearest_order_never_longer_than_file_order_on_random_sets() {
+        let mut seed = 0x2545F491u32;
+        let mut rnd = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            (seed as f32 / u32::MAX as f32) * 1.6 - 0.8
+        };
+        for _ in 0..50 {
+            let src: Vec<Polyline> = (0..12).map(|_| pl(&[(rnd(), rnd()), (rnd(), rnd())])).collect();
+            let refs: Vec<&Polyline> = src.iter().collect();
+            let file: Vec<(usize, bool)> = (0..refs.len()).map(|i| (i, false)).collect();
+            let nn = order_paths_nearest(&refs, (0.0, 0.0));
+            let mut seen: Vec<usize> = nn.iter().map(|o| o.0).collect();
+            seen.sort();
+            assert_eq!(seen, (0..12).collect::<Vec<_>>(), "every path drawn once");
+            assert!(jump_travel(&refs, &nn, (0.0, 0.0)) <= jump_travel(&refs, &file, (0.0, 0.0)) + 1e-4);
+        }
     }
 }
