@@ -22,6 +22,22 @@ function check(name, ok, detail = '') {
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+// Patch a JSON API response in the browser. A request still in flight when its
+// page closes (or its route is removed) must not crash the whole run with
+// "Response has been disposed", so every step is guarded and falls back to
+// letting the request through untouched.
+async function patchJson(page, pattern, mutate) {
+  await page.route(pattern, async route => {
+    try {
+      const res = await route.fetch();
+      const j = await res.json();
+      await route.fulfill({ response: res, json: mutate(j) || j });
+    } catch (e) {
+      await route.continue().catch(() => {});
+    }
+  });
+}
+
 async function api(page, method, url, body) {
   return page.evaluate(async ([m, u, b]) => {
     const res = await fetch(u, {
@@ -59,6 +75,12 @@ async function goLive(page) {
   let exitCode = 1;
   let serverExited = false;
   server.on('exit', code => { serverExited = true; if (code) console.error(`server exited with ${code}`); });
+  // Never leave the simulator running on the test ports, even if a stray
+  // promise rejection ends the run early.
+  process.on('exit', () => { if (!serverExited) server.kill('SIGINT'); });
+  process.on('unhandledRejection', e => {
+    check('No unhandled promise rejection', false, String(e && e.message || e));
+  });
   const launchOpts = process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {};
   const browser = await chromium.launch(launchOpts);
   try {
@@ -232,19 +254,13 @@ async function goLive(page) {
     {
       let camFresh = false;
       const p2 = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-      await p2.route('**/api/state', async route => {
-        const res = await route.fetch();
-        const j = await res.json();
+      await patchJson(p2, '**/api/state', j => {
         j.allow_usb = true;
         j.live = { ...j.live, usb_allowed: true, cam: camFresh ? { verdict: 'DARK', detail: '', peak: 0, ts: '', age_s: 0.5, stale: false } : undefined };
-        await route.fulfill({ response: res, json: j });
       });
-      await p2.route('**/api/live', async route => {
-        const res = await route.fetch();
-        const j = await res.json();
+      await patchJson(p2, '**/api/live', j => {
         Object.assign(j, { usb_allowed: true, usb_connected: true, latched: true,
           verdict: 'No light on camera: press the green RESET button once (after the white light flashes twice)' });
-        await route.fulfill({ response: res, json: j });
       });
       await p2.goto(BASE);
       await p2.waitForFunction(() => document.getElementById('statePill').textContent.length > 0);
@@ -275,17 +291,15 @@ async function goLive(page) {
       await p2.waitForFunction(() => document.getElementById('live').classList.contains('latched'), null, { timeout: 2000 }).catch(() => {});
       const banner = await p2.evaluate(() => ({ cls: document.getElementById('live').classList.contains('latched'), text: document.getElementById('lvVerdict').textContent }));
       check('Latched cube shows the press-green banner', banner.cls && /press the green RESET button once/.test(banner.text), banner.text);
+      await p2.unrouteAll({ behavior: 'ignoreErrors' });
       await p2.close();
     }
 
     // ---- CAM tile (camera verdict from /api/live, stubbed) ----
     {
       let cam = null; // null = engine started without --camwatch-log
-      await page.route('**/api/live', async route => {
-        const res = await route.fetch();
-        const body = await res.json();
+      await patchJson(page, '**/api/live', body => {
         if (cam) body.cam = cam; else delete body.cam;
-        await route.fulfill({ response: res, json: body });
       });
       const tile = () => page.evaluate(() => {
         const t = document.getElementById('camTile');
@@ -321,7 +335,7 @@ async function goLive(page) {
       await page.setViewportSize({ width: 1440, height: 900 });
       await api(page, 'POST', '/api/blackout');
       cam = null;
-      await page.unroute('**/api/live');
+      await page.unrouteAll({ behavior: 'ignoreErrors' });
     }
 
     // ---- T25: keep-out mask editor and scale/offset controls ----
@@ -347,6 +361,9 @@ async function goLive(page) {
       check('Removing masks empties keep_out_masks', s.safety.keep_out_masks.length === 0, JSON.stringify(s.safety.keep_out_masks));
 
       const span = s => s.preview.filter(p => p.lit).reduce((a, p) => Math.max(a, Math.abs(p.x)), 0);
+      // Measure on a built-in cue: earlier sections leave the Clip Player (cue 10) active.
+      await api(page, 'POST', '/api/cue', { id: 1 });
+      await waitFor(page, s => s.active_cue === 1, 1500);
       s = await goLive(page);
       await sleep(200);
       const before = span(await state(page));
@@ -358,7 +375,7 @@ async function goLive(page) {
       await sleep(200);
       const after = span(await state(page));
       check('Scale/offset controls reach the engine', Math.abs(s.safety.scale_x - 0.5) < 1e-3 && Math.abs(s.safety.offset_y - 0.2) < 1e-3, `scale_x=${s.safety.scale_x} offset_y=${s.safety.offset_y}`);
-      check('Scale X 50% narrows the post-filter preview', after > 0 && after < before * 0.8, `max|x| ${before.toFixed(3)} -> ${after.toFixed(3)}`);
+      check('Scale X 50% narrows the post-filter preview', after > 0 && after < before * 0.8, `max|x| ${before.toFixed(3)} -> ${after.toFixed(3)} · cue=${s.active_cue}`);
       await page.click('#btnGeoReset');
       s = await waitFor(page, s => s.safety.scale_x === 1 && s.safety.offset_y === 0, 1500);
       check('Reset Geometry restores 100% / 0', s.safety.scale_x === 1 && s.safety.offset_y === 0);
@@ -423,11 +440,15 @@ async function goLive(page) {
       `framing_secs=${s.burn.framing_secs.toFixed(2)}`);
 
     // ---- Gap 5: multi-pass + cooldown advance and complete ----
-    await page.evaluate(() => {
-      const set = (id, v) => { const el = document.getElementById(id); el.value = String(v); el.dispatchEvent(new Event('input')); };
-      set('burnSpd', 100); set('burnPasses', 2); set('burnCool', 1); set('burnMaxJob', 60);
-    });
-    s = await waitFor(page, s => s.burn.config.passes === 2 && s.burn.config.cooldown_secs === 0.5);
+    // A state poll can repaint the inputs between edits, so re-send until the engine agrees.
+    for (let attempt = 0; attempt < 4; attempt++) {
+      await page.evaluate(() => {
+        const set = (id, v) => { const el = document.getElementById(id); el.value = String(v); el.dispatchEvent(new Event('input')); };
+        set('burnSpd', 100); set('burnPasses', 2); set('burnCool', 1); set('burnMaxJob', 60);
+      });
+      s = await waitFor(page, s => s.burn.config.passes === 2 && s.burn.config.cooldown_secs === 0.5, 1000);
+      if (s.burn.config.passes === 2 && s.burn.config.cooldown_secs === 0.5) break;
+    }
     check('UI sends passes and cooldown', s.burn.config.passes === 2 && s.burn.config.cooldown_secs === 0.5,
       `passes=${s.burn.config.passes} cooldown=${s.burn.config.cooldown_secs}`);
     s = await waitFor(page, s => s.burn.framing_ready, 3000);
@@ -444,6 +465,8 @@ async function goLive(page) {
     const want = ['running:1', 'cooldown:1', 'running:2', 'completed:2'];
     check('Passes run 1 -> cooldown -> 2 -> completed', JSON.stringify(phases) === JSON.stringify(want),
       `${phases.join(' > ')} in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+    // The UI polls every 50 ms, so give it a moment to render the final state.
+    await page.waitForFunction(() => /completed/.test(document.getElementById('burnStatus').textContent), null, { timeout: 2000 }).catch(() => {});
     const label = await page.textContent('#burnStatus');
     check('Job status shows completed passes', /completed · 2\/2 passes/.test(label), label);
 
