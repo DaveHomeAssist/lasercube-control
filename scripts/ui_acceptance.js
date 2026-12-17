@@ -415,7 +415,7 @@ async function goLive(page) {
         const parse = c => { const m = c.match(/rgba?\(([^)]+)\)/); if (!m) return null; const p = m[1].split(/[ ,/]+/).filter(Boolean).map(Number); return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1]; };
         const lum = ([r, g, b]) => { const f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
         const over = (top, bot) => { const a = top[3]; return [0, 1, 2].map(i => top[i] * a + bot[i] * (1 - a)).concat(1); };
-        const bgOf = el => { const stack = []; for (let a = el; a; a = a.parentElement) { const c = parse(getComputedStyle(a).backgroundColor); if (c && c[3] > 0) { stack.push(c); if (c[3] >= 1) break; } } let base = [5, 7, 10, 1]; for (let i = stack.length - 1; i >= 0; i--) base = over(stack[i], base); return base; };
+        const bgOf = el => { const stack = []; const er = el.getBoundingClientRect(); for (let a = el; a; a = a.parentElement) { const cs = getComputedStyle(a); const c = parse(cs.backgroundColor); if (c && c[3] > 0) { stack.push(c); if (c[3] >= 1) break; } const g = /^linear-gradient\((?:180deg, )?(rgba?\([^)]+\)), (rgba?\([^)]+\))\)$/.exec(cs.backgroundImage); if (g) { /* vertical two-stop gradient (BLACKOUT): sample it at the text's height */ const ar = a.getBoundingClientRect(); const t = Math.min(1, Math.max(0, (er.top + er.height / 2 - ar.top) / ar.height)); const c1 = parse(g[1]), c2 = parse(g[2]); const m = [0, 1, 2, 3].map(i => c1[i] + (c2[i] - c1[i]) * t); stack.push(m); if (m[3] >= 1) break; } } let base = [5, 7, 10, 1]; for (let i = stack.length - 1; i >= 0; i--) base = over(stack[i], base); return base; };
         const out = []; const seen = new Set();
         const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
         while (w.nextNode()) {
@@ -441,6 +441,37 @@ async function goLive(page) {
         check(`All visible text meets WCAG AA contrast at ${w}x${h}`, bad.length === 0,
           bad.length ? `${bad.length}: ` + bad.slice(0, 4).map(x => `${x.el} "${x.text}" ${x.ratio}<${x.need}`).join('; ') : 'none below AA');
       }
+      // ---- T61: light theme toggle ----
+      const theme = () => page.evaluate(() => ({ t: document.documentElement.dataset.theme || 'dark',
+        pressed: document.getElementById('btnTheme').getAttribute('aria-pressed'),
+        bg: getComputedStyle(document.querySelector('header.status')).backgroundImage,
+        frame: getComputedStyle(document.querySelector('.frame')).getPropertyValue('--ink').trim(),
+        red: getComputedStyle(document.getElementById('btnBlackout')).backgroundImage }));
+      const t0 = await theme();
+      check('Console starts in the dark theme', t0.t === 'dark' && t0.pressed === 'false', JSON.stringify(t0.t));
+      await page.click('#btnTheme');
+      await sleep(200);
+      const t1 = await theme();
+      check('Theme button switches to light; preview stays dark; BLACKOUT stays red',
+        t1.t === 'light' && t1.pressed === 'true' && t1.bg !== t0.bg && t1.frame === '#e3e9f2' && t1.red === t0.red, `${t1.t} frame ink ${t1.frame}`);
+      await page.reload();
+      await page.waitForSelector('#btnTheme');
+      await sleep(600);
+      check('Light theme is remembered across a reload', (await theme()).t === 'light');
+      await page.evaluate(() => document.querySelectorAll('details').forEach(d => d.open = true));
+      for (const [w, h] of [[1440, 900], [375, 812], [2560, 720]]) {
+        await page.setViewportSize({ width: w, height: h });
+        await sleep(250);
+        const bad = await page.evaluate(audit);
+        const scroll = await page.evaluate(() => { const d = document.documentElement; return d.scrollHeight > d.clientHeight || d.scrollWidth > d.clientWidth; });
+        check(`Light theme: all text meets WCAG AA, no page scroll at ${w}x${h}`, bad.length === 0 && !scroll,
+          bad.length ? `${bad.length}: ` + bad.slice(0, 4).map(x => `${x.el} "${x.text}" ${x.ratio}<${x.need}`).join('; ') : 'none below AA');
+        if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/light-${w}x${h}.png` });
+      }
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.click('#btnTheme');
+      await sleep(200);
+      check('Theme button switches back to dark', (await theme()).t === 'dark');
       await page.setViewportSize({ width: 1440, height: 900 });
     }
 
