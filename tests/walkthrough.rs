@@ -10,9 +10,14 @@ fn file(name: &str) -> PathBuf {
 }
 
 fn evidence(tag: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("lc-walkthrough-{tag}-{}", std::process::id()));
+    let d = evidence_dir(tag);
     let _ = std::fs::remove_dir_all(&d);
     d
+}
+
+/// The same folder as `evidence(tag)`, without clearing it.
+fn evidence_dir(tag: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("lc-walkthrough-{tag}-{}", std::process::id()))
 }
 
 /// Run a dry, simulator-only, auto-confirmed walkthrough. Returns (exit code, timeline, result.json).
@@ -78,6 +83,9 @@ fn checklist_b_no_answer_blacks_out_and_stops() {
     // No further LASER ON after the No.
     assert!(!rest.iter().any(|l| l.contains("LASER ON at")));
     assert!(!port_answers(18_821), "server left running");
+    let rep = std::fs::read_to_string(evidence_dir("18821").join("report.md")).expect("report.md written");
+    assert!(rep.contains("🔴 STOPPED") && rep.contains("Stopped: first light looked wrong"), "{rep}");
+    assert!(rep.contains("🔴 stopped here"), "{rep}");
 }
 
 #[test]
@@ -543,6 +551,12 @@ fn live_session_v1_dry_run_passes_in_simulator() {
         assert!(!l.contains("BLACKOUT") && !l.contains("usb/disconnect") && !l.contains("watchdog"), "{l}");
     }
     assert_eq!(lit.iter().filter(|l| l.contains("ok: LASER ON at")).count(), 1, "one ARM in the lit stages");
+    // T60: the evidence folder gets a report.md that matches the timeline.
+    let ev = evidence_dir("18891");
+    let rep = std::fs::read_to_string(ev.join("report.md")).expect("report.md written");
+    assert!(rep.contains("🟢 PASSED") && rep.contains("DRY RUN (keys OFF, no light)"), "{rep}");
+    assert!(rep.contains("| Pop-ups shown | 5 |"), "{rep}");
+    assert!(rep.contains("| KILL SWITCHES |") && rep.contains("## Re-latch probes"), "{rep}");
 }
 
 #[test]

@@ -114,6 +114,18 @@ A string that is exactly one template keeps its number type.
 SFX cues: `riser_wobble`, `halftime_groove`, `bass_cannon`, `airhorn_sub`, `arming_riser`,
 `pass_chord`, `pass_chime`, `vinyl_brake`, `reactor_down`, `first_light_drop`, `none`.
 
+## Evidence report
+
+Every run, dry runs included, ends by writing `report.md` into its evidence folder next to
+`timeline.txt`. The report covers the result and mode, a per-stage table (pop-ups, LASER ON,
+blackouts, camera checks passed or skipped, problems), the re-latch probe results and any
+unexpected darks. Camera checks with no camera feed are listed as skipped, never as passed.
+To rebuild it (for example after a crash, when it shows NO RESULT):
+
+```powershell
+.\target\release\lasercube-control.exe walkthrough report verification\<evidence folder>
+```
+
 ## Live session v1 (Nick's bundled hands-on session)
 
 `live-session-v1.json` is TASKS T6 as one run: a single start gate (eyewear, room,

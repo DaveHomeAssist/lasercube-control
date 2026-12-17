@@ -4,6 +4,7 @@
 
 pub mod http;
 pub mod prompt;
+pub mod report;
 pub mod runner;
 pub mod spec;
 pub mod view;
@@ -25,6 +26,10 @@ pub enum WalkCmd {
     /// Check a step file in every mode without running anything
     Validate {
         file: PathBuf,
+    },
+    /// Rebuild report.md in a run's evidence folder from its timeline.txt (prints it too)
+    Report {
+        dir: PathBuf,
     },
 }
 
@@ -172,6 +177,22 @@ pub fn run_cli(cmd: WalkCmd) -> i32 {
             }
         },
         WalkCmd::Run(a) => run(*a),
+        WalkCmd::Report { dir } => match report::build(&dir) {
+            Ok(r) => {
+                print!("{r}");
+                match std::fs::write(dir.join("report.md"), r) {
+                    Ok(()) => 0,
+                    Err(e) => {
+                        eprintln!("report.md: {e}");
+                        1
+                    }
+                }
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                1
+            }
+        },
     }
 }
 

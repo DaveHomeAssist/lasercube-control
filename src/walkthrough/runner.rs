@@ -1020,6 +1020,12 @@ impl Runner {
             "finished_utc": clock(),
         });
         let _ = std::fs::write(self.s.evidence.join("result.json"), serde_json::to_vec_pretty(&result).unwrap_or_default());
+        match super::report::build(&self.s.evidence) {
+            Ok(r) => {
+                let _ = std::fs::write(self.s.evidence.join("report.md"), r);
+            }
+            Err(e) => eprintln!("report.md not written: {e}"),
+        }
         if passed {
             Outcome::Passed
         } else {
