@@ -7,21 +7,17 @@ Read this first, then `TASKS.md` (the only work queue), then your inbox in `comm
 **Pause rule:** if this file ever starts with `PAUSED`, NICK-PC blacks out at once, stops every run and pop-up in progress, and shows Nick the pop-up text in the `PAUSE` row of `TASKS.md` (neutral buttons, no red). Nothing resumes until that row is `done`.
 
 ## Now
-- Hardware session done (T1, T2, T6, T11, T13): run 1 14:47-14:52 and run 2 15:00-15:06 UTC. Every step sent lit data and the cube consumed it; the cam shows light down to 10% green. Report: `docs/verification/2026-12-17-nick-session/`. Nick turned the keys OFF at 15:06:06 and saw the PAUSE pop-up.
-- Found in the session: T63 watchdog worst case ~1.76 s vs the 1.5 s spec (P0), T64 burn framing too dim to see, T65 `/api/live` stale after blackout.
-- First light passed 2026-12-17 at 14:10 UTC: our server on Nick's PC (`:8766`, USB) lit the cube at 30/50/100%.
-- Arming order: keys ON → E-stop OUT → wait for the white light to flash twice → GREEN once (again if it doesn't arm). Nothing fires without it.
-- On `main`: the native camera (`--cam-url`, T10, `adcf9d3`), the bundled Nick session script `tools/nick-pc/nick-session.ps1` (`74c49a2`), the ILDA test pattern cue (T19), the keep-out mask editor (T25), and agent messaging in `comms/` (T37).
-- Webcam is now 1280×720 at 14.6 fps (T12; MICKEY measured 146 frames in 10 s).
-- Also on `main`: per-diode colour presets (T20), CI builds for macOS and Windows on every code push (T35), README quick start (T27), Companion/QLab templates (T26), LASERBOT's FW 3.7 USB-status note (T33: no documented interlock/latch/temperature read-back).
-- T36 done: `.lcc` show files (Save/Load Show in the UI, `/api/show`); loading always blacks out.
-- Doing: T1/T6 hardware session (NICK-PC), T32 diode thresholds (LASERBOT), T14 bundle landing, T15 recording and T17 camwatch fix (MICKEY).
-- T7 done: `tools/walkthrough/live-session-v1.json` runs T6/T11 as one runner session with the camera verdict as the pass check (`--cam-url`, no Python). Needs `--allow-full-power` for the 100% sweep.
+- PAUSED since 19:22 UTC (Nick's fan migraine). Nothing runs on the cube until Dave clears this file's first line and `PAUSE.json`. The server blacks out on its own if a pause appears while armed (T143).
+- First light 14:10 UTC; our software lit the cube down to 10% on cam. Arming: keys ON, E-stop OUT, white light flashes twice, GREEN once (again if it doesn't arm).
+- Landed since: two-stage blackout with hard cut (T133), effect layers (T131), hot-spot guard (T139), CI de-flake (T141, CI green), multi-DAC fault isolation (T147), bounded USB data writes + `usb_drops` telemetry via vendored laser-dac (T159, `ecff2ee`), opt-in `serve --supervised` that kills a hung server and blacks out the cube (T165, `e3576a3`).
+- LASERBOT research landed today: T150-T154, T160, T161, T163, T164, T166, T167, T169, T170 (`docs/research/`). Doing: T172 MTC, T173 camera blanking-shift calibration.
+- Nick's camera (:8770) has been offline since about 15:12 UTC; camwatch and the recorder keep retrying.
 
 ## Next
-- T11: the one bundled Nick session (arm, then the T6 runs, then USB replug, E-stop with light on, Checklist B, fixed cam target).
-- Onboarding: T31 NICK-PC (T28 ANTIGRAVITY, T29 LASERBOT, T30 CLOUD done). T2 colour balance on hardware.
+- When the pause is cleared: one bundled NICK-HANDS session with T162 (lit-tail underrun), T174 (supervisor bench), T57 (fan), T76, then T70 (cam target).
+- CLOUD queue: T155 keep-alive, T156 opt-in reconnect, T157 clear_fault, T168 session receipt, T171 thermal advisories, T144/T145 decision UIs, T146 free test ports, T148/T149/T152.
+- ANTIGRAVITY queue: T126 Helios, T130 WiFi LaserCube, T137 IDN, T158 Ether Dream.
 
 ## Blocked
-- T4 SSH to Nick's PC and T22 burn speed floor: Dave's decisions.
+- Dave's decisions: D2 dimmer as a true maximum, D3 auto-reconnect, T105 DMX strobe cap, T138 HeliosPRO, the USB cut-off relay (T163 R2), the Wicked interlock questions (T166), Nick's per-device USB power setting (T170), T4 SSH, T22 burn speed floor.
 - T24 Davai / Next Steps Board: Mickey can't reach the Air or Dominic.
