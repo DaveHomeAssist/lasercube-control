@@ -74,6 +74,9 @@ pub struct AppState {
     /// Feeder frame build time in microseconds: last and worst since start (T45).
     pub frame_build_us_last: AtomicU64,
     pub frame_build_us_max: AtomicU64,
+    /// Unix ms of the last hard blackout that sent SET_OUTPUT(0) to a connected
+    /// cube (0 = none since start). Drives `relatch_risk` in `/api/live` (T59).
+    pub last_hard_off_ms: AtomicU64,
     /// Monotonic clock origin for `heartbeat_ms`.
     epoch: Instant,
     /// Last UI heartbeat, in ms since `epoch`. Atomic so the safety watchdog
@@ -174,6 +177,7 @@ impl AppState {
             osc_dropped: AtomicU64::new(0),
             frame_build_us_last: AtomicU64::new(0),
             frame_build_us_max: AtomicU64::new(0),
+            last_hard_off_ms: AtomicU64::new(0),
             epoch: now,
             heartbeat_ms: AtomicU64::new(0),
         })
@@ -360,11 +364,35 @@ impl AppState {
         }
     }
 
+    /// Soft blank (T59): LASER ON -> ARMED with blanked samples, output left
+    /// ENABLED (no `SET_OUTPUT(0)`), so it can't re-arm a US cube's E-stop latch (suspected, not confirmed)
+    /// between stages, cues or dimmer moves. Light comes back only through LASER
+    /// ON, and the heartbeat watchdog still applies while ARMED. This is NOT a
+    /// safety stop: BLACKOUT (Space, Esc, OSC, watchdog) stays a hard
+    /// `SET_OUTPUT(0)`. Returns true if it blanked a lit output.
+    pub fn soft_blank_by(&self, source: EventSource, reason: Option<&str>) -> bool {
+        let blanked = self.safety.transition(OutputState::LaserOn, OutputState::Armed);
+        self.safety.set_burn_motion(None);
+        let why = reason.map(|r| format!(": {r}")).unwrap_or_default();
+        let msg = if blanked {
+            format!("Blank{why} · output stays enabled, LASER ON to resume")
+        } else {
+            format!("Blank{why} · nothing lit (was {})", state_label(self.safety.output_state()))
+        };
+        self.log_event(source, "blank", msg);
+        blanked
+    }
+
     /// Blackout without writing to the session log (the caller logs it).
     fn blackout_quiet(&self, reason: Option<&str>) {
         self.safety.disarm();
         self.safety.set_burn_motion(None);
         if let Ok(mut usb) = self.usb.lock() {
+            // A hard blackout always sends SET_OUTPUT(0) to a live cube. Note it:
+            // a US cube may re-latch and need the green RESET again.
+            if self.allow_usb && usb.status().connected {
+                self.last_hard_off_ms.store(crate::live::now_ms(), Ordering::SeqCst);
+            }
             usb.disarm();
         }
         let mut inner = self.inner.lock().unwrap();
@@ -541,7 +569,28 @@ impl AppState {
         snap.verdict = line;
         snap.fault = fault;
         snap.latched = latched;
+        snap.relatch_risk = self.relatch_risk(&snap, now);
         snap
+    }
+
+    /// The relatch note, until a fresh camera frame taken after the last hard
+    /// blackout shows light.
+    fn relatch_risk(&self, snap: &LiveTelemetry, now: u64) -> Option<String> {
+        let off_at = self.last_hard_off_ms.load(Ordering::SeqCst);
+        if off_at == 0 {
+            return None;
+        }
+        let lit_since = snap.cam.as_ref().is_some_and(|c| {
+            !c.stale
+                && c.verdict.starts_with("LIGHT")
+                && now.saturating_sub((c.age_s * 1000.0) as u64) > off_at
+        });
+        if lit_since {
+            // Cleared for good until the next hard blackout.
+            let _ = self.last_hard_off_ms.compare_exchange(off_at, 0, Ordering::SeqCst, Ordering::SeqCst);
+            return None;
+        }
+        Some(crate::live::RELATCH_NOTE.to_string())
     }
 
     /// Capture what OSC feedback reports.
@@ -1272,6 +1321,11 @@ pub(crate) fn handle_connection(
         ("POST", "/api/laser_on") => {
             // Step 2: ARMED -> LASER_ON
             state.laser_on_by(EventSource::Ui);
+            send_json(&mut stream, &build_state_response(state))
+        }
+        ("POST", "/api/blank") => {
+            // Soft blank: blanked samples, output stays enabled (see soft_blank_by).
+            state.soft_blank_by(EventSource::Ui, None);
             send_json(&mut stream, &build_state_response(state))
         }
         ("POST", "/api/blackout") | ("POST", "/api/disarm") => {

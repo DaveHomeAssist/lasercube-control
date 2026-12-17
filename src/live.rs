@@ -127,7 +127,15 @@ pub struct LiveTelemetry {
     /// reading taken since then is DARK: likely the US E-stop latch. Advisory
     /// only; never set without a camera.
     pub latched: bool,
+    /// Set after a hard BLACKOUT sent `SET_OUTPUT(0)` to a connected cube,
+    /// until a camera frame taken after it shows light. A US cube may need
+    /// the green RESET again after `SET_OUTPUT(0)`. Advisory only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relatch_risk: Option<String>,
 }
+
+/// Relatch note shown in `/api/live` after a hard blackout (T59).
+pub const RELATCH_NOTE: &str = "Hard BLACKOUT sent SET_OUTPUT(0). A US cube may stay dark until the green RESET is pressed again (once, after the white light flashes twice). (Suspected, not confirmed.) Use Blank, not Blackout, between stages.";
 
 /// Optional camera evidence about emission. Read-only: a sensor never sends
 /// anything to the cube or the session. With no camera ([`NoCamera`]) the

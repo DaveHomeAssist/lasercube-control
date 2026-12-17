@@ -1261,6 +1261,143 @@ mod tests {
         assert!(lit > 0, "feeder LASER ON at 30% wrote {total} samples, none lit");
     }
 
+    fn lit_samples(mock: &Arc<Mutex<MockState>>) -> usize {
+        mock.lock()
+            .unwrap()
+            .samples
+            .iter()
+            .filter(|x| x.red() > 0 || x.green() > 0 || x.blue() > 0)
+            .count()
+    }
+
+    fn live_on(state: &Arc<AppState>) {
+        state.safety.set_dimmer(0.30);
+        state.safety.set_output_state(OutputState::Armed);
+        laser_on_must_return(state);
+        assert_eq!(state.safety.output_state(), OutputState::LaserOn);
+    }
+
+    #[test]
+    fn soft_blank_cue_change_and_dimmer_zero_never_send_set_output_zero() {
+        // T59: stage transitions never send SET_OUTPUT(0) (suspected US re-latch).
+        let state = AppState::new(true, 0);
+        let mock = connect_mock(&state);
+        live_on(&state);
+        run_feeder(&state, 10);
+        mock.lock().unwrap().ops.clear();
+
+        for id in [2, 4, 11, 1] {
+            state.trigger_cue_by(crate::events::EventSource::Ui, id);
+            run_feeder(&state, 3);
+        }
+        state.safety.set_dimmer(0.0);
+        run_feeder(&state, 5);
+        state.safety.set_dimmer(0.30);
+        assert!(state.soft_blank_by(crate::events::EventSource::Ui, Some("stage change")));
+        assert_eq!(state.safety.output_state(), OutputState::Armed);
+        let lit_before = lit_samples(&mock);
+        run_feeder(&state, 20);
+        // Blanked: nothing lit went out after the soft blank settled.
+        mock.lock().unwrap().samples.clear();
+        run_feeder(&state, 10);
+        assert_eq!(lit_samples(&mock), 0, "soft blank still wrote lit samples");
+        assert!(lit_before > 0);
+
+        // Resume is LASER ON again, still without SET_OUTPUT(0).
+        laser_on_must_return(&state);
+        run_feeder(&state, 20);
+        assert!(lit_samples(&mock) > 0, "LASER ON after a soft blank wrote nothing lit");
+
+        let m = mock.lock().unwrap();
+        assert!(
+            !m.ops.contains(&MockOp::SetOutput(0)),
+            "soft blank / cue / dimmer sent SET_OUTPUT(0): {:?}",
+            m.ops
+        );
+        assert!(m.output_enabled, "cube output was switched off");
+        drop(m);
+        assert!(state.live_snapshot().relatch_risk.is_none());
+        state.usb.lock().unwrap().disconnect();
+    }
+
+    #[test]
+    fn hard_blackout_still_sends_set_output_zero_and_flags_relatch() {
+        let state = AppState::new(true, 0);
+        let mock = connect_mock(&state);
+        live_on(&state);
+        run_feeder(&state, 5);
+        assert!(state.live_snapshot().relatch_risk.is_none());
+        mock.lock().unwrap().ops.clear();
+
+        state.blackout_by(crate::events::EventSource::Ui, None);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !mock.lock().unwrap().ops.contains(&MockOp::SetOutput(0)) {
+            assert!(Instant::now() < deadline, "hard BLACKOUT never sent SET_OUTPUT(0)");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+        assert!(!mock.lock().unwrap().output_enabled);
+        let note = state.live_snapshot().relatch_risk.expect("relatch note after hard blackout");
+        assert!(note.contains("green RESET"), "{note}");
+        state.usb.lock().unwrap().disconnect();
+    }
+
+    #[test]
+    fn soft_blank_never_arms_and_is_a_no_op_when_not_lit() {
+        let state = AppState::new(false, 0);
+        assert!(!state.soft_blank_by(crate::events::EventSource::Ui, None));
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+        state.safety.set_output_state(OutputState::Armed);
+        assert!(!state.soft_blank_by(crate::events::EventSource::Osc, None));
+        assert_eq!(state.safety.output_state(), OutputState::Armed);
+        // The simulator never sets the relatch note.
+        state.blackout_by(crate::events::EventSource::Ui, None);
+        assert!(state.live_snapshot().relatch_risk.is_none());
+    }
+
+    struct FakeCam(Mutex<Option<crate::live::CamTelemetry>>);
+    impl crate::live::EmissionSensor for FakeCam {
+        fn read(&self, _now_ms: u64) -> Option<crate::live::CamTelemetry> {
+            self.0.lock().unwrap().clone()
+        }
+    }
+
+    #[test]
+    fn relatch_note_clears_only_on_camera_light_after_the_blackout() {
+        let cam = Arc::new(FakeCam(Mutex::new(None)));
+        struct Shared(Arc<FakeCam>);
+        impl crate::live::EmissionSensor for Shared {
+            fn read(&self, now_ms: u64) -> Option<crate::live::CamTelemetry> {
+                self.0.read(now_ms)
+            }
+        }
+        let state = AppState::with_camera(true, 0, Box::new(Shared(cam.clone())));
+        let _mock = connect_mock(&state);
+        live_on(&state);
+        let light = |age_s: f64| crate::live::CamTelemetry {
+            verdict: "LIGHT".into(),
+            detail: String::new(),
+            peak: 200,
+            ts: String::new(),
+            age_s,
+            stale: false,
+        };
+        state.blackout_by(crate::events::EventSource::Ui, None);
+        std::thread::sleep(Duration::from_millis(30));
+        // A LIGHT frame taken before the blackout doesn't clear it.
+        *cam.0.lock().unwrap() = Some(light(5.0));
+        assert!(state.live_snapshot().relatch_risk.is_some());
+        // A DARK frame after it doesn't either.
+        *cam.0.lock().unwrap() = Some(crate::live::CamTelemetry { verdict: "DARK".into(), ..light(0.0) });
+        assert!(state.live_snapshot().relatch_risk.is_some());
+        // A fresh LIGHT frame does, and it stays cleared.
+        *cam.0.lock().unwrap() = Some(light(0.0));
+        assert!(state.live_snapshot().relatch_risk.is_none());
+        *cam.0.lock().unwrap() = None;
+        assert!(state.live_snapshot().relatch_risk.is_none());
+        state.usb.lock().unwrap().disconnect();
+    }
+
     #[test]
     fn laser_on_after_usb_fault_blacks_out_without_deadlock() {
         let state = AppState::new(true, 0);
