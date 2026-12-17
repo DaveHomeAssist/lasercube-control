@@ -716,6 +716,10 @@ pub struct SafetyFilter {
     cfg_gen: u64,
     dwell_anchor: Option<(f32, f32)>,
     dwell_points: u32,
+    /// Second dwell pass after path timing: a shift moves colour in time and
+    /// can relight parked samples, so the final lit stream is checked again.
+    post_anchor: Option<(f32, f32)>,
+    post_points: u32,
     /// Cross-chunk per-channel colour delay line for `PathTiming` (cleared on
     /// `reset()` and whenever output leaves `LaserOn`).
     timing_history: VecDeque<(u16, u16, u16)>,
@@ -733,6 +737,8 @@ impl SafetyFilter {
             cfg_gen,
             dwell_anchor: None,
             dwell_points: 0,
+            post_anchor: None,
+            post_points: 0,
             timing_history: VecDeque::with_capacity(TIMING_HISTORY_CAP),
         }
     }
@@ -772,6 +778,8 @@ impl SafetyFilter {
         if !laser_on {
             self.dwell_anchor = None;
             self.dwell_points = 0;
+            self.post_anchor = None;
+            self.post_points = 0;
             self.timing_history.clear();
             for p in points.iter_mut() {
                 *p = LaserPoint::blanked(0.0, 0.0);
@@ -936,10 +944,33 @@ impl SafetyFilter {
             }
             self.dwell_anchor = None;
             self.dwell_points = 0;
+            self.post_anchor = None;
+            self.post_points = 0;
             self.timing_history.clear();
         } else if !cfg.path_timing.is_identity() {
             cfg.path_timing
                 .apply_slice(points, &blocked, &mut self.timing_history);
+            // Post-shift static-beam guard: no shift may stretch a hold past
+            // the dwell limit (safety audit 2026-12-17, item 3).
+            if cfg.dwell_guard_enabled {
+                for p in points.iter_mut() {
+                    if is_lit(p) {
+                        if parked(self.post_anchor, p.x, p.y) {
+                            self.post_points = self.post_points.saturating_add(1);
+                            if self.post_points > max_dwell_pts {
+                                *p = LaserPoint::blanked(p.x, p.y);
+                                self.shared.dwell_blanked_points.fetch_add(1, Ordering::Relaxed);
+                            }
+                        } else {
+                            self.post_anchor = Some((p.x, p.y));
+                            self.post_points = 1;
+                        }
+                    } else if !(show_guard && parked(self.post_anchor, p.x, p.y)) {
+                        self.post_anchor = None;
+                        self.post_points = 0;
+                    }
+                }
+            }
         } else {
             self.timing_history.clear();
         }
@@ -950,6 +981,8 @@ impl OutputFilter for SafetyFilter {
     fn reset(&mut self, _reason: OutputResetReason) {
         self.dwell_anchor = None;
         self.dwell_points = 0;
+        self.post_anchor = None;
+        self.post_points = 0;
         self.timing_history.clear();
     }
 
@@ -1233,6 +1266,57 @@ mod tests {
             assert!(pts.iter().all(|p| !is_lit(p)), "case {case}: lit after blackout");
         }
         assert!(total_lit > 10_000, "audit must exercise lit output ({total_lit})");
+    }
+
+    /// Audit item 3: a negative blanking shift pulls light from moving
+    /// samples back onto parked ones. The final lit hold on one spot must
+    /// still stop at the 10 ms dwell limit.
+    #[test]
+    fn blanking_shift_never_stretches_a_static_hold_past_the_dwell_limit() {
+        for shift in [-32i16, -16, 16, 32] {
+            let shared = SharedSafety::new(SafetyConfig {
+                brightness_cap: 1.0,
+                path_timing: PathTiming { blanking_shift: shift, ..PathTiming::default() },
+                ..SafetyConfig::default()
+            });
+            shared.set_output_state(OutputState::LaserOn);
+            let cfg = shared.config();
+            let max_pts = ((cfg.dwell_max_ms / 1000.0) * 25_000.0).ceil() as usize;
+            // 40 parked blanks, max_pts parked lit (allowed), then a lit line away.
+            let mut frame: Vec<LaserPoint> = (0..40).map(|_| LaserPoint::blanked(0.1, 0.1)).collect();
+            frame.extend((0..max_pts).map(|_| white(0.1, 0.1)));
+            frame.extend((0..200).map(|i| white(0.1 + 0.002 * (i + 1) as f32, 0.1)));
+            frame.extend((0..40).map(|_| LaserPoint::blanked(0.5, 0.1)));
+            for chunk_len in [97usize, 1024] {
+            let mut filter = SafetyFilter::new(shared.clone());
+            let mut out = Vec::new();
+            for chunk in frame.chunks(chunk_len) {
+                let mut pts = chunk.to_vec();
+                filter.apply(&mut pts, 25_000);
+                out.extend(pts);
+            }
+            let r2 = cfg.dwell_radius * cfg.dwell_radius;
+            let (mut run, mut longest) = (0usize, 0usize);
+            let mut anchor: Option<(f32, f32)> = None;
+            for p in &out {
+                let near = anchor.is_some_and(|(ax, ay)| (p.x - ax).powi(2) + (p.y - ay).powi(2) <= r2);
+                if is_lit(p) {
+                    if near {
+                        run += 1;
+                    } else {
+                        anchor = Some((p.x, p.y));
+                        run = 1;
+                    }
+                    longest = longest.max(run);
+                } else if !near {
+                    anchor = None;
+                    run = 0;
+                }
+            }
+            assert!(longest <= max_pts, "shift {shift} chunk {chunk_len}: held {longest} lit samples on one spot, limit {max_pts}");
+            assert!(out.iter().filter(|p| is_lit(p)).count() > max_pts, "shift {shift}: output still lit");
+            }
+        }
     }
 
     #[test]

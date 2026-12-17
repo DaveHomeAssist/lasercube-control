@@ -40,12 +40,12 @@ Test isolation fix: under `cfg(test)`, `AppState` now points its PAUSED check at
 |---|---|---|---|
 | 1 | PAUSED blocks new ARM and LASER ON but does not black out a cube that is already LASER ON when the flag appears | NICK-PC's PAUSE procedure already says "black out now". Engine auto-blackout on PAUSED would be a behaviour change | 🟠 Dave decides |
 | 2 | A colour-balance min floor above 0 lets lit channels exceed the master dimmer | Already open as the brightness-ceiling decision. The audit test uses the default balance | 🟠 Dave decides |
-| 3 | A negative `blanking_shift` can relight up to 32 blanked samples (1.3 ms at 25 kpps) that sit on the spot where a path starts. Those samples were not counted as dwell, so the worst-case static hold is about 11.3 ms against the 10 ms guard | Small, and only with a non-default path timing | 🔵 note |
+| 3 | A negative `blanking_shift` pulled light from moving samples onto parked ones and stretched a static hold to 275 samples (11 ms) against the 250-sample (10 ms) limit | **Fixed** (spec violation): a second dwell pass now runs on the final lit stream after path timing. Test `blanking_shift_never_stretches_a_static_hold_past_the_dwell_limit` (shifts ±16/±32, chunks 97 and 1024) failed at 275 without the fix and passes with it | 🟢 fixed |
 
 ## Runs
 
 | Suite | Result |
 |---|---|
-| `cargo test` | 190 unit + 17 integration passed |
+| `cargo test` | 191 unit + 17 integration passed (after the item 3 fix) |
 | `cargo clippy --all-targets` | 0 warnings |
 | `node scripts/ui_acceptance.js` | 97/97 |
