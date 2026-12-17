@@ -7,6 +7,46 @@ Custom local control interface for Dave's **LaserCube 1.2W (Gen 1 USB)** (`LC207
 - **Operator UI:** Local web interface served by the Rust engine with a live post-filter simulator preview, explicit arm/disarm controls, brightness cap, scan-zone masking, and watchdog status.
 - **Safety first:** Treat the unit as a Class 4 laser at all times. Physical keys and external E-stop/killswitch remain the authoritative safety barrier. See [docs/SAFETY-AND-WORKFLOW.md](docs/SAFETY-AND-WORKFLOW.md).
 
+## Install
+
+Prebuilt **unsigned** packages for macOS (arm64 `.dmg` and `.tar.gz`) and Windows (x64 `.zip`) are published on the [GitHub Releases](https://github.com/DaveHomeAssist/lasercube-control/releases) page on every `v*` tag (and as workflow artifacts on manual runs).
+
+> **Double-click launchers start the simulator only** (`http://127.0.0.1:8765`, DISARMED, no USB output). To connect real LaserCube USB hardware, launch from a terminal with `--allow-usb` (see below).
+
+### macOS (Apple Silicon)
+
+1. Download from a terminal (avoids browser quarantine) and verify the SHA-256 checksum:
+   ```bash
+   curl -LO https://github.com/DaveHomeAssist/lasercube-control/releases/latest/download/lasercube-control-macos-arm64.dmg
+   curl -LO https://github.com/DaveHomeAssist/lasercube-control/releases/latest/download/SHA256SUMS.txt
+   shasum -a 256 -c SHA256SUMS.txt --ignore-missing
+   ```
+2. Open `lasercube-control-macos-arm64.dmg` and drag **LaserCube Control.app** into **Applications**.
+3. If you downloaded the `.dmg` in a web browser instead of `curl`, macOS adds a quarantine flag. Either clear it in Terminal:
+   ```bash
+   xattr -dr com.apple.quarantine "/Applications/LaserCube Control.app"
+   ```
+   or try opening the app once and then go to **System Settings > Privacy & Security > Open Anyway**.
+4. Double-click **LaserCube Control.app** to start the simulator and open the console in your browser.
+5. For real USB hardware, run from Terminal:
+   ```bash
+   "/Applications/LaserCube Control.app/Contents/MacOS/lasercube-control" serve --allow-usb --port 8766
+   ```
+
+### Windows (x64 portable zip)
+
+1. Download `lasercube-control-windows-x64.zip` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/DaveHomeAssist/lasercube-control/releases), then verify the checksum (`Get-FileHash .\lasercube-control-windows-x64.zip -Algorithm SHA256`).
+2. Before extracting, remove the browser download block in PowerShell:
+   ```powershell
+   Unblock-File .\lasercube-control-windows-x64.zip
+   ```
+   If you already extracted it, run `Get-ChildItem -Recurse | Unblock-File` inside the folder, or click **More info > Run anyway** if Windows SmartScreen prompts on first launch.
+3. Double-click **Launch LaserCube Control.cmd** to start the simulator and open the console in your browser.
+4. For real USB hardware, run from PowerShell or Command Prompt inside the extracted folder:
+   ```powershell
+   .\lasercube-control.exe serve --allow-usb --port 8766
+   ```
+
 ## Quick start
 
 > **Prebuilt binaries:** Unsigned macOS arm64 and Windows x64 archives are published on the [GitHub Releases](https://github.com/DaveHomeAssist/lasercube-control/releases) page on every `v*` tag (and as workflow artifacts on every push to `main`).
