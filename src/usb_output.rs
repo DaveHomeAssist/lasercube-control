@@ -1986,7 +1986,10 @@ mod tests {
         let ops_before = mock.lock().unwrap().ops.len();
 
         let t0 = Instant::now();
-        let mut marks: Vec<(Instant, f32)> = vec![(t0, 0.10)];
+        // T51: each change is known only to land somewhere between the request
+        // (`req`) and the reply (`ack`); under load the feeder can write chunks
+        // with the new value before this thread reads the clock again.
+        let mut marks: Vec<(Instant, Instant, f32)> = vec![(t0, t0, 0.10)];
         let steps = [
             (0.15, DimmerVia::Walkthrough),
             (0.20, DimmerVia::Ui),
@@ -1997,6 +2000,7 @@ mod tests {
         ];
         for (cap, via) in steps {
             std::thread::sleep(Duration::from_millis(250));
+            let req = Instant::now();
             let post = |with_pps: bool| {
                 let st = api.state().expect("GET /api/state");
                 let mut cfg = at(&st, "safety").cloned().expect("safety");
@@ -2016,13 +2020,13 @@ mod tests {
                 DimmerVia::Osc => state.safety.set_dimmer(cap),
                 DimmerVia::UiThenStalledWriter => {
                     post(true);
-                    marks.push((Instant::now(), cap));
+                    marks.push((req, Instant::now(), cap));
                     let _held = state.safety.hold_config_lock();
                     std::thread::sleep(Duration::from_millis(1000));
                     continue;
                 }
             }
-            marks.push((Instant::now(), cap));
+            marks.push((req, Instant::now(), cap));
         }
         std::thread::sleep(Duration::from_millis(250));
         let t_end = Instant::now();
@@ -2070,10 +2074,16 @@ mod tests {
         // 3. Each brightness reaches the samples within two chunks (the chunk
         //    in flight may still carry the previous value), and no chunk is
         //    ever brighter than the cap in force.
-        for (i, &(at_i, cap)) in marks.iter().enumerate() {
+        for (i, &(_, ack_i, cap)) in marks.iter().enumerate() {
             let until = marks.get(i + 1).map(|m| m.0).unwrap_or(t_end);
-            let prior = if i == 0 { cap } else { marks[i - 1].1 };
-            let window: Vec<&MockWrite> = writes.iter().filter(|w| w.at > at_i && w.at <= until).collect();
+            let prior = if i == 0 { cap } else { marks[i - 1].2 };
+            // While the next change is in flight, either value may be on the wire.
+            if let Some(&(req_n, ack_n, next)) = marks.get(i + 1) {
+                let ceiling = peak_byte_at(cap.max(next).max(prior));
+                let between: Vec<u8> = writes.iter().filter(|w| w.at > req_n && w.at <= ack_n).map(|w| w.peak).collect();
+                assert!(between.iter().all(|&p| p <= ceiling), "above the cap while changing {cap} -> {next}: {between:?}");
+            }
+            let window: Vec<&MockWrite> = writes.iter().filter(|w| w.at > ack_i && w.at <= until).collect();
             let ceiling = peak_byte_at(cap.max(prior));
             assert!(
                 window.iter().all(|w| w.peak <= ceiling),

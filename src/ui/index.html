@@ -976,6 +976,23 @@ async function post(url, body) {
   return res.json();
 }
 
+// T51: config POSTs go out one at a time, in edit order, so a stale edit (e.g.
+// a field's change-on-blur when Reset Geometry is clicked) can never land at the
+// engine after a newer one. A queued body that a newer edit replaced is skipped.
+let configChain = Promise.resolve();
+let configTicket = 0;
+let configPending = 0; // config POSTs queued or in flight; state polls wait for them
+let configDone = 0;    // bumps when one finishes, so a poll that overlapped it is dropped
+function postConfigInOrder(body) {
+  const ticket = ++configTicket;
+  configPending++;
+  const run = configChain
+    .then(() => (ticket === configTicket ? post('/api/config', body) : null))
+    .finally(() => { configPending--; configDone++; });
+  configChain = run.catch(() => {});
+  return run;
+}
+
 async function pushSafety() {
   if (!state) return;
   const mySeq = ++editSeq;
@@ -991,7 +1008,7 @@ async function pushSafety() {
     max: Number(document.getElementById(`cb${p}Max`).value) / 100,
     gamma: Number(document.getElementById(`cb${p}Gamma`).value)
   });
-  const next = await post('/api/config', {
+  const next = await postConfigInOrder({
     pps,
     safety: {
       ...state.safety,
@@ -1008,7 +1025,7 @@ async function pushSafety() {
       dwell_guard_enabled: document.getElementById('dwellGuard').checked
     }
   });
-  if (mySeq !== editSeq) return;
+  if (!next || mySeq !== editSeq) return;
   state = next;
   render();
 }
@@ -1601,8 +1618,8 @@ function canvasPoint(e) {
 async function pushKeystone(k) {
   if (!state) return;
   const mySeq = ++editSeq;
-  const next = await post('/api/config', { safety: { ...state.safety, keystone: k } });
-  if (mySeq !== editSeq) return;
+  const next = await postConfigInOrder({ safety: { ...state.safety, keystone: k } });
+  if (!next || mySeq !== editSeq) return;
   state = next;
   const read = document.getElementById('ksRead');
   read.textContent = k && !next.safety.keystone
@@ -1932,10 +1949,13 @@ document.getElementById('showFileInput').onchange = async (ev) => {
 
 async function poll() {
   const seq = editSeq;
+  const done0 = configDone;
   try {
     const res = await fetch('/api/state');
     const next = await res.json();
-    if (seq !== editSeq) return;
+    // A poll answered while a config edit is still on its way would paint the
+    // old values back over the operator's edit (e.g. a checkbox flipping back).
+    if (seq !== editSeq || configPending > 0 || done0 !== configDone) return;
     state = next;
     render();
   } catch (_) {}

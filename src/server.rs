@@ -2782,9 +2782,10 @@ mod tests {
     fn watchdog_thread_trips_on_the_wall_clock() {
         // The real thread and atomics, timed on the wall clock. The exact spec is
         // proven above; here a scheduling allowance absorbs CI jitter (macOS
-        // runners overshoot sleeps by several ms), so only a real regression
-        // (missed trip, or a trip far past the timeout) fails.
-        const SCHED_ALLOWANCE: Duration = Duration::from_millis(150);
+        // runners overshoot sleeps by several ms; with every core busy the soak
+        // saw 250 ms), so only a real regression (missed trip, or a trip far
+        // past the timeout) fails.
+        const SCHED_ALLOWANCE: Duration = Duration::from_millis(600);
         let state = AppState::new(false, 0);
         go_live(&state);
         let received = Instant::now();

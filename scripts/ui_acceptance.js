@@ -211,6 +211,8 @@ async function goLive(page) {
       let s = await waitFor(page, s => s.clip && s.clip.frames === 3);
       check('Numbered .svg sequence loads as 3 frames', !!s.clip && s.clip.frames === 3,
         s.clip ? `${s.clip.name}, ${s.clip.max_points} pts max` : String(s.last_event));
+      // T51: the button follows the UI's next state poll, so wait for that render.
+      await page.waitForFunction(() => !document.getElementById('btnClipPlay').disabled, null, { timeout: 3000 }).catch(() => {});
       check('Play Clip enabled once loaded', !(await page.isDisabled('#btnClipPlay')));
       await page.click('#btnClipPlay');
       s = await waitFor(page, s => s.pattern === 'clip');
@@ -385,9 +387,6 @@ async function goLive(page) {
       await page.dispatchEvent('#geoScaleX', 'change');
       await page.fill('#geoOffY', '0.2');
       await page.dispatchEvent('#geoOffY', 'change');
-      // T51: blur now, so the browser's own change-on-blur fires here and not when
-      // Reset Geometry is clicked (that late duplicate POST could land after the reset).
-      await page.locator('#geoOffY').blur();
       s = await waitFor(page, s => Math.abs(s.safety.scale_x - 0.5) < 1e-3 && Math.abs(s.safety.offset_y - 0.2) < 1e-3, 1500);
       await sleep(200);
       const after = span(await state(page));
@@ -396,6 +395,23 @@ async function goLive(page) {
       await page.click('#btnGeoReset');
       s = await waitFor(page, s => s.safety.scale_x === 1 && s.safety.offset_y === 0, 1500);
       check('Reset Geometry restores 100% / 0', s.safety.scale_x === 1 && s.safety.offset_y === 0, `scale_x=${s.safety.scale_x} offset_y=${s.safety.offset_y}`);
+      // T51: a stale field edit sent just before Reset (the browser's change-on-blur
+      // when the button is clicked) must never land after the reset, even when the
+      // network delivers it late. Delay that first POST on purpose.
+      {
+        let delayed = 0;
+        await page.route('**/api/config', async route => {
+          if (route.request().method() === 'POST' && delayed === 0) { delayed++; await sleep(400); }
+          await route.continue();
+        });
+        await page.fill('#geoOffY', '0.3'); // focused, not committed yet
+        await page.click('#btnGeoReset');   // blur sends 0.3 (held 400 ms), then the reset
+        await sleep(1200);
+        await page.unroute('**/api/config');
+        const r = await state(page);
+        const field = await page.inputValue('#geoOffY');
+        check('Reset Geometry wins over a late stale offset POST', delayed === 1 && r.safety.offset_y === 0 && r.safety.scale_x === 1 && Number(field) === 0, `delayed=${delayed} offset_y=${r.safety.offset_y} scale_x=${r.safety.scale_x} field=${field}`);
+      }
 
       // ---- T80: keystone wizard (drag corners on the preview, Reset) ----
       await page.check('#ksEdit');
@@ -664,20 +680,20 @@ async function goLive(page) {
     }
     check('UI sends passes and cooldown', s.burn.config.passes === 2 && s.burn.config.cooldown_secs === 0.5,
       `passes=${s.burn.config.passes} cooldown=${s.burn.config.cooldown_secs}`);
-    s = await waitFor(page, s => s.burn.framing_ready, 3000);
+    s = await waitFor(page, s => s.burn.framing_ready, 10000);
+    // T51: the cooldown lasts 0.5 s, so polling /api/state can miss it on a busy
+    // machine. Wait for the job to end, then read the engine's own burn events,
+    // which record every pass transition in order.
+    const evBefore = (await api(page, 'GET', '/api/events')).rev;
     await page.click('#btnBurnStart');
-    const phases = [];
     const t0 = Date.now();
-    while (Date.now() - t0 < 20000) {
-      s = await state(page);
-      const ph = `${s.burn.status}:${s.burn.current_pass}`;
-      if (phases[phases.length - 1] !== ph) phases.push(ph);
-      if (['completed', 'aborted'].includes(s.burn.status) || s.output_state !== 'laser_on') break;
-      await sleep(40);
-    }
-    const want = ['running:1', 'cooldown:1', 'running:2', 'completed:2'];
-    check('Passes run 1 -> cooldown -> 2 -> completed', JSON.stringify(phases) === JSON.stringify(want),
-      `${phases.join(' > ')} in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+    s = await waitFor(page, s => ['completed', 'aborted'].includes(s.burn.status) || s.output_state !== 'laser_on', 20000);
+    const burnEv = (await api(page, 'GET', `/api/events?since=${evBefore}`)).events
+      .filter(e => e.kind === 'burn').map(e => e.message);
+    const phases = burnEv.map(m => /^Burn job started \(pass 1\)/.test(m) ? 'running:1' : /complete, cooling down/.test(m) ? 'cooldown' : /^Pass (\d+)\/\d+ started/.test(m) ? `running:${m.match(/^Pass (\d+)/)[1]}` : /^Burn complete/.test(m) ? 'completed' : null).filter(Boolean);
+    const want = ['running:1', 'cooldown', 'running:2', 'completed'];
+    check('Passes run 1 -> cooldown -> 2 -> completed', s.burn.status === 'completed' && s.burn.current_pass === 2 && JSON.stringify(phases) === JSON.stringify(want),
+      `${s.burn.status}:${s.burn.current_pass} · ${burnEv.join(' > ')} in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
     // The UI polls every 50 ms, so give it a moment to render the final state.
     await page.waitForFunction(() => /completed/.test(document.getElementById('burnStatus').textContent), null, { timeout: 2000 }).catch(() => {});
     const label = await page.textContent('#burnStatus');
@@ -690,9 +706,10 @@ async function goLive(page) {
     });
     await waitFor(page, s => Math.abs(s.burn.config.speed_units_per_sec - 0.05) < 1e-6);
     await api(page, 'POST', '/api/burn', { action: 'framing' });
-    s = await waitFor(page, s => s.burn.framing_ready, 4000);
+    // T51: generous waits (not checks) so a busy machine still gets there.
+    s = await waitFor(page, s => s.burn.framing_ready, 10000);
     await api(page, 'POST', '/api/burn', { action: 'start' });
-    s = await waitFor(page, s => s.burn.status === 'running', 3000);
+    s = await waitFor(page, s => s.burn.status === 'running', 8000);
     check('Slow burn running', s.burn.status === 'running' && s.output_state === 'laser_on', `points=${s.point_count}`);
     // Kill the page's heartbeats, then read the watchdog's own blackout time
     // from the session log (a /api/state poll during a 385k-point burn is slow,
@@ -703,15 +720,19 @@ async function goLive(page) {
     await page.close();
     const tClose = Date.now();
     let ev = null;
-    while (!ev && Date.now() - tClose < 4000) {
+    let seen = [];
+    // T51: the timing comes from the event's own engine timestamp, so waiting
+    // longer for a slow /api/events reply under a heavy burn does not loosen it.
+    while (!ev && Date.now() - tClose < 10000) {
       const r = await api(probe, 'GET', `/api/events?since=${rev0}`);
+      seen = r.events.map(e => e.message);
       ev = r.events.find(e => /Watchdog timeout/.test(e.message || ''));
       if (!ev) await sleep(50);
     }
     const st = (await state(probe)).output_state;
     const dt = ev ? ev.unix_ms - tClose : NaN;
     check('Watchdog disarms within 1.5 s of the last heartbeat during a heavy burn', st === 'disarmed' && dt <= 1550,
-      `${dt} ms after the tab closed (last heartbeat was 0-250 ms earlier)`);
+      ev ? `${dt} ms after the tab closed (last heartbeat was 0-250 ms earlier)` : `no watchdog event in 10 s; state=${st}; events: ${seen.join(' | ')}`);
 
     exitCode = results.every(r => r.ok) ? 0 : 1;
   } catch (e) {
