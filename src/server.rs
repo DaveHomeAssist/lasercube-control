@@ -4,7 +4,7 @@ use crate::burn::{BeamSpectrum, BurnConfig, BurnController, BurnSnapshot, BurnSt
 use crate::clip::{load_clip, sanitize_fps, Clip, ClipFile, ClipSnapshot};
 use crate::cues::{default_cue_pads, CuePad};
 use crate::events::{EventLog, EventSource, SessionEvent};
-use crate::osc::{decode_osc_packet, OscCommand};
+use crate::osc::{decode_osc_packet, OscCommand, OscLimiter};
 use crate::osc_feedback::{feedback_messages, resolve_targets, FeedbackSnapshot};
 use crate::patterns::{generate_pattern, PatternKind};
 use crate::safety::{
@@ -62,6 +62,8 @@ pub struct AppState {
     config_trail: Mutex<Option<ConfigTrail>>,
     /// `--osc-feedback` targets, shown in the UI.
     pub osc_feedback: Mutex<Vec<String>>,
+    /// OSC commands dropped by the rate limiter (T44). Blackout is never dropped.
+    pub osc_dropped: AtomicU64,
     /// Monotonic clock origin for `heartbeat_ms`.
     epoch: Instant,
     /// Last UI heartbeat, in ms since `epoch`. Atomic so the safety watchdog
@@ -158,6 +160,7 @@ impl AppState {
             events: Mutex::new(EventLog::new()),
             config_trail: Mutex::new(None),
             osc_feedback: Mutex::new(Vec::new()),
+            osc_dropped: AtomicU64::new(0),
             epoch: now,
             heartbeat_ms: AtomicU64::new(0),
         })
@@ -706,6 +709,7 @@ struct StateResponse {
     osc_listening: bool,
     osc_error: Option<String>,
     osc_feedback: Vec<String>,
+    osc_dropped: u64,
     events_rev: u64,
     last_event: Option<String>,
     cues: Vec<CuePad>,
@@ -845,8 +849,28 @@ pub fn run_server(
                     s.inner.lock().unwrap().osc_listening = true;
                     log::info!("OSC receiver listening on udp://{bind_addr}");
                     let mut buf = [0u8; 1024];
+                    let mut limiter = OscLimiter::default();
+                    let started = Instant::now();
+                    let mut last_drop_log: Option<Instant> = None;
+                    let mut unlogged_drops = 0u64;
                     while let Ok((len, _)) = sock.recv_from(&mut buf) {
                         if let Some(cmd) = decode_osc_packet(&buf[..len]) {
+                            let now_ms = started.elapsed().as_millis() as u64;
+                            if !limiter.allow(&cmd, now_ms) {
+                                s.osc_dropped.fetch_add(1, Ordering::Relaxed);
+                                unlogged_drops += 1;
+                                // One event-log line per second at most, so a flood can't flood the log.
+                                if last_drop_log.is_none_or(|t| t.elapsed() >= Duration::from_secs(1)) {
+                                    s.log_event(
+                                        EventSource::Osc,
+                                        "osc",
+                                        format!("OSC rate limit: dropped {unlogged_drops} command(s) (blackout is never limited)"),
+                                    );
+                                    last_drop_log = Some(Instant::now());
+                                    unlogged_drops = 0;
+                                }
+                                continue;
+                            }
                             match cmd {
                                 OscCommand::Blackout => s.blackout_by(EventSource::Osc, Some("OSC /lasercube/blackout")),
                                 OscCommand::Cue(n) => s.trigger_cue_by(EventSource::Osc, n),
@@ -1465,6 +1489,7 @@ fn build_state_response(state: &AppState) -> StateResponse {
         osc_port: state.osc_port,
         osc_listening: inner.osc_listening,
         osc_error: inner.osc_error.clone(),
+        osc_dropped: state.osc_dropped.load(Ordering::Relaxed),
         osc_feedback,
         events_rev,
         last_event: inner.last_event.clone(),

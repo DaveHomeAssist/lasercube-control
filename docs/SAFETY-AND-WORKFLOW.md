@@ -24,6 +24,7 @@ Every presented point slice passes through a deterministic `SafetyFilter` right 
 
 ## 3. Fault, Disconnect, Crash & Restart Behavior
 - **USB stall / timeout / disconnect:** `laser-dac-rs` surfaces a fatal write timeout or disconnect -> engine immediately transitions to `DISARMED` and requires an explicit operator re-arm after reconnection.
+- **OSC rate limit (T44):** incoming OSC is capped per command kind (cues 20/s with a burst of 10, dimmer 60/s with a burst of 30, mode 2/s). `/lasercube/blackout` is never limited. Drops show as `osc_dropped` in `/api/state` and as at most one event-log line per second.
 - **UI Watchdog:** While `Armed` on live hardware, the web UI sends a heartbeat every `250 ms`. If no heartbeat arrives for `1500 ms` (tab closed, browser hung, network drop), the engine auto-disarms and blanks output. The heartbeat is an atomic timestamp checked by a dedicated thread every `10 ms` that disarms before it takes any lock, so a slow frame build or a stalled USB call cannot delay it.
 - **Burn job:** Start Burn is refused until the low-power framing outline has been shown with LASER ON for `2 s` (new SVG, blackout, gate off or a mode switch clears it; a mode switch also clears the gate). Passes run `Running -> Cooldown -> Running ... -> Completed`; pass time only counts while LASER ON, and the hard job watchdog covers the whole job including cooldowns.
 - **Operator Panic Stop (`Space` / `Esc` / big red UI button):** Immediately transitions to `DISARMED`, sends blank frame, calls `disable_output()` + `clear_ringbuffer()`.

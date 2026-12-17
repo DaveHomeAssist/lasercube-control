@@ -51,6 +51,74 @@ pub fn decode_osc_packet(buf: &[u8]) -> Option<OscCommand> {
     None
 }
 
+/// Per-kind token buckets for incoming OSC (T44). A controller stuck in a loop,
+/// or a fader spamming at line rate, can't flood the engine. `/lasercube/blackout`
+/// is never limited.
+#[derive(Debug)]
+pub struct OscLimiter {
+    buckets: [Bucket; 3],
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Bucket {
+    tokens: f64,
+    burst: f64,
+    per_sec: f64,
+    last_ms: Option<u64>,
+}
+
+impl Bucket {
+    const fn new(per_sec: f64, burst: f64) -> Self {
+        Self { tokens: burst, burst, per_sec, last_ms: None }
+    }
+
+    fn take(&mut self, now_ms: u64) -> bool {
+        if let Some(last) = self.last_ms {
+            let dt = now_ms.saturating_sub(last) as f64 / 1000.0;
+            self.tokens = (self.tokens + dt * self.per_sec).min(self.burst);
+        }
+        self.last_ms = Some(now_ms);
+        if self.tokens >= 1.0 {
+            self.tokens -= 1.0;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+/// Cue presses: a fast operator stays well under this.
+pub const OSC_CUE_PER_SEC: f64 = 20.0;
+/// Dimmer: faders (Companion rotary, QLab fades) send fast; 60 updates/s is smooth.
+pub const OSC_DIMMER_PER_SEC: f64 = 60.0;
+/// Mode switches disarm the engine; more than a couple a second is a loop.
+pub const OSC_MODE_PER_SEC: f64 = 2.0;
+
+impl Default for OscLimiter {
+    fn default() -> Self {
+        Self {
+            buckets: [
+                Bucket::new(OSC_CUE_PER_SEC, 10.0),
+                Bucket::new(OSC_DIMMER_PER_SEC, 30.0),
+                Bucket::new(OSC_MODE_PER_SEC, 2.0),
+            ],
+        }
+    }
+}
+
+impl OscLimiter {
+    /// True when `cmd` may run now. Blackout always passes.
+    pub fn allow(&mut self, cmd: &OscCommand, now_ms: u64) -> bool {
+        let i = match cmd {
+            OscCommand::Blackout => return true,
+            OscCommand::Cue(_) => 0,
+            OscCommand::Dimmer(_) => 1,
+            OscCommand::Mode(_) => 2,
+        };
+        self.buckets[i].take(now_ms)
+    }
+}
+
 /// One argument of an outgoing OSC message.
 #[derive(Clone, Debug, PartialEq)]
 pub enum OscArg {
@@ -210,5 +278,34 @@ mod tests {
                 assert!(decode_osc_packet(&encode_osc_message(&addr, &args)).is_none(), "{addr} decoded as a command");
             }
         }
+    }
+    #[test]
+    fn limiter_caps_a_flood_and_refills() {
+        let mut lim = OscLimiter::default();
+        // 1000 cue presses in the same millisecond: only the burst passes.
+        let passed = (0..1000).filter(|_| lim.allow(&OscCommand::Cue(1), 0)).count();
+        assert_eq!(passed, 10);
+        // One second later the bucket is full again (burst, not rate x time).
+        let passed = (0..1000).filter(|_| lim.allow(&OscCommand::Cue(2), 1000)).count();
+        assert_eq!(passed, 10);
+        // A steady 20/s stream keeps passing.
+        let steady = (0..100).filter(|i| lim.allow(&OscCommand::Cue(3), 2000 + i * 50)).count();
+        assert_eq!(steady, 100);
+    }
+
+    #[test]
+    fn limiter_never_drops_blackout_and_kinds_are_independent() {
+        let mut lim = OscLimiter::default();
+        for _ in 0..100 {
+            lim.allow(&OscCommand::Mode("burn".into()), 0);
+            lim.allow(&OscCommand::Dimmer(0.5), 0);
+            lim.allow(&OscCommand::Cue(1), 0);
+        }
+        assert!(!lim.allow(&OscCommand::Mode("show".into()), 0));
+        assert!(!lim.allow(&OscCommand::Dimmer(0.1), 0));
+        assert!((0..10_000).all(|_| lim.allow(&OscCommand::Blackout, 0)));
+        // Dimmer refills at 60/s: 100 ms later about 6 more pass.
+        let passed = (0..100).filter(|_| lim.allow(&OscCommand::Dimmer(0.2), 100)).count();
+        assert_eq!(passed, 6);
     }
 }
