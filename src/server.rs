@@ -6,7 +6,9 @@ use crate::cues::{default_cue_pads, CuePad};
 use crate::showfile::ShowFile;
 use crate::events::{EventLog, EventSource, SessionEvent};
 use crate::tempo::{TapTempo, TempoSnapshot};
-use crate::modulation::{modulated_phase, ModulationSource, NoModulation};
+use crate::modulation::{
+    apply_scene_geometry, modulated_phase, ModulationSource, NoModulation, SceneModulation,
+};
 use crate::reconnect::{ReconnectPolicy, USB_AUTO_RECONNECT};
 use crate::osc::{decode_osc_packet, OscCommand, OscLimiter};
 use crate::osc_feedback::{feedback_messages, resolve_targets, FeedbackSnapshot};
@@ -73,8 +75,9 @@ pub struct AppState {
     pub live: SharedLive,
     /// Optional camera evidence for `/api/live` (`--cam-url`, `--camwatch-log`, or none).
     pub camera: Box<dyn EmissionSensor>,
-    /// v1.5 seam (T46): always `NoModulation` in v1; only moves Show pattern phase.
-    pub modulation: Box<dyn ModulationSource>,
+    /// v1.5 seam (T46 / T113): `NoModulation` by default; drives timing, geometry,
+    /// and Show cue advance on beat (never brightness up, never arms).
+    pub modulation: Mutex<Box<dyn ModulationSource>>,
     /// v1.5 MIDI learn engine (T103; off unless `--midi-port` is passed).
     pub midi: Arc<Mutex<crate::midi::MidiEngine>>,
     /// v1.5 Audio-reactive telemetry (T110; off unless `--audio` is passed).
@@ -186,7 +189,7 @@ impl AppState {
             usb: Mutex::new(usb),
             live,
             camera,
-            modulation: Box::new(NoModulation),
+            modulation: Mutex::new(Box::new(NoModulation)),
             midi: Arc::new(Mutex::new(crate::midi::MidiEngine::default())),
             audio: crate::audio::SharedAudio::default(),
             inputs: Mutex::new(InputsTracker::default()),
@@ -791,7 +794,7 @@ impl AppState {
 
     fn current_raw_frame(&self) -> (Vec<LaserPoint>, u32) {
         enum Src {
-            Pattern(PatternKind, f32),
+            Pattern(PatternKind, f32, SceneModulation),
             Clip(Arc<Clip>, f32),
             Framing(Vec<Polyline>, f32),
             BurnJob,
@@ -806,10 +809,13 @@ impl AppState {
                     (PatternKind::Clip, Some(clip)) => {
                         Src::Clip(clip.clone(), inner.clip_started_at.elapsed().as_secs_f32())
                     }
-                    (kind, _) => Src::Pattern(
-                        kind,
-                        modulated_phase(self.modulation.as_ref(), phase, crate::live::now_ms()),
-                    ),
+                    (kind, _) => {
+                        let now_ms = crate::live::now_ms();
+                        let mod_src = self.modulation.lock().unwrap();
+                        let shaped = modulated_phase(mod_src.as_ref(), phase, now_ms);
+                        let sm = mod_src.scene(now_ms);
+                        Src::Pattern(kind, shaped, sm)
+                    }
                 },
                 OperatorMode::Burn => match inner.burn.status {
                     BurnStatus::FramingPreview => Src::Framing(
@@ -833,7 +839,11 @@ impl AppState {
             (src, inner.pps)
         };
         let pts = match src {
-            Src::Pattern(kind, phase) => generate_pattern(kind, phase),
+            Src::Pattern(kind, phase, sm) => {
+                let mut pts = generate_pattern(kind, phase);
+                apply_scene_geometry(&mut pts, sm);
+                pts
+            }
             Src::Clip(clip, elapsed) => clip.frame_at(elapsed),
             Src::Framing(polylines, cap) => compute_bounds(&polylines)
                 .map(|b| build_framing_preview(b, cap, self.safety.brightness_cap()))
@@ -909,6 +919,31 @@ impl AppState {
         let burn_expired = self.inner.lock().unwrap().burn.check_watchdog_expired();
         if burn_expired {
             self.blackout_by(EventSource::Watchdog, Some("Burn job watchdog expired — auto-blackout"));
+        }
+
+        // 4b. T113 audio-to-scene beat cue advance (Show mode only; never arms).
+        if self.modulation.lock().unwrap().take_cue_advance() {
+            let next_id = {
+                let inner = self.inner.lock().unwrap();
+                if inner.op_mode == OperatorMode::Show {
+                    let show_cues: Vec<usize> = inner
+                        .cues
+                        .iter()
+                        .filter(|c| !matches!(c.pattern, PatternKind::Blank | PatternKind::Clip))
+                        .map(|c| c.id)
+                        .collect();
+                    show_cues
+                        .iter()
+                        .position(|&id| id == inner.active_cue)
+                        .map(|idx| show_cues[(idx + 1) % show_cues.len()])
+                        .or_else(|| show_cues.first().copied())
+                } else {
+                    None
+                }
+            };
+            if let Some(id) = next_id {
+                self.trigger_cue_by(EventSource::Audio, id);
+            }
         }
 
         // 5. Output.
