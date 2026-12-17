@@ -262,6 +262,52 @@ async function goLive(page) {
       await p2.close();
     }
 
+    // ---- CAM tile (camera verdict from /api/live, stubbed) ----
+    {
+      let cam = null; // null = engine started without --camwatch-log
+      await page.route('**/api/live', async route => {
+        const res = await route.fetch();
+        const body = await res.json();
+        if (cam) body.cam = cam; else delete body.cam;
+        await route.fulfill({ response: res, json: body });
+      });
+      const tile = () => page.evaluate(() => {
+        const t = document.getElementById('camTile');
+        return { text: document.getElementById('camStat').textContent, color: getComputedStyle(t.querySelector('.v')).color,
+          bg: getComputedStyle(t).backgroundColor, visible: t.offsetParent !== null && t.getBoundingClientRect().height > 0 };
+      });
+      const fresh = v => ({ verdict: v, detail: '', peak: v === 'DARK' ? 3 : 180, ts: new Date().toISOString(), age_s: 0.4, stale: false });
+      const settle = () => sleep(700);
+      const isRed = c => /rgb\(255, 31, 45\)|rgb\(196, 0, 15\)/.test(c);
+      await api(page, 'POST', '/api/blackout');
+      await settle();
+      let u = await tile();
+      check('CAM tile reads NO CAM without --camwatch-log', u.text === 'NO CAM' && u.visible, u.text);
+      cam = fresh('LIGHT'); await settle(); u = await tile();
+      check('CAM tile reads LIGHT', u.text === 'LIGHT', u.text);
+      cam = fresh('DARK'); await goLive(page); await settle(); u = await tile();
+      check('CAM tile reads DARK with output ON, and is not red', u.text === 'DARK' && !isRed(u.color) && !isRed(u.bg), `${u.text} ${u.color}`);
+      cam = { ...fresh('DARK'), stale: true, age_s: 9.2 }; await settle(); u = await tile();
+      check('Stale camera reads NO CAM', u.text === 'NO CAM', u.text);
+      cam = fresh('NO SIGNAL'); await settle(); u = await tile();
+      check('Camera NO SIGNAL reads NO CAM', u.text === 'NO CAM', u.text);
+      for (const [w, h] of [[1440, 900], [375, 812], [2560, 720]]) {
+        await page.setViewportSize({ width: w, height: h });
+        await sleep(200);
+        const m = await page.evaluate(() => {
+          const d = document.documentElement, r = document.getElementById('camTile').getBoundingClientRect();
+          return { scroll: d.scrollHeight > d.clientHeight || d.scrollWidth > d.clientWidth,
+            inView: r.width > 0 && r.top >= 0 && r.bottom <= innerHeight && r.right <= innerWidth };
+        });
+        check(`CAM tile visible with no page scroll at ${w}x${h}`, !m.scroll && m.inView, JSON.stringify(m));
+        if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/cam-tile-${w}x${h}.png` });
+      }
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await api(page, 'POST', '/api/blackout');
+      cam = null;
+      await page.unroute('**/api/live');
+    }
+
     // ---- Viewport lock (no page scroll) with the new controls ----
     for (const [w, h] of [[1440, 900], [375, 812], [2560, 720]]) {
       await page.setViewportSize({ width: w, height: h });
