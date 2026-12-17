@@ -1312,10 +1312,253 @@ mod tests {
         }
         let lit = mock.lock().unwrap().samples.iter().filter(|x| x.red() > 0 || x.green() > 0 || x.blue() > 0).count();
         assert_eq!(lit, 0, "lit samples reached a PAUSED cube");
-        // Flag cleared: the same path lights again.
+        // T143: ARMED under a pause is live, so the feeder's first pause poll blacked it out.
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+        // Flag cleared: the same path lights again (ARM first, as the operator would).
         std::fs::remove_file(dir.join("PAUSED")).unwrap();
+        state.safety.set_output_state(OutputState::Armed);
         laser_on_must_return(&state);
         assert_eq!(state.safety.output_state(), OutputState::LaserOn);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // --- T143 (D1 option B): a pause appearing while live blacks out ---
+
+    /// A fresh, empty pause root for one test (never the repo's own PAUSE.json).
+    fn pause_root(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("lc-t143-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write_pause_json(dir: &std::path::Path) {
+        let st = crate::pause::PauseState { paused: true, set_at: "2026-12-17 20:00:00Z".into(), set_by: "TEST".into() };
+        crate::pause::write_state(dir, &st).unwrap();
+    }
+
+    /// The session log's pause blackouts.
+    fn pause_blackouts(state: &AppState) -> Vec<crate::events::SessionEvent> {
+        let events = state.events.lock().unwrap().since(0);
+        events
+            .into_iter()
+            .filter(|e| e.kind == "blackout" && e.message.starts_with("Blackout: project PAUSED"))
+            .collect()
+    }
+
+    /// Run the feeder (heartbeat kept fresh) until `pred` holds; false once `timeout` has passed.
+    fn feed_until(state: &AppState, timeout: Duration, mut pred: impl FnMut() -> bool) -> bool {
+        let deadline = Instant::now() + timeout;
+        loop {
+            state.touch_heartbeat();
+            state.feeder_tick();
+            if pred() {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Run the feeder for at least `span` (for checks that something does NOT happen).
+    fn feed_for(state: &AppState, span: Duration) {
+        let _ = feed_until(state, span, || false);
+    }
+
+    fn wait_for_set_output_zero(mock: &Arc<Mutex<MockState>>) {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !mock.lock().unwrap().ops.contains(&MockOp::SetOutput(0)) {
+            assert!(Instant::now() < deadline, "pause blackout never sent SET_OUTPUT(0)");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// POST `path` through the real HTTP handler on an ephemeral loopback
+    /// port; returns the status line.
+    fn post_status(state: &Arc<AppState>, path: &str) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let srv = state.clone();
+        let server = std::thread::spawn(move || {
+            if let Ok((stream, _)) = listener.accept() {
+                let _ = crate::server::handle_connection(stream, &srv, port, &[]);
+            }
+        });
+        let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        write!(
+            s,
+            "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+        )
+        .unwrap();
+        let mut out = String::new();
+        s.read_to_string(&mut out).unwrap();
+        server.join().unwrap();
+        out.lines().next().unwrap_or("").to_string()
+    }
+
+    /// Spec: PAUSE.json written while LASER ON with lit output blacks the cube
+    /// out within 1.5 s through the normal hard blackout (SET_OUTPUT(0), USB
+    /// left connected), logs one event naming the source, and ARM stays refused.
+    #[test]
+    fn t143_pause_appearing_while_laser_on_blacks_out_within_1_5_s() {
+        let dir = pause_root("live");
+        let state = AppState::new(true, 0);
+        *state.pause_dir.lock().unwrap() = Some(dir.clone());
+        let mock = connect_mock(&state);
+        live_on(&state);
+        assert!(
+            feed_until(&state, Duration::from_secs(5), || lit_samples(&mock) > 0),
+            "LASER ON never wrote lit samples"
+        );
+        assert_eq!(state.safety.output_state(), OutputState::LaserOn);
+        mock.lock().unwrap().ops.clear();
+
+        write_pause_json(&dir);
+        let spec = Duration::from_millis(1500);
+        assert!(
+            feed_until(&state, spec, || state.safety.output_state() == OutputState::Disarmed),
+            "still {:?} 1.5 s after PAUSE.json appeared",
+            state.safety.output_state()
+        );
+        // The normal hard blackout reached the cube, and USB stays connected.
+        wait_for_set_output_zero(&mock);
+        assert!(!mock.lock().unwrap().output_enabled, "cube output still enabled");
+        assert!(state.usb.lock().unwrap().status().connected, "the pause blackout disconnected USB");
+        // Nothing lit goes out after it.
+        feed_for(&state, Duration::from_millis(100));
+        mock.lock().unwrap().samples.clear();
+        feed_for(&state, Duration::from_millis(100));
+        assert_eq!(lit_samples(&mock), 0, "lit samples after the pause blackout");
+        // One event, through the same log every blackout uses, naming the source.
+        let ev = pause_blackouts(&state);
+        assert_eq!(ev.len(), 1, "{ev:?}");
+        assert_eq!(ev[0].source, crate::events::EventSource::Engine);
+        assert_eq!(ev[0].message, "Blackout: project PAUSED (PAUSE.json) · was LASER ON");
+        assert_eq!(ev[0].count, 1);
+        // ARM (real HTTP route) and LASER ON stay refused while paused.
+        let status = post_status(&state, "/api/arm_step");
+        assert!(status.contains("423"), "ARM not refused while paused: {status}");
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+        let status = post_status(&state, "/api/laser_on");
+        assert!(status.contains("423"), "LASER ON not refused while paused: {status}");
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+        state.usb.lock().unwrap().disconnect();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// While the pause stays, the feeder never blacks out again (nothing is
+    /// live, and ARM / LASER ON are refused); the log names the source, never
+    /// a STATUS.md reason. A pause that clears and appears again counts anew.
+    #[test]
+    fn t143_pause_blacks_out_once_per_appearance_not_every_poll() {
+        let dir = pause_root("once");
+        let state = AppState::new(true, 0);
+        *state.pause_dir.lock().unwrap() = Some(dir.clone());
+        let mock = connect_mock(&state);
+        live_on(&state);
+        feed_for(&state, Duration::from_millis(50));
+        mock.lock().unwrap().ops.clear();
+
+        std::fs::write(dir.join("STATUS.md"), "PAUSED: private reason\n\n# STATUS.md\n").unwrap();
+        assert!(
+            feed_until(&state, Duration::from_secs(5), || state.safety.output_state() == OutputState::Disarmed),
+            "pause never blacked out"
+        );
+        wait_for_set_output_zero(&mock);
+        mock.lock().unwrap().ops.clear();
+
+        // Pause stays for more than two polls, with ARM and LASER ON tried in between.
+        feed_for(&state, crate::server::PAUSE_POLL + Duration::from_millis(200));
+        assert!(post_status(&state, "/api/arm_step").contains("423"));
+        laser_on_must_return(&state);
+        feed_for(&state, crate::server::PAUSE_POLL + Duration::from_millis(200));
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+        let ev = pause_blackouts(&state);
+        assert_eq!(ev.len(), 1, "repeated pause blackouts: {ev:?}");
+        assert_eq!(ev[0].count, 1, "{ev:?}");
+        assert_eq!(ev[0].message, "Blackout: project PAUSED (STATUS.md) · was LASER ON");
+        assert!(!ev[0].message.contains("private reason"));
+        let ops = mock.lock().unwrap().ops.clone();
+        assert!(!ops.contains(&MockOp::SetOutput(0)), "SET_OUTPUT(0) repeated while paused and dark: {ops:?}");
+        assert!(state.usb.lock().unwrap().status().connected);
+
+        // Cleared, live again, then a new pause source appears: one more blackout.
+        std::fs::write(dir.join("STATUS.md"), "# STATUS.md\n").unwrap();
+        live_on(&state);
+        std::fs::write(dir.join("PAUSED"), "").unwrap();
+        assert!(
+            feed_until(&state, Duration::from_secs(5), || state.safety.output_state() == OutputState::Disarmed),
+            "second pause never blacked out"
+        );
+        let ev = pause_blackouts(&state);
+        assert_eq!(ev.len(), 2, "{ev:?}");
+        assert_eq!(ev[1].message, "Blackout: project PAUSED (PAUSED file) · was LASER ON");
+        state.usb.lock().unwrap().disconnect();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The simulator (no `--allow-usb`) is never paused, so a pause never
+    /// blacks it out; a USB engine on the same pause root does go dark.
+    #[test]
+    fn t143_simulator_is_not_blacked_out_by_a_pause() {
+        let dir = pause_root("sim");
+        write_pause_json(&dir);
+        let sim = AppState::new(false, 0);
+        *sim.pause_dir.lock().unwrap() = Some(dir.clone());
+        sim.safety.set_output_state(OutputState::Armed);
+        laser_on_must_return(&sim);
+        assert_eq!(sim.safety.output_state(), OutputState::LaserOn);
+
+        // Control: a USB engine that was live when this pause appeared goes dark.
+        let usb = AppState::new(true, 0);
+        *usb.pause_dir.lock().unwrap() = Some(dir.clone());
+        usb.safety.set_output_state(OutputState::LaserOn);
+        assert!(feed_until(&usb, Duration::from_secs(5), || usb.safety.output_state() == OutputState::Disarmed));
+        assert_eq!(pause_blackouts(&usb).len(), 1);
+
+        // The simulator, fed past a whole poll period, stays LASER ON.
+        feed_for(&sim, crate::server::PAUSE_POLL + Duration::from_millis(300));
+        assert!(!sim.check_pause_blackout());
+        assert_eq!(sim.safety.output_state(), OutputState::LaserOn);
+        assert!(pause_blackouts(&sim).is_empty());
+        assert_eq!(sim.paused_reason(), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// With `--multi-dac`, the pause blackout is the same T133 hard cut the
+    /// UI's BLACKOUT runs: every DAC disarmed and cut, SET_OUTPUT(0) to the cube.
+    #[test]
+    fn t143_pause_blackout_hard_cuts_every_dac_with_multi_dac() {
+        let dir = pause_root("multi");
+        let state = AppState::new(true, 0);
+        *state.pause_dir.lock().unwrap() = Some(dir.clone());
+        let mock = connect_mock(&state);
+        state.enable_multi_dac();
+        live_on(&state);
+        feed_for(&state, Duration::from_millis(50));
+        mock.lock().unwrap().ops.clear();
+
+        write_pause_json(&dir);
+        assert!(
+            feed_until(&state, Duration::from_secs(5), || state.safety.output_state() == OutputState::Disarmed),
+            "pause never blacked out the multi-DAC engine"
+        );
+        let all_cut = || {
+            let router = state.multi_dac.lock().unwrap();
+            let sts = router.as_ref().unwrap().statuses();
+            sts.len() == 3 && sts.iter().all(|s| !s.armed && s.hard_cuts >= 1)
+        };
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !all_cut() {
+            assert!(Instant::now() < deadline, "not every DAC was hard cut");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        wait_for_set_output_zero(&mock);
+        assert_eq!(pause_blackouts(&state).len(), 1);
+        state.usb.lock().unwrap().disconnect();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

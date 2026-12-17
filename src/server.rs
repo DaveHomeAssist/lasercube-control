@@ -54,6 +54,9 @@ const FEEDER_TICK: Duration = Duration::from_millis(16);
 /// safety filter must fit in a quarter of a feeder tick, leaving the rest for USB.
 pub const FRAME_BUILD_BUDGET: Duration = Duration::from_millis(4);
 const WATCHDOG_POLL: Duration = Duration::from_millis(10);
+/// T143: while USB output is ARMED or LASER ON, the feeder re-reads the
+/// project pause sources this often (a few small file reads, never per frame).
+pub const PAUSE_POLL: Duration = Duration::from_secs(1);
 /// The UI only needs a picture of the stream, not every point of a long burn job.
 const MAX_PREVIEW_POINTS: usize = 8_000;
 const DEFAULT_BURN_SVG: &str =
@@ -111,6 +114,8 @@ pub struct AppState {
     pub last_hard_off_ms: AtomicU64,
     /// Where to look for the PAUSED flag; `None` = the working directory (tests set a temp dir).
     pub pause_dir: Mutex<Option<PathBuf>>,
+    /// T143: when the feeder last read the pause sources while live.
+    pause_polled_at: Mutex<Option<Instant>>,
     /// T47: retry USB after a fault (always DISARMED). Starts at
     /// `reconnect::USB_AUTO_RECONNECT` (false = manual reconnect only).
     pub usb_auto_reconnect: AtomicBool,
@@ -253,6 +258,7 @@ impl AppState {
             pause_dir: Mutex::new(None),
             #[cfg(test)]
             pause_dir: Mutex::new(Some(std::env::temp_dir().join("lc-test-no-pause-flag"))),
+            pause_polled_at: Mutex::new(None),
             usb_auto_reconnect: AtomicBool::new(USB_AUTO_RECONNECT),
             reconnect: Mutex::new(ReconnectPolicy::default()),
             usb_connector: Mutex::new(Box::new(|usb: &mut UsbOutputManager, pps| usb.connect(pps))),
@@ -878,15 +884,59 @@ impl AppState {
         snap
     }
 
+    /// Every pause source in force when USB output is on (the simulator is
+    /// never paused). Reads `pause_dir`, or the working directory.
+    fn pause_sources(&self) -> Vec<crate::pause::PauseSource> {
+        if !self.allow_usb {
+            return Vec::new();
+        }
+        let dir = self.pause_dir.lock().unwrap().clone();
+        match dir.or_else(|| std::env::current_dir().ok()) {
+            Some(dir) => crate::pause::sources_in(&dir),
+            None => Vec::new(),
+        }
+    }
+
     /// The PAUSED reason when USB output is on (the simulator is never paused).
     pub fn paused_reason(&self) -> Option<String> {
-        if !self.allow_usb {
-            return None;
+        self.pause_sources().first().map(crate::pause::describe)
+    }
+
+    /// T143 (D1 option B): a project pause that appears while the cube is
+    /// ARMED or LASER ON blacks it out. Called from the feeder; with
+    /// `--allow-usb` only (same rule as `paused_reason`), only while output is
+    /// ARMED or LASER ON, and at most once per `PAUSE_POLL`, so a DISARMED
+    /// engine and the frame path read no files.
+    ///
+    /// The blackout is the normal hard one (`blackout_by`: SET_OUTPUT(0), the
+    /// T133 multi-DAC hard cut), logged as `Blackout: project PAUSED (<source>)`.
+    /// The USB session stays connected. Once dark it stays dark: ARM and LASER
+    /// ON are refused while paused, so later polls find nothing live and do
+    /// nothing. Never arms, never raises brightness. Returns true if it blacked out.
+    pub fn check_pause_blackout(&self) -> bool {
+        let live = |s: OutputState| matches!(s, OutputState::Armed | OutputState::LaserOn);
+        if !self.allow_usb || !live(self.safety.output_state()) {
+            return false;
         }
-        match self.pause_dir.lock().unwrap().as_deref() {
-            Some(dir) => crate::pause::pause_reason_in(dir),
-            None => crate::pause::pause_reason(),
+        {
+            let mut polled = self.pause_polled_at.lock().unwrap();
+            if polled.is_some_and(|at| at.elapsed() < PAUSE_POLL) {
+                return false;
+            }
+            *polled = Some(Instant::now());
         }
+        let sources = self.pause_sources();
+        // Re-check after the file reads: an operator blackout may have landed.
+        if sources.is_empty() || !live(self.safety.output_state()) {
+            return false;
+        }
+        // Source names only, never the free text (a STATUS.md line can carry a reason).
+        let mut names: Vec<&str> = sources.iter().map(crate::pause::PauseSource::name).collect();
+        names.dedup();
+        let reason = format!("project PAUSED ({})", names.join(", "));
+        log::warn!("{reason} while output is live: auto-blackout");
+        self.blackout_by(EventSource::Engine, Some(&reason));
+        true
     }
 
     /// Server-side PAUSED guard: refuse anything that would arm or light a
@@ -1126,6 +1176,10 @@ impl AppState {
     pub fn feeder_tick(&self) {
         // 1. Heartbeat watchdog: lock-free, always first.
         self.check_heartbeat_watchdog();
+
+        // 1b. T143: a project pause appearing while ARMED or LASER ON blacks
+        // out (USB only; pause sources read at most once per PAUSE_POLL).
+        self.check_pause_blackout();
 
         // 2. USB disconnect -> blackout.
         let disconnect_reason = self.usb.lock().unwrap().take_disconnect_reason();
