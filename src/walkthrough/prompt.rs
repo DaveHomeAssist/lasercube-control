@@ -26,7 +26,8 @@ pub enum Answer {
 pub struct RunInfo {
     pub title: String,
     pub live: bool,
-    /// The engine's HTTP port (a window's BLACKOUT posts `/api/blackout` there directly).
+    /// The engine's HTTP port (a window's BLACKOUT posts `/api/blackout` there directly);
+    /// 0 for a `--port 0` run until `Prompter::engine_port` passes the real one.
     pub engine_port: u16,
     /// Stage names in order with how many prompts each has.
     pub stages: Vec<(String, usize)>,
@@ -34,6 +35,9 @@ pub struct RunInfo {
 
 pub trait Prompter {
     fn setup(&mut self, _info: &RunInfo) {}
+    /// The engine's HTTP port once its server is starting. A `--port 0` run
+    /// only learns it then (`RunInfo::engine_port` is 0 until this call).
+    fn engine_port(&mut self, _port: u16) {}
     /// True once the operator pressed BLACKOUT outside a prompt (the run must stop).
     fn aborted(&self) -> bool {
         false

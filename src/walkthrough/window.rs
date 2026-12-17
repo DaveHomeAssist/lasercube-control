@@ -112,6 +112,12 @@ impl Prompter for WindowPrompter {
     fn setup(&mut self, info: &RunInfo) {
         self.shared.lock().unwrap().info = Some(info.clone());
     }
+    fn engine_port(&mut self, port: u16) {
+        // The page reads `info.engine_port` on every poll for its BLACKOUT button.
+        if let Some(info) = self.shared.lock().unwrap().info.as_mut() {
+            info.engine_port = port;
+        }
+    }
     fn aborted(&self) -> bool {
         self.shared.lock().unwrap().aborted
     }

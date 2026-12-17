@@ -45,7 +45,8 @@ the run started may still be running (disarmed): close it before the next run, w
 Browser check: `cargo build && node scripts/walkthrough_window_check.js [shots-dir]` (simulator only).
 
 Options: `--set ramp=0.10,0.15,0.20` overrides a parameter, `--answer-timeout-sec` (default 180),
-`--port` / `--osc-port` (default 8766 / 9001; 8765 is refused), `--mute-sfx`,
+`--port` / `--osc-port` / `--window-port` (default 8766 / 9001 / 8768; 8765 is refused; 0 = any free port,
+which the timeline logs as `server up at ...` and the tests use), `--mute-sfx`,
 `--prompter popup|terminal|window` (popup is the Windows default, terminal elsewhere), `--evidence <dir>`. Without `--hardware` the
 server runs as the simulator. Exit code: 0 passed, 2 stopped, 1 refused or error.
 

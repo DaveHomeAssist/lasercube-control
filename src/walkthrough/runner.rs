@@ -46,6 +46,14 @@ pub fn emergency_stop() {
     SERVER_PORT.store(0, Ordering::SeqCst);
 }
 
+/// The HTTP port a `serve --port 0` child took, from the first line it prints
+/// ("operator UI running at http://127.0.0.1:<port>"), once that line is complete.
+fn reported_port(stdout_file: &Path) -> Option<u16> {
+    let text = std::fs::read_to_string(stdout_file).ok()?;
+    let (line, _) = text.split("operator UI running at http://").nth(1)?.split_once('\n')?;
+    line.trim().rsplit_once(':')?.1.parse().ok().filter(|&p| p != 0)
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
     Passed,
@@ -54,7 +62,9 @@ pub enum Outcome {
 
 pub struct Settings {
     pub mode: RunMode,
+    /// Engine HTTP port for `serve --port` (0 = any free port, learned when the server starts).
     pub port: u16,
+    /// Engine OSC port for `serve --osc-port` (0 = any free port, read back from `/api/state`).
     pub osc_port: u16,
     pub server_bin: PathBuf,
     pub answer_timeout: Duration,
@@ -114,7 +124,10 @@ fn osc_arg(v: &Value) -> Result<crate::osc::OscArg, String> {
 pub struct Runner {
     wt: Walkthrough,
     s: Settings,
+    /// Talks to the engine on its HTTP port (learned at `start_server` when `--port 0`).
     api: Api,
+    /// The engine's OSC port the run sends to (learned at `start_server` when `--osc-port 0`).
+    osc_port: u16,
     prompter: Box<dyn Prompter>,
     t0: Instant,
     timeline: File,
@@ -144,6 +157,7 @@ impl Runner {
         std::fs::write(s.evidence.join("plan.txt"), plan_text(&wt, s.mode)).map_err(|e| format!("plan: {e}"))?;
         Ok(Runner {
             api: Api::new(s.port),
+            osc_port: s.osc_port,
             popup_total: wt.prompt_count() + 1, // + the closing "keys OFF" prompt
             secs_left: wt.est_total_sec(),
             wt,
@@ -432,13 +446,17 @@ impl Runner {
     }
 
     fn start_server(&mut self) -> Result<(), String> {
-        if self.api.state().is_ok() {
+        // `--port 0` (T146): the server takes a free port from the OS and prints
+        // it, so no other process can be holding it and there is nothing to check.
+        let auto_port = self.s.port == 0;
+        if !auto_port && self.api.state().is_ok() {
             return Err(format!(
                 "something is already answering on port {}; refusing to drive a server this run did not start",
                 self.s.port
             ));
         }
-        let out = File::create(self.s.evidence.join("serve-stdout.txt")).map_err(|e| e.to_string())?;
+        let stdout_file = self.s.evidence.join("serve-stdout.txt");
+        let out = File::create(&stdout_file).map_err(|e| e.to_string())?;
         let err = File::create(self.s.evidence.join("serve-log.txt")).map_err(|e| e.to_string())?;
         let mut cmd = Command::new(&self.s.server_bin);
         cmd.arg("serve")
@@ -469,17 +487,41 @@ impl Runner {
             self.log(&format!("server camera feed: --camwatch-log {}", p.display()));
         }
         *SERVER.lock().unwrap() = Some(child);
-        SERVER_PORT.store(self.s.port, Ordering::SeqCst);
         self.server_up = true;
+        let mut port = (!auto_port).then_some(self.s.port);
+        if let Some(p) = port {
+            self.engine_port(p);
+        }
         let until = Instant::now() + Duration::from_secs(10);
         while Instant::now() < until {
-            if self.api.state().is_ok() {
+            if port.is_none() {
+                port = reported_port(&stdout_file);
+                if let Some(p) = port {
+                    self.api = Api::new(p);
+                    self.engine_port(p);
+                }
+            }
+            if let (Some(p), Ok(st)) = (port, self.api.state()) {
+                // With `--osc-port 0` the server reports the port it bound in its state.
+                self.osc_port = at(&st, "osc_port")
+                    .and_then(Value::as_u64)
+                    .and_then(|o| u16::try_from(o).ok())
+                    .filter(|&o| o != 0)
+                    .unwrap_or(self.s.osc_port);
+                self.log(&format!("server up at http://127.0.0.1:{p} · OSC udp 127.0.0.1:{}", self.osc_port));
                 std::thread::sleep(Duration::from_millis(500)); // let the startup USB connect settle
                 return Ok(());
             }
             std::thread::sleep(Duration::from_millis(100));
         }
         Err("server did not come up within 10 s".into())
+    }
+
+    /// The engine this run drives is on `port`: Ctrl-C's blackout and the
+    /// window page's BLACKOUT button go there.
+    fn engine_port(&mut self, port: u16) {
+        SERVER_PORT.store(port, Ordering::SeqCst);
+        self.prompter.engine_port(port);
     }
 
     fn stop_server(&mut self) {
@@ -670,7 +712,7 @@ impl Runner {
     fn send_osc(&self, address: &str, args: &[crate::osc::OscArg]) -> Result<(), String> {
         let pkt = crate::osc::encode_osc_message(address, args);
         let sock = std::net::UdpSocket::bind("127.0.0.1:0").map_err(|e| format!("osc socket: {e}"))?;
-        sock.send_to(&pkt, ("127.0.0.1", self.s.osc_port)).map_err(|e| format!("osc send {address}: {e}"))?;
+        sock.send_to(&pkt, ("127.0.0.1", self.osc_port)).map_err(|e| format!("osc send {address}: {e}"))?;
         Ok(())
     }
 

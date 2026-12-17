@@ -20,13 +20,21 @@ fn evidence_dir(tag: &str) -> PathBuf {
     std::env::temp_dir().join(format!("lc-walkthrough-{tag}-{}", std::process::id()))
 }
 
-/// Run a dry, simulator-only, auto-confirmed walkthrough. Returns (exit code, timeline, result.json).
-fn dry_run(name: &str, port: u16, extra: &[&str]) -> (i32, String, serde_json::Value) {
-    let ev = evidence(&format!("{port}"));
+/// T146: every run asks for OS-assigned ports. Tests in this binary run in
+/// parallel threads, and `cargo test` in another checkout on the same machine
+/// may be running the same tests, so a fixed port would clash ("address
+/// already in use") or let one run's server answer another run's checks.
+const FREE_PORTS: [&str; 4] = ["--port", "0", "--osc-port", "0"];
+
+/// Run a dry, simulator-only, auto-confirmed walkthrough with its evidence in
+/// `evidence_dir(tag)`. Returns (exit code, timeline, result.json).
+fn dry_run(name: &str, tag: &str, extra: &[&str]) -> (i32, String, serde_json::Value) {
+    let ev = evidence(tag);
     let out = Command::new(BIN)
         .args(["walkthrough", "run"])
         .arg(file(name))
-        .args(["--auto-confirm", "--auto-delay-ms", "100", "--port", &port.to_string(), "--osc-port", &(port + 1000).to_string()])
+        .args(["--auto-confirm", "--auto-delay-ms", "100"])
+        .args(FREE_PORTS)
         .arg("--evidence")
         .arg(&ev)
         .args(extra)
@@ -41,16 +49,28 @@ fn dry_run(name: &str, port: u16, extra: &[&str]) -> (i32, String, serde_json::V
     (out.status.code().unwrap_or(-1), timeline, result)
 }
 
-/// Every test in this binary uses its own fixed ports (engine `port`, OSC
-/// `port + 1000`, window `port + 1`): tests run in parallel threads, so a shared
-/// port would let one test's server answer another's `port_answers` check.
 fn port_answers(port: u16) -> bool {
     std::net::TcpStream::connect(("127.0.0.1", port)).is_ok()
 }
 
+/// The engine port the run's (last) server got, from the runner's
+/// "server up at http://127.0.0.1:<port>" timeline line.
+fn server_port(tl: &str) -> u16 {
+    tl.lines()
+        .filter_map(|l| l.split("server up at http://127.0.0.1:").nth(1))
+        .filter_map(|r| r.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok())
+        .next_back()
+        .unwrap_or_else(|| panic!("no 'server up at' line in the timeline:\n{tl}"))
+}
+
+/// True when the run in `ev` started no server at all.
+fn no_server_started(ev: &Path) -> bool {
+    !std::fs::read_to_string(ev.join("timeline.txt")).unwrap_or_default().contains("server PID")
+}
+
 #[test]
 fn checklist_b_dry_run_passes_in_simulator() {
-    let (code, tl, res) = dry_run("checklist-b-first-light.json", 18_811, &[]);
+    let (code, tl, res) = dry_run("checklist-b-first-light.json", "checklist-b", &[]);
     assert_eq!(code, 0, "{tl}");
     assert_eq!(res["result"], "passed");
     assert_eq!(res["live"], false);
@@ -67,13 +87,13 @@ fn checklist_b_dry_run_passes_in_simulator() {
     assert!(tl.contains("ok: watchdog disarmed after"), "{tl}");
     assert!(tl.contains("record telemetry.zone_clipped_points = 0"), "{tl}");
     assert!(tl.contains("ok: cap now 25% and still LASER ON"), "{tl}");
-    assert!(!port_answers(18_811), "server left running");
+    assert!(!port_answers(server_port(&tl)), "server left running");
 }
 
 #[test]
 fn checklist_b_no_answer_blacks_out_and_stops() {
     // Pop-up 9 asks whether first light looked right; answering No must end the run.
-    let (code, tl, res) = dry_run("checklist-b-first-light.json", 18_821, &["--auto-no-at", "9"]);
+    let (code, tl, res) = dry_run("checklist-b-first-light.json", "checklist-b-no", &["--auto-no-at", "9"]);
     assert_eq!(code, 2, "{tl}");
     assert_eq!(res["result"], "stopped");
     assert_eq!(res["reason"], "Stopped: first light looked wrong");
@@ -85,19 +105,19 @@ fn checklist_b_no_answer_blacks_out_and_stops() {
     assert!(rest.iter().any(|l| l.contains("server stopped")));
     // No further LASER ON after the No.
     assert!(!rest.iter().any(|l| l.contains("LASER ON at")));
-    assert!(!port_answers(18_821), "server left running");
-    let rep = std::fs::read_to_string(evidence_dir("18821").join("report.md")).expect("report.md written");
+    assert!(!port_answers(server_port(&tl)), "server left running");
+    let rep = std::fs::read_to_string(evidence_dir("checklist-b-no").join("report.md")).expect("report.md written");
     assert!(rep.contains("🔴 STOPPED") && rep.contains("Stopped: first light looked wrong"), "{rep}");
     assert!(rep.contains("🔴 stopped here"), "{rep}");
 }
 
 #[test]
 fn checklist_a_step5_dry_run_passes_in_simulator() {
-    let (code, tl, res) = dry_run("checklist-a-step5-unplug.json", 18_831, &[]);
+    let (code, tl, res) = dry_run("checklist-a-step5-unplug.json", "checklist-a", &[]);
     assert_eq!(code, 0, "{tl}");
     assert_eq!(res["result"], "passed");
     assert!(tl.contains("ok: still DISARMED after replug (no auto re-arm)"), "{tl}");
-    assert!(!port_answers(18_831));
+    assert!(!port_answers(server_port(&tl)));
 }
 
 /// A stand-in for camera-check.ps1 that reports `result` without touching a real camera.
@@ -123,21 +143,21 @@ fn fake_camera(tag: &str, result: &str) -> PathBuf {
 #[test]
 fn webcam_check_passes_and_never_starts_the_laser_server() {
     let cam = fake_camera("pass", "PASS");
-    let (code, tl, res) = dry_run("webcam-check.json", 18_841, &["--camera-script", cam.to_str().unwrap()]);
+    let (code, tl, res) = dry_run("webcam-check.json", "webcam-pass", &["--camera-script", cam.to_str().unwrap()]);
     assert_eq!(code, 0, "{tl}");
     assert_eq!(res["result"], "passed");
     assert!(tl.contains("ok: test frame of the wall; camera=Fake Cam"), "{tl}");
     assert!(tl.contains("camera preview skipped (--auto-confirm)"), "{tl}");
     assert!(!tl.contains("server PID"), "{tl}");
     assert!(tl.contains("No laser was used in this check"), "{tl}");
-    assert!(!port_answers(18_841));
+    assert!(no_server_started(&evidence_dir("webcam-pass")));
 }
 
 #[cfg(windows)]
 #[test]
 fn webcam_check_stops_when_no_camera_is_found() {
     let cam = fake_camera("fail", "FAIL");
-    let (code, tl, res) = dry_run("webcam-check.json", 18_855, &["--camera-script", cam.to_str().unwrap()]);
+    let (code, tl, res) = dry_run("webcam-check.json", "webcam-fail", &["--camera-script", cam.to_str().unwrap()]);
     assert_eq!(code, 2, "{tl}");
     assert_eq!(res["result"], "stopped");
     assert!(res["reason"].as_str().unwrap().contains("no video capture device"), "{res}");
@@ -156,18 +176,18 @@ fn unsafe_command_lines_are_refused() {
             .code()
     };
     // Auto-confirm can never answer a LIVE run.
-    assert_eq!(run(&["--live", "--hardware", "--auto-confirm", "--port", "18845"]), Some(1));
+    assert_eq!(run(&["--live", "--hardware", "--auto-confirm", "--port", "0"]), Some(1));
     // LIVE needs the real cube.
-    assert_eq!(run(&["--live", "--port", "18846"]), Some(1));
+    assert_eq!(run(&["--live", "--port", "0"]), Some(1));
     // The everyday engine port is off limits.
     assert_eq!(run(&["--auto-confirm", "--port", "8765"]), Some(1));
     // First light above 10% is refused, even from the command line.
-    assert_eq!(run(&["--auto-confirm", "--port", "18847", "--set", "ramp=0.2,0.3"]), Some(1));
+    assert_eq!(run(&["--auto-confirm", "--port", "0", "--set", "ramp=0.2,0.3"]), Some(1));
     // The keys-OFF unplug test refuses --live.
     let a = Command::new(BIN)
         .args(["walkthrough", "run"])
         .arg(file("checklist-a-step5-unplug.json"))
-        .args(["--live", "--hardware", "--port", "18848"])
+        .args(["--live", "--hardware", "--port", "0"])
         .output()
         .unwrap();
     assert_eq!(a.status.code(), Some(1));
@@ -217,8 +237,7 @@ fn view(win: u16) -> Option<serde_json::Value> {
 
 /// A window-prompter run that cleans up after itself. If a test panics mid-run,
 /// Drop kills the runner and its simulator server, so one failure can't leave
-/// servers on the fixed test ports and fail every later run ("port already
-/// answering").
+/// orphaned servers running.
 struct Run {
     child: Child,
     ev: PathBuf,
@@ -256,21 +275,52 @@ impl Drop for Run {
     }
 }
 
-fn spawn_window_run(name: &str, port: u16, win: u16, extra: &[&str]) -> (Run, PathBuf) {
-    let ev = evidence(&format!("win{port}"));
-    let child = Command::new(BIN)
+/// Start a window-prompter run on OS-assigned ports. Returns the run, its
+/// evidence folder and the window port it printed ("Walkthrough window: <url>").
+fn spawn_window_run(name: &str, tag: &str, extra: &[&str]) -> (Run, PathBuf, u16) {
+    let ev = evidence(&format!("win-{tag}"));
+    let mut child = Command::new(BIN)
         .args(["walkthrough", "run"])
         .arg(file(name))
-        .args(["--prompter", "window", "--no-open", "--mute-sfx", "--port", &port.to_string()])
-        .args(["--osc-port", &(port + 1000).to_string(), "--window-port", &win.to_string()])
+        .args(["--prompter", "window", "--no-open", "--mute-sfx"])
+        .args(FREE_PORTS)
+        .args(["--window-port", "0"])
         .arg("--evidence")
         .arg(&ev)
         .args(extra)
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
-    (Run { child, ev: ev.clone() }, ev)
+    let stdout = child.stdout.take().unwrap();
+    let run = Run { child, ev: ev.clone() };
+    // Read stdout to the end (the runner prints its timeline there, so an
+    // unread pipe would fill up and stall it); pass on the window port.
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        use std::io::BufRead as _;
+        for line in std::io::BufReader::new(stdout).lines().map_while(Result::ok) {
+            if let Some(url) = line.strip_prefix("Walkthrough window: http://127.0.0.1:") {
+                let _ = tx.send(url.trim_end_matches('/').parse::<u16>().ok());
+            }
+        }
+    });
+    let win = rx
+        .recv_timeout(Duration::from_secs(20))
+        .ok()
+        .flatten()
+        .expect("the runner printed its window URL");
+    (run, ev, win)
+}
+
+/// The engine port of a window run once its server is up: the one the page's
+/// BLACKOUT button posts to, which must be the server the timeline says this run started.
+fn window_engine_port(win: u16, ev: &Path) -> u16 {
+    let tl = std::fs::read_to_string(ev.join("timeline.txt")).unwrap();
+    let port = server_port(&tl);
+    let page = view(win).expect("window answers")["info"]["engine_port"].as_u64();
+    assert_eq!(page, Some(u64::from(port)), "the page's BLACKOUT must go to this run's engine");
+    port
 }
 
 /// Wait for prompt number `n` to be on screen; returns its seq and view.
@@ -311,8 +361,7 @@ fn result_of(ev: &Path) -> serde_json::Value {
 
 #[test]
 fn window_full_pass_shows_status_header_fields() {
-    let (port, win) = (18_851, 18_852);
-    let (mut c, ev) = spawn_window_run("checklist-a-step5-unplug.json", port, win, &[]);
+    let (mut c, ev, win) = spawn_window_run("checklist-a-step5-unplug.json", "full", &[]);
     for n in 1..=5 {
         let (seq, v) = wait_prompt(win, n);
         assert_eq!(v["mode"], "DRY RUN");
@@ -332,13 +381,13 @@ fn window_full_pass_shows_status_header_fields() {
 
 #[test]
 fn window_blackout_stops_the_run() {
-    let (port, win) = (18_861, 18_862);
-    let (mut c, ev) = spawn_window_run("checklist-a-step5-unplug.json", port, win, &[]);
+    let (mut c, ev, win) = spawn_window_run("checklist-a-step5-unplug.json", "blackout", &[]);
     for n in 1..=2 {
         let (seq, _) = wait_prompt(win, n);
         answer_yes(win, seq);
     }
     let (seq, _) = wait_prompt(win, 3);
+    let port = window_engine_port(win, &ev);
     // What the page's NO / BLACKOUT does: engine blackout first (no headers needed), then tell the runner.
     let (code, body) = http(port, "POST", "/api/blackout", None, "{}").unwrap();
     assert_eq!(code, 200);
@@ -356,8 +405,7 @@ fn window_blackout_stops_the_run() {
 
 #[test]
 fn window_timeout_counts_as_no() {
-    let (port, win) = (18_871, 18_872);
-    let (mut c, ev) = spawn_window_run("checklist-a-step5-unplug.json", port, win, &["--answer-timeout-sec", "2"]);
+    let (mut c, ev, win) = spawn_window_run("checklist-a-step5-unplug.json", "timeout", &["--answer-timeout-sec", "2"]);
     // Prompts while the software is DISARMED wait for the operator (no timeout): wait past 2 s, then answer.
     let (seq, _) = wait_prompt(win, 1);
     std::thread::sleep(Duration::from_millis(3000));
@@ -377,13 +425,13 @@ fn window_timeout_counts_as_no() {
 #[cfg(unix)]
 #[test]
 fn window_runner_crash_leaves_the_engine_disarmed() {
-    let (port, win) = (18_881, 18_882);
-    let (mut c, ev) = spawn_window_run("checklist-a-step5-unplug.json", port, win, &[]);
+    let (mut c, ev, win) = spawn_window_run("checklist-a-step5-unplug.json", "crash", &[]);
     for n in 1..=2 {
         let (seq, _) = wait_prompt(win, n);
         answer_yes(win, seq);
     }
     wait_prompt(win, 3); // engine is LASER ON here
+    let port = window_engine_port(win, &ev);
     let st = http(port, "GET", "/api/state", None, "").unwrap().1;
     assert!(st.contains(r#""output_state":"laser_on""#));
     // Hard crash: no Drop, no signal handler.
@@ -457,11 +505,11 @@ const MINI_CAM: &str = r#"{"name":"mini-cam","title":"Mini cam","allows_live":tr
   {"do":"relatch_check","trigger":"software blackout + re-arm","cap":0.1,"rearm_steps":["press GREEN once"],"wait_ms":1500},
   {"do":"finish_pass","text":"mini cam passed"}]}"#;
 
-fn mini_cam_run(tag: &str, port: u16, pick: fn(&str) -> &'static str) -> (i32, String, PathBuf) {
-    cam_run_with(tag, port, MINI_CAM, pick)
+fn mini_cam_run(tag: &str, pick: fn(&str) -> &'static str) -> (i32, String, PathBuf) {
+    cam_run_with(tag, MINI_CAM, pick)
 }
 
-fn cam_run_with(tag: &str, port: u16, json: &str, pick: fn(&str) -> &'static str) -> (i32, String, PathBuf) {
+fn cam_run_with(tag: &str, json: &str, pick: fn(&str) -> &'static str) -> (i32, String, PathBuf) {
     let ev = evidence(tag);
     std::fs::create_dir_all(&ev).unwrap();
     let wt = ev.join("mini-cam.json");
@@ -470,7 +518,8 @@ fn cam_run_with(tag: &str, port: u16, json: &str, pick: fn(&str) -> &'static str
     let out = Command::new(BIN)
         .args(["walkthrough", "run"])
         .arg(&wt)
-        .args(["--auto-confirm", "--auto-delay-ms", "100", "--port", &port.to_string(), "--osc-port", &(port + 1000).to_string()])
+        .args(["--auto-confirm", "--auto-delay-ms", "100"])
+        .args(FREE_PORTS)
         .arg("--evidence")
         .arg(&ev)
         .arg("--camwatch-log")
@@ -479,13 +528,13 @@ fn cam_run_with(tag: &str, port: u16, json: &str, pick: fn(&str) -> &'static str
         .expect("run walkthrough");
     stop.store(true, std::sync::atomic::Ordering::SeqCst);
     let tl = std::fs::read_to_string(ev.join("timeline.txt")).unwrap_or_default();
-    assert!(!port_answers(port), "server left running");
+    assert!(!port_answers(server_port(&tl)), "server left running");
     (out.status.code().unwrap_or(-1), tl, ev)
 }
 
 #[test]
 fn camera_light_passes_and_records_no_relatch() {
-    let (code, tl, ev) = mini_cam_run("cam-light", 18_921, |_| "LIGHT(beam)");
+    let (code, tl, ev) = mini_cam_run("cam-light", |_| "LIGHT(beam)");
     assert_eq!(code, 0, "{tl}");
     assert!(tl.contains("--camwatch-log"), "{tl}");
     assert!(tl.contains("ok: cam LIGHT: light at 10%"), "{tl}");
@@ -495,7 +544,7 @@ fn camera_light_passes_and_records_no_relatch() {
 
 #[test]
 fn camera_dark_when_light_expected_blacks_out_and_stops() {
-    let (code, tl, _) = mini_cam_run("cam-dark", 18_931, |_| "DARK");
+    let (code, tl, _) = mini_cam_run("cam-dark", |_| "DARK");
     assert_eq!(code, 2, "{tl}");
     assert!(tl.contains("UNEXPECTED: cam wanted LIGHT, saw DARK"), "{tl}");
     let bad = tl.lines().position(|l| l.contains("UNEXPECTED: cam")).unwrap();
@@ -508,7 +557,7 @@ fn camera_dark_when_light_expected_blacks_out_and_stops() {
 #[test]
 fn camera_relatch_dark_runs_the_green_gate_then_needs_light() {
     // Light until the probe's LASER ON, dark for the probe, light again once the re-arm gate was answered.
-    let (code, tl, ev) = mini_cam_run("cam-relatch", 18_941, |tl| {
+    let (code, tl, ev) = mini_cam_run("cam-relatch", |tl| {
         let probes = tl.matches("LASER ON at 10%").count();
         if probes == 2 && !tl.contains("RE-LATCHED") {
             "DARK"
@@ -528,7 +577,7 @@ fn camera_relatch_dark_runs_the_green_gate_then_needs_light() {
 fn live_session_v1_dry_run_passes_in_simulator() {
     let (code, tl, res) = dry_run(
         "live-session-v1.json",
-        18_891,
+        "lsv1",
         &["--allow-full-power", "--set", "idle_ms=500", "--set", "usb_gap_ms=500"],
     );
     assert_eq!(code, 0, "{tl}");
@@ -555,7 +604,7 @@ fn live_session_v1_dry_run_passes_in_simulator() {
     }
     assert_eq!(lit.iter().filter(|l| l.contains("ok: LASER ON at")).count(), 1, "one ARM in the lit stages");
     // T60: the evidence folder gets a report.md that matches the timeline.
-    let ev = evidence_dir("18891");
+    let ev = evidence_dir("lsv1");
     let rep = std::fs::read_to_string(ev.join("report.md")).expect("report.md written");
     assert!(rep.contains("🟢 PASSED") && rep.contains("DRY RUN (keys OFF, no light)"), "{rep}");
     assert!(rep.contains("| Pop-ups shown | 5 |"), "{rep}");
@@ -564,7 +613,7 @@ fn live_session_v1_dry_run_passes_in_simulator() {
 
 #[test]
 fn live_session_v2_dry_run_rechecks_the_simulator_fixes() {
-    let (code, tl, res) = dry_run("live-session-v2.json", 18_951, &[]);
+    let (code, tl, res) = dry_run("live-session-v2.json", "lsv2", &[]);
     assert_eq!(code, 0, "{tl}");
     assert_eq!(res["result"], "passed");
     let pid = tl.lines().find(|l| l.contains("server PID")).expect("server started");
@@ -594,7 +643,8 @@ fn live_session_v1_needs_full_power_and_a_camera_when_live() {
         Command::new(BIN)
             .args(["walkthrough", "run"])
             .arg(file("live-session-v1.json"))
-            .args(["--port", "18901", "--evidence"])
+            .args(FREE_PORTS)
+            .arg("--evidence")
             .arg(&ev)
             .args(extra)
             .output()
@@ -606,7 +656,7 @@ fn live_session_v1_needs_full_power_and_a_camera_when_live() {
     let o = run(&["--live", "--hardware", "--allow-full-power", "--prompter", "terminal"]);
     assert_eq!(o.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&o.stderr).contains("--camwatch-log"));
-    assert!(!port_answers(18_901));
+    assert!(no_server_started(&ev));
 }
 
 #[test]
@@ -618,7 +668,8 @@ fn dead_camera_stream_never_passes_a_camera_check() {
     let out = Command::new(BIN)
         .args(["walkthrough", "run"])
         .arg(&wt)
-        .args(["--auto-confirm", "--auto-delay-ms", "100", "--port", "18911", "--osc-port", "19911"])
+        .args(["--auto-confirm", "--auto-delay-ms", "100"])
+        .args(FREE_PORTS)
         .args(["--cam-url", "http://127.0.0.1:9/stream", "--evidence"])
         .arg(&ev)
         .output()
@@ -627,7 +678,7 @@ fn dead_camera_stream_never_passes_a_camera_check() {
     assert_eq!(out.status.code(), Some(2), "{tl}");
     assert!(tl.contains("server camera feed: --cam-url http://127.0.0.1:9/stream"), "{tl}");
     assert!(tl.contains("UNEXPECTED: cam wanted LIGHT"), "{tl}");
-    assert!(!port_answers(18_911));
+    assert!(!port_answers(server_port(&tl)));
 }
 
 const MINI_STAGE: &str = r#"{"name":"mini-stage","title":"Mini stage","allows_live":true,"steps":[
@@ -641,7 +692,7 @@ const MINI_STAGE: &str = r#"{"name":"mini-stage","title":"Mini stage","allows_li
 #[test]
 fn dark_at_a_stage_change_shows_the_green_gate_at_once() {
     // Dark until the runner notes the unexpected latch, light after the re-arm gate.
-    let (code, tl, ev) = cam_run_with("cam-stage", 18_961, MINI_STAGE, |tl| {
+    let (code, tl, ev) = cam_run_with("cam-stage", MINI_STAGE, |tl| {
         if tl.contains("UNEXPECTED DARK") { "LIGHT(beam)" } else { "DARK" }
     });
     assert_eq!(code, 0, "{tl}");
@@ -678,7 +729,8 @@ fn paused_project_refuses_hardware_runs_but_not_simulator_dry_runs() {
         Command::new(BIN)
             .args(["walkthrough", "run"])
             .arg(&step)
-            .args(["--port", "18981", "--osc-port", "19981", "--auto-delay-ms", "50", "--evidence"])
+            .args(FREE_PORTS)
+            .args(["--auto-delay-ms", "50", "--evidence"])
             .arg(&ev)
             .args(extra)
             .output()
@@ -689,7 +741,7 @@ fn paused_project_refuses_hardware_runs_but_not_simulator_dry_runs() {
     assert_eq!(o.status.code(), Some(1), "{err}");
     assert!(err.contains("REFUSED: the project is PAUSED"), "{err}");
     assert!(err.contains("local STATUS.md: PAUSED: cube shut down for the night (test)"), "{err}");
-    assert!(!port_answers(18_981));
+    assert!(no_server_started(&ev));
     assert!(!ev.join("timeline.txt").exists(), "nothing started");
     let o = run(&["--live", "--hardware", "--prompter", "terminal"]);
     assert_eq!(o.status.code(), Some(1));
@@ -703,7 +755,8 @@ fn paused_project_refuses_hardware_runs_but_not_simulator_dry_runs() {
     // Simulator dry runs are never blocked.
     let o = run(&["--auto-confirm"]);
     assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
-    assert!(!port_answers(18_981));
+    let tl = std::fs::read_to_string(ev.join("timeline.txt")).unwrap_or_default();
+    assert!(!port_answers(server_port(&tl)));
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -711,11 +764,12 @@ fn paused_project_refuses_hardware_runs_but_not_simulator_dry_runs() {
 /// two pre-checks (beam zone / audience and spotter).
 #[test]
 fn venue_profile_runs_six_prechecks_in_the_simulator() {
-    let run = |profile: &str, port: u16| {
-        let ev = evidence(&format!("profile-{profile}-{port}"));
+    let run = |profile: &str| {
+        let ev = evidence(&format!("profile-{profile}"));
         let out = Command::new(BIN)
             .args(["walkthrough", "run", "--profile", profile])
-            .args(["--auto-confirm", "--auto-delay-ms", "100", "--port", &port.to_string(), "--osc-port", &(port + 1000).to_string()])
+            .args(["--auto-confirm", "--auto-delay-ms", "100"])
+            .args(FREE_PORTS)
             .arg("--evidence")
             .arg(&ev)
             .output()
@@ -723,10 +777,10 @@ fn venue_profile_runs_six_prechecks_in_the_simulator() {
         let tl = std::fs::read_to_string(ev.join("timeline.txt")).unwrap_or_default();
         (out.status.code().unwrap_or(-1), tl, ev)
     };
-    let (code_v, tl_v, ev_v) = run("venue", 18_991);
+    let (code_v, tl_v, ev_v) = run("venue");
     assert_eq!(code_v, 0, "{tl_v}");
     assert!(!tl_v.contains("--allow-usb"), "{tl_v}");
-    let (code_s, tl_s, _) = run("solo", 18_993);
+    let (code_s, tl_s, _) = run("solo");
     assert_eq!(code_s, 0, "{tl_s}");
     let asks = |tl: &str| tl.lines().filter(|l| l.contains("ASK #")).count();
     assert_eq!(asks(&tl_v), asks(&tl_s) + 2, "venue adds exactly 2 checks");

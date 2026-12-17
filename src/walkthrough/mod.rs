@@ -133,9 +133,10 @@ pub struct RunArgs {
     /// No answer within this many seconds counts as No (blackout)
     #[arg(long, default_value_t = 180)]
     pub answer_timeout_sec: u64,
-    /// HTTP port for the server this run starts (never the 8765 default)
+    /// HTTP port for the server this run starts (never the 8765 default; 0 = any free port)
     #[arg(long, default_value_t = 8766)]
     pub port: u16,
+    /// OSC port for the server this run starts (0 = any free port)
     #[arg(long, default_value_t = 9001)]
     pub osc_port: u16,
     /// Evidence folder (default verification/<date>-<name>-<mode>-<time>Z)
@@ -313,7 +314,7 @@ fn run(a: RunArgs) -> i32 {
         match kind {
             PromptKind::Terminal => Box::new(TerminalPrompter::new(a.mute_sfx)),
             PromptKind::Window => {
-                if a.window_port == a.port || a.window_port == 8765 {
+                if (a.window_port != 0 && a.window_port == a.port) || a.window_port == 8765 {
                     eprintln!("--window-port must differ from the engine ports");
                     return 1;
                 }

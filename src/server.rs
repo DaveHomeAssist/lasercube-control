@@ -1666,6 +1666,13 @@ pub fn run_server(
         return Err("--test-hang-safety-loop-after-ms is a simulator-only test hook; refused with --allow-usb".into());
     }
     let extra_hosts: Arc<[String]> = validate_allow_hosts(allow_usb, allow_host)?.into();
+    // T146: bind the OSC socket before anything reports its port, so with
+    // `--osc-port 0` (a free port from the OS, as the tests use) the event log,
+    // the banner and `/api/state` all show the real one. A failed bind still
+    // only disables OSC (the receiver thread below records the error).
+    let osc_bind_addr = format!("127.0.0.1:{osc_port}");
+    let osc_sock = UdpSocket::bind(&osc_bind_addr);
+    let osc_port = osc_sock.as_ref().ok().and_then(|s| s.local_addr().ok()).map_or(osc_port, |a| a.port());
     let feedback_targets = resolve_targets(osc_feedback, osc_port)?;
     let camera: Box<dyn EmissionSensor> = if let Some(url) = cam_url {
         Box::new(crate::cam::MjpegCamera::spawn(url))
@@ -1790,11 +1797,10 @@ pub fn run_server(
     {
         let s = state.clone();
         std::thread::spawn(move || {
-            let bind_addr = format!("127.0.0.1:{osc_port}");
-            match UdpSocket::bind(&bind_addr) {
+            match osc_sock {
                 Ok(sock) => {
                     s.inner.lock().unwrap().osc_listening = true;
-                    log::info!("OSC receiver listening on udp://{bind_addr}");
+                    log::info!("OSC receiver listening on udp://127.0.0.1:{osc_port}");
                     let mut buf = [0u8; 1024];
                     let mut limiter = OscLimiter::default();
                     let started = Instant::now();
@@ -1858,8 +1864,8 @@ pub fn run_server(
                     }
                 }
                 Err(e) => {
-                    log::warn!("OSC bind failed on {bind_addr}: {e}");
-                    let msg = format!("OSC receiver failed to bind {bind_addr}: {e}");
+                    log::warn!("OSC bind failed on {osc_bind_addr}: {e}");
+                    let msg = format!("OSC receiver failed to bind {osc_bind_addr}: {e}");
                     s.inner.lock().unwrap().osc_error = Some(msg.clone());
                     s.log_event(EventSource::Engine, "engine", msg);
                 }
