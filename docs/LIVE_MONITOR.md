@@ -69,9 +69,9 @@ everything else, and red for `last_usb_error` text.
 | `latched` | `true` when lit data has flowed for 3 s and a fresh camera frame taken since then reads `DARK`: most likely the US E-stop latch. Advisory, never a fault; always `false` without a camera |
 | `cam` | Optional object present only when `--camwatch-log PATH` is passed: `verdict`, `detail`, `peak`, `ts`, `age_s`, `stale` (`true` if older than 5 s). Read by tailing only the last 4 KiB of `camwatch.jsonl` (non-blocking, no lock on the output path). |
 
-## Combining USB telemetry with camwatch (`--camwatch-log`)
+## Combining USB telemetry with camera verdicts (`--cam-url` or `--camwatch-log`)
 
-When `lasercube-control serve` is started with `--camwatch-log PATH`, `GET /api/live` includes the `cam` object and folds a fresh (`<= 5 s`) camera verdict into the main verdict line while output is ON and lit bytes are flowing:
+`GET /api/live` includes the `cam` object and folds a fresh (`<= 5 s`) camera verdict into the main verdict line while output is ON and lit bytes are flowing:
 
 - `Sending light, cam sees LIGHT` (cam reports `LIGHT`)
 - `Sending light, cam sees nothing yet (checking for 3 s)` (cam reports `DARK`, light flowing under 3 s, or the newest frame is older than the light)
@@ -79,9 +79,18 @@ When `lasercube-control serve` is started with `--camwatch-log PATH`, `GET /api/
 
 The camera sits behind the `EmissionSensor` trait in `src/live.rs` (`CamwatchLog`, or `NoCamera` when `--camwatch-log` is not given). With no fresh camera reading in USB mode, the UI shows a manual E-stop check before ARM instead.
 
-### Running camwatch beside the server on Nick's PC (Windows)
+### Recommended on Nick's PC (Windows, no Python needed): `--cam-url`
 
-In terminal 1, start `camwatch.py` against Nick's local webcam stream (`http://127.0.0.1:8770/stream`):
+Pass `--cam-url` directly to `lasercube-control.exe serve` so the built-in pure-Rust MJPEG watcher reads Nick's webcam stream (`http://127.0.0.1:8770/stream`) on a background thread (decodes at most ~1 frame every 2 s, never shares a lock with the output path, and marks `stale: true` if frames stop for more than 5 s):
+
+```powershell
+cd C:\Users\nickt\Code\lasercube-control
+target\debug\lasercube-control.exe serve --allow-usb --port 8766 --cam-url http://127.0.0.1:8770/stream
+```
+
+### Alternative (when running Python `camwatch.py` separately): `--camwatch-log`
+
+In terminal 1, start `camwatch.py` against the local webcam stream (`http://127.0.0.1:8770/stream`):
 
 ```powershell
 cd C:\Users\nickt\Code\lasercube-control\tools\camwatch

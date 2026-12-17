@@ -1,4 +1,5 @@
 mod burn;
+mod cam;
 mod clip;
 mod cues;
 mod events;
@@ -51,6 +52,10 @@ enum Command {
         /// Optional path to camwatch's `camwatch.jsonl` log to include camera verdicts in `/api/live`.
         #[arg(long = "camwatch-log", value_name = "PATH")]
         camwatch_log: Option<PathBuf>,
+        /// Optional MJPEG camera stream URL (e.g. http://127.0.0.1:8770/stream) for native pure-Rust
+        /// beam/light detection in `/api/live` (no Python required).
+        #[arg(long = "cam-url", value_name = "URL")]
+        cam_url: Option<String>,
     },
     /// Guided operator walkthroughs from step files (DRY RUN unless --live; see tools/walkthrough/)
     Walkthrough {
@@ -72,6 +77,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             osc_feedback,
             allow_host,
             camwatch_log,
+            cam_url,
         } => server::run_server(
             port,
             osc_port,
@@ -79,6 +85,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &osc_feedback,
             &allow_host,
             camwatch_log,
+            cam_url,
         ),
         Command::Walkthrough { cmd } => std::process::exit(walkthrough::run_cli(cmd)),
     }
