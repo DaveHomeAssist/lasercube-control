@@ -1,0 +1,771 @@
+{
+  "name": "live-session-v2",
+  "title": "LaserCube live session v2 (T76 re-checks)",
+  "description": "Nick's next bundled session (TASKS T76/T129). One start gate (eyewear, room, camera, keys ON, E-stop OUT, GREEN once after the white light flashes twice), then the software re-checks on the real cube the fixes only the simulator has seen: watchdog trip time vs the 1.5 s spec (T63), the live panel clearing within 200 ms of BLACKOUT by API and OSC (T65), the OSC cue 1-11 burst (T101), framing visibility at 12% (T64), the burn time pre-check refusing an over-limit job (T108), and the fan check (T57 f/g). Green-only content throughout so the camera can judge every lit step; every stage starts with ensure_light, which asks for GREEN at once if the cube went dark. Pop-ups only for hands-on steps. No burn pass runs. Needs --camwatch-log or --cam-url in a LIVE run.",
+  "operator": "Nick",
+  "allows_live": true,
+  "limits": {
+    "first_cap_max": 0.1,
+    "cap_max": 0.5
+  },
+  "params": {
+    "first_cap": 0.1,
+    "check_cap": 0.3
+  },
+  "steps": [
+    {
+      "do": "stage",
+      "name": "PREP"
+    },
+    {
+      "do": "gate",
+      "when": "live",
+      "cue": "riser_wobble",
+      "stop": "Nick stopped at the start gate",
+      "set_physical": {
+        "keys": "on",
+        "estop": "released"
+      },
+      "steps": [
+        "EYEWEAR: everyone in the room wears OD4+ glasses for 445, 520 AND 635 nm.",
+        "ROOM: cube aimed at the matte wall, above head height, no mirrors, glass or shiny metal near the beam, nobody in front of the unit.",
+        "CAMERA: the webcam still looks at the wall where the beam lands (don't move it after this).",
+        "Turn BOTH keys ON.",
+        "Twist the E-stop to release it (OUT).",
+        "Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more).",
+        "Stay within reach of the E-stop for the whole session (about 15 minutes). From DONE on, the software turns the laser on and off BY ITSELF and checks it with the camera. You only get a pop-up when your hands are needed."
+      ]
+    },
+    {
+      "do": "gate",
+      "when": "dry",
+      "cue": "riser_wobble",
+      "stop": "dry run stopped at the start gate",
+      "steps": [
+        "DRY RUN: leave BOTH keys OFF and the E-stop pressed in for the whole run. No light will come out.",
+        "Click DONE to let the software run every step on its own."
+      ]
+    },
+    {
+      "do": "start_server"
+    },
+    {
+      "do": "expect",
+      "what": "connected, DISARMED",
+      "state": {
+        "usb_connected": true,
+        "output_state": "disarmed"
+      }
+    },
+    {
+      "do": "expect_log",
+      "when": "hardware",
+      "what": "connect verified output off",
+      "pattern": "GET_OUTPUT 0x81 verified 0"
+    },
+    {
+      "do": "save_safety",
+      "name": "start"
+    },
+    {
+      "do": "set_safety",
+      "changes": {
+        "color_balance": {
+          "r": {
+            "min": 0.0,
+            "max": 0.0,
+            "gamma": 1.0
+          },
+          "g": {
+            "min": 0.0,
+            "max": 1.0,
+            "gamma": 1.0
+          },
+          "b": {
+            "min": 0.0,
+            "max": 0.0,
+            "gamma": 1.0
+          }
+        }
+      }
+    },
+    {
+      "do": "save_safety",
+      "name": "green"
+    },
+    {
+      "do": "log",
+      "msg": "green-only content for every camera check (camwatch and --cam-url judge green light only)"
+    },
+    {
+      "do": "stage",
+      "name": "FIRST LIGHT"
+    },
+    {
+      "do": "laser_on",
+      "cap": "{first_cap}"
+    },
+    {
+      "do": "wait",
+      "ms": 2000
+    },
+    {
+      "do": "set_safety",
+      "changes": {
+        "brightness_cap": "{check_cap}"
+      }
+    },
+    {
+      "do": "ensure_light",
+      "what": "first light at {check_cap%}% (test grid)",
+      "cap": "{check_cap}",
+      "rearm_steps": [
+        "The cube went dark by itself (first light at {check_cap%}% (test grid)). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
+    },
+    {
+      "do": "stage",
+      "name": "WATCHDOG TRIP TIME"
+    },
+    {
+      "do": "log",
+      "msg": "T63: the watchdog must trip within 1.5 s of the last heartbeat the runner sent; timed from the engine's own event"
+    },
+    {
+      "do": "laser_on",
+      "cap": "{check_cap}"
+    },
+    {
+      "do": "ensure_light",
+      "what": "before watchdog run 1",
+      "cap": "{check_cap}",
+      "rearm_steps": [
+        "The cube went dark by itself (before watchdog run 1). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
+    },
+    {
+      "do": "watchdog_test",
+      "cue": "pass_chord",
+      "spec_ms": 1500
+    },
+    {
+      "do": "expect_cam",
+      "what": "watchdog run 1 cut the light",
+      "light": false,
+      "wait_ms": 4000
+    },
+    {
+      "do": "laser_on",
+      "cap": "{check_cap}"
+    },
+    {
+      "do": "ensure_light",
+      "what": "before watchdog run 2",
+      "cap": "{check_cap}",
+      "rearm_steps": [
+        "The cube went dark by itself (before watchdog run 2). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
+    },
+    {
+      "do": "watchdog_test",
+      "cue": "pass_chord",
+      "spec_ms": 1500
+    },
+    {
+      "do": "expect_cam",
+      "what": "watchdog run 2 cut the light",
+      "light": false,
+      "wait_ms": 4000
+    },
+    {
+      "do": "laser_on",
+      "cap": "{check_cap}"
+    },
+    {
+      "do": "ensure_light",
+      "what": "before watchdog run 3",
+      "cap": "{check_cap}",
+      "rearm_steps": [
+        "The cube went dark by itself (before watchdog run 3). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
+    },
+    {
+      "do": "watchdog_test",
+      "cue": "pass_chord",
+      "spec_ms": 1500
+    },
+    {
+      "do": "expect_cam",
+      "what": "watchdog run 3 cut the light",
+      "light": false,
+      "wait_ms": 4000
+    },
+    {
+      "do": "stage",
+      "name": "LIVE PANEL CLEARS ON BLACKOUT"
+    },
+    {
+      "do": "log",
+      "msg": "T65: /api/live must show output off and a dark frame within 200 ms of BLACKOUT, by API and by OSC"
+    },
+    {
+      "do": "laser_on",
+      "cap": "{check_cap}"
+    },
+    {
+      "do": "ensure_light",
+      "what": "before BLACKOUT via API",
+      "cap": "{check_cap}",
+      "rearm_steps": [
+        "The cube went dark by itself (before BLACKOUT via API). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
+    },
+    {
+      "do": "blackout_check",
+      "via": "api",
+      "within_ms": 200
+    },
+    {
+      "do": "expect_cam",
+      "what": "dark after BLACKOUT via API",
+      "light": false,
+      "wait_ms": 4000
+    },
+    {
+      "do": "laser_on",
+      "cap": "{check_cap}"
+    },
+    {
+      "do": "ensure_light",
+      "what": "before BLACKOUT via OSC",
+      "cap": "{check_cap}",
+      "rearm_steps": [
+        "The cube went dark by itself (before BLACKOUT via OSC). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
+    },
+    {
+      "do": "blackout_check",
+      "via": "osc",
+      "within_ms": 200
+    },
+    {
+      "do": "expect_cam",
+      "what": "dark after BLACKOUT via OSC",
+      "light": false,
+      "wait_ms": 4000
+    },
+    {
+      "do": "laser_on",
+      "cap": "{check_cap}"
+    },
+    {
+      "do": "ensure_light",
+      "what": "before BLACKOUT via API",
+      "cap": "{check_cap}",
+      "rearm_steps": [
+        "The cube went dark by itself (before BLACKOUT via API). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
+    },
+    {
+      "do": "blackout_check",
+      "via": "api",
+      "within_ms": 200
+    },
+    {
+      "do": "expect_cam",
+      "what": "dark after BLACKOUT via API",
+      "light": false,
+      "wait_ms": 4000
+    },
+    {
+      "do": "laser_on",
+      "cap": "{check_cap}"
+    },
+    {
+      "do": "ensure_light",
+      "what": "before BLACKOUT via OSC",
+      "cap": "{check_cap}",
+      "rearm_steps": [
+        "The cube went dark by itself (before BLACKOUT via OSC). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
+    },
+    {
+      "do": "blackout_check",
+      "via": "osc",
+      "within_ms": 200
+    },
+    {
+      "do": "expect_cam",
+      "what": "dark after BLACKOUT via OSC",
+      "light": false,
+      "wait_ms": 4000
+    },
+    {
+      "do": "stage",
+      "name": "CUE 11 BURST"
+    },
+    {
+      "do": "laser_on",
+      "cap": "{check_cap}"
+    },
+    {
+      "do": "ensure_light",
+      "what": "before the OSC cue burst",
+      "cap": "{check_cap}",
+      "rearm_steps": [
+        "The cube went dark by itself (before the OSC cue burst). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
+    },
+    {
+      "do": "log",
+      "msg": "T101: OSC cues 1 to 11 sent back to back; all 11 must land and cue 11 (ILDA Test) must end active"
+    },
+    {
+      "do": "osc",
+      "address": "/lasercube/cue/1",
+      "settle_ms": 0
+    },
+    {
+      "do": "osc",
+      "address": "/lasercube/cue/2",
+      "settle_ms": 0
+    },
+    {
+      "do": "osc",
+      "address": "/lasercube/cue/3",
+      "settle_ms": 0
+    },
+    {
+      "do": "osc",
+      "address": "/lasercube/cue/4",
+      "settle_ms": 0
+    },
+    {
+      "do": "osc",
+      "address": "/lasercube/cue/5",
+      "settle_ms": 0
+    },
+    {
+      "do": "osc",
+      "address": "/lasercube/cue/6",
+      "settle_ms": 0
+    },
+    {
+      "do": "osc",
+      "address": "/lasercube/cue/7",
+      "settle_ms": 0
+    },
+    {
+      "do": "osc",
+      "address": "/lasercube/cue/8",
+      "settle_ms": 0
+    },
+    {
+      "do": "osc",
+      "address": "/lasercube/cue/9",
+      "settle_ms": 0
+    },
+    {
+      "do": "osc",
+      "address": "/lasercube/cue/10",
+      "settle_ms": 0
+    },
+    {
+      "do": "osc",
+      "address": "/lasercube/cue/11",
+      "settle_ms": 0
+    },
+    {
+      "do": "expect_api",
+      "what": "cue 11 active after the burst",
+      "equals": {
+        "active_cue": 11
+      },
+      "within_ms": 1500
+    },
+    {
+      "do": "expect",
+      "what": "still LASER ON after the burst",
+      "state": {
+        "output_state": "laser_on"
+      }
+    },
+    {
+      "do": "wait",
+      "ms": 1500
+    },
+    {
+      "do": "record",
+      "path": "live:cam"
+    },
+    {
+      "do": "capture",
+      "name": "cue11-ilda-test"
+    },
+    {
+      "do": "ensure_light",
+      "what": "cue 11 ILDA Test (green circle)",
+      "cap": "{check_cap}",
+      "rearm_steps": [
+        "The cube went dark by itself (cue 11 ILDA Test (green circle)). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ],
+      "cue_id": 11
+    },
+    {
+      "do": "post",
+      "path": "/api/cue",
+      "body": {
+        "id": 1
+      }
+    },
+    {
+      "do": "ensure_light",
+      "what": "back on the test grid",
+      "cap": "{check_cap}",
+      "rearm_steps": [
+        "The cube went dark by itself (back on the test grid). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
+    },
+    {
+      "do": "stage",
+      "name": "FRAMING AT 12%"
+    },
+    {
+      "do": "log",
+      "msg": "T64: framing preview is an absolute 12% (capped by the dimmer), green, no burn"
+    },
+    {
+      "do": "log",
+      "msg": "switching to Burn mode disarms the engine; LASER ON again below (GREEN only if the camera sees it dark)"
+    },
+    {
+      "do": "post",
+      "path": "/api/mode",
+      "body": {
+        "op_mode": "burn"
+      }
+    },
+    {
+      "do": "post",
+      "path": "/api/burn",
+      "body": {
+        "gate_confirmed": true,
+        "config": {
+          "spectrum": "full_rgb",
+          "speed_units_per_sec": 0.15,
+          "passes": 1,
+          "cooldown_secs": 3.0,
+          "max_job_secs": 60.0,
+          "framing_power_cap": 0.12
+        }
+      }
+    },
+    {
+      "do": "post",
+      "path": "/api/burn",
+      "body": {
+        "action": "framing"
+      }
+    },
+    {
+      "do": "expect_api",
+      "what": "framing preview running",
+      "equals": {
+        "op_mode": "burn",
+        "burn.status": "framing_preview"
+      },
+      "within_ms": 2000
+    },
+    {
+      "do": "laser_on",
+      "cap": "{check_cap}"
+    },
+    {
+      "do": "expect_api",
+      "what": "framing still running at LASER ON",
+      "equals": {
+        "op_mode": "burn",
+        "burn.status": "framing_preview",
+        "output_state": "laser_on"
+      },
+      "within_ms": 2000
+    },
+    {
+      "do": "record",
+      "path": "framing_green_byte"
+    },
+    {
+      "do": "wait",
+      "ms": 2500
+    },
+    {
+      "do": "capture",
+      "name": "framing-12"
+    },
+    {
+      "do": "ensure_light",
+      "what": "framing outline at 12%",
+      "cap": "{check_cap}",
+      "rearm_steps": [
+        "The cube went dark by itself (framing outline at 12%). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
+    },
+    {
+      "do": "stage",
+      "name": "BURN TIME PRE-CHECK"
+    },
+    {
+      "do": "log",
+      "msg": "T108: a job planned longer than its limit must be refused at Start, before any burn pass"
+    },
+    {
+      "do": "post",
+      "path": "/api/burn",
+      "body": {
+        "config": {
+          "spectrum": "full_rgb",
+          "speed_units_per_sec": 0.25,
+          "passes": 10,
+          "cooldown_secs": 3.0,
+          "max_job_secs": 5.0,
+          "framing_power_cap": 0.12
+        }
+      }
+    },
+    {
+      "do": "expect_api",
+      "what": "framing ready (2 s lit)",
+      "equals": {
+        "burn.framing_ready": true
+      },
+      "within_ms": 6000
+    },
+    {
+      "do": "post",
+      "path": "/api/burn",
+      "body": {
+        "action": "start"
+      }
+    },
+    {
+      "do": "expect_api",
+      "what": "Start refused, still framing",
+      "equals": {
+        "burn.status": "framing_preview"
+      },
+      "contains": {
+        "last_event": "Start refused"
+      },
+      "within_ms": 1500
+    },
+    {
+      "do": "record",
+      "path": "last_event"
+    },
+    {
+      "do": "post",
+      "path": "/api/burn",
+      "body": {
+        "action": "stop",
+        "gate_confirmed": false
+      }
+    },
+    {
+      "do": "post",
+      "path": "/api/mode",
+      "body": {
+        "op_mode": "show"
+      }
+    },
+    {
+      "do": "expect_api",
+      "what": "back in Show mode, burn idle",
+      "equals": {
+        "op_mode": "show",
+        "burn.status": "idle"
+      },
+      "within_ms": 2000
+    },
+    {
+      "do": "laser_on",
+      "cap": "{check_cap}"
+    },
+    {
+      "do": "ensure_light",
+      "what": "test grid after the burn checks",
+      "cap": "{check_cap}",
+      "rearm_steps": [
+        "The cube went dark by itself (test grid after the burn checks). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
+    },
+    {
+      "do": "stage",
+      "name": "FAN CHECK"
+    },
+    {
+      "do": "log",
+      "msg": "T57 f/g: fan noise compared across laser on, laser off, USB released, keys off, power off; window markers line up with the camwatch and audio logs"
+    },
+    {
+      "do": "log",
+      "msg": "FAN WINDOW START: laser on"
+    },
+    {
+      "do": "tell",
+      "cue": "riser_wobble",
+      "text": "FAN CHECK (laser ON at {check_cap%}%): stay where you are and listen to the cube's fan for about 20 seconds. Note whether it sounds normal, louder, or grinding.\n\nClick OK after 20 seconds.",
+      "dry_text": "FAN CHECK (dry, laser ON at {check_cap%}%): click OK."
+    },
+    {
+      "do": "log",
+      "msg": "FAN WINDOW END: laser on"
+    },
+    {
+      "do": "ask",
+      "cue": "riser_wobble",
+      "stop": "fan sounded wrong (laser on): stop, keys OFF, pull the power plug",
+      "text": "FAN (laser ON at {check_cap%}%): did the fan sound normal?\n\nYES = normal. NO = loud, rattling or grinding (the run stops; turn the keys OFF and pull the power plug).",
+      "dry_text": "FAN (dry, laser ON at {check_cap%}%): click YES."
+    },
+    {
+      "do": "blackout",
+      "why": "fan check: laser off, USB held",
+      "sfx": false
+    },
+    {
+      "do": "log",
+      "msg": "FAN WINDOW START: laser off"
+    },
+    {
+      "do": "tell",
+      "cue": "riser_wobble",
+      "text": "FAN CHECK (laser OFF, USB still connected): stay where you are and listen to the cube's fan for about 20 seconds. Note whether it sounds normal, louder, or grinding.\n\nClick OK after 20 seconds.",
+      "dry_text": "FAN CHECK (dry, laser OFF, USB still connected): click OK."
+    },
+    {
+      "do": "log",
+      "msg": "FAN WINDOW END: laser off"
+    },
+    {
+      "do": "ask",
+      "cue": "riser_wobble",
+      "stop": "fan sounded wrong (laser off): stop, keys OFF, pull the power plug",
+      "text": "FAN (laser OFF, USB still connected): did the fan sound normal?\n\nYES = normal. NO = loud, rattling or grinding (the run stops; turn the keys OFF and pull the power plug).",
+      "dry_text": "FAN (dry, laser OFF, USB still connected): click YES."
+    },
+    {
+      "do": "post",
+      "path": "/api/usb/disconnect"
+    },
+    {
+      "do": "wait",
+      "ms": 1000
+    },
+    {
+      "do": "log",
+      "msg": "FAN WINDOW START: usb released"
+    },
+    {
+      "do": "tell",
+      "cue": "riser_wobble",
+      "text": "FAN CHECK (software let go of USB): stay where you are and listen to the cube's fan for about 20 seconds. Note whether it sounds normal, louder, or grinding.\n\nClick OK after 20 seconds.",
+      "dry_text": "FAN CHECK (dry, software let go of USB): click OK."
+    },
+    {
+      "do": "log",
+      "msg": "FAN WINDOW END: usb released"
+    },
+    {
+      "do": "ask",
+      "cue": "riser_wobble",
+      "stop": "fan sounded wrong (usb released): stop, keys OFF, pull the power plug",
+      "text": "FAN (software let go of USB): did the fan sound normal?\n\nYES = normal. NO = loud, rattling or grinding (the run stops; turn the keys OFF and pull the power plug).",
+      "dry_text": "FAN (dry, software let go of USB): click YES."
+    },
+    {
+      "do": "gate",
+      "when": "live",
+      "cue": "arming_riser",
+      "stop": "Nick stopped at the keys-off fan check",
+      "set_physical": {
+        "keys": "off",
+        "estop": "pressed"
+      },
+      "steps": [
+        "Press the E-stop IN.",
+        "Turn BOTH keys OFF. Leave the power on."
+      ]
+    },
+    {
+      "do": "log",
+      "msg": "FAN WINDOW START: keys off"
+    },
+    {
+      "do": "tell",
+      "cue": "riser_wobble",
+      "text": "FAN CHECK (keys OFF, power on): stay where you are and listen to the cube's fan for about 20 seconds. Note whether it sounds normal, louder, or grinding.\n\nClick OK after 20 seconds.",
+      "dry_text": "FAN CHECK (dry, keys OFF, power on): click OK."
+    },
+    {
+      "do": "log",
+      "msg": "FAN WINDOW END: keys off"
+    },
+    {
+      "do": "ask",
+      "cue": "riser_wobble",
+      "stop": "fan sounded wrong (keys off): stop, keys OFF, pull the power plug",
+      "text": "FAN (keys OFF, power on): did the fan sound normal?\n\nYES = normal. NO = loud, rattling or grinding (the run stops; turn the keys OFF and pull the power plug).",
+      "dry_text": "FAN (dry, keys OFF, power on): click YES."
+    },
+    {
+      "do": "gate",
+      "when": "live",
+      "cue": "arming_riser",
+      "stop": "Nick stopped at the power-off fan check",
+      "steps": [
+        "Switch the cube's POWER off (keys stay OFF, E-stop stays in)."
+      ]
+    },
+    {
+      "do": "log",
+      "msg": "FAN WINDOW START: power off"
+    },
+    {
+      "do": "tell",
+      "cue": "riser_wobble",
+      "text": "FAN CHECK (power OFF): stay where you are and listen to the cube's fan for about 20 seconds. Note whether it sounds normal, louder, or grinding.\n\nClick OK after 20 seconds.",
+      "dry_text": "FAN CHECK (dry, power OFF): click OK."
+    },
+    {
+      "do": "log",
+      "msg": "FAN WINDOW END: power off"
+    },
+    {
+      "do": "ask",
+      "cue": "riser_wobble",
+      "stop": "fan sounded wrong (power off): stop, keys OFF, pull the power plug",
+      "text": "FAN (power OFF): did the fan sound normal?\n\nYES = normal. NO = loud, rattling or grinding (the run stops; turn the keys OFF and pull the power plug).",
+      "dry_text": "FAN (dry, power OFF): click YES."
+    },
+    {
+      "do": "post",
+      "path": "/api/usb/connect"
+    },
+    {
+      "do": "wait",
+      "ms": 1000
+    },
+    {
+      "do": "restore_safety",
+      "from": "start",
+      "keys": [
+        "brightness_cap",
+        "color_balance"
+      ]
+    },
+    {
+      "do": "finish_pass",
+      "text": "LIVE SESSION v2 PASSED: watchdog trip time, live panel blackout, cue 11 burst, 12% framing, burn time pre-check and fan check, each judged by camera or by the engine. Leave the keys OFF and the power off."
+    }
+  ]
+}

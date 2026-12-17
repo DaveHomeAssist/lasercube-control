@@ -97,13 +97,15 @@ A string that is exactly one template keeps its number type.
 | `blackout` | `why`, `sfx` | Blackout and log the state |
 | `post` | `path`, `body` | Any `/api/` POST except arming |
 | `wait` | `ms` | Wait with heartbeats |
-| `watchdog_test` | `cue`, `max_wait_ms` | Stop heartbeats, time the watchdog disarm |
+| `watchdog_test` | `cue`, `max_wait_ms`, `spec_ms` | Stop heartbeats, time the watchdog disarm; with `spec_ms`, fail if the engine's trip is later than that after the last heartbeat (needs LASER ON) |
+| `blackout_check` | `via` (api/osc), `within_ms` (200) | BLACKOUT, then `/api/live` must show output off, a dark frame and DISARMED in time |
+| `expect_api` | `what`, `source` (state/live), `equals`, `contains`, `within_ms` (2000) | Poll until dotted fields match (heartbeats continue) |
 | `record` | `path` | Log a state value, e.g. `telemetry.zone_clipped_points`; `live:cam` reads `/api/live` instead |
 | `gate` | `steps`, `stop`, `cue`, `dry_steps`, `set_physical` | One hands-on pop-up for a batch of steps, no timeout. Blacks out first if the software is not DISARMED. Windows pop-ups use `tools/nick-pc/nick-gate.ps1` (good time? with snooze, then Done / Not now) |
 | `expect_cam` | `what`, `light`, `wait_ms` | Camera pass check: the `cam` verdict in `/api/live` must be LIGHT (or DARK) and stamped after the check began. No camera feed: skipped in a dry run, stops a LIVE run unless `--no-cam` |
 | `relatch_check` | `trigger`, `cap`, `cue_id`, `rearm_steps`, `wait_ms` | LASER ON without the GREEN button, then the camera: LIGHT = no re-latch; DARK = re-latched, so blackout, a gate with `rearm_steps`, LASER ON, and LIGHT is required. Results go in `relatch.txt` |
 | `ensure_light` | `what`, `cap`, `cue_id`, `rearm_steps`, `wait_ms` | Camera check at a stage change. LIGHT: carry on. DARK: logged in `relatch.txt` as unexpected, blackout, the GREEN gate at once, LASER ON, LIGHT required. Not counted in "pop-up N of M" unless it shows |
-| `osc` | `address`, `args` | One OSC message to the run's own server (`/lasercube/...`; the dimmer stays within `cap_max`) |
+| `osc` | `address`, `args`, `settle_ms` (300; 0 = burst) | One OSC message to the run's own server (`/lasercube/...`; the dimmer stays within `cap_max`) |
 | `sfx` / `log` | `cue` / `msg` | |
 | `for_each` | `var`, `in` (list param), `skip`, `steps` | Repeat steps per list item |
 | `finish_pass` | `text` | Must be last: blackout, disconnect, stop, final pop-up |
@@ -176,6 +178,35 @@ detector, no Python; Nick's webcam stream is `http://127.0.0.1:8770/stream`) or
 
 `--no-cam` runs it LIVE without a camera (each camera check is logged as skipped), which
 removes the pass check, so use it only if Dave says so.
+
+## Live session v2 (T76 re-checks on the real cube)
+
+`live-session-v2.json` is Nick's next bundled session, ready for when Dave clears PAUSED.
+One start gate (eyewear, room, camera, keys ON, E-stop OUT, GREEN once after the white light
+flashes twice), then the software re-checks on the real cube the fixes only the simulator has
+seen. Green-only content throughout, so the camera judges every lit step; each stage starts
+with `ensure_light`, which asks for GREEN at once if the cube went dark.
+
+| Stage | Task | Pass check |
+|---|---|---|
+| WATCHDOG TRIP TIME | T63 | `watchdog_test` with `spec_ms: 1500`, x3: engine "Watchdog timeout" event minus the runner's last heartbeat <= 1500 ms; camera DARK |
+| LIVE PANEL CLEARS ON BLACKOUT | T65 | `blackout_check` by API and by OSC, x2 each: `/api/live` output off, frame dark and DISARMED within 200 ms; camera DARK |
+| CUE 11 BURST | T101 | OSC cues 1 to 11 back to back (`settle_ms: 0`); `active_cue` = 11 within 1.5 s; camera LIGHT on the ILDA Test's green circle |
+| FRAMING AT 12% | T64 | Burn mode framing preview running at LASER ON; `framing_green_byte` recorded; camera LIGHT |
+| BURN TIME PRE-CHECK | T108 | 10-pass job with a 5 s limit: Start refused, still framing; no burn pass runs |
+| FAN CHECK | T57 f/g | 20 s listening windows (laser on, laser off, USB released, keys off, power off) with FAN WINDOW START/END markers; NO stops the run |
+
+No `--allow-full-power` needed (cap 50%). LIVE runs need `--cam-url` or `--camwatch-log`.
+
+```powershell
+.\target\release\lasercube-control.exe walkthrough run tools\walkthrough\live-session-v2.json --hardware --live --cam-url http://127.0.0.1:8770/stream
+# simulator dry run (what CI runs):
+.\target\release\lasercube-control.exe walkthrough run tools\walkthrough\live-session-v2.json --auto-confirm
+```
+
+New step ops it uses: `blackout_check {via: api|osc, within_ms}`, `expect_api {what, source: state|live,
+equals, contains, within_ms}` (dotted paths such as `burn.status`), `watchdog_test.spec_ms` (needs
+LASER ON first) and `osc.settle_ms` (0 = burst).
 
 ## Window contract (for a richer window than the MessageBox)
 

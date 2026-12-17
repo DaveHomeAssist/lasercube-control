@@ -623,25 +623,10 @@ impl Runner {
             }
             Op::Wait { ms } => self.wait(Duration::from_millis(*ms)),
             Op::Capture { name } => self.capture(name),
-            Op::WatchdogTest { cue, max_wait_ms } => {
-                self.log("watchdog test: heartbeats stopped");
-                self.prompter.play(cue);
-                let t = Instant::now();
-                let until = t + Duration::from_millis(*max_wait_ms);
-                let mut disarmed = false;
-                while Instant::now() < until {
-                    if self.api.state().ok().and_then(|s| at(&s, "output_state").cloned()) == Some(json!("disarmed")) {
-                        disarmed = true;
-                        break;
-                    }
-                    std::thread::sleep(Duration::from_millis(50));
-                }
-                let ms = t.elapsed().as_millis();
-                if !disarmed {
-                    self.log(&format!("UNEXPECTED: watchdog did not disarm within {ms} ms"));
-                    return Err("watchdog did not disarm".into());
-                }
-                self.log(&format!("ok: watchdog disarmed after {ms} ms"));
+            Op::WatchdogTest { cue, max_wait_ms, spec_ms } => self.watchdog_test(cue, *max_wait_ms, *spec_ms)?,
+            Op::BlackoutCheck { via, within_ms } => self.blackout_check(via, *within_ms)?,
+            Op::ExpectApi { what, source, equals, contains, within_ms } => {
+                self.expect_api(what, source, equals, contains, *within_ms)?
             }
             Op::Sfx { cue } => self.prompter.play(cue),
             Op::Log { msg } => self.log(msg),
@@ -665,19 +650,161 @@ impl Runner {
             Op::EnsureLight { what, cap, cue_id, rearm_steps, wait_ms } => {
                 self.ensure_light(what, *cap, *cue_id, rearm_steps, *wait_ms)?
             }
-            Op::Osc { address, args } => {
+            Op::Osc { address, args, settle_ms } => {
                 let args = args.iter().map(osc_arg).collect::<Result<Vec<_>, _>>()?;
-                let pkt = crate::osc::encode_osc_message(address, &args);
-                let sock = std::net::UdpSocket::bind("127.0.0.1:0").map_err(|e| format!("osc socket: {e}"))?;
-                sock.send_to(&pkt, ("127.0.0.1", self.s.osc_port)).map_err(|e| format!("osc send {address}: {e}"))?;
-                self.wait(Duration::from_millis(300));
-                let s = self.state();
-                let b = Self::brief(&s);
-                self.log(&format!("OSC {address} {args:?} -> {b}"));
+                self.send_osc(address, &args)?;
+                if *settle_ms == 0 {
+                    self.log(&format!("OSC {address} {args:?} sent (burst)"));
+                } else {
+                    self.wait(Duration::from_millis(*settle_ms));
+                    let s = self.state();
+                    let b = Self::brief(&s);
+                    self.log(&format!("OSC {address} {args:?} -> {b}"));
+                }
             }
             Op::FinishPass { .. } => unreachable!("handled in run()"),
         }
         Ok(())
+    }
+
+    fn send_osc(&self, address: &str, args: &[crate::osc::OscArg]) -> Result<(), String> {
+        let pkt = crate::osc::encode_osc_message(address, args);
+        let sock = std::net::UdpSocket::bind("127.0.0.1:0").map_err(|e| format!("osc socket: {e}"))?;
+        sock.send_to(&pkt, ("127.0.0.1", self.s.osc_port)).map_err(|e| format!("osc send {address}: {e}"))?;
+        Ok(())
+    }
+
+    /// Stop heartbeats and wait for the watchdog to disarm. With `spec_ms`, the trip
+    /// time comes from the engine's "Watchdog timeout" event (its own clock),
+    /// measured from the last heartbeat this runner sent.
+    fn watchdog_test(&mut self, cue: &str, max_wait_ms: u64, spec_ms: Option<u64>) -> Result<(), String> {
+        if spec_ms.is_some() && self.state().and_then(|s| at(&s, "output_state").cloned()) != Some(json!("laser_on")) {
+            self.log("UNEXPECTED: watchdog timing test needs LASER ON first (a disarmed engine has nothing to trip)");
+            return Err("watchdog timing test started while not LASER ON".into());
+        }
+        let rev0 = self.api.get("/api/events").ok().and_then(|e| at(&e, "rev").and_then(Value::as_u64)).unwrap_or(0);
+        // One fresh heartbeat marks t0: ARM and other requests can also count as UI
+        // activity, so an older send time would overstate the trip time.
+        self.api.heartbeat();
+        let last_hb = self.api.last_heartbeat_ms();
+        self.log("watchdog test: heartbeats stopped");
+        self.prompter.play(cue);
+        let t = Instant::now();
+        let until = t + Duration::from_millis(max_wait_ms);
+        let mut disarmed = false;
+        while Instant::now() < until {
+            if self.api.state().ok().and_then(|s| at(&s, "output_state").cloned()) == Some(json!("disarmed")) {
+                disarmed = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let ms = t.elapsed().as_millis();
+        if !disarmed {
+            self.log(&format!("UNEXPECTED: watchdog did not disarm within {ms} ms"));
+            return Err("watchdog did not disarm".into());
+        }
+        self.log(&format!("ok: watchdog disarmed after {ms} ms (runner poll)"));
+        let Some(spec) = spec_ms else { return Ok(()) };
+        let ev = self
+            .api
+            .get(&format!("/api/events?since={rev0}"))
+            .ok()
+            .and_then(|e| e.get("events").and_then(Value::as_array).cloned())
+            .unwrap_or_default()
+            .into_iter()
+            .find(|e| e.get("message").and_then(Value::as_str).is_some_and(|m| m.contains("Watchdog timeout")));
+        let Some(at_ms) = ev.as_ref().and_then(|e| e.get("unix_ms")).and_then(Value::as_u64) else {
+            self.log("UNEXPECTED: disarmed, but no 'Watchdog timeout' event in the engine log");
+            return Err("watchdog disarm was not logged as a watchdog timeout".into());
+        };
+        if last_hb == 0 {
+            return Err("no heartbeat was sent before the watchdog test".into());
+        }
+        let trip = at_ms.saturating_sub(last_hb);
+        if trip > spec {
+            self.log(&format!("UNEXPECTED: watchdog trip {trip} ms after the last heartbeat sent (spec {spec} ms)"));
+            return Err(format!("watchdog trip {trip} ms is over the {spec} ms spec"));
+        }
+        self.log(&format!("ok: watchdog trip {trip} ms after the last heartbeat sent (engine event; spec {spec} ms)"));
+        Ok(())
+    }
+
+    /// Black out through the API or OSC and time how long `/api/live` takes to show
+    /// output off with no lit samples.
+    fn blackout_check(&mut self, via: &str, within_ms: u64) -> Result<(), String> {
+        let t = Instant::now();
+        if via == "osc" {
+            self.send_osc("/lasercube/blackout", &[])?;
+        } else {
+            self.api.blackout().map_err(|e| format!("blackout request failed: {e}"))?;
+        }
+        let hw = self.s.mode.hardware;
+        let until = t + Duration::from_millis(within_ms.max(1000) * 5);
+        let mut cleared = None;
+        let mut last = String::new();
+        while Instant::now() < until {
+            if let Ok(l) = self.api.get("/api/live") {
+                let out = l.get("cube_output_enabled").cloned().unwrap_or(Value::Null);
+                let lit = l.get("last_frame_lit").and_then(Value::as_u64).unwrap_or(0);
+                let disarmed = self.api.state().ok().and_then(|s| at(&s, "output_state").cloned()) == Some(json!("disarmed"));
+                last = format!("cube_output_enabled={out} last_frame_lit={lit} disarmed={disarmed}");
+                let off = if hw { out == json!(false) } else { out != json!(true) };
+                if off && lit == 0 && disarmed {
+                    cleared = Some(t.elapsed().as_millis() as u64);
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        self.prompter.play("vinyl_brake");
+        match cleared {
+            Some(ms) if ms <= within_ms => {
+                self.log(&format!("ok: BLACKOUT via {via}: /api/live off and dark after {ms} ms (limit {within_ms} ms)"));
+                Ok(())
+            }
+            Some(ms) => {
+                self.log(&format!("UNEXPECTED: BLACKOUT via {via}: /api/live took {ms} ms to clear (limit {within_ms} ms)"));
+                Err(format!("/api/live took {ms} ms to clear after a {via} blackout"))
+            }
+            None => {
+                self.log(&format!("UNEXPECTED: BLACKOUT via {via}: /api/live never cleared ({last})"));
+                Err(format!("/api/live never cleared after a {via} blackout"))
+            }
+        }
+    }
+
+    /// Poll `/api/state` or `/api/live` until every check holds.
+    fn expect_api(&mut self, what: &str, source: &str, equals: &Map<String, Value>, contains: &Map<String, Value>, within_ms: u64) -> Result<(), String> {
+        let t = Instant::now();
+        let until = t + Duration::from_millis(within_ms);
+        let mut miss = String::new();
+        loop {
+            let doc = if source == "live" { self.api.get("/api/live") } else { self.api.state() };
+            if let Ok(d) = doc {
+                miss = equals
+                    .iter()
+                    .filter(|(k, v)| at(&d, k) != Some(*v))
+                    .map(|(k, v)| format!("{k}={} (want {v})", at(&d, k).cloned().unwrap_or(Value::Null)))
+                    .chain(contains.iter().filter_map(|(k, v)| {
+                        let have = at(&d, k).map(|x| x.as_str().map(str::to_string).unwrap_or_else(|| x.to_string())).unwrap_or_default();
+                        let want = v.as_str().unwrap_or_default();
+                        (!have.contains(want)).then(|| format!("{k}={have:?} (want text {want:?})"))
+                    }))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                if miss.is_empty() {
+                    self.log(&format!("ok: {what} ({} ms)", t.elapsed().as_millis()));
+                    return Ok(());
+                }
+            }
+            if Instant::now() >= until {
+                break;
+            }
+            self.wait(Duration::from_millis(50));
+        }
+        self.log(&format!("UNEXPECTED: {what}: {miss}"));
+        Err(format!("{what}: {miss}"))
     }
 
     /// Test cue, set the cap, ARM -> LASER ON, and verify it took.
@@ -1194,7 +1321,9 @@ pub fn plan_text(wt: &Walkthrough, mode: RunMode) -> String {
                     st["safety"]["brightness_cap"] = c.clone();
                 }
             }
-            Op::Blackout { .. } | Op::WatchdogTest { .. } | Op::TryLaserOn {} => st["output_state"] = json!("disarmed"),
+            Op::Blackout { .. } | Op::WatchdogTest { .. } | Op::TryLaserOn {} | Op::BlackoutCheck { .. } => {
+                st["output_state"] = json!("disarmed")
+            }
             Op::Post { path, .. } => match path.as_str() {
                 "/api/usb/connect" => {
                     st["usb"]["connected"] = json!(mode.hardware);
@@ -1241,7 +1370,7 @@ pub fn plan_text(wt: &Walkthrough, mode: RunMode) -> String {
                 st["output_state"] = json!("laser_on");
                 st["safety"]["brightness_cap"] = json!(cap);
             }
-            Op::Osc { address, args } => match address.as_str() {
+            Op::Osc { address, args, .. } => match address.as_str() {
                 "/lasercube/blackout" => st["output_state"] = json!("disarmed"),
                 "/lasercube/dimmer" => {
                     if let Some(v) = args.first().and_then(Value::as_f64) {

@@ -6,16 +6,29 @@
 use serde_json::Value;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::time::Duration;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[derive(Clone)]
 pub struct Api {
     port: u16,
+    /// Wall clock (Unix ms) just before the last heartbeat was sent.
+    last_heartbeat_ms: Arc<AtomicU64>,
+}
+
+pub fn unix_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
 impl Api {
     pub fn new(port: u16) -> Self {
-        Api { port }
+        Api { port, last_heartbeat_ms: Arc::new(AtomicU64::new(0)) }
+    }
+
+    /// Unix ms of the last heartbeat this client sent (0 if none).
+    pub fn last_heartbeat_ms(&self) -> u64 {
+        self.last_heartbeat_ms.load(Ordering::SeqCst)
     }
 
     fn request(&self, method: &str, path: &str, body: Option<&Value>) -> Result<(u16, String), String> {
@@ -74,6 +87,7 @@ impl Api {
     }
 
     pub fn heartbeat(&self) {
+        self.last_heartbeat_ms.store(unix_ms(), Ordering::SeqCst);
         let _ = self.request("POST", "/api/heartbeat", Some(&Value::Object(Default::default())));
     }
 

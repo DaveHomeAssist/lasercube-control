@@ -560,6 +560,31 @@ fn live_session_v1_dry_run_passes_in_simulator() {
 }
 
 #[test]
+fn live_session_v2_dry_run_rechecks_the_simulator_fixes() {
+    let (code, tl, res) = dry_run("live-session-v2.json", 18_951, &[]);
+    assert_eq!(code, 0, "{tl}");
+    assert_eq!(res["result"], "passed");
+    let pid = tl.lines().find(|l| l.contains("server PID")).expect("server started");
+    assert!(!pid.contains("--allow-usb"), "{pid}");
+    // T63: three watchdog trips, each timed from the engine's event against the 1.5 s spec.
+    assert_eq!(tl.matches("ok: watchdog trip ").count(), 3, "{tl}");
+    // T65: /api/live clears within 200 ms of BLACKOUT, twice by API and twice by OSC.
+    assert_eq!(tl.matches("ok: BLACKOUT via api: /api/live off and dark").count(), 2, "{tl}");
+    assert_eq!(tl.matches("ok: BLACKOUT via osc: /api/live off and dark").count(), 2, "{tl}");
+    // T101: all 11 OSC cues land back to back.
+    assert!(tl.contains("ok: cue 11 active after the burst"), "{tl}");
+    // T64 + T108: framing at 12%, then an over-limit job is refused at Start.
+    assert!(tl.contains("ok: framing preview running") && tl.contains("record framing_green_byte = 31"), "{tl}");
+    assert!(tl.contains("ok: Start refused, still framing"), "{tl}");
+    assert!(!tl.contains("Burn job started"), "no burn pass may run: {tl}");
+    // T57 f/g: five fan windows with start and end markers.
+    assert_eq!(tl.matches("FAN WINDOW START").count(), 5, "{tl}");
+    assert_eq!(tl.matches("FAN WINDOW END").count(), 5, "{tl}");
+    // Every lit check uses green-only content.
+    assert!(tl.contains("green-only content for every camera check"), "{tl}");
+}
+
+#[test]
 fn live_session_v1_needs_full_power_and_a_camera_when_live() {
     let ev = evidence("lsv1-refuse");
     let run = |extra: &[&str]| {

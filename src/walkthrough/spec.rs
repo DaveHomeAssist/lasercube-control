@@ -149,6 +149,18 @@ fn watchdog_wait() -> u64 {
 fn cam_wait() -> u64 {
     8000
 }
+fn blackout_within() -> u64 {
+    200
+}
+fn source_state() -> String {
+    "state".into()
+}
+fn api_wait() -> u64 {
+    2000
+}
+fn osc_settle() -> u64 {
+    300
+}
 
 /// One concrete operation, after templates and `for_each` are expanded.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -233,12 +245,37 @@ pub enum Op {
     },
     /// Wait while keeping the UI heartbeat alive.
     Wait { ms: u64 },
-    /// Stop heartbeats and measure how long the watchdog takes to disarm.
+    /// Stop heartbeats and measure how long the watchdog takes to disarm. With
+    /// `spec_ms`, the trip time is taken from the engine's own "Watchdog timeout"
+    /// event, measured from the last heartbeat this runner sent, and the run fails
+    /// if it is over `spec_ms`.
     WatchdogTest {
         #[serde(default = "default_cue")]
         cue: String,
         #[serde(default = "watchdog_wait")]
         max_wait_ms: u64,
+        #[serde(default)]
+        spec_ms: Option<u64>,
+    },
+    /// Black out through `via` (`api` or `osc`) and time how long `/api/live` takes
+    /// to show output off and no lit samples. Fails the run if over `within_ms`.
+    BlackoutCheck {
+        via: String,
+        #[serde(default = "blackout_within")]
+        within_ms: u64,
+    },
+    /// Poll `/api/<source>` (`state` or `live`) until every `equals` path has that
+    /// value and every `contains` path holds that text, within `within_ms`.
+    ExpectApi {
+        what: String,
+        #[serde(default = "source_state")]
+        source: String,
+        #[serde(default)]
+        equals: Map<String, Value>,
+        #[serde(default)]
+        contains: Map<String, Value>,
+        #[serde(default = "api_wait")]
+        within_ms: u64,
     },
     Sfx { cue: String },
     /// Save one webcam frame to the evidence folder (frames/NN-name). Never blocks or fails the run.
@@ -314,10 +351,14 @@ pub enum Op {
     },
     /// Send one OSC message to this run's server (UDP on its --osc-port).
     /// Args: numbers with a fraction are floats, whole numbers ints, strings strings.
+    /// `settle_ms` (default 300) waits after sending; 0 sends the next step at once
+    /// (a burst).
     Osc {
         address: String,
         #[serde(default)]
         args: Vec<Value>,
+        #[serde(default = "osc_settle")]
+        settle_ms: u64,
     },
     /// End of a passed run: blackout, disconnect, stop server, final pop-up.
     FinishPass { text: String },
@@ -338,6 +379,8 @@ impl Op {
             Op::Expect { wait_ms, .. } => *wait_ms as f64 / 1000.0,
             Op::Wait { ms } => *ms as f64 / 1000.0,
             Op::WatchdogTest { .. } => 3.0,
+            Op::BlackoutCheck { .. } => 1.0,
+            Op::ExpectApi { within_ms, .. } => *within_ms as f64 / 2000.0,
             Op::CameraPreview {} => 3.0,
             Op::CameraCheck { .. } => 6.0,
             Op::FinishPass { .. } => 15.0,
@@ -737,7 +780,23 @@ fn validate(wt: &Walkthrough, limits: &Limits, mode: RunMode) -> Result<(), Stri
                     return fail(i, "relatch_check / ensure_light need rearm_steps (the GREEN button step)".into());
                 }
             }
-            Op::Osc { address, args } => {
+            Op::BlackoutCheck { via, .. } => {
+                if via != "api" && via != "osc" {
+                    return fail(i, format!("blackout_check via '{via}' must be api or osc"));
+                }
+            }
+            Op::ExpectApi { source, equals, contains, .. } => {
+                if source != "state" && source != "live" {
+                    return fail(i, format!("expect_api source '{source}' must be state or live"));
+                }
+                if equals.is_empty() && contains.is_empty() {
+                    return fail(i, "expect_api needs equals or contains".into());
+                }
+                if let Some((k, _)) = contains.iter().find(|(_, v)| !v.is_string()) {
+                    return fail(i, format!("expect_api contains '{k}' must be text"));
+                }
+            }
+            Op::Osc { address, args, .. } => {
                 if !address.starts_with("/lasercube/") {
                     return fail(i, format!("osc address '{address}' is not a /lasercube/ address"));
                 }
@@ -810,7 +869,7 @@ fn validate(wt: &Walkthrough, limits: &Limits, mode: RunMode) -> Result<(), Stri
             step.op,
             Op::Expect { .. } | Op::SetSafety { .. } | Op::SaveSafety { .. } | Op::RestoreSafety { .. }
                 | Op::Record { .. } | Op::TryLaserOn {} | Op::Post { .. } | Op::WatchdogTest { .. }
-                | Op::ExpectCam { .. } | Op::Osc { .. }
+                | Op::ExpectCam { .. } | Op::Osc { .. } | Op::BlackoutCheck { .. } | Op::ExpectApi { .. }
         );
         if needs_server && !server_up {
             return fail(i, "needs the server, but start_server has not run".into());
@@ -848,6 +907,7 @@ mod tests {
             (include_str!("../../tools/walkthrough/checklist-a-step5-unplug.json"), false),
             (include_str!("../../tools/walkthrough/webcam-check.json"), false),
             (include_str!("../../tools/walkthrough/live-session-v1.json"), true),
+            (include_str!("../../tools/walkthrough/live-session-v2.json"), true),
         ] {
             for live in [false, true] {
                 for hardware in [false, true] {
@@ -876,6 +936,29 @@ mod tests {
         // The first LASER ON stays at 10% or less even at full power.
         let k = wrap(r#"{"do":"start_server"},{"do":"laser_on","cap":0.3},{"do":"finish_pass","text":"x"}"#, r#""limits":{"cap_max":1.0},"#);
         assert!(load(&k, &[], RunMode { full_power: true, ..DRY_SIM_AUTO }).is_err());
+    }
+
+    #[test]
+    fn blackout_check_and_expect_api_rules() {
+        let ok = wrap(r#"{"do":"start_server"},{"do":"laser_on","cap":0.1},{"do":"blackout_check","via":"osc"},
+            {"do":"expect_api","what":"w","equals":{"active_cue":11},"contains":{"last_event":"Start refused"}},
+            {"do":"watchdog_test","spec_ms":1500},{"do":"osc","address":"/lasercube/cue/3","settle_ms":0},{"do":"finish_pass","text":"x"}"#, "");
+        assert!(load(&ok, &[], DRY_SIM_AUTO).is_ok());
+        // v2 runs at no more than 50% without --allow-full-power.
+        let v2 = include_str!("../../tools/walkthrough/live-session-v2.json");
+        assert!(load(v2, &[], DRY_SIM_AUTO).is_ok());
+        assert!(load(v2, &[], LIVE).is_ok());
+        let bad = [
+            r#"{"do":"start_server"},{"do":"blackout_check","via":"usb"},{"do":"finish_pass","text":"x"}"#,
+            r#"{"do":"blackout_check","via":"api"},{"do":"finish_pass","text":"x"}"#,
+            r#"{"do":"start_server"},{"do":"expect_api","what":"w"},{"do":"finish_pass","text":"x"}"#,
+            r#"{"do":"start_server"},{"do":"expect_api","what":"w","source":"usb","equals":{"a":1}},{"do":"finish_pass","text":"x"}"#,
+            r#"{"do":"start_server"},{"do":"expect_api","what":"w","contains":{"a":1}},{"do":"finish_pass","text":"x"}"#,
+            r#"{"do":"expect_api","what":"w","equals":{"a":1}},{"do":"finish_pass","text":"x"}"#,
+        ];
+        for b in bad {
+            assert!(load(&wrap(b, ""), &[], DRY_SIM_AUTO).is_err(), "{b}");
+        }
     }
 
     #[test]
