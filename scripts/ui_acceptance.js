@@ -371,6 +371,9 @@ async function goLive(page) {
       await page.dispatchEvent('#geoScaleX', 'change');
       await page.fill('#geoOffY', '0.2');
       await page.dispatchEvent('#geoOffY', 'change');
+      // T51: blur now, so the browser's own change-on-blur fires here and not when
+      // Reset Geometry is clicked (that late duplicate POST could land after the reset).
+      await page.locator('#geoOffY').blur();
       s = await waitFor(page, s => Math.abs(s.safety.scale_x - 0.5) < 1e-3 && Math.abs(s.safety.offset_y - 0.2) < 1e-3, 1500);
       await sleep(200);
       const after = span(await state(page));
@@ -378,7 +381,7 @@ async function goLive(page) {
       check('Scale X 50% narrows the post-filter preview', after > 0 && after < before * 0.8, `max|x| ${before.toFixed(3)} -> ${after.toFixed(3)} · cue=${s.active_cue}`);
       await page.click('#btnGeoReset');
       s = await waitFor(page, s => s.safety.scale_x === 1 && s.safety.offset_y === 0, 1500);
-      check('Reset Geometry restores 100% / 0', s.safety.scale_x === 1 && s.safety.offset_y === 0);
+      check('Reset Geometry restores 100% / 0', s.safety.scale_x === 1 && s.safety.offset_y === 0, `scale_x=${s.safety.scale_x} offset_y=${s.safety.offset_y}`);
       await api(page, 'POST', '/api/blackout');
     }
 
