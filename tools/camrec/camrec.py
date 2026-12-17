@@ -158,7 +158,7 @@ def cam_light() -> bool:
         if age > 15 or d.get("verdict") != "LIGHT":
             return False
         det, pk = d.get("detail", ""), d.get("peak") or 0
-        return det in ("fan", "flood") or (det == "dots" and pk >= 61) or (det == "beam" and pk >= 120)
+        return det in ("fan", "flood", "glow") or (det == "dots" and pk >= 61) or (det == "beam" and pk >= 120)
     except Exception:  # noqa: BLE001
         return False
 
