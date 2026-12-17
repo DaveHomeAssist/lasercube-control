@@ -483,6 +483,52 @@ pub fn spawn_midi_listener(
     })
 }
 
+/// Run a virtual MIDI output sender (Unix/macOS CoreMIDI or ALSA) for stress
+/// testing `--midi-port` end-to-end with real MIDI CC 7 sweeps and 140 BPM
+/// `0xF8` clock ticks.
+#[cfg(unix)]
+pub fn run_virtual_midi_stress(port_name: &str, seconds: u64) -> Result<(), String> {
+    use midir::os::unix::VirtualOutput;
+    let midi_out = midir::MidiOutput::new("lasercube-stress-midi")
+        .map_err(|e| format!("midir output init failed: {e}"))?;
+    let mut conn = midi_out
+        .create_virtual(port_name)
+        .map_err(|e| format!("failed to create virtual MIDI output '{port_name}': {e}"))?;
+
+    let start = Instant::now();
+    let dur = Duration::from_secs(seconds.max(1));
+    // 140 BPM * 24 PPQN = 56 ticks/s (~17.857 ms per clock tick).
+    let tick_dur = Duration::from_secs_f64(60.0 / (140.0 * 24.0));
+    let mut tick: u64 = 0;
+    let mut cc_val: u8 = 127;
+    let mut going_down = true;
+    while start.elapsed() < dur {
+        let _ = conn.send(&[0xF8]);
+        if tick.is_multiple_of(8) {
+            let _ = conn.send(&[0xB0, 7, cc_val]);
+            if going_down {
+                if cc_val <= 40 {
+                    going_down = false;
+                } else {
+                    cc_val = cc_val.saturating_sub(5);
+                }
+            } else if cc_val >= 122 {
+                going_down = true;
+            } else {
+                cc_val = cc_val.saturating_add(5);
+            }
+        }
+        tick += 1;
+        std::thread::sleep(tick_dur);
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+pub fn run_virtual_midi_stress(_port_name: &str, _seconds: u64) -> Result<(), String> {
+    Err("virtual MIDI output ports are only supported on macOS/Linux (use loopMIDI on Windows)".to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

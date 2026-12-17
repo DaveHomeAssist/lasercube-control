@@ -2,28 +2,28 @@
 """
 v1.5 exit-gate simulator stress harness (T116).
 
-Drives synthetic 140 BPM audio beats, Art-Net 4 DMX at 44 Hz, and MIDI/OSC CC
-sweeps concurrently against `lasercube-control serve` in simulator mode at 25 kpps.
-Logs buffer underruns (frame build > 16 ms budget), frame-build timings, and
-every safety event. Never enables USB output (`--allow-usb` is never passed).
+Drives all three real v1.5 input paths concurrently against `lasercube-control serve`
+in simulator mode at 25 kpps:
+  1. Synthetic 140 BPM audio (`--audio --audio-device synthetic:140`) through T110 DSP
+  2. Art-Net 4 DMX at 44 Hz (`--dmx artnet`) through T102 receiver
+  3. Real MIDI CC 7 + 140 BPM clock (`stress-midi` virtual port -> `--midi-port`) through T103 midir
 
-Usage:
-  python3 tools/stress/stress_harness.py --minutes 1
-  python3 tools/stress/stress_harness.py --minutes 30 --out docs/verification/stress-30m
+Server stdout/stderr is drained to a log file (never an unread pipe).
+Reports frame-build overruns, poll errors, `/api/live` buffer telemetry, and
+every safety event separately. Never enables USB output (`--allow-usb` is never passed).
 """
 
 import argparse
 import json
 import math
-import os
 import pathlib
 import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
-import urllib.error
 import urllib.request
 
 
@@ -37,15 +37,6 @@ def build_artnet_dmx(universe: int, sequence: int, slots: bytes) -> bytes:
     uni_bytes = struct.pack("BB", sub_uni, net)
     length = struct.pack(">H", len(slots))
     return header + opcode + prot_ver + seq_phys + uni_bytes + length + slots
-
-
-def osc_pad(data: bytes) -> bytes:
-    rem = len(data) % 4
-    return data + (b"\x00" * (4 - rem if rem else 0))
-
-
-def build_osc_float(addr: str, val: float) -> bytes:
-    return osc_pad(addr.encode("ascii") + b"\x00") + osc_pad(b",f\x00") + struct.pack(">f", val)
 
 
 def http_get_json(base: str, path: str, timeout: float = 2.0):
@@ -72,7 +63,7 @@ def main() -> int:
     ap.add_argument("--osc-port", type=int, default=29795, help="Spare UDP OSC port for simulator")
     ap.add_argument("--minutes", type=float, default=1.0, help="Duration in minutes (30 for v1.5 gate, 1 in CI)")
     ap.add_argument("--seconds", type=float, default=None, help="Override duration in seconds (for quick local checks)")
-    ap.add_argument("--out", default="", help="Optional output directory for JSON report and safety event log")
+    ap.add_argument("--out", default="", help="Optional output directory for server.log and stress-report.json")
     args = ap.parse_args()
 
     duration_s = args.seconds if args.seconds is not None else args.minutes * 60.0
@@ -85,6 +76,23 @@ def main() -> int:
         print(f"ERROR: binary not found at {bin_path} (build with cargo build first)", file=sys.stderr)
         return 2
 
+    midi_port_name = "LaserCube Stress MIDI"
+    out_dir = pathlib.Path(args.out) if args.out else pathlib.Path(tempfile.mkdtemp(prefix="lasercube-stress-"))
+    out_dir.mkdir(parents=True, exist_ok=True)
+    server_log_path = out_dir / "server.log"
+    midi_log_path = out_dir / "midi-sender.log"
+
+    # 1. Start virtual MIDI output sender (macOS/Linux CoreMIDI/ALSA) so --midi-port matches a real port.
+    midi_log_file = open(midi_log_path, "w", encoding="utf-8")
+    midi_proc = subprocess.Popen(
+        [str(bin_path), "stress-midi", "--port-name", midi_port_name, "--seconds", str(int(duration_s) + 20)],
+        stdout=midi_log_file,
+        stderr=subprocess.STDOUT,
+    )
+    time.sleep(0.3)
+
+    # 2. Start simulator with real synthetic:140 audio, Art-Net DMX, and midir MIDI listener.
+    #    Drain stdout/stderr directly to server.log so the pipe can never fill on a 30-min run.
     base = f"http://127.0.0.1:{args.port}"
     cmd = [
         str(bin_path),
@@ -95,22 +103,35 @@ def main() -> int:
         "--dmx-universe", "0",
         "--dmx-address", "1",
         "--dmx-bind", "127.0.0.1",
+        "--audio",
+        "--audio-device", "synthetic:140",
+        "--midi-port", midi_port_name,
     ]
-    print(f"[stress] starting simulator: {' '.join(cmd)}")
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    print(f"[stress] starting simulator (log: {server_log_path}): {' '.join(cmd)}")
+    server_log_file = open(server_log_path, "w", encoding="utf-8")
+    proc = subprocess.Popen(cmd, stdout=server_log_file, stderr=subprocess.STDOUT)
 
     stop_ev = threading.Event()
     stats = {
         "duration_target_s": duration_s,
+        "server_log": str(server_log_path),
         "artnet_packets": 0,
-        "audio_140bpm_beats": 0,
-        "midi_cc_steps": 0,
         "heartbeats": 0,
         "state_polls": 0,
         "frame_build_us_max": 0,
         "frame_build_budget_us": 16000,
-        "underruns": 0,
+        "frame_build_overruns": 0,
+        "poll_errors": 0,
+        "live_faults": 0,
+        "ring_free_min": None,
+        "ring_capacity": None,
         "unexpected_blackouts": 0,
+        "dmx_signal_seen": False,
+        "midi_enabled": False,
+        "midi_signal_seen": False,
+        "audio_enabled": False,
+        "audio_onsets_final": 0,
+        "audio_bpm_final": None,
         "safety_events": [],
     }
 
@@ -129,8 +150,22 @@ def main() -> int:
             print("ERROR: simulator did not become ready on /api/state", file=sys.stderr)
             return 1
 
-        # Configure 25 kpps, 20% master dimmer, and arm simulator (ARM -> LASER ON)
-        http_post_json(base, "/api/config", {"pps": 25000})
+        # Load a show with a CC 7 -> Gain MIDI mapping so real midir CC messages drive midi_gain.
+        show = http_get_json(base, "/api/show", timeout=2.0)
+        show["pps"] = 25000
+        show["midi_mappings"] = [
+            {
+                "port_name": midi_port_name,
+                "channel": 0,
+                "kind": "cc",
+                "number": 7,
+                "target": {"kind": "gain"},
+                "mode": "absolute",
+            }
+        ]
+        http_post_json(base, "/api/show", show)
+
+        # Arm simulator (ARM -> LASER ON) at 25 kpps
         http_post_json(base, "/api/heartbeat", {})
         http_post_json(base, "/api/arm_step", {})
         http_post_json(base, "/api/laser_on", {})
@@ -178,49 +213,22 @@ def main() -> int:
                     stop_ev.wait(sleep_s)
             sock.close()
 
-        # Thread 3: Synthetic 140 BPM audio beat + MIDI/OSC CC fader driver
-        def audio_midi_loop():
-            osc_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            beat_interval = 60.0 / 140.0  # 0.42857 s
-            t0 = time.monotonic()
-            next_beat = t0
-            cc_val = 0
-            while not stop_ev.is_set():
-                # 140 BPM tap/beat event
-                try:
-                    http_post_json(base, "/api/tempo", {"action": "tap"}, timeout=1.5)
-                    stats["audio_140bpm_beats"] += 1
-                except Exception:
-                    pass
-                # Synthetic MIDI CC / OSC dimmer sweep (stays in 0.10..0.30)
-                cc_val = (cc_val + 7) % 128
-                dim = 0.10 + (cc_val / 127.0) * 0.20
-                try:
-                    osc_sock.sendto(build_osc_float("/lasercube/dimmer", dim), ("127.0.0.1", args.osc_port))
-                    stats["midi_cc_steps"] += 1
-                except OSError:
-                    pass
-                next_beat += beat_interval
-                sleep_s = next_beat - time.monotonic()
-                if sleep_s > 0:
-                    stop_ev.wait(sleep_s)
-            osc_sock.close()
-
         threads = [
             threading.Thread(target=heartbeat_loop, daemon=True),
             threading.Thread(target=artnet_loop, daemon=True),
-            threading.Thread(target=audio_midi_loop, daemon=True),
         ]
         for th in threads:
             th.start()
 
-        # Main monitoring loop: poll /api/state and /api/events every 1 s
+        # Main monitoring loop: poll /api/state, /api/live, and /api/events every 1 s
         start_t = time.monotonic()
         last_rev = 0
         while (time.monotonic() - start_t) < duration_s:
             try:
                 st = http_get_json(base, "/api/state", timeout=2.0)
+                live = http_get_json(base, "/api/live", timeout=2.0)
                 stats["state_polls"] += 1
+
                 fb = st.get("frame_build_us", {})
                 fb_last = int(fb.get("last", 0))
                 fb_max = int(fb.get("max", 0))
@@ -229,9 +237,36 @@ def main() -> int:
                 if fb_max > stats["frame_build_us_max"]:
                     stats["frame_build_us_max"] = fb_max
                 if fb_last > budget:
-                    stats["underruns"] += 1
+                    stats["frame_build_overruns"] += 1
+
                 if st.get("output_state") != "laser_on":
                     stats["unexpected_blackouts"] += 1
+
+                # Buffer telemetry from /api/live
+                if live.get("fault") is True or live.get("ring_draining") is False:
+                    stats["live_faults"] += 1
+                rf = live.get("ring_free")
+                if rf is not None:
+                    stats["ring_free_min"] = rf if stats["ring_free_min"] is None else min(stats["ring_free_min"], rf)
+                if live.get("ring_capacity") is not None:
+                    stats["ring_capacity"] = live.get("ring_capacity")
+
+                # Verify real inputs from /api/state.inputs
+                inp = st.get("inputs", {})
+                dmx_in = inp.get("dmx", {})
+                midi_in = inp.get("midi", {})
+                aud_in = inp.get("audio", {})
+                if dmx_in.get("signal_age_ms") is not None:
+                    stats["dmx_signal_seen"] = True
+                if midi_in.get("enabled"):
+                    stats["midi_enabled"] = True
+                if midi_in.get("signal_age_ms") is not None:
+                    stats["midi_signal_seen"] = True
+                if aud_in.get("enabled"):
+                    stats["audio_enabled"] = True
+                stats["audio_onsets_final"] = int(aud_in.get("onsets", 0))
+                if aud_in.get("bpm") is not None:
+                    stats["audio_bpm_final"] = aud_in.get("bpm")
 
                 ev_resp = http_get_json(base, f"/api/events?since={last_rev}", timeout=2.0)
                 for ev in ev_resp.get("events", []):
@@ -239,7 +274,7 @@ def main() -> int:
                     if ev.get("kind") in ("blackout", "security", "usb", "state"):
                         stats["safety_events"].append(ev)
             except Exception as e:
-                stats["underruns"] += 1
+                stats["poll_errors"] += 1
                 print(f"[stress] poll error: {e}", file=sys.stderr)
             time.sleep(min(1.0, max(0.05, duration_s - (time.monotonic() - start_t))))
 
@@ -256,29 +291,39 @@ def main() -> int:
         stats["elapsed_s"] = round(time.monotonic() - start_t, 2)
         summary = (
             f"[stress] DONE in {stats['elapsed_s']}s | "
-            f"artnet={stats['artnet_packets']} beats140={stats['audio_140bpm_beats']} "
-            f"cc={stats['midi_cc_steps']} polls={stats['state_polls']} | "
-            f"frame_build_max={stats['frame_build_us_max']}us/{stats['frame_build_budget_us']}us | "
-            f"underruns={stats['underruns']} unexpected_blackouts={stats['unexpected_blackouts']}"
+            f"artnet={stats['artnet_packets']} (seen={stats['dmx_signal_seen']}) | "
+            f"audio_onsets={stats['audio_onsets_final']} bpm={stats['audio_bpm_final']} | "
+            f"midi_enabled={stats['midi_enabled']} midi_seen={stats['midi_signal_seen']} | "
+            f"frame_build_max={stats['frame_build_us_max']}us/{stats['frame_build_budget_us']}us "
+            f"overruns={stats['frame_build_overruns']} poll_errors={stats['poll_errors']} "
+            f"live_faults={stats['live_faults']} unexpected_blackouts={stats['unexpected_blackouts']}"
         )
         print(summary)
 
-        if args.out:
-            out_dir = pathlib.Path(args.out)
-            out_dir.mkdir(parents=True, exist_ok=True)
-            (out_dir / "stress-report.json").write_text(json.dumps(stats, indent=2) + "\n")
-            (out_dir / "stress-summary.txt").write_text(summary + "\n")
+        (out_dir / "stress-report.json").write_text(json.dumps(stats, indent=2) + "\n")
+        (out_dir / "stress-summary.txt").write_text(summary + "\n")
 
-        if stats["underruns"] > 0 or stats["unexpected_blackouts"] > 0 or stats["state_polls"] == 0:
-            return 1
-        return 0
+        failed = (
+            stats["frame_build_overruns"] > 0
+            or stats["poll_errors"] > 0
+            or stats["live_faults"] > 0
+            or stats["unexpected_blackouts"] > 0
+            or stats["state_polls"] == 0
+            or not stats["audio_enabled"]
+            or stats["audio_onsets_final"] == 0
+            or not stats["dmx_signal_seen"]
+        )
+        return 1 if failed else 0
     finally:
         stop_ev.set()
-        proc.terminate()
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
+        for p in (proc, midi_proc):
+            p.terminate()
+            try:
+                p.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                p.kill()
+        server_log_file.close()
+        midi_log_file.close()
 
 
 if __name__ == "__main__":

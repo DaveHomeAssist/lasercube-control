@@ -1,4 +1,4 @@
-use lasercube_control::{dmx, pause, probe, server, walkthrough};
+use lasercube_control::{dmx, midi, pause, probe, server, walkthrough};
 
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
@@ -80,6 +80,15 @@ enum Command {
         #[command(subcommand)]
         cmd: walkthrough::WalkCmd,
     },
+    /// Create a virtual MIDI output port sending 140 BPM clock + CC 7 sweeps (for stress testing)
+    StressMidi {
+        /// Virtual MIDI output port name (match with `serve --midi-port`)
+        #[arg(long, default_value = "LaserCube Stress MIDI")]
+        port_name: String,
+        /// Duration in seconds to keep sending
+        #[arg(long, default_value_t = 65)]
+        seconds: u64,
+    },
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -137,6 +146,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             )
         }
         Command::Walkthrough { cmd } => std::process::exit(walkthrough::run_cli(cmd)),
+        Command::StressMidi { port_name, seconds } => {
+            if let Err(e) = midi::run_virtual_midi_stress(&port_name, seconds) {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+            Ok(())
+        }
         Command::Pause { action, by, dir } => {
             let dir = dir.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
             match pause::cli(&dir, &action, by.as_deref()) {

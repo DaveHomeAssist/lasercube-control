@@ -421,13 +421,73 @@ pub fn apply_audio_snapshot(state: &AppState, snap: &AudioSnapshot) {
     }
 }
 
+/// Spawn a synthetic percussive click-track audio generator at `bpm` (e.g.
+/// `--audio --audio-device synthetic:140`) that feeds the real `AudioAnalyzer`
+/// and `apply_audio_snapshot` path at 48 kHz without requiring a hardware mic.
+/// Never arms, never brightens above the master dimmer.
+pub fn spawn_synthetic_audio(state: Arc<AppState>, bpm: f32) -> std::thread::JoinHandle<()> {
+    let bpm = if bpm.is_finite() { bpm.clamp(20.0, 300.0) } else { 140.0 };
+    let source = format!("synthetic:{bpm:.0}");
+    state.safety.set_audio_gain(0.0);
+    {
+        let mut inp = state.inputs.lock().unwrap();
+        inp.audio_enabled = true;
+        inp.audio_source = Some(source.clone());
+    }
+    state.log_event(
+        EventSource::Audio,
+        "audio",
+        format!("Audio capture started: {source} (48000 Hz, 1 ch)"),
+    );
+
+    std::thread::spawn(move || {
+        let sr = 48_000u32;
+        let chunk_len = 1024usize;
+        let beat_samples = (sr as f32 * 60.0 / bpm).round().max(1.0) as usize;
+        let burst_len = (sr as f32 * 0.012) as usize;
+        let mut analyzer = AudioAnalyzer::new(sr);
+        let mut sample_idx = 0usize;
+        let mut buf = vec![0.0_f32; chunk_len];
+        let chunk_dur = std::time::Duration::from_secs_f64(chunk_len as f64 / sr as f64);
+
+        loop {
+            for s in &mut buf {
+                let phase_in_beat = sample_idx % beat_samples;
+                *s = if phase_in_beat < burst_len {
+                    let env = 1.0 - (phase_in_beat as f32 / burst_len as f32);
+                    let t = phase_in_beat as f32 / sr as f32;
+                    env * (0.6 * (TAU * 90.0 * t).sin() + 0.4 * (TAU * 1_200.0 * t).sin())
+                } else {
+                    // Low-level steady bed so audio stays active between beats.
+                    let t = sample_idx as f32 / sr as f32;
+                    0.08 * (TAU * 60.0 * t).sin()
+                };
+                sample_idx = sample_idx.wrapping_add(1);
+            }
+            let snap = analyzer.push_interleaved(&buf, 1);
+            apply_audio_snapshot(&state, &snap);
+            std::thread::sleep(chunk_dur);
+        }
+    })
+}
+
 /// Open a `cpal` input stream (mic, virtual cable, or system loopback if
 /// `device_name` matches an output device on supported platforms) and feed
 /// `SharedSafety::set_audio_gain` in a background thread. Off by default.
+/// Passing `device_name = Some("synthetic:<bpm>")` feeds the real T110 DSP
+/// pipeline from a synthetic click track (for simulator stress testing).
 pub fn spawn_audio_capture(
     state: Arc<AppState>,
     device_name: Option<String>,
 ) -> Result<std::thread::JoinHandle<()>, String> {
+    if let Some(ref name) = device_name {
+        if let Some(rest) = name.strip_prefix("synthetic:") {
+            let bpm: f32 = rest
+                .parse()
+                .map_err(|_| format!("invalid synthetic audio BPM '{rest}' (expected e.g. synthetic:140)"))?;
+            return Ok(spawn_synthetic_audio(state, bpm));
+        }
+    }
     let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel::<Result<(), String>>(1);
 
     let handle = std::thread::spawn(move || {
