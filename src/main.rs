@@ -1,24 +1,4 @@
-mod burn;
-mod cam;
-mod clip;
-mod color_presets;
-mod pause;
-mod cues;
-mod events;
-mod ilda;
-mod live;
-mod modulation;
-mod osc;
-mod osc_feedback;
-mod patterns;
-mod probe;
-mod reconnect;
-mod safety;
-mod showfile;
-mod server;
-mod svg_path;
-mod usb_output;
-mod walkthrough;
+use lasercube_control::{probe, server, walkthrough};
 
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;

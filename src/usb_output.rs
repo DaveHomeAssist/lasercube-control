@@ -257,7 +257,7 @@ impl LaserCubeTransport for RealLaserCubeTransport {
     }
 }
 
-type TransportOpener =
+pub type TransportOpener =
     Box<dyn FnOnce() -> Result<Box<dyn LaserCubeTransport>, TransportError> + Send>;
 
 /// Safety-verified LaserCube USB backend for `laser-dac` `FrameSession`.
@@ -660,6 +660,55 @@ impl UsbOutputManager {
 
         let backend = VerifiedLaserCubeBackend::for_usb_device(
             device,
+            self.safety.clone(),
+            self.disconnected_flag.clone(),
+            self.shared_error.clone(),
+        );
+        self.connect_with_backend(device_id, device_name, backend, initial_pps)
+    }
+
+    /// Connect using an injected transport opener (for simulator/fault-injection tests).
+    /// Runs the exact same verified connect path as hardware USB: disarms safety,
+    /// sends `SET_OUTPUT(0)`, verifies `GET_OUTPUT (0x81) == 0`, starts `FrameSession`
+    /// with `SafetyFilter`, and never sends `SET_OUTPUT(1)`.
+    pub fn connect_with_opener(
+        &mut self,
+        device_id: String,
+        device_name: String,
+        opener: TransportOpener,
+        initial_pps: u32,
+    ) -> Result<(), String> {
+        let result = self.connect_with_opener_inner(device_id, device_name, opener, initial_pps);
+        if let Err(e) = &result {
+            self.live.record_error(e);
+        }
+        result
+    }
+
+    fn connect_with_opener_inner(
+        &mut self,
+        device_id: String,
+        device_name: String,
+        opener: TransportOpener,
+        initial_pps: u32,
+    ) -> Result<(), String> {
+        if !self.allowed {
+            let msg = "USB output is disabled (start with --allow-usb to enable)".to_string();
+            self.last_error = Some(msg.clone());
+            return Err(msg);
+        }
+
+        // Always disarm before opening hardware.
+        self.safety.disarm();
+        self.disconnect();
+        self.disconnected_flag.store(false, Ordering::SeqCst);
+        if let Ok(mut slot) = self.shared_error.lock() {
+            *slot = None;
+        }
+        self.last_error = None;
+
+        let backend = VerifiedLaserCubeBackend::with_opener(
+            opener,
             self.safety.clone(),
             self.disconnected_flag.clone(),
             self.shared_error.clone(),

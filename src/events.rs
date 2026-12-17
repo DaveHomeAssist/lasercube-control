@@ -181,6 +181,10 @@ impl EventLog {
         self.events.len()
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.events.is_empty()
+    }
+
     /// The newest entry's message, if any.
     pub fn latest_message(&self) -> Option<&str> {
         self.events.last().map(|e| e.message.as_str())
