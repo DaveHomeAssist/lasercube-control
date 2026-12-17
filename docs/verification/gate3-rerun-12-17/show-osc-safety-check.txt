@@ -1,0 +1,8 @@
+PASS  Show mode arms to laser_on  (laser_on)
+PASS  All 9 Show cues switch cleanly within 500-pt 25kpps budget  (1:test_grid(194), 2:circle(180), 3:horizon_fan(162), 4:tunnel(243), 5:liquid_sheet(159), 6:polygon(194), 7:rgb_bars(141), 8:vector_text(273), 9:blank(1))
+PASS  Safety zone narrows and clips points  (clipped=230)
+PASS  OSC /lasercube/dimmer sets brightness_cap  (cap=0.25)
+PASS  OSC /lasercube/mode switches mode and disarms safely  (mode=burn state=disarmed)
+PASS  OSC /lasercube/blackout disarms immediately  (disarmed)
+
+6/6 Show/OSC/Safety checks passed

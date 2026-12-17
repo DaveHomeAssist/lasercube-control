@@ -1,0 +1,106 @@
+   Compiling lasercube-control v0.1.0 (~/Code/lasercube-control)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.92s
+     Running unittests src/main.rs (target/debug/build/lasercube-control/9afbc9764342df53/out/lasercube_control-9afbc9764342df53)
+
+running 83 tests
+test burn::tests::job_watchdog_covers_cooldown ... ok
+test burn::tests::start_burn_requires_a_lit_framing_preview ... ok
+test burn::tests::pass_time_only_counts_while_laser_on ... ok
+test burn::tests::framing_is_lost_on_artwork_change_abort_and_gate_reset ... ok
+test burn::tests::multi_pass_with_cooldown_advances_and_completes ... ok
+test events::tests::identical_repeats_are_counted_not_appended ... ok
+test events::tests::since_returns_only_newer_revs ... ok
+test events::tests::appends_in_order_with_rising_ids_and_revs ... ok
+test osc::tests::encodes_int_and_string_layout ... ok
+test events::tests::keyed_updates_fold_into_one_entry ... ok
+test clip::tests::base64_round_trip ... ok
+test osc::tests::encoded_messages_decode_back ... ok
+test ilda::tests::parses_format_5_true_color_bgr_and_blanking ... ok
+test osc::tests::decodes_cue_blackout_dimmer_and_mode ... ok
+test osc::tests::status_feedback_addresses_are_never_commands ... ok
+test osc_feedback::tests::feedback_never_decodes_as_a_command ... ok
+test clip::tests::ild_file_plays_all_frames_in_order ... ok
+test osc_feedback::tests::first_send_is_the_full_set ... ok
+test patterns::tests::all_patterns_fit_25kpps_budget ... ok
+test clip::tests::single_svg_is_a_still_within_the_25kpps_budget ... ok
+test osc_feedback::tests::only_changes_are_sent_after_that ... ok
+test safety::tests::boots_disarmed_and_armed_still_blanks_until_laser_on ... ok
+test safety::tests::brightness_cap_and_flip_work ... ok
+test clip::tests::numbered_sequences_sort_by_number_not_text ... ok
+test safety::tests::keep_out_mask_blanks_points_inside_mask ... ok
+test safety::tests::burn_stall_guard_is_never_looser_than_show_limit_and_clears ... ok
+test safety::tests::pps_clamp_respects_software_and_hardware_caps ... ok
+test safety::tests::static_beam_dwell_guard_blanks_and_recovers ... ok
+test server::tests::allow_host_does_not_open_other_hosts_or_cross_site_posts ... ok
+test server::tests::allow_host_with_allow_usb_is_a_hard_startup_error ... ok
+test server::tests::a_dimmer_drag_logs_one_line_from_start_to_end ... ok
+test server::tests::allowed_forward_host_can_view_and_drive_the_simulator ... ok
+test server::tests::allow_host_entries_are_validated_and_normalised ... ok
+test server::tests::cross_site_posts_are_rejected ... ok
+test server::tests::dns_rebinding_hosts_are_rejected ... ok
+test server::tests::forward_host_is_rejected_without_allow_host ... ok
+test server::tests::events_query_param_parses ... ok
+test server::tests::non_json_posts_are_rejected ... ok
+test server::tests::internal_blackouts_only_log_when_they_matter ... ok
+test server::tests::operator_actions_are_logged_with_their_source ... ok
+test server::tests::operator_ui_posts_are_allowed ... ok
+test server::tests::panic_stop_is_always_accepted ... ok
+test server::tests::posts_without_origin_are_rejected ... ok
+test safety::tests::burn_stall_guard_blanks_a_stopped_beam ... ok
+test server::tests::run_server_refuses_allow_host_with_allow_usb_before_binding ... ok
+test server::tests::same_host_gets_are_allowed_without_origin ... ok
+test safety::tests::burn_stall_guard_blanks_a_beam_slower_than_planned ... ok
+test usb_output::tests::connect_readback_mismatch_disarms_disconnects_and_errors ... ok
+test usb_output::tests::connect_sends_set_output_zero_never_one_and_verifies_readback ... ok
+test usb_output::tests::disarm_readback_mismatch_disarms_disconnects_and_errors ... ok
+test usb_output::tests::disarm_sends_set_output_zero_and_verifies_readback ... ok
+test usb_output::tests::disconnect_callback_disarms_safety_immediately ... ok
+test usb_output::tests::refuses_usb_connect_when_not_allowed ... ok
+test usb_output::tests::frame_session_connect_and_disarm_verified_end_to_end ... ok
+test walkthrough::runner::tests::civil_dates ... ok
+test usb_output::tests::laser_on_in_simulator_mode_still_works_without_device ... ok
+test usb_output::tests::laser_on_is_ignored_unless_armed ... ok
+test usb_output::tests::laser_on_after_auto_disconnect_fails_with_no_device ... ok
+test svg_path::tests::parses_svg_and_resamples_constant_velocity_blue_only ... ok
+test walkthrough::spec::tests::unsafe_mode_combinations_are_rejected ... ok
+test walkthrough::view::tests::dry_run_never_expects_light ... ok
+test walkthrough::view::tests::light_not_expected_when_disarmed_unplugged_or_estop_pressed ... ok
+test walkthrough::spec::tests::first_light_above_ten_percent_is_rejected_even_by_override ... ok
+test walkthrough::spec::tests::when_and_unless_filter_by_mode ... ok
+test walkthrough::spec::tests::brightness_above_hard_ceiling_is_rejected ... ok
+test safety::tests::show_mode_dwell_guard_is_unchanged_for_slow_beams ... ok
+test walkthrough::view::tests::live_laser_on_with_keys_on_expects_light ... ok
+test walkthrough::spec::tests::templates_expand_and_keep_numbers ... ok
+test walkthrough::view::tests::step_changes_are_spelled_out ... ok
+test walkthrough::spec::tests::structure_errors_are_caught ... ok
+test walkthrough::spec::tests::keys_on_outside_live_is_rejected ... ok
+test osc_feedback::tests::refuses_a_target_that_loops_into_our_own_receiver ... ok
+test walkthrough::window::tests::no_is_accepted_any_time_and_aborts ... ok
+test safety::tests::burn_stall_guard_keeps_planned_motion_lit ... ok
+test walkthrough::window::tests::page_is_served_and_foreign_hosts_are_refused ... ok
+test usb_output::tests::laser_on_with_live_mock_session_goes_live ... ok
+test clip::tests::bad_uploads_are_rejected ... ok
+test walkthrough::spec::tests::shipped_walkthroughs_load_in_every_mode ... ok
+test usb_output::tests::laser_on_after_usb_fault_blacks_out_without_deadlock ... ok
+test server::tests::running_burn_job_is_not_blanked_by_the_dwell_guard ... ok
+test walkthrough::window::tests::yes_needs_matching_seq_origin_and_a_short_delay ... ok
+test server::tests::heartbeats_keep_laser_on_under_lock_contention ... ok
+test server::tests::heartbeat_watchdog_holds_1500ms_while_locks_are_held ... ok
+
+test result: ok. 83 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.01s
+
+     Running tests/walkthrough.rs (target/debug/build/lasercube-control/e1c23b7c8e3113ed/out/walkthrough-e1c23b7c8e3113ed)
+
+running 9 tests
+test plan_and_validate_work_without_a_server ... ok
+test unsafe_command_lines_are_refused ... ok
+test checklist_b_no_answer_blacks_out_and_stops ... ok
+test window_runner_crash_leaves_the_engine_disarmed ... ok
+test window_blackout_stops_the_run ... ok
+test window_timeout_counts_as_no ... ok
+test checklist_a_step5_dry_run_passes_in_simulator ... ok
+test window_full_pass_shows_status_header_fields ... ok
+test checklist_b_dry_run_passes_in_simulator ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.21s
+

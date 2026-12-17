@@ -262,7 +262,7 @@ fn parse_point_list(s: &str) -> Vec<(f32, f32)> {
         .filter(|t| !t.is_empty())
         .filter_map(|t| t.parse::<f32>().ok())
         .collect();
-    nums.chunks_exact(2).map(|c| (c[0], c[1])).collect()
+    nums.as_chunks::<2>().0.iter().map(|&[a, b]| (a, b)).collect()
 }
 
 fn parse_path_d(d: &str) -> Vec<Vec<(f32, f32)>> {

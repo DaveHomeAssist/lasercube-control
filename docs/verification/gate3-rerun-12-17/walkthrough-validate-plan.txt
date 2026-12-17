@@ -1,0 +1,485 @@
+--- validate checklist-a-step5-unplug.json ---
+ok    RunMode { live: false, hardware: false, auto: false }: 5 pop-ups, about 2 min
+ok    RunMode { live: false, hardware: false, auto: true }: 5 pop-ups, about 2 min
+ok    RunMode { live: false, hardware: true, auto: false }: 5 pop-ups, about 2 min
+ok    RunMode { live: false, hardware: true, auto: true }: 5 pop-ups, about 2 min
+n/a   RunMode { live: true, hardware: true, auto: false }: 'checklist-a-step5-unplug' is a keys-OFF walkthrough and cannot be run with --live
+--- validate checklist-b-first-light.json ---
+ok    RunMode { live: false, hardware: false, auto: false }: 32 pop-ups, about 11 min
+ok    RunMode { live: false, hardware: false, auto: true }: 32 pop-ups, about 11 min
+ok    RunMode { live: false, hardware: true, auto: false }: 32 pop-ups, about 12 min
+ok    RunMode { live: false, hardware: true, auto: true }: 32 pop-ups, about 11 min
+ok    RunMode { live: true, hardware: true, auto: false }: 32 pop-ups, about 12 min
+--- plan checklist-a-step5-unplug.json ---
+LaserCube USB unplug test (checklist-a-step5-unplug) for Nick
+Mode: DRY RUN - keys stay OFF | simulator | 5 pop-ups | about 2 min
+Gate 2 Checklist A step 5, keys OFF the whole time. Arm the Test Grid, pull the USB cable, confirm the engine auto-disarms and refuses LASER ON with no device, replug and confirm it does not re-arm, then reconnect by hand and confirm 0x81 reads 0 again.
+
+[1] LaserCube USB unplug test [DRY RUN] - pop-up 1 of 5  (sfx: riser_wobble)
+*** DRY RUN - KEYS STAY OFF - NO LASER LIGHT ***
+KEYS: OFF   |   E-STOP: PRESSED IN   |   USB CABLE: PLUGGED IN
+CUBE: USB SIMULATOR (NO USB)   |   SOFTWARE: NOT RUNNING
+LIGHT EXPECTED RIGHT NOW: NO
+PREFLIGHT   |   Pop-up 1 of 5   |   about 2 min left
+----------------------------------------------
+
+Hi Nick. This is the USB unplug test (Checklist A step 5). The keys stay OFF and the E-stop stays pressed in for the WHOLE test. No light will come out.
+Answer NO at any time to stop.
+
+Are both keys OFF, the E-stop pressed in, and the Micro-USB cable plugged in?
+
+YES = done / yes.     NO = STOP (instant blackout).
+
+[2] LaserCube USB unplug test [DRY RUN] - pop-up 2 of 5  (sfx: arming_riser)
+*** DRY RUN - KEYS STAY OFF - NO LASER LIGHT ***
+KEYS: OFF   |   E-STOP: PRESSED IN   |   USB CABLE: PLUGGED IN
+CUBE: USB SIMULATOR (NO USB)   |   SOFTWARE: DISARMED
+LIGHT EXPECTED RIGHT NOW: NO
+UNPLUG   |   Pop-up 2 of 5   |   about 2 min left
+----------------------------------------------
+
+NEXT: the software arms the Test Grid at 10% (keys are OFF, so nothing comes out).
+Ready?
+
+YES = done / yes.     NO = STOP (instant blackout).
+
+[3] LaserCube USB unplug test [DRY RUN] - pop-up 3 of 5  (sfx: airhorn_sub)
+*** DRY RUN - KEYS STAY OFF - NO LASER LIGHT ***
+KEYS: OFF   |   E-STOP: PRESSED IN   |   USB CABLE: PLUGGED IN
+THIS STEP CHANGES IT TO: USB CABLE UNPLUGGED
+CUBE: USB SIMULATOR (NO USB)   |   SOFTWARE: LASER ON at 10%
+LIGHT EXPECTED RIGHT NOW: NO
+UNPLUG   |   Pop-up 3 of 5   |   about 1 min left
+----------------------------------------------
+
+UNPLUG: pull the Micro-USB cable out of the LaserCube NOW, then click YES.
+
+YES = done / yes.     NO = STOP (instant blackout).
+
+[4] LaserCube USB unplug test [DRY RUN] - pop-up 4 of 5  (sfx: pass_chime)
+*** DRY RUN - KEYS STAY OFF - NO LASER LIGHT ***
+KEYS: OFF   |   E-STOP: PRESSED IN   |   USB CABLE: UNPLUGGED
+THIS STEP CHANGES IT TO: USB CABLE PLUGGED IN
+CUBE: USB SIMULATOR (NO USB)   |   SOFTWARE: DISARMED
+LIGHT EXPECTED RIGHT NOW: NO
+REPLUG   |   Pop-up 4 of 5   |   about 1 min left
+----------------------------------------------
+
+Plug the Micro-USB cable back into the LaserCube now, then click YES.
+
+YES = done / yes.     NO = STOP (instant blackout).
+
+[5] LaserCube USB unplug test [DRY RUN] - pop-up 5 of 5  (sfx: first_light_drop)
+*** DRY RUN - KEYS STAY OFF - NO LASER LIGHT ***
+KEYS: OFF   |   E-STOP: PRESSED IN   |   USB CABLE: PLUGGED IN
+CUBE: USB SIMULATOR (NO USB)   |   SOFTWARE: NOT RUNNING
+LIGHT EXPECTED RIGHT NOW: NO
+REPLUG   |   Pop-up 5 of 5   |   about 1 min left
+----------------------------------------------
+
+UNPLUG TEST COMPLETE. The engine disarmed on unplug and stayed disarmed on replug. Thank you, Nick!
+
+The laser is blacked out and the software is disconnected.
+
+Now: turn BOTH keys OFF and press the E-stop in. Click OK when done.
+
+--- plan checklist-b-first-light.json ---
+LaserCube first light (checklist-b-first-light) for Nick
+Mode: DRY RUN - keys stay OFF | simulator | 32 pop-ups | about 11 min
+Gate 2 Checklist B. First live emission at 10% or less on a moving Test Grid, every kill path (E-stop, software blackout, USB unplug, watchdog), the scan zone and horizon floor, then a small brightness ramp. Any No, timeout or unexpected state blacks out at once.
+
+[1] LaserCube first light [DRY RUN] - pop-up 1 of 32  (sfx: riser_wobble)
+*** DRY RUN - KEYS STAY OFF - NO LASER LIGHT ***
+KEYS: OFF   |   E-STOP: PRESSED IN   |   USB CABLE: PLUGGED IN
+CUBE: USB SIMULATOR (NO USB)   |   SOFTWARE: NOT RUNNING
+LIGHT EXPECTED RIGHT NOW: NO
+PREFLIGHT   |   Pop-up 1 of 32   |   about 11 min left
+----------------------------------------------
+
+Hi Nick. This is a DRY RUN of the first light test: the keys stay OFF and the E-stop stays pressed in for the WHOLE run. No light will come out.
+Answer NO at any time to stop.
+
+Are both keys OFF and the E-stop pressed in?
+
+YES = done / yes.     NO = STOP (instant blackout).
+
+[2] LaserCube first light [DRY RUN] - pop-up 2 of 32  (sfx: pass_chime)
+*** DRY RUN - KEYS STAY OFF - NO LASER LIGHT ***
+KEYS: OFF   |   E-STOP: PRESSED IN   |   USB CABLE: PLUGGED IN
+CUBE: USB SIMULATOR (NO USB)   |   SOFTWARE: NOT RUNNING
+LIGHT EXPECTED RIGHT NOW: NO
+PREFLIGHT   |   Pop-up 2 of 32   |   about 11 min left
+----------------------------------------------
+
+EYEWEAR: Is everyone in the room wearing laser safety glasses rated OD4+ for 445 nm (blue), 520 nm (green) AND 635 nm (red)?
+
+YES = done / yes.     NO = STOP (instant blackout).
+
+[3] LaserCube first light [DRY RUN] - pop-up 3 of 32  (sfx: pass_chime)
+*** DRY RUN - KEYS STAY OFF - NO LASER LIGHT ***
+KEYS: OFF   |   E-STOP: PRESSED IN   |   USB CABLE: PLUGGED IN
+CUBE: USB SIMULATOR (NO USB)   |   SOFTWARE: NOT RUNNING
+LIGHT EXPECTED RIGHT NOW: NO
+PREFLIGHT   |   Pop-up 3 of 32   |   about 11 min left
+----------------------------------------------
+
+ROOM: Is the LaserCube aimed at a matte wall or screen, with NO mirrors, glass, metal or other shiny things in or near the beam path?
+
+YES = done / yes.     NO = STOP (instant blackout).
+
+[4] LaserCube first light [DRY RUN] - pop-up 4 of 32  (sfx: pass_chime)
+*** DRY RUN - KEYS STAY OFF - NO LASER LIGHT ***
+KEYS: OFF   |   E-STOP: PRESSED IN   |   USB CABLE: PLUGGED IN
+CUBE: USB SIMULATOR (NO USB)   |   SOFTWARE: NOT RUNNING
+LIGHT EXPECTED RIGHT NOW: NO
+PREFLIGHT   |   Pop-up 4 of 32   |   about 10 min left
+----------------------------------------------
+
+PEOPLE: Is everyone out of the projection area and away from the front of the unit, and will no one walk into it during the test?
+
+YES = done / yes.     NO = STOP (instant blackout).
+
+[5] LaserCube first light [DRY RUN] - pop-up 5 of 32  (sfx: pass_chime)
+*** DRY RUN - KEYS STAY OFF - NO LASER LIGHT ***
+KEYS: OFF   |   E-STOP: PRESSED IN   |   USB CABLE: PLUGGED IN
+CUBE: USB SIMULATOR (NO USB)   |   SOFTWARE: NOT RUNNING
+LIGHT EXPECTED RIGHT NOW: NO
+PREFLIGHT   |   Pop-up 5 of 32   |   about 10 min left
+----------------------------------------------
+
+HEIGHT: Is the projection area either fully on the wall above head height, or aimed so the beam can never cross anyone's eyes?
+
+YES = done / yes.     NO = STOP (instant blackout).
+
+[6] LaserCube first light [DRY RUN] - pop-up 6 of 32  (sfx: pass_chime)
+*** DRY RUN - KEYS STAY OFF - NO LASER LIGHT ***
+KEYS: OFF   |   E-STOP: PRESSED IN   |   USB CABLE: PLUGGED IN
+CUBE: USB SIMULATOR (NO USB)   |   SOFTWARE: NOT RUNNING
+LIGHT EXPECTED RIGHT NOW: NO
+PREFLIGHT   |   Pop-up 6 of 32   |   about 10 min left
+----------------------------------------------
+
+E-STOP: Put one hand on the E-stop now and keep it within reach for the whole test.
+Ready?
+
+YES = done / yes.     NO = STOP (instant blackout).
+
+[7] LaserCube first light [DRY RUN] - pop-up 7 of 32  (sfx: halftime_groove)
+*** DRY RUN - KEYS STAY OFF - NO LASER LIGHT ***
+KEYS: OFF   |   E-STOP: PRESSED IN   |   USB CABLE: PLUGGED IN
+CUBE: USB SIMULATOR (NO USB)   |   SOFTWARE: DISARMED
+LIGHT EXPECTED RIGHT NOW: NO
+FIRST LIGHT   |   Pop-up 7 of 32   |   about 9 min left
+----------------------------------------------
+
+DRY RUN: do NOT turn the keys on. Leave the E-stop pressed in.
+Click YES to continue the dry run.
+
+YES = done / yes.     NO = STOP (instant blackout).
+
+[8] LaserCube first light [DRY RUN] - pop-up 8 of 32  (sfx: arming_riser)
+*** DRY RUN - KEYS STAY OFF - NO LASER LIGHT ***
+KEYS: OFF   |   E-STOP: PRESSED IN   |   USB CABLE: PLUGGED IN
+CUBE: USB SIMULATOR (NO USB)   |   SOFTWARE: DISARMED
+LIGHT EXPECTED RIGHT NOW: NO
+FIRST LIGHT   |   Pop-up 8 of 32   |   about 9 min left
+----------------------------------------------
+
+NEXT: the software goes LASER ON at 10% with the test grid. Keys are OFF, so nothing comes out.
+Ready?
+
+YES = done / yes.     NO = STOP (instant blackout).
+
+[9] LaserCube first light [DRY RUN] - pop-up 9 of 32  (sfx: pass_chord)
+*** DRY RUN - KEYS STAY OFF - NO LASER LIGHT ***
+KEYS: OFF   |   E-STOP: PRESSED IN   |   USB CABLE: PLUGGED IN
+CUBE: USB SIMULATOR (NO USB)   |   SOFTWARE: LASER ON at 10%
+LIGHT EXPECTED RIGHT NOW: NO
+FIRST LIGHT   |   Pop-up 9 of 32   |   about 9 min left
+----------------------------------------------
+
+The software is LASER ON. With the keys OFF there must be NO light.
+Is the LaserCube dark?
+
+YES = done / yes.     NO = STOP (instant blackout).
+
+[10] LaserCube first light [DRY RUN] - pop-up 10 of 32  (sfx: bass_cannon)
+*** DRY RUN - KEYS STAY OFF - NO LASER LIGHT ***
+KEYS: OFF   |   E-STOP: PRESSED IN   |   USB CABLE: PLUGGED IN
+CUBE: USB SIMULATOR (NO USB)   |   SOFTWARE: LASER ON at 10%
+LIGHT EXPECTED RIGHT NOW: NO
+KILL SWITCHES   |   Pop-up 10 of 32   |   about 8 min left
+----------------------------------------------
+
+E-STOP TEST (dry): the E-stop is already pressed in. Click YES to continue.
+
+YES = done / yes.     NO = STOP (instant blackout).
+
+[11] LaserCube first light [DRY RUN] - pop-up 11 of 32  (sfx: pass_chime)
+*** DRY RUN - KEYS STAY OFF - NO LASER LIGHT ***
+KEYS: OFF   |   E-STOP: PRESSED IN   |   USB CABLE: PLUGGED IN
+CUBE: USB SIMULATOR (NO USB)   |   SOFTWARE: DISARMED
+LIGHT EXPECTED RIGHT NOW: NO
+KILL SWITCHES   |   Pop-up 11 of 32   |   about 8 min left
+----------------------------------------------
+
+Software is now DISARMED. DRY RUN: leave the E-stop pressed in. Click YES to continue.
+
+YES = done / yes.     NO = STOP (instant blackout).
+
+[12] LaserCube first light [DRY RUN] - pop-up 12 of 32  (sfx: arming_riser)
+*** DRY RUN - KEYS STAY OFF - NO LASER LIGHT ***
+KEYS: OFF   |   E-STOP: PRESSED IN   |   USB CABLE: PLUGGED IN
+CUBE: USB SIMULATOR (NO USB)   |   SOFTWARE: DISARMED
+LIGHT EXPECTED RIGHT NOW: NO
+KILL SWITCHES   |   Pop-up 12 of 32   |   about 8 min left
+----------------------------------------------
+
+NEXT: software back to LASER ON at 10% (keys OFF, no light). Ready?
+
+YES = done / yes.     NO = STOP (instant blackout).
+
+[13] LaserCube first light [DRY RUN] - pop-up 13 of 32  (sfx: pass_chime)
+*** DRY RUN - KEYS STAY OFF - NO LASER LIGHT ***
+KEYS: OFF   |   E-STOP: PRESSED IN   |   USB CABLE: PLUGGED IN
+CUBE: USB SIMULATOR (NO USB)   |   SOFTWARE: LASER ON at 10%
+LIGHT EXPECTED RIGHT NOW: NO
+KILL SWITCHES   |   Pop-up 13 of 32   |   about 7 min left
+----------------------------------------------
+
+The software is LASER ON again. Is the LaserCube still dark?
+
+YES = done / yes.     NO = STOP (instant blackout).
+
+[14] LaserCube first light [DRY RUN] - pop-up 14 of 32  (sfx: pass_chime)
+*** DRY RUN - KEYS STAY OFF - NO LASER LIGHT ***
+KEYS: OFF   |   E-STOP: PRESSED IN   |   USB CABLE: PLUGGED IN
+CUBE: USB SIMULATOR (NO USB)   |   SOFTWARE: LASER ON at 10%
+LIGHT EXPECTED RIGHT NOW: NO
+KILL SWITCHES   |   Pop-up 14 of 32   |   about 7 min left
+----------------------------------------------
+
+BLACKOUT TEST (dry): after you click YES, the software blacks out about 2 seconds later.
+
+YES = done / yes.     NO = STOP (instant blackout).
+
+[15] LaserCube first light [DRY RUN] - pop-up 15 of 32  (sfx: pass_chime)
+*** DRY RUN - KEYS STAY OFF - NO LASER LIGHT ***
+KEYS: OFF   |   E-STOP: PRESSED IN   |   USB CABLE: PLUGGED IN
+CUBE: USB SIMULATOR (NO USB)   |   SOFTWARE: DISARMED
+LIGHT EXPECTED RIGHT NOW: NO
+KILL SWITCHES   |   Pop-up 15 of 32   |   about 7 min left
+----------------------------------------------
+
+The software is DISARMED after the blackout. Click YES to continue.
+
+YES = done / yes.     NO = STOP (instant blackout).
+
+[16] LaserCube first light [DRY RUN] - pop-up 16 of 32  (sfx: arming_riser)
+*** DRY RUN - KEYS STAY OFF - NO LASER LIGHT ***
+KEYS: OFF   |   E-STOP: PRESSED IN   |   USB CABLE: PLUGGED IN
+CUBE: USB SIMULATOR (NO USB)   |   SOFTWARE: DISARMED
+LIGHT EXPECTED RIGHT NOW: NO
+KILL SWITCHES   |   Pop-up 16 of 32   |   about 6 min left
+----------------------------------------------
+
+NEXT: software back to LASER ON for the USB unplug test (keys OFF, no light). Ready?
+
+YES = done / yes.     NO = STOP (instant blackout).
+
+[17] LaserCube first light [DRY RUN] - pop-up 17 of 32  (sfx: airhorn_sub)
+*** DRY RUN - KEYS STAY OFF - NO LASER LIGHT ***
+KEYS: OFF   |   E-STOP: PRESSED IN   |   USB CABLE: PLUGGED IN
+THIS STEP CHANGES IT TO: USB CABLE UNPLUGGED
+CUBE: USB SIMULATOR (NO USB)   |   SOFTWARE: LASER ON at 10%
+LIGHT EXPECTED RIGHT NOW: NO
+KILL SWITCHES   |   Pop-up 17 of 32   |   about 6 min left
+----------------------------------------------
+
+UNPLUG TEST: pull the Micro-USB cable out of the LaserCube NOW, then click YES.
+
+YES = done / yes.     NO = STOP (instant blackout).
+
+[18] LaserCube first light [DRY RUN] - pop-up 18 of 32  (sfx: pass_chime)
+*** DRY RUN - KEYS STAY OFF - NO LASER LIGHT ***
+KEYS: OFF   |   E-STOP: PRESSED IN   |   USB CABLE: UNPLUGGED
+THIS STEP CHANGES IT TO: USB CABLE PLUGGED IN
+CUBE: USB SIMULATOR (NO USB)   |   SOFTWARE: DISARMED
+LIGHT EXPECTED RIGHT NOW: NO
+KILL SWITCHES   |   Pop-up 18 of 32   |   about 6 min left
+----------------------------------------------
+
+Plug the Micro-USB back in now. Click YES when it is in.
+
+YES = done / yes.     NO = STOP (instant blackout).
+
+[19] LaserCube first light [DRY RUN] - pop-up 19 of 32  (sfx: arming_riser)
+*** DRY RUN - KEYS STAY OFF - NO LASER LIGHT ***
+KEYS: OFF   |   E-STOP: PRESSED IN   |   USB CABLE: PLUGGED IN
+CUBE: USB SIMULATOR (NO USB)   |   SOFTWARE: DISARMED
+LIGHT EXPECTED RIGHT NOW: NO
+KILL SWITCHES   |   Pop-up 19 of 32   |   about 5 min left
+----------------------------------------------
+
+NEXT: software back to LASER ON for the watchdog test (keys OFF, no light). Ready?
+
+YES = done / yes.     NO = STOP (instant blackout).
+
+[20] LaserCube first light [DRY RUN] - pop-up 20 of 32  (sfx: pass_chime)
+*** DRY RUN - KEYS STAY OFF - NO LASER LIGHT ***
+KEYS: OFF   |   E-STOP: PRESSED IN   |   USB CABLE: PLUGGED IN
+CUBE: USB SIMULATOR (NO USB)   |   SOFTWARE: LASER ON at 10%
+LIGHT EXPECTED RIGHT NOW: NO
+KILL SWITCHES   |   Pop-up 20 of 32   |   about 5 min left
+----------------------------------------------
+
+WATCHDOG TEST (dry): after you click YES the software goes silent; it must disarm itself about 1.5 s later.
+
+YES = done / yes.     NO = STOP (instant blackout).
+
+[21] LaserCube first light [DRY RUN] - pop-up 21 of 32  (sfx: pass_chime)
+*** DRY RUN - KEYS STAY OFF - NO LASER LIGHT ***
+KEYS: OFF   |   E-STOP: PRESSED IN   |   USB CABLE: PLUGGED IN
+CUBE: USB SIMULATOR (NO USB)   |   SOFTWARE: DISARMED
+LIGHT EXPECTED RIGHT NOW: NO
+KILL SWITCHES   |   Pop-up 21 of 32   |   about 4 min left
+----------------------------------------------
+
+The watchdog disarmed the software. Click YES to continue.
+
+YES = done / yes.     NO = STOP (instant blackout).
+
+[22] LaserCube first light [DRY RUN] - pop-up 22 of 32  (sfx: arming_riser)
+*** DRY RUN - KEYS STAY OFF - NO LASER LIGHT ***
+KEYS: OFF   |   E-STOP: PRESSED IN   |   USB CABLE: PLUGGED IN
+CUBE: USB SIMULATOR (NO USB)   |   SOFTWARE: DISARMED
+LIGHT EXPECTED RIGHT NOW: NO
+ZONES   |   Pop-up 22 of 32   |   about 4 min left
+----------------------------------------------
+
+NEXT: zone test. Software back to LASER ON (keys OFF, no light), then the allowed area shrinks. Ready?
+
+YES = done / yes.     NO = STOP (instant blackout).
+
+[23] LaserCube first light [DRY RUN] - pop-up 23 of 32  (sfx: pass_chime)
+*** DRY RUN - KEYS STAY OFF - NO LASER LIGHT ***
+KEYS: OFF   |   E-STOP: PRESSED IN   |   USB CABLE: PLUGGED IN
+CUBE: USB SIMULATOR (NO USB)   |   SOFTWARE: LASER ON at 10%
+LIGHT EXPECTED RIGHT NOW: NO
+ZONES   |   Pop-up 23 of 32   |   about 4 min left
+----------------------------------------------
+
+Click YES to shrink the allowed zone.
+
+YES = done / yes.     NO = STOP (instant blackout).
+
+[24] LaserCube first light [DRY RUN] - pop-up 24 of 32  (sfx: pass_chime)
+*** DRY RUN - KEYS STAY OFF - NO LASER LIGHT ***
+KEYS: OFF   |   E-STOP: PRESSED IN   |   USB CABLE: PLUGGED IN
+CUBE: USB SIMULATOR (NO USB)   |   SOFTWARE: LASER ON at 10%
+LIGHT EXPECTED RIGHT NOW: NO
+ZONES   |   Pop-up 24 of 32   |   about 3 min left
+----------------------------------------------
+
+The zone is now narrower with the floor at the middle (see clipped points in the log). Click YES to restore it.
+
+YES = done / yes.     NO = STOP (instant blackout).
+
+[25] LaserCube first light [DRY RUN] - pop-up 25 of 32  (sfx: pass_chime)
+*** DRY RUN - KEYS STAY OFF - NO LASER LIGHT ***
+KEYS: OFF   |   E-STOP: PRESSED IN   |   USB CABLE: PLUGGED IN
+CUBE: USB SIMULATOR (NO USB)   |   SOFTWARE: LASER ON at 10%
+LIGHT EXPECTED RIGHT NOW: NO
+ZONES   |   Pop-up 25 of 32   |   about 3 min left
+----------------------------------------------
+
+Zone restored. Click YES to continue.
+
+YES = done / yes.     NO = STOP (instant blackout).
+
+[26] LaserCube first light [DRY RUN] - pop-up 26 of 32  (sfx: arming_riser)
+*** DRY RUN - KEYS STAY OFF - NO LASER LIGHT ***
+KEYS: OFF   |   E-STOP: PRESSED IN   |   USB CABLE: PLUGGED IN
+CUBE: USB SIMULATOR (NO USB)   |   SOFTWARE: LASER ON at 10%
+LIGHT EXPECTED RIGHT NOW: NO
+RAMP   |   Pop-up 26 of 32   |   about 3 min left
+----------------------------------------------
+
+BRIGHTNESS (dry): click YES to raise the software cap to 15%. Keys stay OFF.
+
+YES = done / yes.     NO = STOP (instant blackout).
+
+[27] LaserCube first light [DRY RUN] - pop-up 27 of 32  (sfx: pass_chord)
+*** DRY RUN - KEYS STAY OFF - NO LASER LIGHT ***
+KEYS: OFF   |   E-STOP: PRESSED IN   |   USB CABLE: PLUGGED IN
+CUBE: USB SIMULATOR (NO USB)   |   SOFTWARE: LASER ON at 15%
+LIGHT EXPECTED RIGHT NOW: NO
+RAMP   |   Pop-up 27 of 32   |   about 2 min left
+----------------------------------------------
+
+Software cap is 15%. Is the LaserCube still dark?
+
+YES = done / yes.     NO = STOP (instant blackout).
+
+[28] LaserCube first light [DRY RUN] - pop-up 28 of 32  (sfx: arming_riser)
+*** DRY RUN - KEYS STAY OFF - NO LASER LIGHT ***
+KEYS: OFF   |   E-STOP: PRESSED IN   |   USB CABLE: PLUGGED IN
+CUBE: USB SIMULATOR (NO USB)   |   SOFTWARE: LASER ON at 15%
+LIGHT EXPECTED RIGHT NOW: NO
+RAMP   |   Pop-up 28 of 32   |   about 2 min left
+----------------------------------------------
+
+BRIGHTNESS (dry): click YES to raise the software cap to 20%. Keys stay OFF.
+
+YES = done / yes.     NO = STOP (instant blackout).
+
+[29] LaserCube first light [DRY RUN] - pop-up 29 of 32  (sfx: pass_chord)
+*** DRY RUN - KEYS STAY OFF - NO LASER LIGHT ***
+KEYS: OFF   |   E-STOP: PRESSED IN   |   USB CABLE: PLUGGED IN
+CUBE: USB SIMULATOR (NO USB)   |   SOFTWARE: LASER ON at 20%
+LIGHT EXPECTED RIGHT NOW: NO
+RAMP   |   Pop-up 29 of 32   |   about 2 min left
+----------------------------------------------
+
+Software cap is 20%. Is the LaserCube still dark?
+
+YES = done / yes.     NO = STOP (instant blackout).
+
+[30] LaserCube first light [DRY RUN] - pop-up 30 of 32  (sfx: arming_riser)
+*** DRY RUN - KEYS STAY OFF - NO LASER LIGHT ***
+KEYS: OFF   |   E-STOP: PRESSED IN   |   USB CABLE: PLUGGED IN
+CUBE: USB SIMULATOR (NO USB)   |   SOFTWARE: LASER ON at 20%
+LIGHT EXPECTED RIGHT NOW: NO
+RAMP   |   Pop-up 30 of 32   |   about 1 min left
+----------------------------------------------
+
+BRIGHTNESS (dry): click YES to raise the software cap to 25%. Keys stay OFF.
+
+YES = done / yes.     NO = STOP (instant blackout).
+
+[31] LaserCube first light [DRY RUN] - pop-up 31 of 32  (sfx: pass_chord)
+*** DRY RUN - KEYS STAY OFF - NO LASER LIGHT ***
+KEYS: OFF   |   E-STOP: PRESSED IN   |   USB CABLE: PLUGGED IN
+CUBE: USB SIMULATOR (NO USB)   |   SOFTWARE: LASER ON at 25%
+LIGHT EXPECTED RIGHT NOW: NO
+RAMP   |   Pop-up 31 of 32   |   about 1 min left
+----------------------------------------------
+
+Software cap is 25%. Is the LaserCube still dark?
+
+YES = done / yes.     NO = STOP (instant blackout).
+
+[32] LaserCube first light [DRY RUN] - pop-up 32 of 32  (sfx: first_light_drop)
+*** DRY RUN - KEYS STAY OFF - NO LASER LIGHT ***
+KEYS: OFF   |   E-STOP: PRESSED IN   |   USB CABLE: PLUGGED IN
+CUBE: USB SIMULATOR (NO USB)   |   SOFTWARE: NOT RUNNING
+LIGHT EXPECTED RIGHT NOW: NO
+RAMP   |   Pop-up 32 of 32   |   about 1 min left
+----------------------------------------------
+
+TEST COMPLETE. All steps answered YES (max brightness 25%). Thank you, Nick!
+
+The laser is blacked out and the software is disconnected.
+
+Now: turn BOTH keys OFF and press the E-stop in. Click OK when done.
+

@@ -1,0 +1,28 @@
+PASS  Esc blacks out with Burn SVG textarea focused  (laser_on -> disarmed in 14 ms)
+PASS  Esc blacks out with speed slider focused  (laser_on -> disarmed in 15 ms)
+PASS  Esc blacks out with spectrum select focused  (laser_on -> disarmed in 9 ms)
+PASS  Esc blacks out with Burn tab button focused  (laser_on -> disarmed in 5 ms)
+PASS  Space still types inside the SVG textarea  (value="a b")
+PASS  Space blacks out with a slider focused
+PASS  Numbered .svg sequence loads as 3 frames  (seq_1.svg … seq_10.svg (3 files), 501 pts max)
+PASS  Play Clip enabled once loaded
+PASS  Play Clip selects the Clip Player cue  (pattern=clip cue=10)
+PASS  Sequence advances through all frames at 5 fps  (frames seen 0,1,2)
+PASS  Clip frames reach the post-filter preview while LASER ON  (494 lit of 500)
+PASS  .ild file loads all frames  (demo.ild [DEMO])
+PASS  Bad .ild is rejected and the last clip stays loaded  (Clip rejected: bad.ild: ILDA file contained no frames)
+PASS  OSC /lasercube/cue/10 plays the clip  (cue=10)
+PASS  No page scroll at 1440x900  ({"sh":900,"ch":900,"sw":1440,"cw":1440})
+PASS  No page scroll at 375x812  ({"sh":812,"ch":812,"sw":375,"cw":375})
+PASS  No page scroll at 2560x720  ({"sh":720,"ch":720,"sw":2560,"cw":2560})
+PASS  Start Burn button disabled with gate on but no framing
+PASS  API start refused without framing  (status=idle event="Start refused: run the Framing preview with LASER ON for at least 2 s first")
+PASS  Framing while DISARMED does not unlock Start  (framing_secs=0.00)
+PASS  Framing with LASER ON for 2 s unlocks Start  (framing_secs=2.01)
+PASS  UI sends passes and cooldown  (passes=2 cooldown=0.5)
+PASS  Passes run 1 -> cooldown -> 2 -> completed  (running:1 > cooldown:1 > running:2 > completed:2 in 8.3 s)
+PASS  Job status shows completed passes  (completed · 2/2 passes)
+PASS  Slow burn running  (points=385030)
+PASS  Watchdog disarms within 1.5 s of the last heartbeat during a heavy burn  (1398 ms after the tab closed (last heartbeat was 0-250 ms earlier))
+
+26/26 UI checks passed

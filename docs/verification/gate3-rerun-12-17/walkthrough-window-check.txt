@@ -1,0 +1,15 @@
+PASS  dry-run banner  (DRY RUN - KEYS STAY OFF - NO LASER LIGHT)
+PASS  keys shown OFF
+PASS  no page scroll
+PASS  engine LASER ON at pop-up 9  (laser_on)
+PASS  border amber, not red, in a dry run
+PASS  software shown LASER ON
+PASS  Space posted the blackout straight to the engine
+PASS  closing prompt is OK only
+PASS  run stopped with exit 2  (2)
+PASS  engine disarmed right after the No
+PASS  stop reason recorded  (Stopped: first light looked wrong)
+PASS  page shows STOPPED, not RUNNER LOST
+PASS  page shows RUNNER LOST
+PASS  engine disarmed after runner crash  (disarmed)
+All checks passed
