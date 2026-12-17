@@ -545,6 +545,16 @@ impl SafetyFilter {
         };
         let max_dwell_pts = ((dwell_ms / 1000.0) * pps.max(MIN_PPS) as f32).ceil() as u32;
         let r2 = cfg.dwell_radius * cfg.dwell_radius;
+        // Show static-beam guard (T34): in Show, a blanked point only ends a dwell
+        // when the beam has actually moved off the spot. Otherwise a stalled frame
+        // that flickers lit / blank on one coordinate (or is partly masked there)
+        // would restart the count every gap and never be caught. A running Burn
+        // job keeps the old reset, because a closed path resumes on the same
+        // spot after each cooldown.
+        let show_guard = self.shared.burn_motion().is_none();
+        let parked = |anchor: Option<(f32, f32)>, x: f32, y: f32| {
+            anchor.is_some_and(|(ax, ay)| (x - ax) * (x - ax) + (y - ay) * (y - ay) <= r2)
+        };
         let mut clipped = 0u64;
         let mut keep_out_hits = 0u64;
         let mut dwell_blanked = 0u64;
@@ -572,8 +582,10 @@ impl SafetyFilter {
                     clipped += 1;
                 }
                 *p = LaserPoint::blanked(cx, cy);
-                self.dwell_anchor = None;
-                self.dwell_points = 0;
+                if !(show_guard && parked(self.dwell_anchor, cx, cy)) {
+                    self.dwell_anchor = None;
+                    self.dwell_points = 0;
+                }
                 continue;
             }
 
@@ -583,8 +595,10 @@ impl SafetyFilter {
                     keep_out_hits += 1;
                 }
                 *p = LaserPoint::blanked(p.x, p.y);
-                self.dwell_anchor = None;
-                self.dwell_points = 0;
+                if !(show_guard && parked(self.dwell_anchor, p.x, p.y)) {
+                    self.dwell_anchor = None;
+                    self.dwell_points = 0;
+                }
                 continue;
             }
 
@@ -626,7 +640,7 @@ impl SafetyFilter {
                         self.dwell_points = 1;
                     }
                 }
-            } else {
+            } else if !(cfg.dwell_guard_enabled && show_guard && parked(self.dwell_anchor, p.x, p.y)) {
                 self.dwell_anchor = None;
                 self.dwell_points = 0;
             }
@@ -875,6 +889,115 @@ mod tests {
         assert_eq!(shared.telemetry().dwell_blanked_points, 5);
     }
 
+    fn show_shared() -> SharedSafety {
+        let shared = SharedSafety::new(SafetyConfig {
+            brightness_cap: 1.0,
+            ..SafetyConfig::default()
+        });
+        shared.set_output_state(OutputState::LaserOn);
+        shared
+    }
+
+    /// A stalled Show frame: one coordinate, lit every `period`-th point, blank otherwise.
+    fn flicker_frame(x: f32, y: f32, n: usize, period: usize) -> Vec<LaserPoint> {
+        (0..n)
+            .map(|i| if i % period == 0 { white(x, y) } else { LaserPoint::blanked(x, y) })
+            .collect()
+    }
+
+    #[test]
+    fn show_static_beam_guard_blanks_a_flickering_stalled_frame() {
+        // 50% and 20% duty on one spot: the old reset-on-blank guard let all of it through.
+        for period in [2usize, 5] {
+            let shared = show_shared();
+            let mut filter = SafetyFilter::new(shared.clone());
+            let max_lit = (0.010 * 25_000.0_f32).ceil() as usize; // default 10 ms of lit points
+            let mut lit_total = 0;
+            for _ in 0..20 {
+                let mut pts = flicker_frame(0.2, -0.1, 500, period);
+                filter.apply(&mut pts, 25_000);
+                lit_total += lit_count(&pts);
+            }
+            assert!(lit_total <= max_lit, "period {period}: {lit_total} lit points on one spot");
+            assert!(shared.telemetry().dwell_blanked_points > 0);
+        }
+    }
+
+    #[test]
+    fn show_static_beam_guard_catches_a_spot_split_by_a_keep_out_mask_edge() {
+        // Half the stalled points fall inside a keep-out mask a hair away: still one spot.
+        let shared = SharedSafety::new(SafetyConfig {
+            brightness_cap: 1.0,
+            keep_out_masks: vec![ZoneRect { label: "edge".into(), x_min: 0.201, x_max: 0.3, y_min: -0.2, y_max: 0.0 }],
+            ..SafetyConfig::default()
+        });
+        shared.set_output_state(OutputState::LaserOn);
+        let mut filter = SafetyFilter::new(shared.clone());
+        let mut pts: Vec<LaserPoint> =
+            (0..2_000).map(|i| white(if i % 2 == 0 { 0.2 } else { 0.205 }, -0.1)).collect();
+        filter.apply(&mut pts, 25_000);
+        assert!(lit_count(&pts) <= 251, "lit={}", lit_count(&pts));
+    }
+
+    #[test]
+    fn show_static_beam_guard_recovers_when_the_beam_moves() {
+        let shared = show_shared();
+        let mut filter = SafetyFilter::new(shared.clone());
+        let mut stalled = flicker_frame(0.0, 0.0, 2_000, 2);
+        filter.apply(&mut stalled, 25_000);
+        assert!(!is_lit(stalled.last().unwrap()) && !is_lit(&stalled[1_998]));
+        // A blank jump far away, then normal motion: lit again at once.
+        let mut moving = vec![LaserPoint::blanked(-0.4, 0.0)];
+        moving.extend(sweep(-0.4, 20.0, 0.01, 25_000));
+        filter.apply(&mut moving, 25_000);
+        assert!(moving[1..].iter().all(is_lit), "beam stayed blanked after moving");
+        // Coming back to the old spot starts a fresh count, it is not still blanked.
+        let mut back = vec![white(0.0, 0.0)];
+        filter.apply(&mut back, 25_000);
+        assert!(is_lit(&back[0]));
+    }
+
+    #[test]
+    fn show_static_beam_guard_never_blanks_the_built_in_cues() {
+        use crate::patterns::{generate_pattern, PatternKind};
+        for kind in [
+            PatternKind::TestGrid,
+            PatternKind::Circle,
+            PatternKind::HorizonFan,
+            PatternKind::Tunnel,
+            PatternKind::LiquidSheet,
+            PatternKind::Polygon,
+            PatternKind::RgbBars,
+            PatternKind::VectorText,
+            PatternKind::IldaTest,
+        ] {
+            let shared = show_shared();
+            let mut filter = SafetyFilter::new(shared.clone());
+            let (mut total, mut phase) = (0usize, 0.0f32);
+            while total < 25_000 {
+                let mut pts = generate_pattern(kind, phase);
+                total += pts.len();
+                filter.apply(&mut pts, 25_000);
+                phase += 0.02;
+            }
+            assert_eq!(shared.telemetry().dwell_blanked_points, 0, "{kind:?} was blanked");
+        }
+    }
+
+    #[test]
+    fn burn_job_keeps_the_reset_on_blank_dwell() {
+        // A closed burn path resumes on the same spot after a cooldown; the Show
+        // rule would add the two visits together and blank a good pass.
+        let shared = burn_shared();
+        shared.set_burn_motion(Some(0.15));
+        let mut filter = SafetyFilter::new(shared.clone());
+        let mut pts = sweep(0.0, 0.15, 0.1, 25_000);
+        pts.extend((0..100).map(|_| LaserPoint::blanked(0.015, 0.0)));
+        pts.extend(sweep(0.0, 0.15, 0.1, 25_000));
+        filter.apply(&mut pts, 25_000);
+        assert_eq!(shared.telemetry().dwell_blanked_points, 0);
+    }
+
     /// Points moving along +X at `speed` units/s, sampled at `pps`.
     fn sweep(x0: f32, speed: f32, secs: f32, pps: u32) -> Vec<LaserPoint> {
         let n = (secs * pps as f32) as usize;
@@ -1093,3 +1216,4 @@ mod tests {
         assert_eq!(clean.b, ChannelBalance { min: 0.05, max: 0.05, gamma: COLOR_GAMMA_MAX });
     }
 }
+
