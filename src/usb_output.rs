@@ -87,12 +87,71 @@ pub trait LaserCubeTransport: Send {
 /// the same USB handle with no dual-handle contention on Windows/libusbK or macOS.
 struct RealLaserCubeTransport {
     stream: LaserCubeStream<rusb::DeviceHandle<rusb::Context>>,
+    /// USB listen mode: last time the cube's status was read back and logged.
+    last_diag: Option<std::time::Instant>,
+    frames: u64,
+    samples: u64,
 }
 
 impl RealLaserCubeTransport {
     fn open(device: rusb::Device<rusb::Context>) -> Result<Self, TransportError> {
         let stream = LaserCubeStream::open(device).map_err(classify_usb_error)?;
-        Ok(Self { stream })
+        Ok(Self { stream, last_diag: None, frames: 0, samples: 0 })
+    }
+
+    /// USB listen mode: about once a second while streaming, read back what the cube reports
+    /// (output flag, DAC rate, ring-buffer fill, DAC value range) and summarise the samples we
+    /// just sent (how many are lit, peak R/G/B bytes, first samples raw). Read-only; a failed
+    /// read-back is logged and never affects output.
+    fn listen(&mut self, samples: &[LaserCubeUsbSample], rate: u32) {
+        let due = self
+            .last_diag
+            .map_or(true, |t| t.elapsed() >= std::time::Duration::from_millis(1000));
+        if !due {
+            return;
+        }
+        self.last_diag = Some(std::time::Instant::now());
+        let lit = samples
+            .iter()
+            .filter(|s| s.red() > 0 || s.green() > 0 || s.blue() > 0)
+            .count();
+        let (mut r, mut g, mut b) = (0u8, 0u8, 0u8);
+        for s in samples {
+            r = r.max(s.red());
+            g = g.max(s.green());
+            b = b.max(s.blue());
+        }
+        let first: Vec<String> = samples
+            .iter()
+            .filter(|s| s.red() > 0 || s.green() > 0 || s.blue() > 0)
+            .take(3)
+            .map(|s| format!("{:02x?}", s.to_bytes()))
+            .collect();
+        let dev = match self.stream.refresh_device_info() {
+            Ok(()) => {
+                let i = self.stream.info();
+                format!(
+                    "cube: output={} rate={} ring_free={}/{} dac_value={}..{} fw={}.{}",
+                    i.output_enabled,
+                    i.current_rate,
+                    i.ringbuffer_free_space,
+                    i.ringbuffer_capacity,
+                    i.min_dac_value,
+                    i.max_dac_value,
+                    i.firmware_version.major,
+                    i.firmware_version.minor
+                )
+            }
+            Err(e) => format!("cube read-back failed: {e}"),
+        };
+        log::info!(
+            "USB LISTEN frames={} samples={} last_frame={} lit={} peak_rgb=({r},{g},{b}) pps={rate} | {dev} | first_lit_raw={}",
+            self.frames,
+            self.samples,
+            samples.len(),
+            lit,
+            if first.is_empty() { "none".to_string() } else { first.join(" ") }
+        );
     }
 }
 
@@ -140,9 +199,14 @@ impl LaserCubeTransport for RealLaserCubeTransport {
         samples: &[LaserCubeUsbSample],
         pps: u32,
     ) -> Result<u32, TransportError> {
-        self.stream
+        let rate = self
+            .stream
             .write_frame(samples, pps)
-            .map_err(classify_write_error)
+            .map_err(classify_write_error)?;
+        self.frames += 1;
+        self.samples += samples.len() as u64;
+        self.listen(samples, rate);
+        Ok(rate)
     }
 
     fn clear_ringbuffer(&mut self) -> Result<(), TransportError> {
@@ -949,6 +1013,40 @@ mod tests {
         assert!(!mgr.status().connected);
     }
 
+    /// No-light investigation: with LASER ON at a 30% cap, a lit test grid sent through the
+    /// FrameSession must reach the transport as lit samples (non-zero R/G/B bytes).
+    #[test]
+    fn laser_on_test_grid_reaches_transport_lit() {
+        let (transport, state) = MockTransport::new(false, false);
+        let safety = SharedSafety::default();
+        safety.set_dimmer(0.30);
+        let mut mgr = UsbOutputManager::new(true, safety.clone());
+        let backend = VerifiedLaserCubeBackend::with_opener(
+            Box::new(move || Ok(Box::new(transport) as Box<dyn LaserCubeTransport>)),
+            safety.clone(),
+            mgr.disconnected_flag.clone(),
+            mgr.shared_error.clone(),
+        );
+        mgr.connect_with_backend("mock-lc".into(), "Mock".into(), backend, 25_000)
+            .expect("connect");
+        safety.set_armed(true);
+        mgr.arm().expect("arm");
+        safety.set_output_state(OutputState::LaserOn);
+        let grid = crate::patterns::generate_pattern(crate::patterns::PatternKind::TestGrid, 0.0);
+        assert!(grid.iter().any(crate::safety::is_lit), "pattern itself has lit points");
+        for _ in 0..40 {
+            mgr.send_frame(grid.clone());
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let (lit, total) = {
+            let s = state.lock().unwrap();
+            (s.samples.iter().filter(|x| x.red() > 0 || x.green() > 0 || x.blue() > 0).count(), s.samples.len())
+        };
+        mgr.disconnect();
+        assert!(total > 0, "nothing written");
+        assert!(lit > 0, "LASER ON at 30% wrote {total} samples, none lit");
+    }
+
     // --- LASER ON arm-failure path (server::AppState::laser_on) ---
 
     use crate::safety::OutputState;
@@ -992,6 +1090,32 @@ mod tests {
             .expect("mock connect");
         assert!(usb.status().connected);
         mock
+    }
+
+    /// No-light investigation, full server path: AppState LASER ON with the test grid at 30%,
+    /// driven by feeder_tick like the live engine, must write lit samples to the transport.
+    #[test]
+    fn feeder_laser_on_test_grid_writes_lit_samples() {
+        let state = AppState::new(true, 0);
+        let mock = connect_mock(&state);
+        state.safety.set_dimmer(0.30);
+        state.inner.lock().unwrap().pattern = crate::patterns::PatternKind::TestGrid;
+        state.safety.set_armed(true);
+        state.safety.set_output_state(OutputState::Armed);
+        laser_on_must_return(&state);
+        assert_eq!(state.safety.output_state(), OutputState::LaserOn);
+        for _ in 0..60 {
+            state.touch_heartbeat();
+            state.feeder_tick();
+            std::thread::sleep(Duration::from_millis(8));
+        }
+        let (lit, total) = {
+            let s = mock.lock().unwrap();
+            (s.samples.iter().filter(|x| x.red() > 0 || x.green() > 0 || x.blue() > 0).count(), s.samples.len())
+        };
+        state.usb.lock().unwrap().disconnect();
+        assert!(total > 0, "nothing written");
+        assert!(lit > 0, "feeder LASER ON at 30% wrote {total} samples, none lit");
     }
 
     #[test]
