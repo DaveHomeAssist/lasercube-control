@@ -377,6 +377,20 @@ impl FifoBackend for VerifiedLaserCubeBackend {
     }
 }
 
+/// The frame sent whenever output must be dark: one blanked point at the
+/// origin.
+///
+/// Never send an empty `Frame` to the `FrameSession`. laser-dac 0.14's
+/// `PresentationEngine::fill_chunk` returns idle-blank early when the current
+/// drawable is empty and only promotes a pending frame at a seam of a
+/// non-empty drawable, so once an empty frame becomes current every later
+/// frame stays pending forever and the cube receives only black samples.
+/// A one-point blanked frame has a seam on every point, so the next real
+/// frame is picked up immediately.
+fn blank_frame() -> Frame {
+    Frame::new(vec![LaserPoint::blanked(0.0, 0.0)])
+}
+
 pub struct UsbOutputManager {
     allowed: bool,
     safety: SharedSafety,
@@ -543,7 +557,7 @@ impl UsbOutputManager {
 
         // Explicitly ensure hardware session starts disarmed and blanked.
         let _ = session.control().disarm();
-        session.send_frame(Frame::new(vec![]));
+        session.send_frame(blank_frame());
 
         let hw_max = info.caps.pps_max;
         let final_pps = self.safety.config().clamp_pps(clamped_pps, Some(hw_max));
@@ -570,7 +584,7 @@ impl UsbOutputManager {
     pub fn disconnect(&mut self) {
         self.safety.disarm();
         if let Some(active) = self.session.take() {
-            active.session.send_frame(Frame::new(vec![]));
+            active.session.send_frame(blank_frame());
             let _ = active.session.control().disarm();
             let _ = active.session.control().stop();
             let _ = active.session.join();
@@ -601,7 +615,7 @@ impl UsbOutputManager {
     pub fn disarm(&mut self) {
         self.safety.disarm();
         if let Some(active) = &self.session {
-            active.session.send_frame(Frame::new(vec![]));
+            active.session.send_frame(blank_frame());
             let _ = active.session.control().disarm();
         }
     }
@@ -619,9 +633,16 @@ impl UsbOutputManager {
         clamped
     }
 
+    /// Queue a frame for output. An empty `points` is sent as a blanked
+    /// frame (see `blank_frame`).
     pub fn send_frame(&self, points: Vec<LaserPoint>) {
         if let Some(active) = &self.session {
-            active.session.send_frame(Frame::new(points));
+            let frame = if points.is_empty() {
+                blank_frame()
+            } else {
+                Frame::new(points)
+            };
+            active.session.send_frame(frame);
         }
     }
 }
@@ -653,6 +674,8 @@ mod tests {
         /// When true, every data write fails fatally (simulated unplug).
         fail_writes: bool,
         ops: Vec<MockOp>,
+        /// Every LaserCube USB sample written to the data endpoint, in order.
+        samples: Vec<LaserCubeUsbSample>,
     }
 
     struct MockTransport {
@@ -666,6 +689,7 @@ mod tests {
                 stuck_output_high,
                 fail_writes: false,
                 ops: Vec::new(),
+                samples: Vec::new(),
             }));
             (
                 Self {
@@ -706,14 +730,16 @@ mod tests {
 
         fn write_frame(
             &mut self,
-            _samples: &[LaserCubeUsbSample],
+            samples: &[LaserCubeUsbSample],
             pps: u32,
         ) -> Result<u32, TransportError> {
-            if self.state.lock().unwrap().fail_writes {
+            let mut s = self.state.lock().unwrap();
+            if s.fail_writes {
                 return Err(TransportError::Fatal(
                     "mock: LaserCube unplugged mid-write".to_string(),
                 ));
             }
+            s.samples.extend_from_slice(samples);
             Ok(pps.min(64_000))
         }
 
@@ -1053,5 +1079,98 @@ mod tests {
         let state = AppState::new(false, 0);
         laser_on_must_return(&state);
         assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+    }
+
+    // --- Server feeder -> USB sample path (black-samples regression) ---
+
+    fn sample_is_lit(s: &LaserCubeUsbSample) -> bool {
+        s.red() > 0 || s.green() > 0 || s.blue() > 0
+    }
+
+    /// Drives the real server path: AppState with USB allowed + mock transport,
+    /// ARM, LASER ON, dimmer 30%, then the 60 Hz feeder for several ticks, and
+    /// checks that lit samples actually reach the USB data endpoint.
+    fn run_feeder(state: &AppState, ticks: usize) {
+        for _ in 0..ticks {
+            state.touch_heartbeat();
+            state.feeder_tick();
+            std::thread::sleep(Duration::from_millis(16));
+        }
+    }
+
+    /// (total samples written, lit samples written) since the last clear.
+    fn written(mock: &Arc<Mutex<MockState>>) -> (usize, usize) {
+        let st = mock.lock().unwrap();
+        let lit = st.samples.iter().filter(|s| sample_is_lit(s)).count();
+        (st.samples.len(), lit)
+    }
+
+    /// ARM, feeder blanks while ARMED, LASER ON, dimmer 30%: lit samples
+    /// must reach the USB data endpoint, and none may be lit before LASER ON.
+    #[test]
+    fn feeder_with_laser_on_writes_lit_samples_to_usb() {
+        let state = AppState::new(true, 0);
+        let mock = connect_mock(&state);
+        state.safety.set_dimmer(0.1);
+
+        state.safety.set_output_state(OutputState::Armed);
+        run_feeder(&state, 5);
+        let (_, armed_lit) = written(&mock);
+        assert_eq!(armed_lit, 0, "ARMED (not LASER ON) wrote {armed_lit} lit samples");
+
+        laser_on_must_return(&state);
+        assert_eq!(state.safety.output_state(), OutputState::LaserOn);
+        state.safety.set_dimmer(0.3);
+        mock.lock().unwrap().samples.clear();
+        run_feeder(&state, 30);
+
+        let (total, lit) = written(&mock);
+        state.blackout(None);
+        assert!(total > 0, "feeder wrote no samples at all");
+        assert!(lit > 0, "LASER ON at 30% dimmer wrote {total} samples, all black");
+    }
+
+    /// Blackout sends a blank frame; a later ARM + LASER ON must light again.
+    #[test]
+    fn feeder_relights_after_blackout_and_rearm() {
+        let state = AppState::new(true, 0);
+        let mock = connect_mock(&state);
+
+        state.safety.set_output_state(OutputState::Armed);
+        laser_on_must_return(&state);
+        run_feeder(&state, 5);
+        state.blackout(None);
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+        run_feeder(&state, 5);
+        mock.lock().unwrap().samples.clear();
+        run_feeder(&state, 5);
+        assert_eq!(written(&mock).1, 0, "DISARMED must write only black samples");
+
+        state.safety.set_output_state(OutputState::Armed);
+        laser_on_must_return(&state);
+        state.safety.set_dimmer(0.3);
+        mock.lock().unwrap().samples.clear();
+        run_feeder(&state, 30);
+        let (total, lit) = written(&mock);
+        state.blackout(None);
+        assert!(lit > 0, "re-armed LASER ON wrote {total} samples, all black");
+    }
+
+    /// Engine-level guard: a frame sent after a blank one must be promoted.
+    #[test]
+    fn frame_after_blank_frame_is_not_stuck_pending() {
+        let state = AppState::new(true, 0);
+        let mock = connect_mock(&state);
+        state.safety.set_output_state(OutputState::Armed);
+        laser_on_must_return(&state);
+        mock.lock().unwrap().samples.clear();
+        state.usb.lock().unwrap().send_frame(vec![
+            LaserPoint::new(0.1, 0.1, 65535, 0, 0, 65535),
+            LaserPoint::new(0.2, 0.1, 65535, 0, 0, 65535),
+        ]);
+        std::thread::sleep(Duration::from_millis(100));
+        let (total, lit) = written(&mock);
+        state.blackout(None);
+        assert!(lit > 0, "single frame after connect wrote {total} samples, all black");
     }
 }
