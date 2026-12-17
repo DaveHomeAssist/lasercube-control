@@ -182,3 +182,106 @@ fn lost_timecode_holds_current_cue_and_logs_it() {
         "expected timecode loss event in log"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn mtc_virtual_midir_port_fires_show_cues_and_loss_holds_cue() {
+    use lasercube_control::cues::default_cue_pads;
+    use lasercube_control::events::EventSource;
+    use lasercube_control::safety::SafetyConfig;
+    use lasercube_control::showfile::{ShowFile, FORMAT, VERSION};
+    use lasercube_control::timecode::spawn_mtc_listener;
+    use midir::os::unix::VirtualOutput;
+    use std::time::{Duration, Instant};
+
+    let state = AppState::with_camera(false, 0, Box::new(NoCamera));
+    // Load timecode cue stack from a .lcc ShowFile.
+    let show = ShowFile {
+        format: FORMAT.to_string(),
+        version: VERSION,
+        name: "mtc-live-test".to_string(),
+        saved_utc: "2026-12-17T17:40:00Z".to_string(),
+        cues: default_cue_pads(),
+        active_cue: 1,
+        pps: 25_000,
+        safety: SafetyConfig::default(),
+        midi_mappings: Vec::new(),
+        timecode_cues: vec![
+            TimecodeCueEntry {
+                start_ms: 500, // 00:00:00:15
+                cue_id: 2,
+                crossfade_ms: 100,
+            },
+            TimecodeCueEntry {
+                start_ms: 1_000, // 00:00:01:00
+                cue_id: 5,
+                crossfade_ms: 0,
+            },
+        ],
+    };
+    state.load_show(EventSource::Ui, show).expect("load show with timecode_cues");
+    assert_eq!(state.inputs_snapshot().timecode.cue_count, 2);
+
+    let port_name = format!("LaserCube MTC Test {}", std::process::id());
+    let midi_out = midir::MidiOutput::new("mtc-test-out").expect("midi out");
+    let mut conn = midi_out
+        .create_virtual(&port_name)
+        .expect("create virtual MTC port");
+
+    let _handle = spawn_mtc_listener(state.clone(), port_name.clone());
+
+    // Wait for spawn_mtc_listener to connect to the virtual port.
+    let connect_deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < connect_deadline {
+        let evs = state.events.lock().unwrap().since(0);
+        if evs.iter().any(|e| e.kind == "timecode" && e.message.contains("MTC connected")) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+
+    // Stream 30 fps MTC Quarter-Frame bytes from 00:00:00:00 through 00:00:01:06.
+    let mut frame_idx = 0u32;
+    while frame_idx < 36 {
+        let tc = Timecode::new(0, 0, (frame_idx / 30) as u8, (frame_idx % 30) as u8, TimecodeFps::Fps30);
+        for msg in encode_mtc_quarter_frames(tc) {
+            conn.send(&msg).expect("send MTC QF");
+            std::thread::sleep(Duration::from_millis(4));
+        }
+        frame_idx += 2;
+    }
+
+    // Wait briefly for callbacks to settle, then verify Cue 5 fired and output stayed DISARMED.
+    let cue_deadline = Instant::now() + Duration::from_secs(2);
+    while state.inner.lock().unwrap().active_cue != 5 && Instant::now() < cue_deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(state.inner.lock().unwrap().active_cue, 5);
+    assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+    let snap_live = state.inputs_snapshot().timecode;
+    assert!(snap_live.enabled);
+    assert_eq!(snap_live.active_cue_id, Some(5));
+    assert!(snap_live.signal_age_ms.is_some());
+    assert!(!snap_live.lost);
+
+    // Stop MTC stream (drop virtual port), wait > TIMECODE_LOSS_MS, tick feeder:
+    // Cue 5 must stay held and exactly one Lost event must be logged.
+    drop(conn);
+    std::thread::sleep(Duration::from_millis(TIMECODE_LOSS_MS + 100));
+    state.feeder_tick();
+    state.feeder_tick();
+
+    assert_eq!(state.inner.lock().unwrap().active_cue, 5);
+    let snap_lost = state.inputs_snapshot().timecode;
+    assert!(snap_lost.lost);
+    assert_eq!(snap_lost.active_cue_id, Some(5));
+    let loss_logs: Vec<_> = state
+        .events
+        .lock()
+        .unwrap()
+        .since(0)
+        .into_iter()
+        .filter(|e| e.kind == "timecode" && e.message.contains("holding Cue 5"))
+        .collect();
+    assert_eq!(loss_logs.len(), 1, "expected exactly one timecode-lost log entry");
+}

@@ -11,6 +11,7 @@
 use crate::cues::CuePad;
 use crate::midi::{MidiMapping, MAX_MIDI_MAPPINGS};
 use crate::safety::SafetyConfig;
+use crate::timecode::{TimecodeCueEntry, MAX_TIMECODE_CUES};
 use serde::{Deserialize, Serialize};
 
 pub const FORMAT: &str = "lasercube-show";
@@ -36,6 +37,9 @@ pub struct ShowFile {
     /// Optional v1.5 MIDI learn mappings saved alongside the show.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub midi_mappings: Vec<MidiMapping>,
+    /// Optional v2.0 timecode cue stack saved alongside the show.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub timecode_cues: Vec<TimecodeCueEntry>,
 }
 
 impl ShowFile {
@@ -84,6 +88,18 @@ impl ShowFile {
             validated_midi.push(m.validated()?);
         }
         self.midi_mappings = validated_midi;
+        if self.timecode_cues.len() > MAX_TIMECODE_CUES {
+            return Err(format!(
+                "show file has {} timecode cues (max {MAX_TIMECODE_CUES})",
+                self.timecode_cues.len()
+            ));
+        }
+        for tc in &self.timecode_cues {
+            if tc.cue_id == 0 || tc.cue_id > 999 {
+                return Err(format!("timecode cue id {} is outside 1..999", tc.cue_id));
+            }
+        }
+        self.timecode_cues.sort_by_key(|c| c.start_ms);
         Ok(self)
     }
 
@@ -118,6 +134,7 @@ mod tests {
             pps: 25_000,
             safety: SafetyConfig::default(),
             midi_mappings: Vec::new(),
+            timecode_cues: Vec::new(),
         }
     }
 

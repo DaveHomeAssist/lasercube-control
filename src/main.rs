@@ -1,4 +1,4 @@
-use lasercube_control::{dmx, midi, pause, probe, server, walkthrough};
+use lasercube_control::{dmx, midi, pause, probe, server, timecode, walkthrough};
 
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
@@ -65,6 +65,12 @@ enum Command {
         /// Enable v2.0 multi-DAC routing through DacRouter (off by default).
         #[arg(long = "multi-dac", default_value_t = false)]
         multi_dac: bool,
+        /// Optional v2.0 timecode input mode (`mtc` or `osc`, off by default). Never arms.
+        #[arg(long = "timecode", value_enum)]
+        timecode_mode: Option<timecode::TimecodeMode>,
+        /// MIDI input port name (or substring) for `--timecode mtc` (defaults to `--midi-port`).
+        #[arg(long = "timecode-port", value_name = "NAME")]
+        timecode_port: Option<String>,
     },
     /// Set, clear or show the structured PAUSE state (PAUSE.json: paused, set_at, set_by; no reason)
     Pause {
@@ -116,6 +122,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             audio,
             audio_device,
             multi_dac,
+            timecode_mode,
+            timecode_port,
         } => {
             let dmx_cfg = match dmx {
                 Some(protocol) => {
@@ -148,6 +156,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 audio,
                 audio_device,
                 multi_dac,
+                timecode_mode,
+                timecode_port,
             )
         }
         Command::Walkthrough { cmd } => std::process::exit(walkthrough::run_cli(cmd)),

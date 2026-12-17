@@ -11,10 +11,20 @@
 use crate::events::EventSource;
 use crate::server::AppState;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+use std::time::Duration;
 
 /// If no timecode frame arrives for this long, emit a one-shot Lost event and
 /// hold the current cue.
 pub const TIMECODE_LOSS_MS: u64 = 1_000;
+pub const MAX_TIMECODE_CUES: usize = 256;
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, clap::ValueEnum)]
+#[serde(rename_all = "snake_case")]
+pub enum TimecodeMode {
+    Mtc,
+    Osc,
+}
 
 #[derive(Copy, Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -73,6 +83,13 @@ pub struct Timecode {
 }
 
 impl Timecode {
+    pub fn format_smpte(&self) -> String {
+        format!(
+            "{:02}:{:02}:{:02}:{:02}",
+            self.hours, self.minutes, self.seconds, self.frames
+        )
+    }
+
     pub fn new(hours: u8, minutes: u8, seconds: u8, frames: u8, fps: TimecodeFps) -> Self {
         Self {
             hours: hours.min(23),
@@ -314,6 +331,16 @@ impl TimecodeEngine {
         }
     }
 
+    pub fn cues(&self) -> &[TimecodeCueEntry] {
+        &self.cues
+    }
+
+    pub fn set_cues(&mut self, mut cues: Vec<TimecodeCueEntry>) {
+        cues.sort_by_key(|c| c.start_ms);
+        self.cues = cues;
+        self.active_index = None;
+    }
+
     pub fn active_cue_id(&self) -> Option<usize> {
         self.active_index.map(|i| self.cues[i].cue_id)
     }
@@ -403,14 +430,110 @@ impl TimecodeEngine {
 
 /// Apply timecode actions to `AppState`. Never arms, never turns LASER ON, never writes `SafetyConfig`.
 pub fn apply_timecode_actions(state: &AppState, actions: &[TimecodeAction]) {
+    let now = crate::live::now_ms();
     for action in actions {
         match action {
             TimecodeAction::FireCue { cue_id, .. } => {
+                state.inputs.lock().unwrap().timecode_last_signal_ms = Some(now);
                 state.trigger_cue_by(EventSource::Timecode, *cue_id);
             }
             TimecodeAction::Lost(msg) => {
+                state.inputs.lock().unwrap().timecode_last_loss = Some(msg.clone());
                 state.log_event(EventSource::Timecode, "timecode", msg.clone());
             }
         }
     }
+}
+
+/// Spawn a background `midir` MTC listener for `port_name` (off by default;
+/// started by `--timecode mtc`). Polls `ports()` every 2 s for hotplug.
+pub fn spawn_mtc_listener(
+    state: Arc<AppState>,
+    port_name: String,
+) -> std::thread::JoinHandle<()> {
+    {
+        let mut tc = state.timecode.lock().unwrap();
+        tc.enabled = true;
+    }
+    {
+        let mut inp = state.inputs.lock().unwrap();
+        inp.timecode_enabled = true;
+        inp.timecode_source = Some(format!("mtc:{port_name}"));
+    }
+
+    std::thread::spawn(move || {
+        let mut connected_port: Option<String> = None;
+        let mut _conn: Option<midir::MidiInputConnection<()>> = None;
+
+        loop {
+            let Ok(midi_in) = midir::MidiInput::new("lasercube-mtc-in") else {
+                std::thread::sleep(Duration::from_secs(2));
+                continue;
+            };
+            let ports = midi_in.ports();
+            let matching = ports.into_iter().find(|p| {
+                midi_in
+                    .port_name(p)
+                    .map(|n| n.contains(&port_name))
+                    .unwrap_or(false)
+            });
+
+            match (&connected_port, matching) {
+                (None, Some(port)) => {
+                    let resolved = midi_in
+                        .port_name(&port)
+                        .unwrap_or_else(|_| port_name.clone());
+                    let s = state.clone();
+                    match midi_in.connect(
+                        &port,
+                        "lasercube-mtc",
+                        move |_stamp, msg, _| {
+                            let now_ms = crate::live::now_ms();
+                            let (acts, got_tc) = {
+                                let mut tc = s.timecode.lock().unwrap();
+                                let prev = tc.last_timecode();
+                                let acts = tc.handle_mtc(msg, now_ms);
+                                let got = tc.last_timecode() != prev || !acts.is_empty();
+                                (acts, got)
+                            };
+                            if got_tc {
+                                s.inputs.lock().unwrap().timecode_last_signal_ms = Some(now_ms);
+                            }
+                            apply_timecode_actions(&s, &acts);
+                        },
+                        (),
+                    ) {
+                        Ok(c) => {
+                            {
+                                let mut inp = state.inputs.lock().unwrap();
+                                inp.timecode_enabled = true;
+                                inp.timecode_source = Some(format!("mtc:{resolved}"));
+                            }
+                            state.log_event(
+                                EventSource::Timecode,
+                                "timecode",
+                                format!("MTC connected: {resolved}"),
+                            );
+                            connected_port = Some(resolved);
+                            _conn = Some(c);
+                        }
+                        Err(e) => {
+                            log::warn!("MTC port '{resolved}' unavailable: {e}");
+                        }
+                    }
+                }
+                (Some(prev), None) => {
+                    state.log_event(
+                        EventSource::Timecode,
+                        "timecode",
+                        format!("MTC port disconnected: {prev} (holding current cue)"),
+                    );
+                    _conn = None;
+                    connected_port = None;
+                }
+                _ => {}
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    })
 }

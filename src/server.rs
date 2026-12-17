@@ -88,6 +88,8 @@ pub struct AppState {
     pub audio_cue_log: Mutex<AudioCueLogThrottle>,
     /// T120 v2.0 multi-DAC router (off by default unless `--multi-dac` is passed).
     pub multi_dac: Mutex<Option<crate::dac_router::DacRouter>>,
+    /// T122 v2.0 timecode cue-stack engine (off by default unless `--timecode` is passed).
+    pub timecode: Mutex<crate::timecode::TimecodeEngine>,
     /// How long lit data has been flowing, for the E-stop latch check.
     pub lit_clock: LitClock,
     pub inner: Mutex<EngineInner>,
@@ -199,6 +201,7 @@ impl AppState {
             inputs: Mutex::new(InputsTracker::default()),
             audio_cue_log: Mutex::new(AudioCueLogThrottle::default()),
             multi_dac: Mutex::new(None),
+            timecode: Mutex::new(crate::timecode::TimecodeEngine::new(false, Vec::new())),
             lit_clock: LitClock::default(),
             inner: Mutex::new(EngineInner {
                 op_mode: OperatorMode::Show,
@@ -260,6 +263,7 @@ impl AppState {
             pps: inner.pps,
             safety,
             midi_mappings: self.midi.lock().unwrap().mappings.clone(),
+            timecode_cues: self.timecode.lock().unwrap().cues().to_vec(),
         }
     }
 
@@ -284,6 +288,12 @@ impl AppState {
             let mut midi = self.midi.lock().unwrap();
             midi.mappings = show.midi_mappings.clone();
             midi.set_current_gain(self.safety.midi_gain());
+        }
+        {
+            self.timecode
+                .lock()
+                .unwrap()
+                .set_cues(show.timecode_cues.clone());
         }
         self.log_config_change(source, before);
         let name = if show.name.is_empty() { "untitled".to_string() } else { show.name.clone() };
@@ -701,6 +711,16 @@ impl AppState {
         let tracker = self.inputs.lock().unwrap().clone();
         let mapping_count = self.midi.lock().unwrap().mappings.len();
         let audio_snap = self.audio.snapshot();
+        let (tc_enabled, tc_str, tc_active, tc_count, tc_lost) = {
+            let tc = self.timecode.lock().unwrap();
+            (
+                tc.enabled || tracker.timecode_enabled,
+                tc.last_timecode().map(|t| t.format_smpte()),
+                tc.active_cue_id(),
+                tc.cues().len(),
+                tc.is_lost(),
+            )
+        };
         let age = |ts: Option<u64>| ts.map(|t| now.saturating_sub(t));
         InputsSnapshot {
             dmx: DmxInputSnapshot {
@@ -726,6 +746,16 @@ impl AppState {
                 bpm: audio_snap.bpm,
                 onsets: audio_snap.onset_seq,
                 last_loss_event: tracker.audio_last_loss,
+            },
+            timecode: TimecodeInputSnapshot {
+                enabled: tc_enabled,
+                source: tracker.timecode_source,
+                signal_age_ms: age(tracker.timecode_last_signal_ms),
+                timecode: tc_str,
+                active_cue_id: tc_active,
+                cue_count: tc_count,
+                lost: tc_lost,
+                last_loss_event: tracker.timecode_last_loss,
             },
         }
     }
@@ -1016,6 +1046,12 @@ impl AppState {
             }
         }
 
+        // 4c. T122 timecode loss check (holds current cue and logs once).
+        let tc_loss_acts = self.timecode.lock().unwrap().tick(crate::live::now_ms());
+        if !tc_loss_acts.is_empty() {
+            crate::timecode::apply_timecode_actions(self, &tc_loss_acts);
+        }
+
         // 5. Output.
         let has_multi_dac = self.multi_dac.lock().unwrap().is_some();
         if self.allow_usb || has_multi_dac {
@@ -1136,6 +1172,10 @@ pub struct InputsTracker {
     pub audio_source: Option<String>,
     pub audio_last_signal_ms: Option<u64>,
     pub audio_last_loss: Option<String>,
+    pub timecode_enabled: bool,
+    pub timecode_source: Option<String>,
+    pub timecode_last_signal_ms: Option<u64>,
+    pub timecode_last_loss: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -1169,10 +1209,23 @@ pub struct AudioInputSnapshot {
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct TimecodeInputSnapshot {
+    pub enabled: bool,
+    pub source: Option<String>,
+    pub signal_age_ms: Option<u64>,
+    pub timecode: Option<String>,
+    pub active_cue_id: Option<usize>,
+    pub cue_count: usize,
+    pub lost: bool,
+    pub last_loss_event: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct InputsSnapshot {
     pub dmx: DmxInputSnapshot,
     pub midi: MidiInputSnapshot,
     pub audio: AudioInputSnapshot,
+    pub timecode: TimecodeInputSnapshot,
 }
 
 #[derive(Serialize)]
@@ -1300,6 +1353,8 @@ pub fn run_server(
     audio_enabled: bool,
     audio_device: Option<String>,
     multi_dac: bool,
+    timecode_mode: Option<crate::timecode::TimecodeMode>,
+    timecode_port: Option<String>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let extra_hosts: Arc<[String]> = validate_allow_hosts(allow_usb, allow_host)?.into();
     let feedback_targets = resolve_targets(osc_feedback, osc_port)?;
@@ -1370,6 +1425,30 @@ pub fn run_server(
             state.log_event(EventSource::Dmx, "dmx", format!("DMX receiver failed to start: {e}"));
         }
     }
+    if let Some(tc_mode) = timecode_mode {
+        match tc_mode {
+            crate::timecode::TimecodeMode::Mtc => {
+                if let Some(port) = timecode_port.or_else(|| midi_port.clone()) {
+                    crate::timecode::spawn_mtc_listener(state.clone(), port);
+                } else {
+                    log::warn!("--timecode mtc requested without --timecode-port or --midi-port");
+                }
+            }
+            crate::timecode::TimecodeMode::Osc => {
+                state.timecode.lock().unwrap().enabled = true;
+                let mut inp = state.inputs.lock().unwrap();
+                inp.timecode_enabled = true;
+                inp.timecode_source = Some(format!("osc:{osc_port}"));
+                drop(inp);
+                state.log_event(
+                    EventSource::Timecode,
+                    "timecode",
+                    format!("OSC timecode enabled on /lasercube/timecode (udp {osc_port})"),
+                );
+            }
+        }
+    }
+
     if let Some(port_name) = midi_port {
         crate::midi::spawn_midi_listener(state.clone(), state.midi.clone(), port_name);
     }
@@ -1423,6 +1502,26 @@ pub fn run_server(
                     let mut last_drop_log: Option<Instant> = None;
                     let mut unlogged_drops = 0u64;
                     while let Ok((len, _)) = sock.recv_from(&mut buf) {
+                        // T122: OSC timecode on /lasercube/timecode when enabled (never arms).
+                        if timecode_mode == Some(crate::timecode::TimecodeMode::Osc) {
+                            let now_wall = crate::live::now_ms();
+                            let (tc_acts, got_tc) = {
+                                let mut tc = s.timecode.lock().unwrap();
+                                let prev = tc.last_timecode();
+                                let acts = tc.handle_osc(
+                                    &buf[..len],
+                                    crate::timecode::TimecodeFps::Fps30,
+                                    now_wall,
+                                );
+                                let got = tc.last_timecode() != prev || !acts.is_empty();
+                                (acts, got)
+                            };
+                            if got_tc {
+                                s.inputs.lock().unwrap().timecode_last_signal_ms = Some(now_wall);
+                                crate::timecode::apply_timecode_actions(&s, &tc_acts);
+                                continue;
+                            }
+                        }
                         if let Some(cmd) = decode_osc_packet(&buf[..len]) {
                             let now_ms = started.elapsed().as_millis() as u64;
                             if !limiter.allow(&cmd, now_ms) {
@@ -2594,7 +2693,7 @@ mod tests {
     #[test]
     fn run_server_refuses_allow_host_with_allow_usb_before_binding() {
         // Fails during argument validation: no USB connect, no socket bind.
-        let err = run_server(0, 0, true, &[], &["100.123.118.113:8765".to_string()], None, None, None, None, false, None, false).unwrap_err();
+        let err = run_server(0, 0, true, &[], &["100.123.118.113:8765".to_string()], None, None, None, None, false, None, false, None, None).unwrap_err();
         assert!(err.to_string().contains("cannot be combined with --allow-usb"), "{err}");
     }
 
