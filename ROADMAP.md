@@ -30,13 +30,13 @@ Build a **safety-first, cross-platform Class 4 laser show and engraving controll
 - **Reusable Operator Walkthrough Runner (`src/walkthrough/*`, `tools/walkthrough/`):** Step-file runner (`walkthrough run / plan / validate`), CDJ-style fullscreen console prompter (`--prompter window`), and non-blocking dubstep SFX cues.
 
 ### Remaining to Close v0.9
-- Complete **Gate 2B (First Light)** on Nick's PC and archive verification evidence.
-- Re-run **Checklist A** on latest `main` (`f74fb2e`), switch Nick's PC to the reusable runner, and rebuild the `8765` simulator with `--allow-host`.
-- Resolve open decisions:
+- **Gate 2B (First Light):** Hardware emission is proven healthy via LaserOS `0.18.6` (`2026-12-17`, see `docs/verification/gate2b-12-17/NOTES.md`). **Active blocker:** black-samples bug in our server-to-USB path (every USB sample written as `r=g=b=0`; fix in progress on branch `fix/black-samples`, not yet landed). Land the fix, complete Checklist B on Nick's PC, and archive verification evidence.
+- Re-run **Checklist A** on latest `main`, switch Nick's PC to the reusable runner, and rebuild the `8765` simulator with `--allow-host`.
+- Resolve open decisions (see `docs/decisions/P1-P2-options.md`):
   - **P1 (before shows):** Hard runtime brightness ceiling while the laser is on (preventing OSC from jumping to 100%).
   - **P2:** Burn speed floor decision (`0.25` units/s clamp vs. honoring the `0.15` default).
   - **P2:** Identify the unknown process probing port `8766` on Nick's PC.
-- Complete full **Gate 3 simulator acceptance** re-run on latest `main`.
+- **Gate 3 simulator acceptance re-run:** Passed on `2026-12-17` (92/92 Rust tests, 26/26 UI checks, 14/14 walkthrough window checks, 0 warnings; see `docs/verification/gate3-rerun-12-17/`). Re-run after `fix/black-samples` lands.
 
 ---
 

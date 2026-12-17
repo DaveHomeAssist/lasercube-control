@@ -1,13 +1,13 @@
 # Session Handoff (2026-12-17)
 
 ## Current State
-- **Repo:** `~/Code/lasercube-control` · Public GitHub: `https://github.com/DaveHomeAssist/lasercube-control` (`main` at `eddaba4` + Gate 3 re-run evidence & clippy fix, 92/92 Rust tests passing, 26/26 UI acceptance checks passing, 14/14 walkthrough window checks passing, zero warnings in `cargo build`, `cargo test`, and `cargo clippy --all-targets`).
-- **Hardware verified (read-only & Gate 2A keys OFF / E-stop engaged):**
+- **Repo:** `~/Code/lasercube-control` · Public GitHub: `https://github.com/DaveHomeAssist/lasercube-control` (`main` at `6b7c0f0` + Gate 2B findings notes, 92/92 Rust tests passing, 26/26 UI acceptance checks passing, 14/14 walkthrough window checks passing, zero warnings in `cargo build`, `cargo test`, and `cargo clippy --all-targets`).
+- **Hardware verified (read-only, Gate 2A keys OFF, & Gate 2B hardware check):**
   - Model: Wicked Lasers / X-Laser LaserCube 1.2W Gen 1 USB (`LC207200086`, built `Jul-20`).
   - USB identity: `VID:PID 0x1FC9:0x04D8`, `Manufacturer: "WICKED"`, `Product: "Laserdock."`, USB serial `431FD0D000000335`, Full Speed 12 Mbit/s, all 3 interfaces vendor-specific `FF/FF/00`.
   - Live Firmware `3.7` registers (2026-12-17): `max_dac_rate = 64000`, `ringbuffer_capacity = 768`, `bulk_packet_sample_count = 64`, `0..4095` 12-bit, **`output_enabled = 1` at boot** (keys/E-stop hold emission off -> software must always send `SET_OUTPUT(0)` on connect and disarm).
   - **Gate 2A (Checklist A, keys OFF):** Passed on Nick's PC (`f6d175d`) covering connect + `0x81` read-back (`1 -> 0`), arm/stream/disarm on Test Grid, unplug while armed (no UI hang, refuses `LASER ON`, manual reconnect re-verifies `0x81 = 0`), and watchdog (~1.6 s). Needs a re-run on latest `main` before the next hardware session after Checklist B.
-  - **Gate 2B (Checklist B, first light):** Live run managed on Nick's PC (`DESKTOP-OAURU90`, reachable via Tailscale/RustDesk / Claude remote control). Live emission remains unverified until Checklist B evidence is recorded.
+  - **Gate 2B (Checklist B, first light):** **Hardware proven healthy** on Nick's PC (`DESKTOP-OAURU90`; RustDesk now installed as a Windows service with elevated session): LaserOS `0.18.6` detected the cube (`11:38 UTC`) and lased cleanly (`11:42 UTC`). **Blocker on our server:** stepping dimmer `10% -> 30%` while `LASER ON` emitted no light because every sample written to USB was black (`r=g=b=0`), whereas a direct `FrameSession` test writes lit samples. Fix is in progress on branch `fix/black-samples` (not yet landed on `main`). Steady green glare on the wall cam (`11:42` to `11:58 UTC`) is non-beam light (likely an LED at the lens). See `docs/verification/gate2b-12-17/NOTES.md`.
 - **macOS 27.2.1 note (Mickey):** Never install Homebrew `libusb 1.0.29` (known `IOUSBHostFamily` kernel panic on Apple Silicon macOS 26+). `laser-dac 0.14.2` (MIT) uses `rusb` with `features = ["vendored"]` (`libusb 1.0.27`), verified compiling and passing on Mickey.
 - **Read-only probe rule:** `src/probe.rs` uses `rusb` directly on Interface 0 only (`0x01`/`0x81`). Do **not** revert it to `Stream::open()` (which claims Interface 1 Alt 1 and sends `0xC0` runner-mode packets).
 
