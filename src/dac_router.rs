@@ -310,6 +310,7 @@ pub struct SimDacFaults {
 #[derive(Default)]
 struct SimDacFaultInner {
     stall_ms: u64,
+    arm_stall_ms: u64,
     drop_next: bool,
     fail_hard_cut: bool,
     connected: bool,
@@ -321,6 +322,7 @@ impl SimDacFaults {
         Self {
             inner: Arc::new(Mutex::new(SimDacFaultInner {
                 stall_ms: 0,
+                arm_stall_ms: 0,
                 drop_next: false,
                 fail_hard_cut: false,
                 connected: true,
@@ -331,6 +333,12 @@ impl SimDacFaults {
 
     pub fn set_stall_ms(&self, ms: u64) {
         self.inner.lock().unwrap().stall_ms = ms;
+    }
+
+    /// Make every `arm()` block this long first (a network DAC stuck in its
+    /// handshake). 0 turns it off.
+    pub fn set_arm_stall_ms(&self, ms: u64) {
+        self.inner.lock().unwrap().arm_stall_ms = ms;
     }
 
     pub fn trigger_drop(&self) {
@@ -413,6 +421,10 @@ impl DacOutput for SimulatorDac {
     }
 
     fn arm(&mut self) -> Result<(), String> {
+        let arm_stall_ms = self.faults.inner.lock().unwrap().arm_stall_ms;
+        if arm_stall_ms > 0 {
+            std::thread::sleep(Duration::from_millis(arm_stall_ms));
+        }
         if self.plane.is_blacked_out() {
             self.armed = false;
             return Err("blackout plane is active".to_string());
@@ -455,6 +467,10 @@ impl DacOutput for SimulatorDac {
     }
 
     fn send_frame(&mut self, points: &[LaserPoint]) -> Result<(), String> {
+        // T147: the blackout epoch when this write starts. A blackout that
+        // lands while the write is stalled must blank it even if the plane has
+        // been cleared again (LASER ON) by the time the write completes.
+        let epoch = self.plane.epoch();
         let (stall_ms, drop_now, connected) = {
             let mut g = self.faults.inner.lock().unwrap();
             let d = g.drop_next;
@@ -477,8 +493,9 @@ impl DacOutput for SimulatorDac {
 
         self.chunks_sent += 1;
         // Re-check blackout plane right before emitting so a blackout tripped
-        // during a stall still blanks this chunk.
-        if self.plane.is_blacked_out() || !self.armed {
+        // during a stall still blanks this chunk, and leaves this DAC disarmed
+        // until it is re-armed (T147).
+        if self.plane.is_blacked_out() || self.plane.epoch() != epoch || !self.armed {
             self.armed = false;
             self.last_peak_intensity = 0;
             return Ok(());
@@ -655,9 +672,19 @@ impl DacRouter {
     }
 
     /// Arm every connected DAC (only after explicit operator LASER ON).
+    ///
+    /// Never waits on a worker (T147): the arm is queued ahead of the next
+    /// frame on every DAC, so a DAC stuck in a write or a slow arm can't hold
+    /// up LASER ON, or the caller's `multi_dac` lock and with it the feeder,
+    /// for the others. A DAC whose queue is full because it is stuck misses
+    /// this arm and stays disarmed until it is re-armed.
     pub fn arm_all(&self) {
         for w in &self.workers {
-            let _ = self.arm_dac(&w.id);
+            if let Some(tx) = &w.tx {
+                // Nobody waits for the reply; the worker's send just fails.
+                let (reply, _) = mpsc::sync_channel(1);
+                let _ = tx.try_send(DacCmd::Arm(reply));
+            }
         }
     }
 
