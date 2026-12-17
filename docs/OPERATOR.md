@@ -128,13 +128,16 @@ See [tools/osc-templates/README.md](../tools/osc-templates/README.md) for Stream
 
 The project-wide `PAUSED` flag stops all hardware output while keeping the simulator usable:
 
-- **How it activates:** Either the first non-empty line of `STATUS.md` starts with `PAUSED`, or a file named `PAUSED` exists in the engine's working directory.
+- **How it activates:** Any one of these pauses the cube:
+  - `PAUSE.json` at the repo root says `"paused": true`. This is the structured source (T97). It holds only `paused`, `set_at` (UTC) and `set_by`, with no reason field, and an unreadable file counts as paused.
+  - The first non-empty line of `STATUS.md` starts with `PAUSED`.
+  - A file named `PAUSED` exists in the engine's working directory.
 - **Effect in `--allow-usb` mode:**
   - `POST /api/arm_step` (from DISARMED) and `POST /api/laser_on` return `423 Locked` and log the refusal.
   - The console displays the pause reason banner and disables ARM.
   - `lasercube-control walkthrough run --hardware` refuses to start.
 - **Effect in simulator mode:** None. Simulator runs and dry runs stay available.
-- **Clearing:** Only Dave sets or clears `PAUSED` in `STATUS.md` (or removes the `PAUSED` file). The engine never writes it.
+- **Setting and clearing:** Only Dave sets or clears it. Run `lasercube-control pause set --by DAVE` or `pause clear --by DAVE` from the repo root, and `pause status` shows every source. Clearing `PAUSE.json` does not clear an old `STATUS.md` line or `PAUSED` file; `pause clear` says if one is still in force. Keep personal reasons out of all three. The engine itself never writes the flag.
 
 ## 8. Troubleshooting
 
