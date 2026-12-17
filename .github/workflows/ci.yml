@@ -128,3 +128,24 @@ jobs:
           LC_PORT: 28765
           LC_OSC_PORT: 29000
         run: node scripts/ui_acceptance.js
+
+  powershell-lint:
+    name: PowerShell 5.1 lint (tools/**/*.ps1)
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Parse every script under Windows PowerShell 5.1
+        shell: powershell
+        run: ./tools/lint/Invoke-PsLint.ps1 -ParseOnly
+
+      - name: PSScriptAnalyzer with 5.1 compatibility rules
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-PSRepository PSGallery -InstallationPolicy Trusted
+          Install-Module PSScriptAnalyzer -RequiredVersion 1.23.0 -Scope CurrentUser -Force
+          Import-Module PSScriptAnalyzer -RequiredVersion 1.23.0
+          ./tools/lint/Invoke-PsLint.ps1

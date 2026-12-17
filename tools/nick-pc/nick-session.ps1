@@ -59,7 +59,7 @@ $hbPs = [powershell]::Create()
   while ($f.run) {
     if (-not $f.pause) {
       try {
-        $rq = [System.Net.HttpWebRequest]::Create($f.url); $rq.Method = 'POST'; $rq.Timeout = 1000
+        $rq = [System.Net.WebRequest]::Create($f.url); $rq.Method = 'POST'; $rq.Timeout = 1000
         $rq.ContentType = 'application/json'; $rq.Headers.Add('Origin', $f.origin)
         $b = [Text.Encoding]::ASCII.GetBytes('{}'); $rq.ContentLength = $b.Length
         $s = $rq.GetRequestStream(); $s.Write($b, 0, $b.Length); $s.Close()
