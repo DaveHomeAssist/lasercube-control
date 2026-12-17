@@ -9,6 +9,8 @@ Custom local control interface for Dave's **LaserCube 1.2W (Gen 1 USB)** (`LC207
 
 ## Quick start
 
+> **Prebuilt binaries:** Unsigned macOS arm64 and Windows x64 archives are published on the [GitHub Releases](https://github.com/DaveHomeAssist/lasercube-control/releases) page on every `v*` tag (and as workflow artifacts on every push to `main`).
+
 > **Class 4 laser.** Everyone near the beam wears OD4+ eyewear for 445, 520 and 635 nm. The operator keeps a hand on the E-stop the whole time the keys are ON. Software blackout is a backup, never the only stop. Read [docs/SAFETY-AND-WORKFLOW.md](docs/SAFETY-AND-WORKFLOW.md) first.
 
 ### Simulator (no laser, any machine)
