@@ -308,6 +308,47 @@ async function goLive(page) {
       await page.unroute('**/api/live');
     }
 
+    // ---- T25: keep-out mask editor and scale/offset controls ----
+    {
+      await api(page, 'POST', '/api/blackout');
+      await page.evaluate(() => { document.getElementById('maskDetails').open = true; document.getElementById('geoDetails').open = true; });
+      await page.click('#btnMaskAdd');
+      let s = await waitFor(page, s => (s.safety.keep_out_masks || []).length === 1, 1500);
+      check('Add Mask creates a keep-out mask', (s.safety.keep_out_masks || []).length === 1, JSON.stringify(s.safety.keep_out_masks));
+      await page.fill('#maskList input[data-i="0"][data-f="x_max"]', '0.4');
+      await page.dispatchEvent('#maskList input[data-i="0"][data-f="x_max"]', 'change');
+      await page.fill('#maskList input[data-i="0"][data-f="label"]', 'Door');
+      await page.dispatchEvent('#maskList input[data-i="0"][data-f="label"]', 'change');
+      s = await waitFor(page, s => s.safety.keep_out_masks[0] && s.safety.keep_out_masks[0].label === 'Door' && Math.abs(s.safety.keep_out_masks[0].x_max - 0.4) < 1e-3, 1500);
+      const m0 = s.safety.keep_out_masks[0] || {};
+      check('Editing a mask updates the engine', m0.label === 'Door' && Math.abs(m0.x_max - 0.4) < 1e-3, JSON.stringify(m0));
+      await page.check('#camMask');
+      s = await waitFor(page, s => s.safety.keep_out_masks.length === 2, 1500);
+      check('Camera Keep-Out adds a preset alongside custom masks', s.safety.keep_out_masks.some(m => m.label === 'Camera') && s.safety.keep_out_masks.some(m => m.label === 'Door'), JSON.stringify(s.safety.keep_out_masks.map(m => m.label)));
+      await page.uncheck('#camMask');
+      await page.click('#maskList .mask-del[data-i="0"]');
+      s = await waitFor(page, s => s.safety.keep_out_masks.length === 0, 1500);
+      check('Removing masks empties keep_out_masks', s.safety.keep_out_masks.length === 0, JSON.stringify(s.safety.keep_out_masks));
+
+      const span = s => s.preview.filter(p => p.lit).reduce((a, p) => Math.max(a, Math.abs(p.x)), 0);
+      s = await goLive(page);
+      await sleep(200);
+      const before = span(await state(page));
+      await page.fill('#geoScaleX', '50');
+      await page.dispatchEvent('#geoScaleX', 'change');
+      await page.fill('#geoOffY', '0.2');
+      await page.dispatchEvent('#geoOffY', 'change');
+      s = await waitFor(page, s => Math.abs(s.safety.scale_x - 0.5) < 1e-3 && Math.abs(s.safety.offset_y - 0.2) < 1e-3, 1500);
+      await sleep(200);
+      const after = span(await state(page));
+      check('Scale/offset controls reach the engine', Math.abs(s.safety.scale_x - 0.5) < 1e-3 && Math.abs(s.safety.offset_y - 0.2) < 1e-3, `scale_x=${s.safety.scale_x} offset_y=${s.safety.offset_y}`);
+      check('Scale X 50% narrows the post-filter preview', after > 0 && after < before * 0.8, `max|x| ${before.toFixed(3)} -> ${after.toFixed(3)}`);
+      await page.click('#btnGeoReset');
+      s = await waitFor(page, s => s.safety.scale_x === 1 && s.safety.offset_y === 0, 1500);
+      check('Reset Geometry restores 100% / 0', s.safety.scale_x === 1 && s.safety.offset_y === 0);
+      await api(page, 'POST', '/api/blackout');
+    }
+
     // ---- Viewport lock (no page scroll) with the new controls ----
     for (const [w, h] of [[1440, 900], [375, 812], [2560, 720]]) {
       await page.setViewportSize({ width: w, height: h });

@@ -69,6 +69,8 @@
   }
   .live.fault .live-verdict b { color: var(--red); }
   .live.latched .live-verdict b { color: var(--amber); }
+  #maskList .mask-cell { min-width: 0; width: 100%; }
+  #maskList .mask-del { padding: 2px 0; }
   /* Manual E-stop check at ARM (USB mode with no fresh camera). */
   #estopDlg {
     margin: auto; max-width: min(460px, 92vw); padding: 18px 20px;
@@ -727,6 +729,30 @@
               <button id="btnCbReset" type="button">Reset Color Balance</button>
             </div>
           </details>
+          <details id="geoDetails" style="margin-top:8px">
+            <summary style="cursor:pointer;font-size:11px;letter-spacing:0.06em;text-transform:uppercase;color:var(--muted)">Geometry (scale / offset)</summary>
+            <div style="display:grid;grid-template-columns:22px 1fr 1fr;gap:4px 6px;align-items:center;margin-top:6px;font-size:11px">
+              <span></span><span class="hint">Scale (10-150%)</span><span class="hint">Offset (-0.80..0.80)</span>
+              <span class="mono">X</span>
+              <input id="geoScaleX" type="number" min="10" max="150" step="5" value="100" aria-label="Scale X percent" />
+              <input id="geoOffX" type="number" min="-0.8" max="0.8" step="0.05" value="0" aria-label="Offset X" />
+              <span class="mono">Y</span>
+              <input id="geoScaleY" type="number" min="10" max="150" step="5" value="100" aria-label="Scale Y percent" />
+              <input id="geoOffY" type="number" min="-0.8" max="0.8" step="0.05" value="0" aria-label="Offset Y" />
+            </div>
+            <div class="btn-row" style="margin-top:6px">
+              <button id="btnGeoReset" type="button">Reset Geometry</button>
+            </div>
+          </details>
+          <details id="maskDetails" style="margin-top:8px">
+            <summary style="cursor:pointer;font-size:11px;letter-spacing:0.06em;text-transform:uppercase;color:var(--muted)">Keep-Out Masks (<span id="maskCount">0</span>/8)</summary>
+            <div id="maskList" style="display:grid;grid-template-columns:1.4fr repeat(4,1fr) 26px;gap:4px 4px;align-items:center;margin-top:6px;font-size:11px">
+              <span class="hint">Label</span><span class="hint">X min</span><span class="hint">X max</span><span class="hint">Y min</span><span class="hint">Y max</span><span></span>
+            </div>
+            <div class="btn-row" style="margin-top:6px">
+              <button id="btnMaskAdd" type="button">Add Mask</button>
+            </div>
+          </details>
         </div>
 
         <div id="usbSection" class="section" style="display:none">
@@ -805,9 +831,7 @@ async function pushSafety() {
   const dim = Number(document.getElementById('dimmer').value) / 100;
   const pps = Number(document.getElementById('pps').value);
   const ymin = Number(document.getElementById('ymin').value) / 100;
-  const masks = document.getElementById('camMask').checked
-    ? [{ label: 'Camera', x_min: -0.15, x_max: 0.15, y_min: -0.15, y_max: 0.15 }]
-    : [];
+  const masks = readMasks();
   document.getElementById('dimVal').textContent = Math.round(dim * 100) + '%';
   document.getElementById('ppsVal').textContent = pps;
   document.getElementById('yminVal').textContent = ymin.toFixed(2);
@@ -825,6 +849,10 @@ async function pushSafety() {
       flip_x: document.getElementById('flipX').checked,
       flip_y: document.getElementById('flipY').checked,
       y_min: ymin,
+      scale_x: Number(document.getElementById('geoScaleX').value) / 100,
+      scale_y: Number(document.getElementById('geoScaleY').value) / 100,
+      offset_x: Number(document.getElementById('geoOffX').value),
+      offset_y: Number(document.getElementById('geoOffY').value),
       keep_out_masks: masks,
       dwell_guard_enabled: document.getElementById('dwellGuard').checked
     }
@@ -834,11 +862,91 @@ async function pushSafety() {
   render();
 }
 
-['dimmer', 'pps', 'ymin', 'flipX', 'flipY', 'camMask', 'dwellGuard',
- 'cbRMin', 'cbRMax', 'cbRGamma', 'cbGMin', 'cbGMax', 'cbGGamma', 'cbBMin', 'cbBMax', 'cbBGamma'
+// ---- Keep-out masks: the editor rows are the source for keep_out_masks ----
+const CAMERA_MASK = { label: 'Camera', x_min: -0.15, x_max: 0.15, y_min: -0.15, y_max: 0.15 };
+const MASK_MAX = 8;
+const MASK_FIELDS = ['x_min', 'x_max', 'y_min', 'y_max'];
+let maskModel = [];
+function readMasks() {
+  return maskModel.map(m => ({ ...m }));
+}
+function renderMaskRows() {
+  const list = document.getElementById('maskList');
+  list.querySelectorAll('.mask-cell').forEach(el => el.remove());
+  maskModel.forEach((m, i) => {
+    const label = document.createElement('input');
+    label.type = 'text'; label.maxLength = 24; label.value = m.label;
+    label.className = 'mask-cell'; label.dataset.i = i; label.dataset.f = 'label';
+    label.setAttribute('aria-label', `Mask ${i + 1} label`);
+    list.appendChild(label);
+    for (const f of MASK_FIELDS) {
+      const n = document.createElement('input');
+      n.type = 'number'; n.min = '-1'; n.max = '1'; n.step = '0.05';
+      n.value = String(Number(m[f].toFixed(2)));
+      n.className = 'mask-cell'; n.dataset.i = i; n.dataset.f = f;
+      n.setAttribute('aria-label', `Mask ${i + 1} ${f.replace('_', ' ')}`);
+      list.appendChild(n);
+    }
+    const del = document.createElement('button');
+    del.type = 'button'; del.textContent = '×'; del.className = 'mask-cell mask-del';
+    del.dataset.i = i; del.setAttribute('aria-label', `Remove mask ${i + 1}`);
+    list.appendChild(del);
+  });
+  document.getElementById('maskCount').textContent = maskModel.length;
+  document.getElementById('btnMaskAdd').disabled = maskModel.length >= MASK_MAX;
+}
+function syncMasks(masks) {
+  // Never rebuild under the operator's cursor.
+  if (document.getElementById('maskList').contains(document.activeElement)) return;
+  const next = (masks || []).map(m => ({ ...m }));
+  if (JSON.stringify(next) === JSON.stringify(maskModel)) return;
+  maskModel = next;
+  renderMaskRows();
+}
+document.getElementById('maskList').addEventListener('change', e => {
+  const el = e.target; const i = Number(el.dataset.i);
+  if (!el.dataset.f || !maskModel[i]) return;
+  if (el.dataset.f === 'label') maskModel[i].label = el.value.slice(0, 24);
+  else {
+    const v = Number(el.value);
+    if (!Number.isFinite(v)) return;
+    maskModel[i][el.dataset.f] = Math.max(-1, Math.min(1, v));
+  }
+  pushSafety();
+});
+document.getElementById('maskList').addEventListener('click', e => {
+  const el = e.target;
+  if (!el.classList.contains('mask-del')) return;
+  maskModel.splice(Number(el.dataset.i), 1);
+  renderMaskRows();
+  pushSafety();
+});
+document.getElementById('btnMaskAdd').addEventListener('click', () => {
+  if (maskModel.length >= MASK_MAX) return;
+  maskModel.push({ label: `Mask ${maskModel.length + 1}`, x_min: -0.1, x_max: 0.1, y_min: -0.1, y_max: 0.1 });
+  renderMaskRows();
+  pushSafety();
+});
+document.getElementById('camMask').addEventListener('change', e => {
+  maskModel = maskModel.filter(m => m.label !== 'Camera');
+  if (e.target.checked && maskModel.length < MASK_MAX) maskModel.unshift({ ...CAMERA_MASK });
+  renderMaskRows();
+  pushSafety();
+});
+document.getElementById('btnGeoReset').addEventListener('click', () => {
+  document.getElementById('geoScaleX').value = '100';
+  document.getElementById('geoScaleY').value = '100';
+  document.getElementById('geoOffX').value = '0';
+  document.getElementById('geoOffY').value = '0';
+  pushSafety();
+});
+
+['dimmer', 'pps', 'ymin', 'flipX', 'flipY', 'dwellGuard',
+ 'cbRMin', 'cbRMax', 'cbRGamma', 'cbGMin', 'cbGMax', 'cbGGamma', 'cbBMin', 'cbBMax', 'cbBGamma',
+ 'geoScaleX', 'geoScaleY', 'geoOffX', 'geoOffY'
 ].forEach(id => {
   document.getElementById(id).addEventListener('change', pushSafety);
-  if (!id.startsWith('cb')) document.getElementById(id).addEventListener('input', pushSafety);
+  if (!id.startsWith('cb') && !id.startsWith('geo')) document.getElementById(id).addEventListener('input', pushSafety);
 });
 document.getElementById('btnCbReset').addEventListener('click', () => {
   for (const p of ['R', 'G', 'B']) {
@@ -876,7 +984,18 @@ function syncControls(s) {
   put('ymin', Math.round(s.safety.y_min * 100));
   put('flipX', s.safety.flip_x);
   put('flipY', s.safety.flip_y);
-  put('camMask', (s.safety.keep_out_masks || []).length > 0);
+  put('camMask', (s.safety.keep_out_masks || []).some(m => m.label === 'Camera'));
+  syncMasks(s.safety.keep_out_masks);
+  {
+    const setNum = (id, v) => {
+      const el = document.getElementById(id);
+      if (el && document.activeElement !== el && el.value !== String(v)) el.value = String(v);
+    };
+    setNum('geoScaleX', Math.round(s.safety.scale_x * 100));
+    setNum('geoScaleY', Math.round(s.safety.scale_y * 100));
+    setNum('geoOffX', Number(s.safety.offset_x.toFixed(2)));
+    setNum('geoOffY', Number(s.safety.offset_y.toFixed(2)));
+  }
   put('dwellGuard', s.safety.dwell_guard_enabled);
   if (s.safety.color_balance) {
     const syncCh = (p, c) => {
