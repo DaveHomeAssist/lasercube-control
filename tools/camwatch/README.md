@@ -8,6 +8,7 @@ whether laser light is visible:
 |---|---|---|
 | `DARK` | No laser light outside the masked hot spots and the LED zone | 0 |
 | `LIGHT(beam)` / `LIGHT(dots)` / `LIGHT(flood)` | A beam fan or line, dots on surfaces, or green flooding the frame | 1 |
+| `LIGHT(glow)` | Light of any colour (white, magenta, green ...) on a `--watch` surface | 1 |
 | `CAMERA MOVED` | The view no longer matches the baseline (camera carried or bumped) | 2 |
 | `NO SIGNAL` | No frame (network, HTTP or decode error) or a black or blank frame | 2 |
 
@@ -34,6 +35,17 @@ python3 camwatch.py --once --json
 
 # Self-test (synthetic frames plus the real webcam fixtures, no network)
 python3 camwatch.py --selftest
+
+# Score camwatch against today's recordings (needs the camrec .mp4 + .csv files)
+python3 eval_recording.py fixtures/recordings-20261217.truth.json
+```
+
+With the 1280x720 camera of 2026-12-17 (view from 14:34 to 15:00 UTC), watch the
+tower the beam lands on so that white and magenta light count too; re-learn with the
+laser off whenever the camera is re-aimed, and pick the box again from a current frame:
+
+```sh
+python3 camwatch.py --relearn --frame-size 1280x720 --watch "tower=500,0,200,300"
 ```
 
 ### Running beside `lasercube-control` on Nick's PC (Windows)
@@ -86,6 +98,8 @@ pixels, `Y` mean brightness.
 | `--baseline FILE`, `--no-baseline` | Baseline location (default `OUT/baseline.json`), or don't load/save one |
 | `--roi [NAME=]X,Y,W,H` | Focus on regions; see below |
 | `--ignore [NAME=]X,Y,W,H` | Light inside these boxes never counts (same coordinates as `--roi`), e.g. a lamp or a screen |
+| `--watch [NAME=]X,Y,W,H` | Surface the beam lands on (same coordinates as `--roi`): light of any colour there reads `LIGHT(glow)`; see How it decides, step 5 |
+| `--watch-chroma`, `--watch-luma`, `--roll-s` | Watch thresholds (default 15, 25) and rolling reference window (default 120 s) |
 | `--led-reach K` | LED zone size, K x sqrt(hot spot px) analysis px (default 0.6, about 32 px for the cube); 0 turns it off |
 | `--relearn-after N` | Opt-in: re-learn automatically after N settled CAMERA MOVED frames (default off) |
 | `--no-save` | Don't save frames |
@@ -154,16 +168,29 @@ Each frame is decoded and scaled to 320x180
    changes it and `--ignore` adds fixed boxes. Temporal stability is deliberately not used
    to drop light: a laser dot held still (a single-point or brightness-sweep pattern) is as
    steady as an LED.
-5. **Flood.** Frame green cast = mean G - (mean R + mean B) / 2. `LIGHT(flood)` at
+5. **Watch regions (`--watch`).** Steps 2 to 4 see green only. On a watched surface
+   (the white tower the beam lands on) the mean colour is compared with a dark reference:
+   the median of the `DARK` samples of the last 120 s, seeded from the baseline, so slow
+   drift (daylight, a sun patch moving onto the tower) moves the reference and a fast rise
+   stands out. The rest of the frame gives the camera's own exposure and white-balance
+   change, which is taken out, and so is any even brightening of the region (haze,
+   auto-exposure). What is left is light added in a colour: `LIGHT(glow)` when one
+   channel gained 15 or more, or the region's brightness rose 25 more than the room's.
+   On the tower (200x300 at x 500, y 0 of the 1280x720 frame) on 2026-12-17: laser off
+   reached 11.6 (the room warming as a person walked in) and brightness +17.9 (exposure
+   settling); the 10% green sweep step reads +20, colour balance and magenta +30 to +100.
+   Frames that read `LIGHT` or `CAMERA MOVED` never feed the reference, and the line
+   shows `watch=tower:B+58/Y+26` (strongest channel gain / brightness rise).
+6. **Flood.** Frame green cast = mean G - (mean R + mean B) / 2. `LIGHT(flood)` at
    +30 absolute (works with no baseline or a moved camera) or +12 above the baseline.
-6. **Camera moved.** Brightness on a 40x20 block grid is compared with the baseline:
+7. **Camera moved.** Brightness on a 40x20 block grid is compared with the baseline:
    `CAMERA MOVED` when the correlation drops below 0.6 **and** more than 45% of blocks
    changed (exposure-compensated with the median block ratio), or when a global shift
    search finds the whole view moved by 8 px or more (about 48 px at 1080p) and the
    shift explains the change. A person sitting at the left edge changes only the blocks
    they cover and does not shift the view, so they stay `DARK` up to about half the frame.
    Small jitter (under about 6 px) is absorbed by the mask growth and the glow ring.
-7. **No signal.** Fetch or decode failure, or a frame with mean brightness under 4 or
+8. **No signal.** Fetch or decode failure, or a frame with mean brightness under 4 or
    almost no contrast.
 
 All thresholds are options (`--strong`, `--light-px`, `--flood-cast`, `--moved-ncc`,
@@ -186,11 +213,16 @@ All thresholds are options (`--strong`, `--light-px`, `--flood-cast`, `--moved-n
   dots on the cabinet and the floor further out still read `LIGHT`. Light that only adds
   to the LED glow next to the cube (for example white test-pattern spill on the ottoman)
   is not told apart from it. Aim the camera so the beam lands outside the zone.
-- **Green only.** Light counts when it is green or adds green against the baseline. Red,
-  blue and magenta laser light is not seen: in the 14:48 to 14:52 UTC test the
-  colour-balance phases lit the tower and cabinet magenta, and those frames read `DARK`
-  against a baseline of the same view (before T17 they read `LIGHT` only because of the
-  status LEDs). `lit_720p_magenta_tower_145144.jpg` is listed as a known gap by `--selftest`.
+- **Green only without `--watch`.** Steps 2 to 4 count light that is green or adds green.
+  In the 14:48 to 14:52 UTC test the colour-balance and feature-pass steps lit the tower
+  white and magenta and read `DARK` (2% and 10% of frames `LIGHT`); with
+  `--watch tower=...` and a baseline of that view they read `LIGHT(glow)` (100% and 95%).
+- **Watch regions need a baseline of the current view and a box drawn for it.** After the
+  camera is moved the box covers something else; the watcher says `CAMERA MOVED` until it
+  re-learns, and the box has to be picked again. Only `DARK` samples roll the reference,
+  so a step change in the room's own light on the surface (a lamp aimed at the tower) keeps
+  reading `LIGHT(glow)`; after 5 minutes of that the watcher prints a hint to re-learn. A
+  person in brightly coloured clothes standing in front of the surface can read `glow`.
 - **Re-learn after the camera changes view.** At 14:34 UTC the camera came back at
   1280x720, about 17 px higher in the 320x180 grid. The block check (ncc about 0.75) did
   not call that a move, and the green and white status LEDs fell outside the old hot-spot
@@ -227,12 +259,23 @@ All thresholds are options (`--strong`, `--light-px`, `--flood-cast`, `--moved-n
   lit after arming) read `DARK`, and read `LIGHT` again with the LED zone off; a real
   12:54 UTC flood reads `LIGHT(flood)`; a fan and dots painted onto the LED-glow frame,
   full and faint, read `LIGHT`; an `--ignore` box hides only its own light.
+- **Watch regions (T17):** on synthetic frames magenta on the wall reads `LIGHT(glow)`
+  and a x1.25 exposure change `DARK`. On the 1280x720 view with its own baseline
+  (three laser-off recording frames) and `--watch` on the tower: the status-LED frame,
+  exposure haze (15:00:02), the room warming (15:00:26) and the green corner object read
+  `DARK`; 100% and 10% green, colour balance and magenta read `LIGHT` (the last two as
+  `glow`, and `DARK` without `--watch`). A sun patch warming the tower by R+48 over five
+  minutes never reads lit with the rolling reference, the same frame does against the
+  fixed one, and magenta arriving after the drift still does.
+- **Recordings** (not in the repo): `eval_recording.py` replays camrec recordings at the
+  watcher's 2 s sampling (or every frame) and scores each interval of
+  `fixtures/recordings-20261217.truth.json`; `--camwatch` scores another version.
 - **1280x720 view (T17):** the watcher's 14:34:17 UTC frame after the camera restart
   (full size, laser off, green and white status LEDs) reads `DARK` against the stale
   baseline, and `LIGHT(beam)` with the LED zone off; green laser light on the tower and
   cabinet at 14:48:30 reads `LIGHT`, with or without a baseline; boxes given in 1280x720
   pixels, 1920x1080 pixels or fractions map to the same analysis pixels, and a box in
   1280x720 pixels hides the green object at the top-right edge (15:00:22) while green light
-  on the tower still reads `LIGHT`. Two frames are printed as `GAP` and not counted: the
-  magenta 14:51:44 frame (true answer `LIGHT`) and the green-object frame without the box
-  (true answer `DARK`).
+  on the tower still reads `LIGHT`. Against the stale baseline the green-object frame
+  without the box is printed as `GAP` (true answer `DARK`) and not counted; against a
+  baseline of its own view it reads `DARK` (Watch regions, above).

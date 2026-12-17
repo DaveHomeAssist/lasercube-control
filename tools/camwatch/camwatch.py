@@ -26,6 +26,11 @@ How it decides:
     the cube, a second LED that lights when the E-stop box is armed, glints on
     cables, a hand reaching in. Compact blobs mostly inside it are logged as
     led_px and do not make a LIGHT verdict; beams leaving the cube still do.
+  * Watch regions (--watch) cover a surface the beam lands on (the tower behind
+    the cube). Their mean colour is compared with a rolling dark reference; the
+    camera's own exposure and white-balance change (read off the rest of the
+    frame) and any even brightening are taken out, and coloured light that is
+    left (white, magenta, green, any colour) makes LIGHT(glow).
   * Exit codes for --once: 0 DARK, 1 LIGHT, 2 CAMERA MOVED or NO SIGNAL.
 """
 
@@ -38,6 +43,7 @@ import json
 import math
 import os
 import shutil
+import statistics
 import subprocess
 import sys
 import time
@@ -100,6 +106,19 @@ class Cfg:
     led_reach: float = 0.6
     led_frac: float = 0.75
     led_fill: float = 0.25
+    # Watch regions (--watch). The rest of the frame gives the camera's own exposure and
+    # white-balance change since the reference; any change that brightens the region
+    # evenly (haze, auto-exposure) is taken out too. What is left is light added in a
+    # colour: LIGHT(glow) when one channel gained watch_chroma, or when the region's
+    # brightness rose watch_luma more than the room's (white light on a grey surface).
+    # The reference is the median of the DARK samples of the last roll_s seconds,
+    # seeded from the baseline, so slow drift (daylight, a sun patch) moves it and a
+    # fast rise does not. 2026-12-17 tower, 200x300 at 1280x720: laser off <= 11.6
+    # (chroma) and 17.9 (luma); the 10% green step 20; colour balance 30 to 100.
+    watch_chroma: float = 15.0
+    watch_luma: float = 25.0
+    roll_s: float = 120.0
+    watch_hint_s: float = 300.0   # watch-only LIGHT this long: hint to re-learn if the laser is off
     abs_blob_px: int = 3000       # no usable baseline: one green blob this big => LIGHT (LED glow reaches ~1800)
     # Frame-wide green cast = mean G - (mean R + mean B) / 2
     flood_cast: float = 30.0      # absolute cast => LIGHT (flood) even without a baseline
@@ -773,12 +792,91 @@ def led_like(bl: Blob, baseline: Baseline, cfg: Cfg) -> bool:
     return sum(1 for p in bl.pixels if zone[p]) >= cfg.led_frac * bl.area
 
 
+def _luma3(c) -> float:
+    return (77 * c[0] + 150 * c[1] + 29 * c[2]) / 256
+
+
+class Watch:
+    """--watch regions: coloured light on a surface, against a rolling dark reference
+    (see Cfg.watch_chroma). Build one per baseline; call update() after each verdict."""
+    OFS = 8  # added to every channel so ratios of near-black channels stay tame
+
+    def __init__(self, regions: list[Roi], cfg: Cfg, baseline: Baseline,
+                 ignore: bytearray | None = None):
+        self.cfg = cfg
+        self.regions = regions
+        skip = baseline.mask if ignore is None else map_or(baseline.mask, ignore)
+        inside = bytearray(cfg.npx)
+        self.idx = []
+        for ro in regions:
+            ix = [i for i in ro.indices(cfg) if not skip[i] and not inside[i]]
+            for i in ix:
+                inside[i] = 1
+            self.idx.append(ix)
+        # The room is every pixel outside the regions and the mask; summed as the
+        # frame total minus these excluded pixels.
+        self.excl = [i for i in range(cfg.npx) if inside[i] or skip[i]]
+        self.room_n = max(1, cfg.npx - len(self.excl))
+        self.seed = self.means(*baseline.chan)
+        self.hist: deque = deque()
+        self.last = None
+
+    def means(self, r, g, b) -> list[tuple[float, float, float]]:
+        out = []
+        for ix in self.idx:
+            n = max(1, len(ix))
+            out.append((sum(r[i] for i in ix) / n, sum(g[i] for i in ix) / n,
+                        sum(b[i] for i in ix) / n))
+        tot = [sum(r) - sum(r[i] for i in self.excl), sum(g) - sum(g[i] for i in self.excl),
+               sum(b) - sum(b[i] for i in self.excl)]
+        out.append(tuple(v / self.room_n for v in tot))
+        return out
+
+    def reference(self) -> list[tuple[float, float, float]]:
+        pool = [h[1] for h in self.hist]
+        if len(pool) < 3:
+            pool.append(self.seed)  # early on, the baseline still has a say
+        return [tuple(statistics.median(p[j][c] for p in pool) for c in range(3))
+                for j in range(len(self.seed))]
+
+    def measure(self, r, g, b) -> list[dict]:
+        cfg, o = self.cfg, self.OFS
+        cur = self.means(r, g, b)
+        ref = self.reference()
+        room, room0 = cur[-1], ref[-1]
+        gain = [(room[c] + o) / (room0[c] + o) for c in range(3)]
+        yroom = _luma3(room) / max(1.0, _luma3(room0))
+        out = []
+        for ro, now, was in zip(self.regions, cur, ref):
+            pred = [(was[c] + o) * gain[c] for c in range(3)]
+            k = min((now[c] + o) / pred[c] for c in range(3))
+            extra = [now[c] + o - k * pred[c] for c in range(3)]
+            ch = max(range(3), key=lambda c: extra[c])
+            rise = _luma3(now) - _luma3(was) * yroom
+            out.append({"name": ro.name, "rgb": [round(v, 1) for v in now],
+                        "ref": [round(v, 1) for v in was], "chroma": round(extra[ch], 1),
+                        "chan": "RGB"[ch], "rise": round(rise, 1),
+                        "lit": extra[ch] >= cfg.watch_chroma or rise >= cfg.watch_luma})
+        self.last = cur
+        return out
+
+    def update(self, t: float, verdict: str) -> None:
+        """Feed the verdict of the frame last measured: only DARK frames roll the reference."""
+        if verdict == DARK and self.last is not None:
+            self.hist.append((t, self.last))
+        while self.hist and self.hist[0][0] < t - self.cfg.roll_s:
+            self.hist.popleft()
+        self.last = None
+
+
 def analyze(rgb: bytes, cfg: Cfg, baseline: Baseline | None = None,
-            rois: list[Roi] | None = None, ignore: bytearray | None = None) -> dict:
+            rois: list[Roi] | None = None, ignore: bytearray | None = None,
+            watch: Watch | None = None) -> dict:
     """Measure one frame. Returns plain numbers (no verdict). With ROIs, light_px,
     max_blob, peak and elongation count only light inside the ROIs (focus);
     light_px_all keeps the whole-frame count, and m['rois'] has per-ROI stats.
-    ignore is an optional 0/1 map (see region_map) of pixels whose light never counts."""
+    ignore is an optional 0/1 map (see region_map) of pixels whose light never counts.
+    watch (with a baseline) adds m['watch'], one entry per watch region."""
     st = frame_stats(rgb, cfg)
     r, g, b = st["r"], st["g"], st["b"]
     gdom = green_dom_map(r, g, b, cfg)
@@ -845,6 +943,8 @@ def analyze(rgb: bytes, cfg: Cfg, baseline: Baseline | None = None,
         moved=whole or shifted,
         cast_delta=round(st["cast"] - baseline.cast, 2),
     )
+    if watch is not None:
+        m["watch"] = watch.measure(r, g, b)
     if rois:
         in_roi = region_map(rois, cfg)
         kept_map = bytearray(cfg.npx)
@@ -889,6 +989,8 @@ def judge(m: dict, cfg: Cfg, baseline: Baseline | None) -> tuple[str, str]:
         if m["max_blob"] >= cfg.beam_px or beam_shaped(m["max_blob"], m["elongation"], cfg):
             return LIGHT, "beam"
         return LIGHT, "dots"
+    if any(w["lit"] for w in m.get("watch") or ()):
+        return LIGHT, "glow"
     return DARK, ""
 
 
@@ -921,6 +1023,9 @@ def fmt_line(ts: str, verdict: str, detail: str, m: dict | None, bl: Baseline | 
     if bl is not None:
         parts.append(f"chg={m['changed']:.0%} ncc={m['ncc']:.2f} mask={bl.mask_px}")
     parts.append(f"Y={m['luma']:.0f}")
+    if m.get("watch"):
+        parts.append("watch=" + ",".join(
+            f"{w['name']}:{w['chan']}{w['chroma']:+.0f}/Y{w['rise']:+.0f}" for w in m["watch"]))
     if m.get("rois"):
         parts.append("roi=" + ",".join(
             f"{ro['name']}:{ro['light_px']}/{ro['green_px']}" if "light_px" in ro
@@ -1001,6 +1106,21 @@ def describe_baseline(bl: Baseline, where: str) -> str:
     return s
 
 
+def make_watch(args, cfg: Cfg, bl: Baseline | None) -> Watch | None:
+    regions = getattr(args, "watch_regions", None)
+    if not regions or bl is None:
+        return None
+    return Watch(regions, cfg, bl, getattr(args, "ignore_map", None))
+
+
+def describe_watch(w: Watch) -> str:
+    return "watching " + ", ".join(
+        f"{ro.name} ({len(ix)} px, dark ref RGB {'/'.join(f'{v:.0f}' for v in ref)})"
+        for ro, ix, ref in zip(w.regions, w.idx, w.seed)) + \
+        f"; LIGHT(glow) at chroma >= {w.cfg.watch_chroma:g} or luma >= {w.cfg.watch_luma:g}, " \
+        f"reference rolls over {w.cfg.roll_s:g} s of DARK samples"
+
+
 def run_once(args, cfg: Cfg) -> int:
     rec = Recorder(args.out, args.log, save=not args.no_save)
     bl = load_baseline(args, cfg)
@@ -1021,7 +1141,7 @@ def run_once(args, cfg: Cfg) -> int:
         if args.json:
             print(json.dumps(r))
         return EXIT_CODES[NOSIG]
-    m = analyze(rgb, cfg, bl, args.rois, args.ignore_map)
+    m = analyze(rgb, cfg, bl, args.rois, args.ignore_map, make_watch(args, cfg, bl))
     verdict, detail = judge(m, cfg, bl)
     saved = rec.save(jpeg, verdict, time.time()) if verdict in (LIGHT, MOVED) else None
     print(fmt_line(ts, verdict, detail, m, bl), flush=True)
@@ -1089,6 +1209,11 @@ def run_watch(args, cfg: Cfg) -> int:
         rec.log({"ts": now_iso(), "event": "baseline", "mask_px": bl.mask_px,
                  "noise_max": bl.noise_max, "cast": round(bl.cast, 2), "warnings": bl.warnings})
 
+    watch = make_watch(args, cfg, bl)
+    if watch is not None:
+        print(describe_watch(watch), flush=True)
+    glow_since = None
+    glow_hinted = False
     prev = None
     moved_run = 0
     hinted = False
@@ -1104,8 +1229,10 @@ def run_watch(args, cfg: Cfg) -> int:
         except FrameError as e:
             m, verdict, detail = None, NOSIG, str(e)
         else:
-            m = analyze(rgb, cfg, bl, args.rois, args.ignore_map)
+            m = analyze(rgb, cfg, bl, args.rois, args.ignore_map, watch)
             verdict, detail = judge(m, cfg, bl)
+        if watch is not None:
+            watch.update(te, verdict)
         saved = None
         if verdict != prev and verdict in (LIGHT, MOVED):
             saved = rec.save(jpeg, verdict, te)
@@ -1117,6 +1244,17 @@ def run_watch(args, cfg: Cfg) -> int:
         print(line, flush=True)
         rec.log(record(m, verdict, detail, ts, args.url, saved, bl))
         prev = verdict
+
+        # Only DARK frames roll the watch reference, so a step change in the room's own
+        # light (a lamp on the tower) would keep reading LIGHT(glow): say so once.
+        if verdict == LIGHT and detail == "glow":
+            glow_since = te if glow_since is None else glow_since
+            if te - glow_since >= cfg.watch_hint_s and not glow_hinted:
+                print(f"{now_iso()[11:19]}  HINT  a watch region has read lit for "
+                      f"{te - glow_since:.0f} s: if the laser is OFF, restart with --relearn", flush=True)
+                glow_hinted = True
+        else:
+            glow_since, glow_hinted = None, False
 
         # After the camera has been moved and has settled again: hint, or (opt-in) re-learn.
         # Re-learning masks anything steady in the new view, a lit static beam included,
@@ -1143,6 +1281,7 @@ def run_watch(args, cfg: Cfg) -> int:
                 bl = cand
                 if not args.no_baseline:
                     bl.save(args.baseline)
+                watch = make_watch(args, cfg, bl)
                 msg = describe_baseline(bl, "re-learned after camera move")
                 print(f"{now_iso()[11:19]}  REBASELINE  {msg}", flush=True)
                 rec.log({"ts": now_iso(), "event": "rebaseline", "mask_px": bl.mask_px,
@@ -1169,16 +1308,23 @@ def run_files(args, cfg: Cfg) -> int:
         print(describe_baseline(bl, f"from {len(frames)} file(s)"))
     elif not args.no_baseline:
         bl = load_baseline(args, cfg)
+    watch = make_watch(args, cfg, bl)
+    if watch is not None:
+        print(describe_watch(watch))
     code = 0
-    for p in args.files:
+    # Files are taken as samples --interval seconds apart, in the order given, so the
+    # watch reference rolls as it would in the watcher.
+    for k, p in enumerate(args.files):
         try:
             rgb = decode_jpeg(open(p, "rb").read(), cfg)
         except (OSError, FrameError) as e:
             print(f"{os.path.basename(p)}: {NOSIG} ({e})")
             code = 2
             continue
-        m = analyze(rgb, cfg, bl, args.rois, args.ignore_map)
+        m = analyze(rgb, cfg, bl, args.rois, args.ignore_map, watch)
         verdict, detail = judge(m, cfg, bl)
+        if watch is not None:
+            watch.update(k * args.interval, verdict)
         print(f"{os.path.basename(p)}: " + fmt_line("", verdict, detail, m, bl).strip())
         if args.json:
             print(json.dumps(record(m, verdict, detail, "", p, None, bl)))
@@ -1311,6 +1457,15 @@ def flood(img: bytearray) -> bytearray:
     return out
 
 
+def tint(img: bytes, idx, add=(0, 0, 0), mul: float = 1.0) -> bytearray:
+    """Scale then add a colour to the given pixel indices (all pixels when idx is None)."""
+    out = bytearray(img)
+    for i in (range(len(img) // 3) if idx is None else idx):
+        for c in range(3):
+            out[3 * i + c] = _clip(img[3 * i + c] * mul + add[c])
+    return out
+
+
 def _check(results: list, name: str, ok: bool, info: str) -> None:
     results.append((name, ok, info))
     print(f"  {'PASS' if ok else 'FAIL'}  {name:<34} {info}", flush=True)
@@ -1433,6 +1588,20 @@ def selftest_synthetic(cfg: Cfg) -> list:
     _check(res, "baseline save/load round trip", bl2.mask == bl.mask and v1 == v2,
            f"mask={bl2.mask_px}px")
 
+    # --watch on the wall behind the cabinet: coloured light there reads LIGHT(glow);
+    # a camera exposure change over the whole frame does not.
+    wall = parse_rois(["wall=0.05,0.05,0.25,0.3"], "1920x1080", cfg)
+    room = bytes(synth_room(cfg, seed=91))
+    wv = []
+    for label, img in (("magenta on wall", tint(room, Watch(wall, cfg, bl).idx[0], (35, 0, 60))),
+                       ("exposure x1.25", tint(room, None, mul=1.25)), ("plain", room)):
+        mw = analyze(bytes(img), cfg, bl, watch=Watch(wall, cfg, bl))
+        wv.append((label, *judge(mw, cfg, bl), mw["watch"][0]))
+    _check(res, "--watch: colour on wall, not exposure",
+           [v[1:3] for v in wv] == [(LIGHT, "glow"), (DARK, ""), (DARK, "")],
+           "; ".join(f"{lab} -> {v}{f'({d})' if d else ''} {w['chan']}{w['chroma']:+.0f}/Y{w['rise']:+.0f}"
+                     for lab, v, d, w in wv))
+
     jpeg = b"\xff\xd8" + bytes(range(256)) * 3 + b"\xff\xd9"
     body = (b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n" % len(jpeg)
             + jpeg + b"\r\n--frame\r\nContent-Type: image/jpeg\r\n\r\n" + jpeg + b"\r\n")
@@ -1471,11 +1640,24 @@ LED_FIXTURES = ["dark_hand_glint.jpg", "dark_glint_cable.jpg", "dark_hand_ledglo
 # not counted as failures, so each gap stays visible until it is closed.
 KNOWN_GAPS = [
     # (file, true verdict, why it is wrong)
-    ("lit_720p_magenta_tower_145144.jpg", LIGHT,
-     "magenta laser light (14:51:44 UTC test); camwatch only looks for green"),
     ("dark_720p_green_corner_150022.jpg", DARK,
      "green object new at the top-right edge (15:00:22 UTC, laser off), unknown to the "
-     "stale baseline; re-learn, or --ignore it"),
+     "stale baseline; DARK against a baseline of this view (below), or --ignore it"),
+]
+# The 1280x720 view with a baseline of its own (recording frames 14:47:42-14:48:02, laser
+# off) and --watch on the tower the beam lands on. Each frame is judged against the
+# learned reference alone (the rolling reference is tested separately).
+WATCH_BASELINE = ["dark_720p_base_a.jpg", "dark_720p_base_b.jpg", "dark_720p_base_c.jpg"]
+WATCH_BOX = ("tower=500,0,200,300", "1280x720")
+WATCH_CASES = [
+    ("dark_720p_leds_143417.jpg", DARK, None),         # status LEDs (watcher JPEG, 14 min earlier)
+    ("dark_720p_haze_150002.jpg", DARK, None),         # exposure settling, everything washed out
+    ("dark_720p_warm_150026.jpg", DARK, None),         # room warms, a person walks in at the right
+    ("dark_720p_green_corner_150022.jpg", DARK, None),  # the green object is part of this view
+    ("lit_720p_tower_green_144830.jpg", LIGHT, None),  # brightness sweep, 100% green
+    ("lit_720p_green10_144858.jpg", LIGHT, None),      # brightness sweep, 10% green
+    ("lit_720p_colour_balance_144912.jpg", LIGHT, "glow"),  # colour balance: pink-white
+    ("lit_720p_magenta_tower_145144.jpg", LIGHT, "glow"),   # E probes: magenta
 ]
 
 
@@ -1489,7 +1671,8 @@ def selftest_fixtures(cfg: Cfg) -> list:
         print("fixtures: SKIP (no fixtures directory)")
         return res
     print(f"real webcam fixtures ({fdir}):")
-    names = FIXTURE_BASELINE + [c[0] for c in FIXTURE_CASES] + [g[0] for g in KNOWN_GAPS]
+    names = (FIXTURE_BASELINE + [c[0] for c in FIXTURE_CASES] + [g[0] for g in KNOWN_GAPS]
+             + WATCH_BASELINE + [c[0] for c in WATCH_CASES])
     dec = {}
     for name in names:
         p = os.path.join(fdir, name)
@@ -1593,6 +1776,48 @@ def selftest_fixtures(cfg: Cfg) -> list:
         _check(res, "--ignore in 1280x720 pixels", v1 == DARK and v2 == LIGHT,
                f"green corner {info1}; tower light -> {v2}({d2})")
 
+    wbase = [dec[n] for n in WATCH_BASELINE if n in dec]
+    if len(wbase) == len(WATCH_BASELINE):
+        wbl = Baseline.build(wbase, cfg, source="fixtures 720p")
+        tower = parse_rois([WATCH_BOX[0]], WATCH_BOX[1], cfg)
+
+        def wrun(img, w):
+            m = analyze(bytes(img), cfg, wbl, watch=w)
+            v, d = judge(m, cfg, wbl)
+            x = m["watch"][0] if m.get("watch") else None
+            return v, d, (f"-> {v}{f'({d})' if d else ''} light={m['light_px']} "
+                          + (f"tower {x['chan']}{x['chroma']:+.0f}/Y{x['rise']:+.0f}" if x else "no watch"))
+
+        print(f"  (1280x720 view, own baseline, --watch {WATCH_BOX[0]} at {WATCH_BOX[1]})")
+        for name, want, want_detail in WATCH_CASES:
+            if name in dec:
+                v, d, info = wrun(dec[name], Watch(tower, cfg, wbl))
+                _check(res, f"watch: {name}", v == want and (want_detail is None or d == want_detail), info)
+        off = [wrun(dec[n], None)[0] for n in ("lit_720p_colour_balance_144912.jpg",
+                                               "lit_720p_magenta_tower_145144.jpg") if n in dec]
+        _check(res, "colour frames without --watch", off == [DARK, DARK],
+               f"-> {', '.join(off)} (green-only, the gap --watch closes)")
+
+        # Rolling reference: a sun patch warming the tower over 5 minutes (one sample
+        # every 5 s) never reads lit; the same end frame against the fixed learned
+        # reference does; magenta light arriving on top of the warmed tower still does.
+        w = Watch(tower, cfg, wbl)
+        frame = dec["dark_720p_base_c.jpg"]
+        lit_during, end = [], frame
+        for step in range(61):
+            end = tint(frame, w.idx[0], (0.8 * step, 0.4 * step, 0.1 * step))
+            x = w.measure(*channels(bytes(end)))[0]
+            if x["lit"]:
+                lit_during.append(step)
+            w.update(step * 5.0, LIGHT if x["lit"] else DARK)
+        fixed = Watch(tower, cfg, wbl).measure(*channels(bytes(end)))[0]
+        step_up = w.measure(*channels(bytes(tint(end, w.idx[0], (30, 0, 55)))))[0]
+        _check(res, "watch: rolling reference",
+               not lit_during and fixed["lit"] and step_up["lit"],
+               f"5 min warm drift (R+48 G+24) lit at steps {lit_during or 'none'}; same frame vs "
+               f"fixed reference {fixed['chan']}{fixed['chroma']:+.0f} lit={fixed['lit']}; magenta "
+               f"step after drift {step_up['chan']}{step_up['chroma']:+.0f} lit={step_up['lit']}")
+
     # Without any baseline only floods and very large green areas count, so the
     # always-on LED glow on its own must read DARK.
     for name, want in (("dark_led_a.jpg", DARK), ("dark_led_e.jpg", DARK),
@@ -1656,8 +1881,14 @@ def build_parser() -> argparse.ArgumentParser:
                    help="region whose light never counts (repeat, or separate with ';'; same "
                         "coordinates as --roi), e.g. a lamp or screen in view. The LED zone "
                         "around the cube's learned hot spot is automatic (see --led-reach)")
+    p.add_argument("--watch", action="append", metavar="[NAME=]X,Y,W,H",
+                   help="surface the beam lands on (repeat, or separate with ';'; same coordinates "
+                        "as --roi), e.g. the tower behind the cube: coloured light of any colour "
+                        "there makes LIGHT(glow), against a rolling dark reference "
+                        "(see --watch-chroma, --watch-luma, --roll-s)")
     p.add_argument("--frame-size", default="1920x1080",
-                   help="source frame size that ROI and ignore coordinates refer to (default 1920x1080)")
+                   help="source frame size that ROI, ignore and watch coordinates refer to "
+                        "(default 1920x1080; the 2026-12-17 camera sends 1280x720)")
     t = p.add_argument_group("thresholds (see README)")
     for f in fields(Cfg):
         if f.name in ("width", "height", "block_w", "block_h"):
@@ -1675,8 +1906,9 @@ def main(argv=None) -> int:
     try:
         args.rois = parse_rois(args.roi, args.frame_size, cfg)
         args.ignore_map = region_map(parse_rois(args.ignore, args.frame_size, cfg), cfg)
+        args.watch_regions = parse_rois(args.watch, args.frame_size, cfg)
     except ValueError as e:
-        build_parser().error(str(e).replace("--roi", "--roi/--ignore"))
+        build_parser().error(str(e).replace("--roi", "--roi/--ignore/--watch"))
     if args.baseline is None:
         args.baseline = os.path.join(args.out, "baseline.json")
     if args.selftest:

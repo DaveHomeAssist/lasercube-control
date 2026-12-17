@@ -48,9 +48,28 @@ during Nick's PC test session (flags: A brightness sweep 14:48:25, B colour bala
 | File | Source frame (UTC) | What it shows | Was, then now |
 |---|---|---|---|
 | `dark_720p_leds_143417.jpg` | `out/frames/20261217-093417_light.jpg` (14:34:17), kept at 1280x720 | Laser off; the cube's green and white status LEDs; tower unlit | `LIGHT(beam)` peak 106, now `DARK` |
-| `dark_720p_green_corner_150022.jpg` | `out/frames/20261217-100022_light.jpg` (15:00:22) | Laser off, tower dark; a green object newly at the top-right edge (not light, and not the floor speck by the cabinet, which the baseline still masks) | `LIGHT(dots)` 11 px both before and after: known gap (stale baseline), reported by `--selftest` as `GAP`; `DARK` with `--ignore "corner=1232,0,48,64"` at `--frame-size 1280x720` |
+| `dark_720p_green_corner_150022.jpg` | `out/frames/20261217-100022_light.jpg` (15:00:22) | Laser off, tower dark; a green object newly at the top-right edge (not light, and not the floor speck by the cabinet, which the baseline still masks) | `LIGHT(dots)` 11 px both before and after: known gap with the stale baseline, reported by `--selftest` as `GAP`; `DARK` against a baseline of this view; `DARK` with `--ignore "corner=1232,0,48,64"` at `--frame-size 1280x720` |
 | `lit_720p_tower_green_144830.jpg` | recording, 14:48:30 | Brightness sweep: green laser light on the tower and the cabinet | `LIGHT(beam)` both |
-| `lit_720p_magenta_tower_145144.jpg` | given to T17 as `neon_leds_no_beam_144744.jpg` ("14:51:44 UTC, no beam") | Magenta light on the tower and cabinet. Not a neon sign: in the recording that patch is grey (about 76,74,78) until 14:48:27, turns green 2 s after flag A, magenta 3 s after flag B, blinks with the D and E probes and goes dark at the final blackout. Laser lit. | `LIGHT(beam)` from the status LEDs only, now `DARK`: known gap (green-only detector), reported by `--selftest` as `GAP` |
+| `lit_720p_magenta_tower_145144.jpg` | given to T17 as `neon_leds_no_beam_144744.jpg` ("14:51:44 UTC, no beam") | Magenta light on the tower and cabinet. Not a neon sign: in the recording that patch is grey (about 76,74,78) until 14:48:27, turns green 2 s after flag A, magenta 3 s after flag B, blinks with the D and E probes and goes dark at the final blackout. Laser lit. | `LIGHT(beam)` from the status LEDs only; now `DARK` against this baseline, and `LIGHT(glow)` with `--watch` and its own baseline (below) |
+
+### 1280x720 view with its own baseline and `--watch` (T17)
+
+Cut from the camrec recordings (`ffmpeg ... -vf scale=320:180,format=yuvj444p -q:v 2`) and
+judged with `--frame-size 1280x720 --watch "tower=500,0,200,300"`, each against the
+learned reference alone. Ground truth for whole recordings is
+`recordings-20261217.truth.json` (see `eval_recording.py`).
+
+| File | Recording time (UTC) | What it shows | Expected |
+|---|---|---|---|
+| `dark_720p_base_a.jpg` `_b` `_c` | 14:47:42, 14:47:52, 14:48:02 | Laser off before the session | baseline |
+| `dark_720p_haze_150002.jpg` | 15:00:02.6 | Laser off, picture washed out while exposure settles (tower brightness +18) | `DARK` |
+| `dark_720p_warm_150026.jpg` | 15:00:26.8 | Laser off, the room warms as a person walks in at the right (tower R+11 against the rolling reference) | `DARK` |
+| `lit_720p_green10_144858.jpg` | 14:48:58.0 | Brightness sweep at its last step, 10% green (tower G+20) | `LIGHT` |
+| `lit_720p_colour_balance_144912.jpg` | 14:49:12.6 | Colour balance: pink-white on the tower and cabinet | `LIGHT(glow)` (`DARK` without `--watch`) |
+
+`dark_720p_leds_143417.jpg`, `dark_720p_green_corner_150022.jpg`,
+`lit_720p_tower_green_144830.jpg` and `lit_720p_magenta_tower_145144.jpg` are judged in
+this group too (`DARK`, `DARK`, `LIGHT`, `LIGHT(glow)`).
 
 The two sideways/moving frames have no dark frame of the same view, so against the
 current-view baseline the honest answer is `CAMERA MOVED`. Beam and dot detection on a

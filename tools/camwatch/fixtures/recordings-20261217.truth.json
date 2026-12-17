@@ -1,0 +1,21 @@
+{
+  "about": "Ground truth for eval_recording.py: camrec recordings of Nick's PC test sessions on 2026-12-17, 1280x720 view from behind the cube with the white tower in the beam path. Intervals 14:47-14:52 are from the T17 brief; the 15:00 dark interval is read off the frames (the tower first lights at 15:00:35.5, two seconds after the C feature pass flag). The camera was picked up at 15:00:43 and set down closer, so the rest of 150030Z is a different view.",
+  "frame_size": "1280x720",
+  "watch": ["tower=500,0,200,300"],
+  "learn": {"recording": "lasercube-20261217-144812Z", "at": ["14:47:42", "14:47:47", "14:47:52", "14:47:57", "14:48:02"]},
+  "recordings": {
+    "lasercube-20261217-144812Z": [
+      {"from": "14:47:42", "to": "14:48:27", "want": "DARK", "min": 1.0, "why": "laser off before the session"},
+      {"from": "14:48:29", "to": "14:48:59", "want": "LIGHT", "min": 0.95, "why": "A brightness sweep, green 100% down to 10%"},
+      {"from": "14:48:59", "to": "14:49:16", "want": "LIGHT", "min": 0.95, "why": "B colour balance (white, magenta)"},
+      {"from": "14:49:16", "to": "14:50:27", "want": "LIGHT", "min": 0.8, "why": "C feature pass, mostly lit"},
+      {"from": "14:50:27", "to": "14:52:28", "why": "D-F probes and blackouts: light blinks, not scored"},
+      {"from": "14:52:28", "to": "23:59:59", "want": "DARK", "min": 1.0, "why": "after the final blackout"}
+    ],
+    "lasercube-20261217-150030Z": [
+      {"from": "15:00:02", "to": "15:00:35.4", "want": "DARK", "min": 1.0, "why": "laser off; exposure settling, a person walking in"},
+      {"from": "15:00:35.5", "to": "15:00:43", "want": "LIGHT", "min": 0.8, "why": "C feature pass starts on the tower"},
+      {"from": "15:00:43", "to": "23:59:59", "why": "camera picked up and moved closer: different view, not scored"}
+    ]
+  }
+}
