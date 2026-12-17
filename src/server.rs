@@ -84,6 +84,8 @@ pub struct AppState {
     pub audio: crate::audio::SharedAudio,
     /// v1.5 Unified external-input status tracker for `/api/state.inputs` (T112).
     pub inputs: Mutex<InputsTracker>,
+    /// T115 throttle for audio beat cue-advance event logs (first, then 10 s summary).
+    pub audio_cue_log: Mutex<AudioCueLogThrottle>,
     /// How long lit data has been flowing, for the E-stop latch check.
     pub lit_clock: LitClock,
     pub inner: Mutex<EngineInner>,
@@ -193,6 +195,7 @@ impl AppState {
             midi: Arc::new(Mutex::new(crate::midi::MidiEngine::default())),
             audio: crate::audio::SharedAudio::default(),
             inputs: Mutex::new(InputsTracker::default()),
+            audio_cue_log: Mutex::new(AudioCueLogThrottle::default()),
             lit_clock: LitClock::default(),
             inner: Mutex::new(EngineInner {
                 op_mode: OperatorMode::Show,
@@ -363,6 +366,12 @@ impl AppState {
             if let Some(pps) = update.pps.filter(|&pps| pps != inner.pps) {
                 inner.pps = self.usb.lock().unwrap().set_pps(pps);
             }
+        }
+        if let Some(beats) = update.cue_advance_every_beats {
+            self.modulation
+                .lock()
+                .unwrap()
+                .set_cue_advance_every_beats(beats);
         }
         self.log_config_change(source, before);
     }
@@ -602,6 +611,53 @@ impl AppState {
             other => format!("Clip action '{other}' ignored"),
         };
         self.log_event(source, "clip", msg);
+    }
+
+    /// T115: Advance cue from audio beat without flooding the event log.
+    /// Logs the first advance immediately, then a once-per-10-s summary
+    /// ("audio advanced N cues").
+    pub fn advance_audio_cue_at(&self, cue_id: usize, now_ms: u64) {
+        let label = {
+            let mut inner = self.inner.lock().unwrap();
+            match inner
+                .cues
+                .iter()
+                .find(|c| c.id == cue_id)
+                .map(|c| (c.pattern, c.label.clone()))
+            {
+                Some((pat, label)) => {
+                    inner.active_cue = cue_id;
+                    inner.pattern = pat;
+                    if pat == PatternKind::Clip {
+                        inner.clip_started_at = Instant::now();
+                    }
+                    Some(label)
+                }
+                None => None,
+            }
+        };
+        let Some(label) = label else { return };
+        let msg = {
+            let mut thr = self.audio_cue_log.lock().unwrap();
+            if !thr.first_logged {
+                thr.first_logged = true;
+                thr.last_summary_ms = now_ms;
+                Some(format!("Cue {cue_id}: {label} (audio beat advance)"))
+            } else {
+                thr.pending_count += 1;
+                if now_ms.saturating_sub(thr.last_summary_ms) >= AUDIO_CUE_SUMMARY_INTERVAL_MS {
+                    let n = thr.pending_count;
+                    thr.pending_count = 0;
+                    thr.last_summary_ms = now_ms;
+                    Some(format!("audio advanced {n} cues (now Cue {cue_id}: {label})"))
+                } else {
+                    None
+                }
+            }
+        };
+        if let Some(m) = msg {
+            self.log_event(EventSource::Audio, "cue", m);
+        }
     }
 
     pub fn trigger_cue_by(&self, source: EventSource, cue_id: usize) {
@@ -942,7 +998,7 @@ impl AppState {
                 }
             };
             if let Some(id) = next_id {
-                self.trigger_cue_by(EventSource::Audio, id);
+                self.advance_audio_cue_at(id, crate::live::now_ms());
             }
         }
 
@@ -1027,6 +1083,15 @@ pub fn spawn_watchdog(state: Arc<AppState>) -> std::thread::JoinHandle<()> {
         std::thread::sleep(WATCHDOG_POLL);
         state.check_heartbeat_watchdog();
     })
+}
+
+pub const AUDIO_CUE_SUMMARY_INTERVAL_MS: u64 = 10_000;
+
+#[derive(Clone, Debug, Default)]
+pub struct AudioCueLogThrottle {
+    pub first_logged: bool,
+    pub pending_count: u64,
+    pub last_summary_ms: u64,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1132,6 +1197,8 @@ struct StateResponse {
     tempo: TempoSnapshot,
     /// T112 unified DMX / MIDI / audio input telemetry block.
     inputs: InputsSnapshot,
+    /// T115 audio beat cue advance cadence (`0` = off).
+    cue_advance_every_beats: u64,
     clip: Option<ClipSnapshot>,
     clip_frame: usize,
     point_count: usize,
@@ -1153,6 +1220,7 @@ struct ConfigUpdate {
     pattern: Option<PatternKind>,
     pps: Option<u32>,
     safety: Option<SafetyConfig>,
+    cue_advance_every_beats: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -2102,6 +2170,7 @@ fn build_state_response(state: &AppState) -> StateResponse {
         burn: inner.burn.snapshot_with(burn_pass_secs),
         tempo: inner.tempo.snapshot(crate::live::now_ms()),
         inputs: state.inputs_snapshot(),
+        cue_advance_every_beats: state.modulation.lock().unwrap().cue_advance_every_beats(),
         clip: inner.clip.as_ref().map(|c| c.snapshot()),
         clip_frame: inner
             .clip

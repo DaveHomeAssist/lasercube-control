@@ -69,6 +69,14 @@ pub trait ModulationSource: Send + Sync {
     fn take_cue_advance(&self) -> bool {
         false
     }
+
+    /// Set how many beats/onsets trigger a Show cue advance (`0` = off).
+    fn set_cue_advance_every_beats(&self, _beats: u64) {}
+
+    /// Current beat cadence for Show cue advance (`0` = off).
+    fn cue_advance_every_beats(&self) -> u64 {
+        0
+    }
 }
 
 /// The neutral source (default when audio modulation is off): never changes a frame.
@@ -151,6 +159,7 @@ impl Default for AudioSceneConfig {
 pub struct AudioSceneModulation {
     audio: SharedAudio,
     cfg: AudioSceneConfig,
+    cue_advance_every_beats: AtomicU64,
     last_ms: AtomicU64,
     angle_bits: AtomicU32,
     last_onset_seq: AtomicU64,
@@ -162,6 +171,7 @@ impl AudioSceneModulation {
     pub fn new(audio: SharedAudio, cfg: AudioSceneConfig) -> Self {
         Self {
             audio,
+            cue_advance_every_beats: AtomicU64::new(cfg.cue_advance_every_beats),
             cfg,
             last_ms: AtomicU64::new(0),
             angle_bits: AtomicU32::new(0.0_f32.to_bits()),
@@ -175,11 +185,11 @@ impl AudioSceneModulation {
         let prev = self.last_onset_seq.swap(onset_seq, Ordering::SeqCst);
         if onset_seq > prev {
             let delta = onset_seq - prev;
-            if self.cfg.cue_advance_every_beats > 0 {
+            let every = self.cue_advance_every_beats.load(Ordering::SeqCst);
+            if every > 0 {
                 let acc = self.onset_accum.fetch_add(delta, Ordering::SeqCst) + delta;
-                if acc >= self.cfg.cue_advance_every_beats {
-                    self.onset_accum
-                        .store(acc % self.cfg.cue_advance_every_beats, Ordering::SeqCst);
+                if acc >= every {
+                    self.onset_accum.store(acc % every, Ordering::SeqCst);
                     self.pending_advance.store(true, Ordering::SeqCst);
                 }
             }
@@ -237,7 +247,23 @@ impl ModulationSource for AudioSceneModulation {
         if snap.active && !snap.silent {
             self.poll_onsets(snap.onset_seq);
         }
+        if self.cue_advance_every_beats.load(Ordering::SeqCst) == 0 {
+            self.pending_advance.store(false, Ordering::SeqCst);
+            return false;
+        }
         self.pending_advance.swap(false, Ordering::SeqCst)
+    }
+
+    fn set_cue_advance_every_beats(&self, beats: u64) {
+        self.cue_advance_every_beats.store(beats, Ordering::SeqCst);
+        if beats == 0 {
+            self.onset_accum.store(0, Ordering::SeqCst);
+            self.pending_advance.store(false, Ordering::SeqCst);
+        }
+    }
+
+    fn cue_advance_every_beats(&self) -> u64 {
+        self.cue_advance_every_beats.load(Ordering::SeqCst)
     }
 }
 
