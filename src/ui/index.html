@@ -417,7 +417,7 @@
   }
   .log .msg { overflow-wrap: anywhere; }
   .log li.k-blackout .msg, .log li.k-state .msg, .log li.k-security .msg { color: var(--ink); font-weight: 600; }
-  .log li.s-watchdog .src { color: var(--ink); }
+  .log li.s-watchdog .src, .log li.s-remote .src { color: var(--ink); }
   .log .count { color: var(--muted); margin-left: 6px; }
   .log-empty { color: var(--muted); padding: 10px 8px; display: block; }
   .log:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
@@ -1210,7 +1210,7 @@ function render() {
 let logRev = 0;
 let logBusy = false;
 const logRows = new Map();   // event id -> { li, ev }
-const SRC = { ui: 'UI', osc: 'OSC', engine: 'ENG', watchdog: 'WDG' };
+const SRC = { ui: 'UI', osc: 'OSC', engine: 'ENG', watchdog: 'WDG', remote: 'RMT' };
 const pad2 = n => String(n).padStart(2, '0');
 function clock(ms) {
   const d = new Date(ms);

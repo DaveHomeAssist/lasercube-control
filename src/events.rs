@@ -30,6 +30,8 @@ pub enum EventSource {
     Engine,
     /// A safety watchdog (UI heartbeat or burn job).
     Watchdog,
+    /// A token-authenticated client on the Tailscale remote listener (`--remote-listen`).
+    Remote,
 }
 
 #[derive(Clone, Debug, Serialize)]

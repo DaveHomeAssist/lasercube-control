@@ -8,6 +8,7 @@ mod osc;
 mod osc_feedback;
 mod patterns;
 mod probe;
+mod remote;
 mod safety;
 mod server;
 mod svg_path;
@@ -47,6 +48,16 @@ enum Command {
         /// The firewall stays the real boundary: Host/Origin checks do not stop non-browser clients.
         #[arg(long = "allow-host", value_name = "HOST:PORT")]
         allow_host: Vec<String>,
+        /// Remote control: also listen on this Tailscale address (100.64.0.0/10), e.g.
+        /// 100.123.118.113:8765. Remote requests need `Authorization: Bearer <token>`, except
+        /// POST /api/disarm and /api/blackout; clients outside 100.64.0.0/10 are refused. Works
+        /// with --allow-usb. The 127.0.0.1 listener is unchanged. Off unless given.
+        #[arg(long = "remote-listen", value_name = "ADDR:PORT", requires = "remote_token_file")]
+        remote_listen: Option<String>,
+        /// Bearer token file for --remote-listen. Created with a new random token if missing.
+        /// The token is never logged or printed.
+        #[arg(long = "remote-token-file", value_name = "PATH", requires = "remote_listen")]
+        remote_token_file: Option<std::path::PathBuf>,
     },
     /// Guided operator walkthroughs from step files (DRY RUN unless --live; see tools/walkthrough/)
     Walkthrough {
@@ -67,7 +78,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             allow_usb,
             osc_feedback,
             allow_host,
-        } => server::run_server(port, osc_port, allow_usb, &osc_feedback, &allow_host),
+            remote_listen,
+            remote_token_file,
+        } => {
+            let remote = remote_listen
+                .zip(remote_token_file)
+                .map(|(listen, token_file)| remote::RemoteArgs { listen, token_file });
+            server::run_server(port, osc_port, allow_usb, &osc_feedback, &allow_host, remote.as_ref())
+        }
         Command::Walkthrough { cmd } => std::process::exit(walkthrough::run_cli(cmd)),
     }
 }
