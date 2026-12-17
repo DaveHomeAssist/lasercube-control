@@ -12,3 +12,5 @@ Read `STATUS.md` first. When you finish a task, set its status to `done`, append
 | T5 | Add `STATUS.md` and `TASKS.md` and update `AGENTS.md` / `HANDOFF.md` startup rule | Antigravity | done | `docs/status-tasks` |
 | T6 | One bundled hands-on session for Nick: arm (GREEN), sweep, re-latch trigger tests (blackout, session end, idle, USB replug), E-stop test with light on, Checklist B; keep testing everything software-side while armed | Nick's PC | doing | `main` |
 | T7 | Runner step file `tools/walkthrough/live-session-v1.json` for T6: one gate, GREEN arm, sweep 100% -> 10%, v1 feature pass, re-latch probes, E-stop test, Checklist B; camera verdict from `/api/live` as the pass check; simulator-validated | Walkthrough runner thread | doing | `main` |
+| T8 | Camera latch detector: `EmissionSensor` trait, `latched` verdict in `/api/live`, UI banner, manual E-stop check at ARM without a camera, GREEN-once wording | Research thread (laserbot) | done | `main` |
+| T9 | Docs: research note `docs/research/dark-output-and-estop-latch.md` (causes ruled out, US latch triggers, other software) and ROADMAP Gate 2B wording | Research thread (laserbot) | done | `main` |

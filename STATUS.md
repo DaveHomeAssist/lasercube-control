@@ -49,3 +49,4 @@ One line per landed change on `main` (`hash | YYYY-MM-DD | one sentence`):
 - `02570bc` | 2026-12-17 | Added the GREEN arm button re-arm step to every pre-fire checklist and pop-up on Nick's PC.
 - `87f15a3` | 2026-12-17 | Added `--camwatch-log` tail reader, combined live/cam verdicts, UI Cam cell, and Windows run docs.
 - `dd0382a`+ | 2026-12-17 | Added `EmissionSensor` camera trait, `latched` E-stop verdict in `/api/live` (3 s of lit data with a dark cam), amber UI banner, manual E-stop check at ARM without a camera, and "GREEN once after the white light flashes twice" wording in scripts and docs.
+- `642d4f7` | 2026-12-17 | Added `docs/research/dark-output-and-estop-latch.md` (ruled-out causes, US latch triggers, other USB software) and fixed ROADMAP Gate 2B GREEN wording.
