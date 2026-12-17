@@ -197,6 +197,114 @@ impl ColorBalance {
     }
 }
 
+/// Smallest quad area accepted for a keystone (full frame is 4.0).
+pub const KEYSTONE_MIN_AREA: f32 = 0.05;
+
+/// Corner-pin / keystone (T77): where the four corners of the full frame
+/// land, in output units (`-1..=1`, +Y up). Applied after scale, offset and
+/// flip and BEFORE the keep-in box and keep-out masks, so the zones always
+/// bound the warped beam.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Keystone {
+    pub tl: [f32; 2],
+    pub tr: [f32; 2],
+    pub br: [f32; 2],
+    pub bl: [f32; 2],
+}
+
+impl Keystone {
+    /// Corners in the identity position (no visible warp).
+    #[cfg(test)]
+    pub fn identity() -> Self {
+        Self {
+            tl: [-1.0, 1.0],
+            tr: [1.0, 1.0],
+            br: [1.0, -1.0],
+            bl: [-1.0, -1.0],
+        }
+    }
+
+    /// Clamps corners to the frame; returns `None` for a quad that is not
+    /// finite, degenerate, self-intersecting or concave.
+    pub fn sanitized(self) -> Option<Self> {
+        let pts = [self.tl, self.tr, self.br, self.bl];
+        if pts.iter().flatten().any(|v| !v.is_finite()) {
+            return None;
+        }
+        let c = |p: [f32; 2]| [p[0].clamp(-1.0, 1.0), p[1].clamp(-1.0, 1.0)];
+        let k = Self {
+            tl: c(self.tl),
+            tr: c(self.tr),
+            br: c(self.br),
+            bl: c(self.bl),
+        };
+        let q = [k.tl, k.tr, k.br, k.bl];
+        let mut sign = 0.0f32;
+        let mut area2 = 0.0f32;
+        for i in 0..4 {
+            let a = q[i];
+            let b = q[(i + 1) % 4];
+            let n = q[(i + 2) % 4];
+            let cross = (b[0] - a[0]) * (n[1] - b[1]) - (b[1] - a[1]) * (n[0] - b[0]);
+            if cross.abs() < 1e-6 {
+                return None;
+            }
+            if sign != 0.0 && cross.signum() != sign {
+                return None;
+            }
+            sign = cross.signum();
+            area2 += a[0] * b[1] - b[0] * a[1];
+        }
+        if area2.abs() / 2.0 < KEYSTONE_MIN_AREA {
+            return None;
+        }
+        Some(k)
+    }
+
+    /// Square-to-quad projective matrix `[a,b,c,d,e,f,g,h]` (Heckbert) for
+    /// `u,v` in `0..=1` (u right, v up).
+    pub fn matrix(&self) -> Option<[f32; 8]> {
+        let (x0, y0) = (self.bl[0], self.bl[1]);
+        let (x1, y1) = (self.br[0], self.br[1]);
+        let (x2, y2) = (self.tr[0], self.tr[1]);
+        let (x3, y3) = (self.tl[0], self.tl[1]);
+        let sx = x0 - x1 + x2 - x3;
+        let sy = y0 - y1 + y2 - y3;
+        let (dx1, dx2, dy1, dy2) = (x1 - x2, x3 - x2, y1 - y2, y3 - y2);
+        let det = dx1 * dy2 - dx2 * dy1;
+        if det.abs() < 1e-9 || !det.is_finite() {
+            return None;
+        }
+        let g = (sx * dy2 - dx2 * sy) / det;
+        let h = (dx1 * sy - sx * dy1) / det;
+        Some([
+            x1 - x0 + g * x1,
+            x3 - x0 + h * x3,
+            x0,
+            y1 - y0 + g * y1,
+            y3 - y0 + h * y3,
+            y0,
+            g,
+            h,
+        ])
+    }
+}
+
+/// Warps one point in `-1..=1` through a keystone matrix.
+#[inline]
+pub fn keystone_warp(m: &[f32; 8], x: f32, y: f32) -> (f32, f32) {
+    let u = (x.clamp(-1.0, 1.0) + 1.0) * 0.5;
+    let v = (y.clamp(-1.0, 1.0) + 1.0) * 0.5;
+    let w = m[6] * u + m[7] * v + 1.0;
+    if w.abs() < 1e-6 || !w.is_finite() {
+        return (x, y);
+    }
+    (
+        (m[0] * u + m[1] * v + m[2]) / w,
+        (m[3] * u + m[4] * v + m[5]) / w,
+    )
+}
+
 /// Operator-configurable safety and geometry limits.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct SafetyConfig {
@@ -219,6 +327,9 @@ pub struct SafetyConfig {
     /// Keep-out masks (e.g., camera lens, doorway, audience zone).
     #[serde(default)]
     pub keep_out_masks: Vec<ZoneRect>,
+    /// Optional corner-pin / keystone warp (T77). `None` = no warp.
+    #[serde(default)]
+    pub keystone: Option<Keystone>,
     pub dwell_guard_enabled: bool,
     pub dwell_radius: f32,
     pub dwell_max_ms: f32,
@@ -241,6 +352,7 @@ impl Default for SafetyConfig {
             y_min: -0.50,
             y_max: 0.60,
             keep_out_masks: Vec::new(),
+            keystone: None,
             dwell_guard_enabled: true,
             dwell_radius: 0.015,
             dwell_max_ms: 10.0,
@@ -283,6 +395,7 @@ impl SafetyConfig {
             .take(8)
             .map(ZoneRect::sanitized)
             .collect();
+        self.keystone = self.keystone.and_then(Keystone::sanitized);
         self.dwell_radius = self.dwell_radius.clamp(0.001, 0.25);
         self.dwell_max_ms = self.dwell_max_ms.clamp(1.0, 100.0);
         self.max_pps = self.max_pps.clamp(MIN_PPS, DEFAULT_MAX_PPS);
@@ -555,6 +668,8 @@ impl SafetyFilter {
         let parked = |anchor: Option<(f32, f32)>, x: f32, y: f32| {
             anchor.is_some_and(|(ax, ay)| (x - ax) * (x - ax) + (y - ay) * (y - ay) <= r2)
         };
+        // Keystone matrix computed once per chunk; `None` skips the warp.
+        let warp = cfg.keystone.as_ref().and_then(Keystone::matrix);
         let mut clipped = 0u64;
         let mut keep_out_hits = 0u64;
         let mut dwell_blanked = 0u64;
@@ -568,6 +683,10 @@ impl SafetyFilter {
             }
             if cfg.flip_y {
                 y = -y;
+            }
+            // 1b. Corner-pin / keystone, before any zone check.
+            if let Some(m) = &warp {
+                (x, y) = keystone_warp(m, x, y);
             }
             p.x = x.clamp(-1.0, 1.0);
             p.y = y.clamp(-1.0, 1.0);
@@ -718,6 +837,135 @@ mod tests {
         let mut pts3 = vec![white(0.0, 0.0)];
         filter.apply(&mut pts3, 25_000);
         assert!(is_lit(&pts3[0]));
+    }
+
+    fn warped_shared(k: Option<Keystone>) -> SharedSafety {
+        let shared = SharedSafety::new(SafetyConfig {
+            brightness_cap: 1.0,
+            x_min: -1.0,
+            x_max: 1.0,
+            y_min: -1.0,
+            y_max: 1.0,
+            dwell_guard_enabled: false,
+            keystone: k,
+            ..SafetyConfig::default()
+        });
+        shared.set_output_state(OutputState::LaserOn);
+        shared
+    }
+
+    fn trapezoid() -> Keystone {
+        Keystone {
+            tl: [-0.6, 0.8],
+            tr: [0.6, 0.8],
+            br: [0.9, -0.7],
+            bl: [-0.9, -0.7],
+        }
+    }
+
+    #[test]
+    fn keystone_none_and_identity_leave_points_unchanged() {
+        let input: Vec<LaserPoint> = (0..50)
+            .map(|i| white(-0.9 + i as f32 * 0.036, 0.7 - i as f32 * 0.03))
+            .collect();
+        let mut base = input.clone();
+        SafetyFilter::new(warped_shared(None)).apply(&mut base, 25_000);
+        let mut ident = input.clone();
+        SafetyFilter::new(warped_shared(Some(Keystone::identity()))).apply(&mut ident, 25_000);
+        for (a, b) in base.iter().zip(ident.iter()) {
+            assert!((a.x - b.x).abs() < 1e-5 && (a.y - b.y).abs() < 1e-5);
+            assert_eq!(a.intensity, b.intensity);
+        }
+        // Default config carries no keystone, so the old path is untouched.
+        assert_eq!(SafetyConfig::default().keystone, None);
+        assert_eq!(SafetyConfig::default().sanitized().keystone, None);
+    }
+
+    #[test]
+    fn keystone_corners_map_exactly_and_center_moves() {
+        let k = trapezoid();
+        let m = k.matrix().unwrap();
+        for (inp, want) in [
+            ((-1.0, 1.0), k.tl),
+            ((1.0, 1.0), k.tr),
+            ((1.0, -1.0), k.br),
+            ((-1.0, -1.0), k.bl),
+        ] {
+            let (x, y) = keystone_warp(&m, inp.0, inp.1);
+            assert!((x - want[0]).abs() < 1e-5 && (y - want[1]).abs() < 1e-5, "{inp:?}");
+        }
+        // Through the filter as well (zones wide open).
+        let mut pts = vec![white(-1.0, 1.0), white(1.0, -1.0), white(0.0, 0.0)];
+        SafetyFilter::new(warped_shared(Some(k))).apply(&mut pts, 25_000);
+        assert!((pts[0].x + 0.6).abs() < 1e-5 && (pts[0].y - 0.8).abs() < 1e-5);
+        assert!((pts[1].x - 0.9).abs() < 1e-5 && (pts[1].y + 0.7).abs() < 1e-5);
+        // Projective, not affine: the frame center lands on the crossing of
+        // the quad's diagonals (y = 0.2), not on the bilinear midpoint (0.05).
+        assert!(pts[2].x.abs() < 1e-5);
+        assert!((pts[2].y - 0.2).abs() < 1e-4, "center y {}", pts[2].y);
+    }
+
+    #[test]
+    fn keystone_runs_before_keep_in_and_keep_out() {
+        // Corner (1,1) warps to (0.5,0.5): inside a keep-out mask there.
+        let k = Keystone {
+            tl: [-1.0, 1.0],
+            tr: [0.5, 0.5],
+            br: [1.0, -1.0],
+            bl: [-1.0, -1.0],
+        };
+        let shared = warped_shared(Some(k));
+        let mut cfg = shared.config();
+        cfg.keep_out_masks = vec![ZoneRect {
+            label: "warp".into(),
+            x_min: 0.4,
+            x_max: 0.6,
+            y_min: 0.4,
+            y_max: 0.6,
+        }];
+        shared.set_config(cfg);
+        let mut pts = vec![white(1.0, 1.0)];
+        SafetyFilter::new(shared.clone()).apply(&mut pts, 25_000);
+        assert!(!is_lit(&pts[0]), "warped point inside keep-out must blank");
+        assert_eq!(shared.telemetry().keep_out_blanked_points, 1);
+
+        // Keep-in still clips the warped beam: box x <= 0.2, the warped TR
+        // corner (0.5,0.5) is outside it and must not be emitted lit there.
+        let mut cfg = shared.config();
+        cfg.keep_out_masks.clear();
+        cfg.x_max = 0.2;
+        shared.set_config(cfg);
+        let mut pts = vec![white(1.0, 1.0)];
+        SafetyFilter::new(shared).apply(&mut pts, 25_000);
+        assert!(pts[0].x <= 0.2 + 1e-6);
+        assert!(!is_lit(&pts[0]) || pts[0].x <= 0.2);
+    }
+
+    #[test]
+    fn bad_keystone_quads_are_rejected() {
+        let bad = [
+            // Bow-tie (TR and BR swapped).
+            Keystone { tl: [-1.0, 1.0], tr: [1.0, -1.0], br: [1.0, 1.0], bl: [-1.0, -1.0] },
+            // Concave (TR pushed inside).
+            Keystone { tl: [-1.0, 1.0], tr: [-0.5, 0.5], br: [1.0, -1.0], bl: [-1.0, -1.0] },
+            // Three corners collinear.
+            Keystone { tl: [-1.0, 1.0], tr: [0.0, 0.0], br: [1.0, -1.0], bl: [-1.0, -1.0] },
+            // Collapsed to a point.
+            Keystone { tl: [0.1, 0.1], tr: [0.1, 0.1], br: [0.1, 0.1], bl: [0.1, 0.1] },
+            // Too small.
+            Keystone { tl: [-0.05, 0.05], tr: [0.05, 0.05], br: [0.05, -0.05], bl: [-0.05, -0.05] },
+            // Not finite.
+            Keystone { tl: [f32::NAN, 1.0], tr: [1.0, 1.0], br: [1.0, -1.0], bl: [-1.0, -1.0] },
+        ];
+        for k in bad {
+            assert_eq!(k.sanitized(), None, "{k:?}");
+            let cfg = SafetyConfig { keystone: Some(k), ..SafetyConfig::default() }.sanitized();
+            assert_eq!(cfg.keystone, None);
+        }
+        assert!(trapezoid().sanitized().is_some());
+        // Out-of-frame corners are clamped, not rejected.
+        let big = Keystone { tl: [-3.0, 3.0], tr: [3.0, 3.0], br: [3.0, -3.0], bl: [-3.0, -3.0] };
+        assert_eq!(big.sanitized(), Some(Keystone::identity()));
     }
 
     #[test]

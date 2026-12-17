@@ -127,6 +127,31 @@ mod tests {
     }
 
     #[test]
+    fn keystone_round_trips_and_old_files_still_load() {
+        let mut s = base();
+        let k = crate::safety::Keystone {
+            tl: [-0.6, 0.8],
+            tr: [0.6, 0.8],
+            br: [0.9, -0.7],
+            bl: [-0.9, -0.7],
+        };
+        s.safety.keystone = Some(k);
+        let body = serde_json::to_vec(&s).unwrap();
+        let back = ShowFile::parse(&body).unwrap();
+        assert_eq!(back.safety.keystone, Some(k));
+        // A bad quad in a file is dropped to no warp, never applied.
+        let mut bad = base();
+        bad.safety.keystone = Some(crate::safety::Keystone { tr: [1.0, -1.0], br: [1.0, 1.0], ..k });
+        let body = serde_json::to_vec(&bad).unwrap();
+        assert_eq!(ShowFile::parse(&body).unwrap().safety.keystone, None);
+        // Files saved before T77 have no keystone field.
+        let mut v = serde_json::to_value(base()).unwrap();
+        v["safety"].as_object_mut().unwrap().remove("keystone");
+        let old = ShowFile::parse(&serde_json::to_vec(&v).unwrap()).unwrap();
+        assert_eq!(old.safety.keystone, None);
+    }
+
+    #[test]
     fn values_are_clamped_like_any_ui_edit() {
         let mut s = base();
         s.safety.brightness_cap = 7.0;
