@@ -5,6 +5,7 @@ use crate::clip::{load_clip, sanitize_fps, Clip, ClipFile, ClipSnapshot};
 use crate::cues::{default_cue_pads, CuePad};
 use crate::showfile::ShowFile;
 use crate::events::{EventLog, EventSource, SessionEvent};
+use crate::tempo::{TapTempo, TempoSnapshot};
 use crate::modulation::{modulated_phase, ModulationSource, NoModulation};
 use crate::reconnect::{ReconnectPolicy, USB_AUTO_RECONNECT};
 use crate::osc::{decode_osc_packet, OscCommand, OscLimiter};
@@ -152,6 +153,8 @@ pub struct EngineInner {
     pub clip: Option<Arc<Clip>>,
     /// Clip playback clock (restarted on Play / cue).
     pub clip_started_at: Instant,
+    /// T107 tap-tempo clock. Nothing reads it to change output yet.
+    pub tempo: TapTempo,
 }
 
 impl AppState {
@@ -196,6 +199,7 @@ impl AppState {
                 osc_error: None,
                 clip: None,
                 clip_started_at: now,
+                tempo: TapTempo::default(),
             }),
             events: Mutex::new(EventLog::new()),
             config_trail: Mutex::new(None),
@@ -986,6 +990,8 @@ struct StateResponse {
     safety: SafetyConfig,
     telemetry: SafetyTelemetrySnapshot,
     burn: BurnSnapshot,
+    /// T107 tap-tempo clock (timing only).
+    tempo: TempoSnapshot,
     clip: Option<ClipSnapshot>,
     clip_frame: usize,
     point_count: usize,
@@ -1026,6 +1032,12 @@ struct ClipRequest {
     #[serde(default)]
     files: Vec<ClipFile>,
     fps: Option<f32>,
+}
+
+#[derive(Deserialize, Default)]
+struct TempoUpdate {
+    action: Option<String>,
+    bpm: Option<f32>,
 }
 
 #[derive(Deserialize)]
@@ -1147,6 +1159,9 @@ pub fn run_server(
                                     let before = s.config_before();
                                     s.safety.set_dimmer(d);
                                     s.log_config_change(EventSource::Osc, before);
+                                }
+                                OscCommand::Tap => {
+                                    s.inner.lock().unwrap().tempo.tap(crate::live::now_ms());
                                 }
                                 OscCommand::Mode(m) => match m.as_str() {
                                     "burn" => s.set_operator_mode_by(EventSource::Osc, OperatorMode::Burn),
@@ -1472,6 +1487,30 @@ pub(crate) fn handle_connection(
             }
             state.laser_on_by(EventSource::Ui);
             send_json(&mut stream, &build_state_response(state))
+        }
+        ("POST", "/api/tempo") => {
+            // T107: tap or set the tempo clock. Timing only; output is unchanged.
+            let req: TempoUpdate = serde_json::from_slice(&body).unwrap_or_default();
+            let now = crate::live::now_ms();
+            let result = {
+                let mut inner = state.inner.lock().unwrap();
+                match (req.action.as_deref(), req.bpm) {
+                    (Some("tap"), _) => Ok(inner.tempo.tap(now)),
+                    (Some("clear"), _) => {
+                        inner.tempo.clear();
+                        Ok(None)
+                    }
+                    (_, Some(bpm)) => inner.tempo.set_bpm(bpm, now).map(Some),
+                    _ => Err("expected action tap or clear, or bpm".to_string()),
+                }
+            };
+            match result {
+                Ok(_) => send_json(&mut stream, &build_state_response(state)),
+                Err(e) => {
+                    let msg = serde_json::to_vec(&serde_json::json!({ "error": e })).unwrap_or_default();
+                    send_response(&mut stream, "400 Bad Request", "application/json", &msg)
+                }
+            }
         }
         ("POST", "/api/blank") => {
             // Soft blank: blanked samples, output stays enabled (see soft_blank_by).
@@ -1885,6 +1924,7 @@ fn build_state_response(state: &AppState) -> StateResponse {
         safety: state.safety.config(),
         telemetry: state.safety.telemetry(),
         burn: inner.burn.snapshot_with(burn_pass_secs),
+        tempo: inner.tempo.snapshot(crate::live::now_ms()),
         clip: inner.clip.as_ref().map(|c| c.snapshot()),
         clip_frame: inner
             .clip

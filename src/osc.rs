@@ -14,6 +14,8 @@ pub enum OscCommand {
     Blackout,
     Dimmer(f32),
     Mode(String),
+    /// Tap tempo (T107): timing only, never changes output.
+    Tap,
 }
 
 /// Decode a single OSC 1.0 UDP message packet into a typed `OscCommand`.
@@ -43,6 +45,10 @@ pub fn decode_osc_packet(buf: &[u8]) -> Option<OscCommand> {
         }
     }
 
+    if addr == "/lasercube/tap" {
+        return Some(OscCommand::Tap);
+    }
+
     if addr == "/lasercube/mode" && tags.starts_with(",s") {
         let (mode, _) = read_osc_string(buf, pos)?;
         return Some(OscCommand::Mode(mode.to_ascii_lowercase()));
@@ -56,7 +62,7 @@ pub fn decode_osc_packet(buf: &[u8]) -> Option<OscCommand> {
 /// is never limited.
 #[derive(Debug)]
 pub struct OscLimiter {
-    buckets: [Bucket; 3],
+    buckets: [Bucket; 4],
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -93,6 +99,8 @@ pub const OSC_CUE_PER_SEC: f64 = 20.0;
 pub const OSC_DIMMER_PER_SEC: f64 = 60.0;
 /// Mode switches disarm the engine; more than a couple a second is a loop.
 pub const OSC_MODE_PER_SEC: f64 = 2.0;
+/// Tap tempo: 240 BPM is 4 taps/s; its own bucket so taps never eat cue presses.
+pub const OSC_TAP_PER_SEC: f64 = 5.0;
 
 impl Default for OscLimiter {
     fn default() -> Self {
@@ -101,6 +109,7 @@ impl Default for OscLimiter {
                 Bucket::new(OSC_CUE_PER_SEC, 10.0),
                 Bucket::new(OSC_DIMMER_PER_SEC, 30.0),
                 Bucket::new(OSC_MODE_PER_SEC, 2.0),
+                Bucket::new(OSC_TAP_PER_SEC, 4.0),
             ],
         }
     }
@@ -114,6 +123,7 @@ impl OscLimiter {
             OscCommand::Cue(_) => 0,
             OscCommand::Dimmer(_) => 1,
             OscCommand::Mode(_) => 2,
+            OscCommand::Tap => 3,
         };
         self.buckets[i].take(now_ms)
     }
@@ -270,6 +280,7 @@ mod tests {
                     assert!((d - want).abs() < 1e-6, "{addr} {ex} -> {d}");
                 }
                 OscCommand::Mode(m) => assert_eq!(m, ex.as_str().unwrap()),
+                OscCommand::Tap => assert_eq!(addr, "/lasercube/tap"),
             }
         }
         for a in spec["feedback"]["addresses"].as_array().unwrap() {

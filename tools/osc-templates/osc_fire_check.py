@@ -72,6 +72,8 @@ def main():
             fire(addr, ex, lambda s, v=ex: abs(s["safety"]["brightness_cap"] - v / 100) < 1e-3, f"dimmer {ex}%")
         elif addr == "/lasercube/mode":
             fire(addr, ex, lambda s, m=ex: s["op_mode"] == m and s["output_state"] == "disarmed", f"mode {ex}, disarmed")
+        elif addr == "/lasercube/tap":
+            fire(addr, None, lambda s: s["tempo"]["taps"] >= 1 and s["output_state"] == "disarmed", "tap counted, disarmed")
     # Lockout: no command may leave the engine armed or lit.
     s = state()
     ok = s["output_state"] == "disarmed"

@@ -17,7 +17,8 @@
     { "address": "/lasercube/dimmer", "args": "f 0.0..1.0", "example": 0.25, "effect": "Master dimmer as a float (clamped to 0..1)" },
     { "address": "/lasercube/dimmer", "args": "i 0..100", "example": 25, "effect": "Master dimmer as a percent integer" },
     { "address": "/lasercube/mode", "args": "s show|burn", "example": "show", "effect": "Switch mode; always disarms first" },
-    { "address": "/lasercube/mode", "args": "s show|burn", "example": "burn", "effect": "Switch mode; always disarms first" }
+    { "address": "/lasercube/mode", "args": "s show|burn", "example": "burn", "effect": "Switch mode; always disarms first" },
+    { "address": "/lasercube/tap", "args": "", "effect": "Tap tempo (v1.5 groundwork): sets the BPM clock only, never changes output" }
   ],
   "feedback": {
     "note": "Only sent when the engine runs with --osc-feedback HOST:PORT. Read-only: nothing under /lasercube/status/ is ever decoded as a command.",

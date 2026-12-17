@@ -19,6 +19,7 @@ Every address here is listed in [`addresses.json`](addresses.json). The test `os
 | `/lasercube/cue/1` … `/lasercube/cue/11` | none | Select cue pad 1 to 11 (10 = Clip Player, 11 = ILDA Test) |
 | `/lasercube/dimmer` | float `0.0`–`1.0`, or int `0`–`100` | Master dimmer |
 | `/lasercube/mode` | string `show` or `burn` | Switch mode (disarms first) |
+| `/lasercube/tap` | none | Tap tempo (v1.5 groundwork): sets the BPM clock in `/api/state` only, never changes output; limited to 5 taps/s |
 
 Cue pads: 1 Test Grid · 2 RGB Circle · 3 Horizon Fan · 4 Tunnel · 5 Liquid Sheet · 6 Hex Polygon · 7 RGB Bars · 8 LASER Text · 9 Blank / Park · 10 Clip Player · 11 ILDA Test.
 

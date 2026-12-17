@@ -17,5 +17,6 @@ pub mod safety;
 pub mod server;
 pub mod showfile;
 pub mod svg_path;
+pub mod tempo;
 pub mod usb_output;
 pub mod walkthrough;
