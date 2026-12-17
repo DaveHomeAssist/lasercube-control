@@ -1557,6 +1557,37 @@ mod tests {
         assert!(lit < 0.5, "Show guard must still blank a crawling beam, lit {lit}");
     }
 
+    /// T34: a Show frame stalled on one coordinate is blanked by the default
+    /// Show guard (10 ms), stays blanked across later frames while the stall
+    /// lasts, and the beam lights again as soon as it moves.
+    #[test]
+    fn show_frame_stalled_on_one_coordinate_is_blanked_then_recovers() {
+        let state = AppState::new(false, 0);
+        go_live(&state);
+        assert_eq!(state.safety.burn_motion(), None, "Show mode, no burn job");
+        let pps = 25_000;
+        let mut filter = SafetyFilter::new(state.safety.clone());
+        let stalled = |n: usize| -> Vec<LaserPoint> { (0..n).map(|_| LaserPoint::new(0.2, 0.1, 65535, 65535, 65535, 65535)).collect() };
+        let allowed = (pps as f32 * 0.010).ceil() as usize; // 10 ms of points
+
+        let mut f1 = stalled(1_000);
+        filter.apply(&mut f1, pps);
+        let lit1 = f1.iter().filter(|p| is_lit(p)).count();
+        assert!(lit1 <= allowed, "first stalled frame: {lit1} lit, limit {allowed}");
+        assert!(lit1 > 0, "the first 10 ms may draw");
+
+        let mut f2 = stalled(1_000);
+        filter.apply(&mut f2, pps);
+        assert_eq!(f2.iter().filter(|p| is_lit(p)).count(), 0, "a stall that carries into the next frame stays blanked");
+
+        let mut moving: Vec<LaserPoint> = (0..1_000)
+            .map(|i| { let a = i as f32 / 1_000.0 * std::f32::consts::TAU; LaserPoint::new(0.3 * a.cos(), 0.3 * a.sin(), 65535, 65535, 65535, 65535) })
+            .collect();
+        filter.apply(&mut moving, pps);
+        assert!(moving.iter().filter(|p| is_lit(p)).count() >= 990, "a moving Show frame lights again");
+        assert!(state.safety.telemetry().dwell_blanked_points as usize >= 2_000 - allowed);
+    }
+
     fn go_live(state: &AppState) {
         state.touch_heartbeat();
         state.safety.set_output_state(OutputState::Armed);
