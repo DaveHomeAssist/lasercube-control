@@ -22,6 +22,7 @@ pub mod reconnect;
 pub mod safety;
 pub mod server;
 pub mod showfile;
+pub mod supervisor;
 pub mod svg_path;
 pub mod tempo;
 pub mod timecode;

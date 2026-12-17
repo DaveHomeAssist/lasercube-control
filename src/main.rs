@@ -1,4 +1,4 @@
-use lasercube_control::{dmx, midi, pause, probe, server, timecode, walkthrough};
+use lasercube_control::{dmx, midi, pause, probe, server, supervisor, timecode, walkthrough};
 
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
@@ -71,6 +71,18 @@ enum Command {
         /// MIDI input port name (or substring) for `--timecode mtc` (defaults to `--midi-port`).
         #[arg(long = "timecode-port", value_name = "NAME")]
         timecode_port: Option<String>,
+        /// Run the server as a child of a small supervisor (T165, opt-in). If the server stops
+        /// heartbeating for 1 s, or crashes, the supervisor kills it and (with --allow-usb) sends
+        /// SET_OUTPUT(0), clears the ring and checks 0x81 on Interface 0. If it cannot verify the
+        /// cube is off it prints PRESS E-STOP and exits 99. Never restarts the server.
+        #[arg(long, default_value_t = false)]
+        supervised: bool,
+        /// Internal: added by --supervised to the server it starts. Not for operators.
+        #[arg(long = "supervisor-child", hide = true, default_value_t = false)]
+        supervisor_child: bool,
+        /// Test hook (simulator only, refused with --allow-usb): the safety loop stops after N ms.
+        #[arg(long = "test-hang-safety-loop-after-ms", hide = true, value_name = "MS")]
+        test_hang_safety_loop_after_ms: Option<u64>,
     },
     /// Set, clear or show the structured PAUSE state (PAUSE.json: paused, set_at, set_by; no reason)
     Pause {
@@ -124,7 +136,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             multi_dac,
             timecode_mode,
             timecode_port,
+            supervised,
+            supervisor_child,
+            test_hang_safety_loop_after_ms,
         } => {
+            if supervised {
+                if supervisor_child {
+                    eprintln!("--supervised and --supervisor-child cannot be combined");
+                    std::process::exit(2);
+                }
+                std::process::exit(supervisor::run_supervised(allow_usb));
+            }
             let dmx_cfg = match dmx {
                 Some(protocol) => {
                     let default_uni = match protocol {
@@ -158,6 +180,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 multi_dac,
                 timecode_mode,
                 timecode_port,
+                supervisor::ChildOptions {
+                    supervised: supervisor_child,
+                    hang_safety_loop_after: test_hang_safety_loop_after_ms.map(std::time::Duration::from_millis),
+                },
             )
         }
         Command::Walkthrough { cmd } => std::process::exit(walkthrough::run_cli(cmd)),

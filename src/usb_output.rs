@@ -31,10 +31,15 @@
 use crate::live::{CubeStatus, LiveRecorder, SharedLive};
 use crate::safety::{SafetyFilter, SharedSafety};
 use laser_dac::buffer_estimate::{BufferEstimator, SoftwareDecayEstimator};
+use laser_dac::protocols::lasercube_usb::protocol::{
+    CMD_CLEAR_RINGBUFFER, CMD_GET_OUTPUT, CMD_SET_OUTPUT, CONTROL_INTERFACE, CONTROL_PACKET_SIZE,
+    CONTROL_TIMEOUT, ENDPOINT_CONTROL_IN, ENDPOINT_CONTROL_OUT,
+};
 use laser_dac::protocols::lasercube_usb::{
     default_capabilities, get_serial_number, rusb, DacController, Error as UsbError,
     Sample as LaserCubeUsbSample, Stream as LaserCubeStream,
 };
+use laser_dac::protocols::usb_transfer::UsbEndpoints;
 use laser_dac::{
     BackendKind, Dac, DacBackend, DacCapabilities, DacInfo, DacType, Error as DacError,
     FifoBackend, Frame, FrameSession, FrameSessionConfig, IdlePolicy, LaserPoint,
@@ -1030,6 +1035,249 @@ impl UsbOutputManager {
 impl Drop for UsbOutputManager {
     fn drop(&mut self) {
         self.disconnect();
+    }
+}
+
+/// T165: the supervisor's post-kill blackout link. Interface 0 only (bulk
+/// `0x01` / `0x81`), like `probe.rs`: it never claims Interface 1, never writes
+/// samples to `0x03`, never sends `0xC0` runner mode or `SET_OUTPUT(1)`
+/// (`laser-dac`'s `Stream::open` would claim Interface 1 and send `0xC0`).
+/// Generic over `laser-dac`'s `UsbEndpoints` seam so tests can check the bytes.
+pub struct ControlOnlyCube<H: UsbEndpoints> {
+    handle: H,
+}
+
+/// Replies to skip while looking for ours. A server killed between a command
+/// and its reply can leave one reply queued on `0x81`; byte 0 of a reply
+/// echoes its command (`81 00 01 ...`, probe of 2026-12-17, GET opcodes), so
+/// stale ones are told apart and dropped.
+const STALE_REPLIES_MAX: usize = 4;
+/// Short read used to empty `0x81` of stale replies before the first command.
+const STALE_DRAIN_TIMEOUT: Duration = Duration::from_millis(20);
+
+impl<H: UsbEndpoints> ControlOnlyCube<H> {
+    /// Wrap a handle whose Interface 0 is already claimed.
+    pub fn new(handle: H) -> Self {
+        Self { handle }
+    }
+
+    /// Read and drop whatever replies a killed server left queued on `0x81`
+    /// (short reads until one times out). Returns how many were dropped.
+    pub fn drain_stale_replies(&self) -> usize {
+        let mut dropped = 0;
+        for _ in 0..STALE_REPLIES_MAX {
+            let mut reply = [0u8; CONTROL_PACKET_SIZE];
+            match self.handle.read_bulk(ENDPOINT_CONTROL_IN, &mut reply, STALE_DRAIN_TIMEOUT) {
+                Ok(n) => {
+                    dropped += 1;
+                    log::warn!("supervisor: drained a stale 0x81 reply {:02X?}", &reply[..n.min(8)]);
+                }
+                Err(rusb::Error::Timeout) => break,
+                Err(e) => {
+                    log::warn!("supervisor: draining 0x81 stopped: {e}");
+                    break;
+                }
+            }
+        }
+        dropped
+    }
+
+    /// One control round trip: write `packet` to `0x01`, then read `0x81` until
+    /// the reply that echoes `packet[0]` arrives. Returns that reply.
+    fn command(&self, packet: &[u8]) -> Result<[u8; CONTROL_PACKET_SIZE], String> {
+        let cmd = packet[0];
+        let sent = self
+            .handle
+            .write_bulk(ENDPOINT_CONTROL_OUT, packet, CONTROL_TIMEOUT)
+            .map_err(|e| format!("write 0x{cmd:02X}: {e}"))?;
+        if sent != packet.len() {
+            return Err(format!("write 0x{cmd:02X}: short write ({sent} of {} bytes)", packet.len()));
+        }
+        for _ in 0..=STALE_REPLIES_MAX {
+            let mut reply = [0u8; CONTROL_PACKET_SIZE];
+            let n = self
+                .handle
+                .read_bulk(ENDPOINT_CONTROL_IN, &mut reply, CONTROL_TIMEOUT)
+                .map_err(|e| format!("reply to 0x{cmd:02X}: {e}"))?;
+            if n < 3 || reply[0] != cmd {
+                log::warn!(
+                    "supervisor: dropped a stale or short 0x81 reply {:02X?} while waiting for 0x{cmd:02X}",
+                    &reply[..n.min(8)]
+                );
+                continue;
+            }
+            if reply[1] != 0 {
+                return Err(format!("reply to 0x{cmd:02X}: status byte {}", reply[1]));
+            }
+            return Ok(reply);
+        }
+        Err(format!("no reply echoing 0x{cmd:02X} after {} stale replies", STALE_REPLIES_MAX + 1))
+    }
+}
+
+impl<H: UsbEndpoints> crate::supervisor::CubeControl for ControlOnlyCube<H> {
+    fn set_output_off(&mut self) -> Result<(), String> {
+        self.command(&[CMD_SET_OUTPUT, 0x00]).map(|_| ())
+    }
+
+    fn clear_ring(&mut self) -> Result<(), String> {
+        self.command(&[CMD_CLEAR_RINGBUFFER, 0x00]).map(|_| ())
+    }
+
+    fn read_output_enabled(&mut self) -> Result<bool, String> {
+        self.command(&[CMD_GET_OUTPUT]).map(|reply| reply[2] != 0)
+    }
+}
+
+impl<H: UsbEndpoints> Drop for ControlOnlyCube<H> {
+    fn drop(&mut self) {
+        let _ = self.handle.release_interface(CONTROL_INTERFACE);
+    }
+}
+
+/// T165: opens the first LaserCube on the bus (the one `connect` uses) for the
+/// supervisor's blackout, claiming Interface 0 only.
+pub struct UsbCubeOpener;
+
+fn classify_open_error(what: &str, err: rusb::Error) -> crate::supervisor::CubeOpenError {
+    use crate::supervisor::CubeOpenError;
+    match err {
+        rusb::Error::Busy | rusb::Error::Access => CubeOpenError::Busy(format!("{what}: {err}")),
+        rusb::Error::NoDevice | rusb::Error::NotFound => CubeOpenError::NotFound(format!("{what}: {err}")),
+        other => CubeOpenError::Other(format!("{what}: {other}")),
+    }
+}
+
+impl crate::supervisor::CubeOpener for UsbCubeOpener {
+    fn open(
+        &mut self,
+    ) -> Result<Box<dyn crate::supervisor::CubeControl>, crate::supervisor::CubeOpenError> {
+        use crate::supervisor::CubeOpenError;
+        let controller = DacController::new()
+            .map_err(|e| CubeOpenError::Other(format!("USB controller init failed: {e}")))?;
+        let device = controller
+            .list_devices()
+            .map_err(|e| CubeOpenError::Other(format!("USB scan failed: {e}")))?
+            .into_iter()
+            .next()
+            .ok_or_else(|| {
+                CubeOpenError::NotFound("no LaserCube USB (0x1fc9:0x04d8) device found".to_string())
+            })?;
+        let handle = device.open().map_err(|e| classify_open_error("open", e))?;
+        handle
+            .claim_interface(CONTROL_INTERFACE)
+            .map_err(|e| classify_open_error("claim Interface 0", e))?;
+        let cube = ControlOnlyCube::new(handle);
+        cube.drain_stale_replies();
+        Ok(Box::new(cube))
+    }
+}
+
+#[cfg(test)]
+mod control_only_tests {
+    use super::*;
+    use crate::supervisor::CubeControl;
+    use std::collections::VecDeque;
+
+    /// Records every write and plays back scripted replies on `0x81`.
+    #[derive(Default)]
+    struct FakeEndpoints {
+        writes: Mutex<Vec<(u8, Vec<u8>)>>,
+        replies: Mutex<VecDeque<Vec<u8>>>,
+        released: Mutex<Vec<u8>>,
+    }
+
+    impl UsbEndpoints for &FakeEndpoints {
+        fn write_bulk(&self, endpoint: u8, buf: &[u8], _t: Duration) -> rusb::Result<usize> {
+            self.writes.lock().unwrap().push((endpoint, buf.to_vec()));
+            Ok(buf.len())
+        }
+        fn read_bulk(&self, endpoint: u8, buf: &mut [u8], _t: Duration) -> rusb::Result<usize> {
+            assert_eq!(endpoint, ENDPOINT_CONTROL_IN);
+            let reply = self.replies.lock().unwrap().pop_front().ok_or(rusb::Error::Timeout)?;
+            buf[..reply.len()].copy_from_slice(&reply);
+            Ok(reply.len())
+        }
+        fn write_interrupt(&self, _e: u8, _b: &[u8], _t: Duration) -> rusb::Result<usize> {
+            unreachable!("no interrupt transfers")
+        }
+        fn read_interrupt(&self, _e: u8, _b: &mut [u8], _t: Duration) -> rusb::Result<usize> {
+            unreachable!("no interrupt transfers")
+        }
+        fn clear_halt(&self, _e: u8) -> rusb::Result<()> {
+            Ok(())
+        }
+        fn release_interface(&self, iface: u8) -> rusb::Result<()> {
+            self.released.lock().unwrap().push(iface);
+            Ok(())
+        }
+    }
+
+    fn reply(cmd: u8, status: u8, value: u8) -> Vec<u8> {
+        let mut r = vec![0u8; CONTROL_PACKET_SIZE];
+        r[0] = cmd;
+        r[1] = status;
+        r[2] = value;
+        r
+    }
+
+    #[test]
+    fn safe_off_sends_exactly_set_output_zero_clear_and_get_output_on_interface_0() {
+        let fake = FakeEndpoints::default();
+        fake.replies.lock().unwrap().extend([
+            reply(CMD_SET_OUTPUT, 0, 0),
+            reply(CMD_CLEAR_RINGBUFFER, 0, 0),
+            reply(CMD_GET_OUTPUT, 0, 0),
+        ]);
+        {
+            let mut cube = ControlOnlyCube::new(&fake);
+            cube.set_output_off().unwrap();
+            cube.clear_ring().unwrap();
+            assert!(!cube.read_output_enabled().unwrap());
+        }
+        let writes = fake.writes.lock().unwrap().clone();
+        assert_eq!(
+            writes,
+            vec![
+                (ENDPOINT_CONTROL_OUT, vec![0x80, 0x00]),
+                (ENDPOINT_CONTROL_OUT, vec![0x8D, 0x00]),
+                (ENDPOINT_CONTROL_OUT, vec![0x81]),
+            ]
+        );
+        assert!(writes.iter().all(|(ep, _)| *ep != 0x03), "never the sample endpoint");
+        assert_eq!(*fake.released.lock().unwrap(), vec![CONTROL_INTERFACE]);
+    }
+
+    #[test]
+    fn stale_replies_from_the_killed_server_are_skipped() {
+        let fake = FakeEndpoints::default();
+        fake.replies.lock().unwrap().extend([
+            reply(0x8A, 0, 0x40), // the killed server's ring-free query
+            reply(CMD_GET_OUTPUT, 0, 1),
+        ]);
+        let mut cube = ControlOnlyCube::new(&fake);
+        assert!(cube.read_output_enabled().unwrap(), "0x81 reads 1");
+    }
+
+    #[test]
+    fn queued_replies_are_drained_before_the_first_command() {
+        let fake = FakeEndpoints::default();
+        fake.replies.lock().unwrap().extend([reply(0x8A, 0, 0x40), reply(0x83, 0, 0xA8)]);
+        let mut cube = ControlOnlyCube::new(&fake);
+        assert_eq!(cube.drain_stale_replies(), 2);
+        assert_eq!(cube.drain_stale_replies(), 0, "empty: one timed-out read");
+        assert!(fake.writes.lock().unwrap().is_empty(), "draining writes nothing");
+        fake.replies.lock().unwrap().push_back(reply(CMD_GET_OUTPUT, 0, 0));
+        assert!(!cube.read_output_enabled().unwrap());
+    }
+
+    #[test]
+    fn a_failed_status_byte_or_no_reply_is_an_error() {
+        let fake = FakeEndpoints::default();
+        fake.replies.lock().unwrap().push_back(reply(CMD_SET_OUTPUT, 1, 0));
+        let mut cube = ControlOnlyCube::new(&fake);
+        assert!(cube.set_output_off().unwrap_err().contains("status byte 1"));
+        assert!(cube.clear_ring().unwrap_err().contains("reply to 0x8D"));
     }
 }
 

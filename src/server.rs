@@ -30,7 +30,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const INDEX_HTML: &str = include_str!("ui/index.html");
@@ -129,6 +129,13 @@ pub struct AppState {
     /// never waits on the `inner` or `usb` locks (a slow frame build or a
     /// stalled USB call must not delay an auto-blackout).
     heartbeat_ms: AtomicU64,
+    /// T165: heartbeat link to the `serve --supervised` parent. Set only in a
+    /// supervised child; the feeder offers a beat at the end of every tick.
+    pub supervisor_beat: OnceLock<crate::supervisor::BeatSender>,
+    /// T165: when the dedicated watchdog thread last ran (ms since `epoch`).
+    /// The feeder stops beating if it is stale, so a dead watchdog thread
+    /// also hands the cube to the supervisor.
+    watchdog_pass_ms: AtomicU64,
 }
 
 struct ConfigTrail {
@@ -264,6 +271,8 @@ impl AppState {
             usb_connector: Mutex::new(Box::new(|usb: &mut UsbOutputManager, pps| usb.connect(pps))),
             epoch: now,
             heartbeat_ms: AtomicU64::new(0),
+            supervisor_beat: OnceLock::new(),
+            watchdog_pass_ms: AtomicU64::new(0),
         })
     }
 
@@ -1271,6 +1280,44 @@ impl AppState {
                 }
             }
         }
+
+        // 6. T165: heartbeat to the `serve --supervised` parent, last, so it
+        // proves a whole pass ran (watchdog check through output).
+        self.offer_supervisor_beat();
+    }
+
+    /// T165: offer one heartbeat to the supervisor (rate-limited to one per
+    /// 100 ms, never blocks). Nothing unless this is a supervised child. No
+    /// beat while the dedicated watchdog thread is stale.
+    fn offer_supervisor_beat(&self) {
+        let Some(link) = self.supervisor_beat.get() else {
+            return;
+        };
+        let now = self.now_ms();
+        let watchdog_age = now.saturating_sub(self.watchdog_pass_ms.load(Ordering::Relaxed));
+        if watchdog_age > crate::supervisor::WATCHDOG_THREAD_FRESH.as_millis() as u64 {
+            return;
+        }
+        link.offer(now, crate::supervisor::BeatState::from_output(self.safety.output_state()));
+    }
+
+    /// T165: the dedicated watchdog thread ran a pass.
+    fn note_watchdog_pass(&self) {
+        self.watchdog_pass_ms.store(self.now_ms(), Ordering::Relaxed);
+    }
+
+    /// T165: the supervisor that started this server is gone (its pipe closed
+    /// or a heartbeat write failed). Run the normal hard blackout and release
+    /// USB; the caller then exits, so nothing keeps running unsupervised.
+    pub fn supervisor_link_lost(&self, why: &str) {
+        log::error!("Supervisor link lost ({why}): hard blackout, then exit. Restart with `serve --supervised`");
+        self.blackout_by(
+            EventSource::Watchdog,
+            Some(&format!("Supervisor link lost ({why}); server exits")),
+        );
+        if let Ok(mut usb) = self.usb.lock() {
+            usb.disconnect();
+        }
     }
 }
 
@@ -1318,10 +1365,66 @@ impl AppState {
 
 /// Background 60 Hz frame feeder + burn watchdog thread.
 pub fn spawn_feeder(state: Arc<AppState>) -> std::thread::JoinHandle<()> {
-    std::thread::spawn(move || loop {
-        std::thread::sleep(FEEDER_TICK);
-        state.feeder_tick();
+    spawn_feeder_with_hang(state, None)
+}
+
+/// The feeder, with the T165 test hook: with `hang_after`, the loop stops for
+/// good after that long, as a deadlocked safety loop would (the process and
+/// every other thread keep running). Simulator only; `run_server` refuses it
+/// with `--allow-usb`.
+fn spawn_feeder_with_hang(
+    state: Arc<AppState>,
+    hang_after: Option<Duration>,
+) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let started = Instant::now();
+        loop {
+            std::thread::sleep(FEEDER_TICK);
+            if hang_after.is_some_and(|after| started.elapsed() >= after) {
+                log::warn!("TEST HOOK: the safety loop (feeder) hangs now");
+                loop {
+                    std::thread::park();
+                }
+            }
+            state.feeder_tick();
+        }
     })
+}
+
+/// Process-wide: the first shutdown path (Ctrl+C or a lost supervisor) wins,
+/// so two threads never race through blackout and `exit`.
+static SHUTDOWN_STARTED: AtomicBool = AtomicBool::new(false);
+
+/// T165: wire a supervised child to its parent. The feeder's beats go out on
+/// stdout through a writer thread; a second thread blocks on stdin, which the
+/// parent never writes. EOF there, or a failed write, means the parent is
+/// gone: hard blackout, USB released, exit `EXIT_SUPERVISOR_LOST`.
+pub fn start_supervisor_link(state: &Arc<AppState>) {
+    let (beats, rx) = crate::supervisor::beat_channel();
+    if state.supervisor_beat.set(beats).is_err() {
+        return;
+    }
+    let lost = |state: Arc<AppState>, why: String| {
+        if SHUTDOWN_STARTED.swap(true, Ordering::SeqCst) {
+            // Another shutdown path is already blacking out and exiting.
+            loop {
+                std::thread::park();
+            }
+        }
+        state.supervisor_link_lost(&why);
+        std::process::exit(crate::supervisor::EXIT_SUPERVISOR_LOST);
+    };
+    let s = state.clone();
+    std::thread::spawn(move || {
+        let why = crate::supervisor::pump_beats(rx, &mut std::io::stdout());
+        lost(s, why);
+    });
+    let s = state.clone();
+    std::thread::spawn(move || {
+        let why = crate::supervisor::watch_parent(&mut std::io::stdin());
+        lost(s, why);
+    });
+    log::info!("Supervised: heartbeat to the supervisor every {} ms on stdout", crate::supervisor::HEARTBEAT_PERIOD.as_millis());
 }
 
 /// Dedicated heartbeat watchdog thread. It shares no lock with the feeder
@@ -1337,6 +1440,7 @@ pub fn spawn_watchdog(state: Arc<AppState>) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || loop {
         std::thread::sleep(WATCHDOG_POLL);
         state.check_heartbeat_watchdog();
+        state.note_watchdog_pass();
     })
 }
 
@@ -1556,7 +1660,11 @@ pub fn run_server(
     multi_dac: bool,
     timecode_mode: Option<crate::timecode::TimecodeMode>,
     timecode_port: Option<String>,
+    child: crate::supervisor::ChildOptions,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    if child.hang_safety_loop_after.is_some() && allow_usb {
+        return Err("--test-hang-safety-loop-after-ms is a simulator-only test hook; refused with --allow-usb".into());
+    }
     let extra_hosts: Arc<[String]> = validate_allow_hosts(allow_usb, allow_host)?.into();
     let feedback_targets = resolve_targets(osc_feedback, osc_port)?;
     let camera: Box<dyn EmissionSensor> = if let Some(url) = cam_url {
@@ -1567,6 +1675,11 @@ pub fn run_server(
         Box::new(NoCamera)
     };
     let state = AppState::with_camera(allow_usb, osc_port, camera);
+    // T165: link to the supervisor first, so a parent that dies during startup
+    // (USB connect included) still gets the blackout.
+    if child.supervised {
+        start_supervisor_link(&state);
+    }
     *state.osc_feedback.lock().unwrap() = feedback_targets.iter().map(|a| a.to_string()).collect();
     state.log_event(
         EventSource::Engine,
@@ -1611,6 +1724,9 @@ pub fn run_server(
     {
         let s = state.clone();
         let _ = ctrlc::set_handler(move || {
+            if SHUTDOWN_STARTED.swap(true, Ordering::SeqCst) {
+                return;
+            }
             log::warn!("Ctrl+C received — blackout & shutdown");
             s.blackout_by(EventSource::Engine, Some("Ctrl+C shutdown"));
             if let Ok(mut usb) = s.usb.lock() {
@@ -1757,10 +1873,12 @@ pub fn run_server(
     }
 
     spawn_watchdog(state.clone());
-    spawn_feeder(state.clone());
+    spawn_feeder_with_hang(state.clone(), child.hang_safety_loop_after);
 
-    let addr = format!("127.0.0.1:{port}");
-    let listener = TcpListener::bind(&addr)?;
+    let listener = TcpListener::bind(format!("127.0.0.1:{port}"))?;
+    // `--port 0` takes a free port from the OS; everything below uses the real one.
+    let addr = listener.local_addr()?;
+    let port = addr.port();
     println!("lasercube-control v1 operator UI running at http://{addr}");
     println!(
         "Mode: {} | OSC: udp://127.0.0.1:{osc_port} | State: DISARMED",
@@ -2889,7 +3007,7 @@ mod tests {
     #[test]
     fn run_server_refuses_allow_host_with_allow_usb_before_binding() {
         // Fails during argument validation: no USB connect, no socket bind.
-        let err = run_server(0, 0, true, &[], &["100.123.118.113:8765".to_string()], None, None, None, None, false, None, false, None, None).unwrap_err();
+        let err = run_server(0, 0, true, &[], &["100.123.118.113:8765".to_string()], None, None, None, None, false, None, false, None, None, Default::default()).unwrap_err();
         assert!(err.to_string().contains("cannot be combined with --allow-usb"), "{err}");
     }
 
@@ -3310,5 +3428,65 @@ mod tests {
         // Without layers on either side the old rule stands: same pattern = cut.
         state.trigger_cue_with_fade(EventSource::Ui, 1, 5_000);
         assert!(state.inner.lock().unwrap().crossfade.is_none());
+    }
+
+    /// T165: the supervisor heartbeat comes from the feeder pass, at most one
+    /// per 100 ms, carries the output state, and stops while the dedicated
+    /// watchdog thread is stale.
+    #[test]
+    fn supervisor_beats_come_from_the_feeder_and_need_a_live_watchdog_thread() {
+        use crate::supervisor::{beat_channel, BeatState};
+        let state = AppState::new(false, 0);
+        state.feeder_tick(); // unsupervised: no link, nothing to send
+        let (beats, rx) = beat_channel();
+        assert!(state.supervisor_beat.set(beats).is_ok());
+
+        state.note_watchdog_pass();
+        state.feeder_tick();
+        state.feeder_tick();
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), vec![BeatState::Disarmed], "one beat per period");
+
+        go_live(&state);
+        std::thread::sleep(Duration::from_millis(110));
+        state.note_watchdog_pass();
+        state.feeder_tick();
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), vec![BeatState::LaserOn]);
+
+        // Watchdog thread silent past WATCHDOG_THREAD_FRESH: the feeder stops beating.
+        std::thread::sleep(crate::supervisor::WATCHDOG_THREAD_FRESH + Duration::from_millis(100));
+        state.touch_heartbeat();
+        state.feeder_tick();
+        assert!(rx.try_iter().next().is_none(), "no beat while the watchdog thread is stale");
+        state.note_watchdog_pass();
+        state.feeder_tick();
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), vec![BeatState::LaserOn]);
+    }
+
+    /// T165: losing the supervisor runs the normal hard blackout and logs it.
+    #[test]
+    fn lost_supervisor_link_blacks_out_and_logs_the_blackout() {
+        let state = AppState::new(false, 0);
+        go_live(&state);
+        state.supervisor_link_lost("supervisor pipe closed (stdin EOF)");
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+        let log = messages(&state);
+        let last = log.last().expect("blackout logged");
+        assert_eq!(last.0, EventSource::Watchdog);
+        assert_eq!(last.1, "blackout");
+        assert_eq!(
+            last.2,
+            "Blackout: Supervisor link lost (supervisor pipe closed (stdin EOF)); server exits · was LASER ON"
+        );
+    }
+
+    #[test]
+    fn hang_test_hook_is_refused_with_allow_usb() {
+        let child = crate::supervisor::ChildOptions {
+            supervised: false,
+            hang_safety_loop_after: Some(Duration::from_millis(100)),
+        };
+        let err = run_server(0, 0, true, &[], &[], None, None, None, None, false, None, false, None, None, child)
+            .unwrap_err();
+        assert!(err.to_string().contains("simulator-only test hook"), "{err}");
     }
 }

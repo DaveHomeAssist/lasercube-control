@@ -158,5 +158,34 @@ The project-wide `PAUSED` flag stops all hardware output while keeping the simul
 - **Latched warning:** If lit data flows for 3 seconds while a fresh camera frame reads `DARK`, `/api/live` sets `latched: true` and prompts to press the green RESET button once after two white flashes.
 - **Aiming and LEDs:** Aim the webcam at a matte surface in the beam path (not directly into the aperture). Back-panel status LEDs are masked out by the detector, but a bright reflective object near the cube can still confuse readings.
 
+### `PRESS E-STOP NOW` banner (supervised mode)
+- Only `serve --supervised` prints it (section 9). It means the server stopped (hung, crashed or was killed) and the supervisor could not confirm the cube's output is off.
+- **Press the red E-stop and turn both keys OFF first.** Then read the line under the banner: `GET_OUTPUT (0x81) still reads 1`, `could not open the cube` (USB still held, driver stuck) or `no LaserCube ... found`.
+- The process exits with code **99**. Nothing restarts by itself. When the room is safe, restart `serve --supervised --allow-usb` by hand; it comes up DISARMED and needs ARM, LASER ON and, after the E-stop, the GREEN button as usual.
+
 ### Port 8766 unexpected traffic on Windows
 - On Windows machines running Elgato Stream Deck with the Focusrite Lite plugin, that plugin probes TCP port `8766` every ~33 seconds with non-HTTP traffic. `lasercube-control` safely rejects those probes with HTTP `400`. To avoid log noise, disable that plugin or pass a different `--port`.
+
+## 9. Supervised Mode (`serve --supervised`, opt-in)
+
+Off by default; without the flag nothing changes. It covers one gap the in-process watchdog cannot: if the server process **hangs or crashes** with the USB cable still in, the cube keeps its output flag ON (it cannot tell a dead host from a pause in the data), and the 1.23 s UI watchdog is stuck in the same dead process.
+
+```bash
+# Live hardware, supervised
+lasercube-control serve --supervised --allow-usb --port 8766
+# Simulator, supervised (no USB is ever touched)
+lasercube-control serve --supervised --port 8799 --osc-port 9799
+```
+
+What happens:
+
+1. The command starts a small **supervisor** and runs the normal server as its child, with the same flags. The console, OSC, ARM / LASER ON and BLACKOUT work exactly as before.
+2. The server's safety loop sends the supervisor a heartbeat every 100 ms.
+3. **Server hang or crash:** after 1 s without a heartbeat (or as soon as the server dies), the supervisor kills the server, waits for it to exit, then with `--allow-usb` opens the cube on its control interface only and sends `SET_OUTPUT(0)`, clears the ring buffer and reads the output flag back. Expected time from the last heartbeat to the cube's output off: about 1.1 to 1.5 s, worst case about 3 s if Windows is slow to release USB (estimate; not yet measured on the cube). The web console goes dead at that point.
+4. **The server is never restarted automatically.** The supervisor exits: code `70` if the cube was verified off, code `99` with a repeated `PRESS E-STOP NOW` banner if it could not be verified (see Troubleshooting). Find the cause in the log, then start the command again by hand; it comes up DISARMED.
+5. **Supervisor killed or crashed:** the server notices at once, runs its normal hard BLACKOUT (logged as `Blackout: Supervisor link lost`), releases USB and exits (code `75`). Restart by hand.
+6. **Ctrl+C** stops both cleanly (exit `0`); the supervisor double-checks that the cube's output is off.
+
+What it does not cover: a frozen or crashed computer (blue screen, kernel hang), a stuck USB driver, a wedged cube, or a hang in the supervisor itself. **The physical E-stop and an operator with line of sight stay mandatory.** A USB line-break hardware watchdog (research R2) is the planned cover for those.
+
+Bench check (research note test plan items 4 to 6, needs the camera and a hand on the E-stop): with a lit square on target, suspend the server (`kill -STOP <server pid>` on macOS; Sysinternals `pssuspend <server pid>` on Windows) or `taskkill /F` it, and confirm the camera goes dark and the supervisor log shows `GET_OUTPUT (0x81) reads 0`. The server pid is in the supervisor's first log line.
