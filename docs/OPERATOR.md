@@ -1,0 +1,159 @@
+# LaserCube Control Operator Manual (v1.0)
+
+Operator guide for `lasercube-control`, driving the **Wicked Lasers / X-Laser LaserCube 1.2W (Gen 1 USB)** (`VID:PID 0x1fc9:0x04d8`, Firmware 3.7).
+
+> **Class 4 laser.** Everyone in the room wears OD4+ laser safety eyewear covering 445 nm (blue), 520 nm (green), and 635 nm (red). Keep the beam aimed at a matte wall or beam dump with no reflective surfaces in the path, keep people out of the projection zone, and keep a hand on the physical E-stop whenever keys are ON. Software blackout is a backup, never the only safety stop.
+
+## 1. Install
+
+Prebuilt **unsigned** packages for macOS (arm64 `.dmg` and `.tar.gz`) and Windows (x64 `.zip`) are published on the [GitHub Releases](https://github.com/DaveHomeAssist/lasercube-control/releases) page on every `v*` tag.
+
+> **Double-click launchers start the simulator only** (`http://127.0.0.1:8765`, DISARMED, no USB output). To connect real LaserCube USB hardware, launch from a terminal with `--allow-usb`.
+
+### macOS (Apple Silicon)
+
+1. Download from Terminal (avoids browser quarantine) and verify SHA-256 checksums:
+   ```bash
+   curl -LO https://github.com/DaveHomeAssist/lasercube-control/releases/latest/download/lasercube-control-macos-arm64.dmg
+   curl -LO https://github.com/DaveHomeAssist/lasercube-control/releases/latest/download/SHA256SUMS.txt
+   shasum -a 256 -c SHA256SUMS.txt --ignore-missing
+   ```
+2. Open `lasercube-control-macos-arm64.dmg` and drag **LaserCube Control.app** into **Applications**.
+3. If you downloaded via a browser instead of `curl`, clear the quarantine attribute in Terminal:
+   ```bash
+   xattr -dr com.apple.quarantine "/Applications/LaserCube Control.app"
+   ```
+   Or attempt to open the app once and click **System Settings > Privacy & Security > Open Anyway**.
+4. Double-click **LaserCube Control.app** to start the simulator and open the console in your browser.
+5. For live USB hardware, run from Terminal:
+   ```bash
+   "/Applications/LaserCube Control.app/Contents/MacOS/lasercube-control" serve --allow-usb --port 8766
+   ```
+
+### Windows (x64 portable zip)
+
+1. Download `lasercube-control-windows-x64.zip` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/DaveHomeAssist/lasercube-control/releases) and verify the hash (`Get-FileHash .\lasercube-control-windows-x64.zip -Algorithm SHA256`).
+2. Before extracting, remove the browser download block in PowerShell:
+   ```powershell
+   Unblock-File .\lasercube-control-windows-x64.zip
+   ```
+   If you already extracted it, run `Get-ChildItem -Recurse | Unblock-File` inside the folder, or click **More info > Run anyway** if Windows SmartScreen prompts on first launch.
+3. Double-click **Launch LaserCube Control.cmd** to start the simulator and open the console in your browser.
+4. For live USB hardware, run from PowerShell or Command Prompt inside the extracted folder:
+   ```powershell
+   .\lasercube-control.exe serve --allow-usb --port 8766
+   ```
+
+## 2. Simulator Quick Check
+
+Run these commands from the repository root on any machine (zero hardware required; uses spare ports `8799` / `9799` so show ports `8765` / `8766` / `9000` stay free):
+
+```bash
+# Start the offline simulator
+cargo run -- serve --port 8799 --osc-port 9799
+```
+
+In a second terminal while the simulator is running:
+
+```bash
+# Inspect state and live telemetry
+curl -s http://127.0.0.1:8799/api/state | head -c 300
+curl -s http://127.0.0.1:8799/api/live
+
+# Validate and inspect a guided walkthrough step file (dry run)
+cargo run -- walkthrough validate tools/walkthrough/checklist-b-first-light.json
+cargo run -- walkthrough plan tools/walkthrough/checklist-b-first-light.json | head -n 20
+```
+
+Open `http://127.0.0.1:8799`. The console boots **DISARMED** at 10% brightness. Click **1. ARM**, then **2. LASER ON**, pick a cue, and test **BLACKOUT** (`Space` or `Esc`).
+
+## 3. Hardware Arming Order
+
+Nothing emits light until both the physical interlock and the software two-step are satisfied. Follow this order every time:
+
+1. **Power and USB:** Seat the DC power cable firmly at the cube, then connect Micro-USB.
+2. **Room check:** OD4+ eyewear on, reflective objects cleared, people out of the beam path, hand near the E-stop.
+3. **Keys ON:** Turn both keys ON. After any power-up, cycle OFF then ON.
+4. **E-stop OUT:** Release the red STOP button.
+5. **White light flashes twice:** Wait for the E-stop box's white indicator light to flash twice.
+6. **Press GREEN once:** Press and release the **GREEN RESET** button once. Do not hold it or press it rapidly. If the cube is still dark after ~10 s, press GREEN once more.
+7. **Start server with `--allow-usb`:** Connect USB in the console. The engine always opens in **DISARMED** state, sends `SET_OUTPUT(0)`, and verifies `CMD_GET_OUTPUT (0x81) == 0` before proceeding (FW 3.7 boots at `output_enabled = 1`).
+8. **Software two-step:** Click **1. ARM**, then **2. LASER ON**. Start at 10% brightness on a moving pattern (such as Cue 1 Test Grid).
+9. **Stop:** Press **BLACKOUT** (`Space` or `Esc` in the console, or OSC `/lasercube/blackout`) for a hard `SET_OUTPUT(0)` stop. Use **Blank** (`POST /api/blank`) for a soft blank between cues/stages. Always press the red E-stop and turn keys OFF when finished.
+
+## 4. What Re-lights Without GREEN (Verified T6 Findings)
+
+Hardware testing on 2026-12-17 (T6 Run 2, verified on camera) established which events re-latch the US E-stop box and which do not:
+
+| Event | Needs GREEN again? | Notes |
+| --- | --- | --- |
+| Main DC power loss or loose DC jack | **Yes** | Cycle keys OFF -> ON, E-stop OUT, wait for 2 white flashes, press GREEN once. |
+| Red E-stop pressed or E-stop cable disconnected | **Yes** | Release E-stop, wait for 2 white flashes, press GREEN once. |
+| Key switch turned OFF | **Yes** | Turn keys ON, wait for 2 white flashes, press GREEN once. |
+| Server restart / reconnect | **No** | Re-arms via software `ARM -> LASER ON` without pressing GREEN. |
+| Idle stream / empty ring buffer | **No** | Resumes lighting as soon as lit samples resume. |
+| Software `SET_OUTPUT(0)` -> `SET_OUTPUT(1)` (BLACKOUT, watchdog) | **No** | Re-arms via software `ARM -> LASER ON` without pressing GREEN. |
+| Micro-USB unplug and replug (DC power + interlock undisturbed) | **No** | Reconnect in DISARMED state, then `ARM -> LASER ON` re-lights without GREEN. |
+
+**Important:** USB cannot read the hardware E-stop latch (`0x81` only reports the software output flag). If the Live strip says `Sending light, cube consuming` while the target is dark, trust the camera or your eyes and repeat the hardware arming order (steps 3 to 6).
+
+## 5. Safety Zones, Keep-Out Masks, and Output Limits
+
+Every frame passes through the deterministic `SafetyFilter` before reaching USB or the simulator preview:
+
+- **Keep-in zone (`x_min..=x_max`, `y_min..=y_max`):** Default `-0.5..=0.5`. Points outside the box (including below the `y_min` horizon floor) are clamped and blanked (`RGB 0,0,0`).
+- **Keep-out masks:** Arbitrary blanking rectangles added, edited, or removed in the console Safety panel (for example, to blank out a camera lens, door, or reflective fixture). Any point inside a keep-out rectangle is forced to black.
+- **Geometry and keystone:** X/Y flip, scale, offset, and optional corner-pin keystone (`safety.keystone`) run before the keep-in and keep-out checks, so safety zones always bound the final warped beam.
+- **Master dimmer:** `0%` to `100%` (boots at `10%`).
+- **Color balance presets:** Per-channel `min` (`0.0-0.20`), `max` (`0.0-1.0`), and `gamma` (`0.20-4.0`) apply only to lit points; blanked points always stay `0`.
+- **Scan-rate cap:** Clamped to `<= 25,000` PPS by default for Gen 1 AT-25K scanners.
+- **Static-beam / dwell guard:** Show mode blanks any beam dwelling within `0.015` normalized radius for more than `10 ms` (flickering lit/blank on one spot still counts as one dwell until the beam moves). Running Burn jobs use a stall guard scaled to `1.5x` planned travel time.
+- **Show files (`.lcc`):** Save and load cues, PPS, zones, masks, keystone, and color balance. Loading a show always blacks out first.
+
+## 6. OSC and Companion Safety Rules
+
+The engine listens for OSC over UDP on port `9000` by default (`--osc-port`). Read-only status feedback is off unless `--osc-feedback HOST:PORT` is passed.
+
+- **OSC can never ARM or turn LASER ON.** No such OSC address exists. Arming is only possible from the local operator console.
+- **`/lasercube/blackout` always works** from any state, disarms immediately, and is never rate-limited.
+- **`/lasercube/mode` (`show` or `burn`) always disarms** before switching modes.
+- **`/lasercube/cue/<1..11>`** selects the active cue pad only; firing cues while DISARMED never emits light.
+- **`/lasercube/dimmer`** accepts a float (`0.0-1.0`) or int (`0-100`).
+- **Rate limits:** Cues 20/s (burst 10), dimmer 60/s (burst 30), mode 2/s. Dropped messages increment `osc_dropped` in `/api/state`.
+- **Feedback safety:** All `/lasercube/status/...` paths are read-only outputs and are ignored if received as input.
+
+See [tools/osc-templates/README.md](../tools/osc-templates/README.md) for Stream Deck XL (Bitfocus Companion), QLab, and Millumin setups.
+
+## 7. PAUSED Flag
+
+The project-wide `PAUSED` flag stops all hardware output while keeping the simulator usable:
+
+- **How it activates:** Either the first non-empty line of `STATUS.md` starts with `PAUSED`, or a file named `PAUSED` exists in the engine's working directory.
+- **Effect in `--allow-usb` mode:**
+  - `POST /api/arm_step` (from DISARMED) and `POST /api/laser_on` return `423 Locked` and log the refusal.
+  - The console displays the pause reason banner and disables ARM.
+  - `lasercube-control walkthrough run --hardware` refuses to start.
+- **Effect in simulator mode:** None. Simulator runs and dry runs stay available.
+- **Clearing:** Only Dave sets or clears `PAUSED` in `STATUS.md` (or removes the `PAUSED` file). The engine never writes it.
+
+## 8. Troubleshooting
+
+### USB disconnect or device not found
+- **Immediate behavior:** A USB drop mid-stream disarms within one feeder tick, stops all USB writes, sets `usb.connected = false`, and keeps `/api/state` responsive.
+- **Physical recovery:** Unplug Micro-USB, wait 10 seconds, and plug straight into a rear motherboard USB port (avoid front-panel or unpowered hubs). Check that the DC power barrel jack is seated firmly; a loose DC plug resets the cube and drops USB.
+- **Reconnect:** Manual reconnect is the default (`USB_AUTO_RECONNECT = false`). Click Connect in the console; it sends `SET_OUTPUT(0)` and verifies `0x81 == 0` while staying DISARMED.
+- **macOS `libusb` warning:** Never install or link Homebrew `libusb 1.0.29` on Apple Silicon / macOS 26+ (known `IOUSBHostFamily` kernel panic). Prebuilt binaries and `Cargo.toml` bundle vendored `libusb 1.0.27`.
+
+### Fan noise
+- The LaserCube internal cooling fan runs whenever the unit is powered and keys are ON.
+- If fan noise is disruptive (headache, quiet room, between sessions), press **BLACKOUT**, turn both keys OFF, press the red E-stop IN, and power down the cube. Add a `PAUSED:` first line to `STATUS.md` so no remote or scheduled hardware session starts until the room is ready.
+
+### Camera checks (`--cam-url` and `--camwatch-log`)
+- **Native MJPEG (no Python needed):** Start the server with `--cam-url http://127.0.0.1:8770/stream`. The background decoder checks frames at ~0.5 Hz without touching the output path.
+- **External `camwatch.py`:** Alternatively pass `--camwatch-log path/to/camwatch.jsonl`.
+- **Stale stream:** If the camera stops delivering frames for more than 5 seconds, `cam.stale` becomes `true` and the verdict falls back to USB-only telemetry.
+- **Latched warning:** If lit data flows for 3 seconds while a fresh camera frame reads `DARK`, `/api/live` sets `latched: true` and prompts to press the green RESET button once after two white flashes.
+- **Aiming and LEDs:** Aim the webcam at a matte surface in the beam path (not directly into the aperture). Back-panel status LEDs are masked out by the detector, but a bright reflective object near the cube can still confuse readings.
+
+### Port 8766 unexpected traffic on Windows
+- On Windows machines running Elgato Stream Deck with the Focusrite Lite plugin, that plugin probes TCP port `8766` every ~33 seconds with non-HTTP traffic. `lasercube-control` safely rejects those probes with HTTP `400`. To avoid log noise, disable that plugin or pass a different `--port`.

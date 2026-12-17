@@ -5,7 +5,7 @@ Custom local control interface for Dave's **LaserCube 1.2W (Gen 1 USB)** (`LC207
 ## Architecture
 - **Backend:** Rust engine built on [`laser-dac`](https://github.com/ModulaserApp/laser-dac-rs) (MIT) with `lasercube-usb` (`rusb` + vendored `libusb 1.0.27` to avoid the macOS 26+/27 Homebrew `libusb 1.0.29` `IOUSBHostFamily` kernel panic).
 - **Operator UI:** Local web interface served by the Rust engine with a live post-filter simulator preview, explicit arm/disarm controls, brightness cap, scan-zone masking, and watchdog status.
-- **Safety first:** Treat the unit as a Class 4 laser at all times. Physical keys and external E-stop/killswitch remain the authoritative safety barrier. See [docs/SAFETY-AND-WORKFLOW.md](docs/SAFETY-AND-WORKFLOW.md).
+- **Safety first:** Treat the unit as a Class 4 laser at all times. Physical keys and external E-stop/killswitch remain the authoritative safety barrier. See [docs/OPERATOR.md](docs/OPERATOR.md) (v1.0 operator manual) and [docs/SAFETY-AND-WORKFLOW.md](docs/SAFETY-AND-WORKFLOW.md).
 
 ## Install
 
