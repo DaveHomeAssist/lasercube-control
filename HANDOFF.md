@@ -1,6 +1,6 @@
 # Session Handoff (2026-12-17)
 
-> **Start here:** Read `STATUS.md`, then `TASKS.md`, the only work queue. Take the oldest `todo` row you own and set it to `doing`. When it passes its acceptance check, fill in the evidence, set it to `done`, update `STATUS.md` (now / next / blocked), then pull with rebase and push. Then take your next row without waiting to be asked.
+> **Start here:** Read `STATUS.md`, then `TASKS.md`, the only work queue, then your inbox in `comms/` (`comms/README.md`). Take the oldest `todo` row you own and set it to `doing`. When it passes its acceptance check, fill in the evidence, set it to `done`, update `STATUS.md` (now / next / blocked), then pull with rebase and push. Then take your next row without waiting to be asked.
 
 ## Current State
 - **Repo:** `~/Code/lasercube-control` · Public GitHub: `https://github.com/DaveHomeAssist/lasercube-control` (`main` at `1d153e0` + Gate 2B first-light docs, zero warnings in `cargo build`, `cargo test`, and `cargo clippy --all-targets`).
