@@ -50,11 +50,88 @@ jobs:
       - name: Build release binary
         run: cargo build --release
 
-      - name: Package macOS archive
+      - name: Package macOS .app bundle, DMG, and tarball (unsigned)
         if: runner.os == 'macOS'
         shell: bash
         run: |
           set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          if [[ "$GITHUB_REF_TYPE" != "tag" ]]; then
+            VERSION="0.0.0-${GITHUB_SHA::7}"
+          fi
+
+          # 1. Build unsigned LaserCube Control.app bundle
+          APP="dist/dmg-stage/LaserCube Control.app"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          cp "target/release/${{ matrix.bin }}" "$APP/Contents/MacOS/lasercube-control"
+          chmod +x "$APP/Contents/MacOS/lasercube-control"
+          cp README.md STATUS.md "$APP/Contents/Resources/"
+          cp -R tools/walkthrough "$APP/Contents/Resources/walkthrough"
+
+          cat > "$APP/Contents/MacOS/launch" <<'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          DIR="$(cd "$(dirname "$0")" && pwd)"
+          BIN="$DIR/lasercube-control"
+          PORT="${LASERCUBE_PORT:-8765}"
+          URL="http://127.0.0.1:${PORT}"
+          LOG_DIR="$HOME/Library/Logs/LaserCubeControl"
+          mkdir -p "$LOG_DIR"
+
+          # If an instance is already listening on PORT, just open the browser.
+          if ! curl -s -m 1 "${URL}/api/state" >/dev/null 2>&1; then
+            nohup "$BIN" serve --port "$PORT" "$@" >"$LOG_DIR/server.log" 2>&1 </dev/null &
+            for _ in $(seq 1 40); do
+              if curl -s -m 1 "${URL}/api/state" >/dev/null 2>&1; then
+                break
+              fi
+              sleep 0.15
+            done
+          fi
+          open "$URL"
+          EOF
+          chmod +x "$APP/Contents/MacOS/launch"
+
+          cat > "$APP/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key>
+            <string>LaserCube Control</string>
+            <key>CFBundleDisplayName</key>
+            <string>LaserCube Control</string>
+            <key>CFBundleIdentifier</key>
+            <string>com.davehomeassist.lasercube-control</string>
+            <key>CFBundleVersion</key>
+            <string>${VERSION}</string>
+            <key>CFBundleShortVersionString</key>
+            <string>${VERSION}</string>
+            <key>CFBundleExecutable</key>
+            <string>launch</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>LSMinimumSystemVersion</key>
+            <string>13.0</string>
+            <key>NSHighResolutionCapable</key>
+            <true/>
+          </dict>
+          </plist>
+          EOF
+
+          # Ad-hoc sign and strictly verify the .app bundle so the signature cannot silently break
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+
+          # 2. Build unsigned DMG with /Applications shortcut
+          ln -s /Applications "dist/dmg-stage/Applications"
+          hdiutil create \
+            -volname "LaserCube Control" \
+            -srcfolder "dist/dmg-stage" \
+            -ov -format UDZO \
+            "dist/${{ matrix.artifact }}.dmg"
+
+          # 3. Also keep CLI tarball for scripted/headless installs
           STAGE="dist/${{ matrix.artifact }}"
           mkdir -p "$STAGE"
           cp "target/release/${{ matrix.bin }}" "$STAGE/"
@@ -62,7 +139,7 @@ jobs:
           cp -R tools/walkthrough "$STAGE/walkthrough"
           tar -czf "dist/${{ matrix.artifact }}.tar.gz" -C dist "${{ matrix.artifact }}"
 
-      - name: Package Windows archive
+      - name: Package Windows portable zip with double-click launcher (unsigned)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -75,6 +152,21 @@ jobs:
           if (Test-Path tools/nick-pc) {
             Copy-Item -Recurse tools/nick-pc "$stage/nick-pc"
           }
+
+          $launcher = @'
+          @echo off
+          setlocal
+          set "DIR=%~dp0"
+          set "PORT=8765"
+          if not "%LASERCUBE_PORT%"=="" set "PORT=%LASERCUBE_PORT%"
+          echo Starting LaserCube Control (simulator mode) on http://127.0.0.1:%PORT% ...
+          echo Close this window or press Ctrl+C to stop the server and blackout output.
+          echo (For live USB hardware, run: lasercube-control.exe serve --allow-usb --port 8766)
+          start "" cmd /c "timeout /t 2 /nobreak >nul && start http://127.0.0.1:%PORT%"
+          "%DIR%lasercube-control.exe" serve --port %PORT% %*
+          '@
+          Set-Content -Path "$stage\Launch LaserCube Control.cmd" -Value $launcher -Encoding ASCII
+
           Compress-Archive -Path $stage -DestinationPath "dist/${{ matrix.artifact }}.zip" -Force
 
       - name: Upload build archive
@@ -82,6 +174,7 @@ jobs:
         with:
           name: ${{ matrix.artifact }}
           path: |
+            dist/${{ matrix.artifact }}.dmg
             dist/${{ matrix.artifact }}.tar.gz
             dist/${{ matrix.artifact }}.zip
           if-no-files-found: error
@@ -104,7 +197,7 @@ jobs:
         run: |
           set -euo pipefail
           cd release-assets
-          sha256sum lasercube-control-*.tar.gz lasercube-control-*.zip > SHA256SUMS.txt
+          sha256sum lasercube-control-*.dmg lasercube-control-*.tar.gz lasercube-control-*.zip > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Create GitHub Release
@@ -118,6 +211,7 @@ jobs:
             --repo "${{ github.repository }}" \
             --title "lasercube-control $TAG" \
             --generate-notes \
+            release-assets/lasercube-control-macos-arm64.dmg \
             release-assets/lasercube-control-macos-arm64.tar.gz \
             release-assets/lasercube-control-windows-x64.zip \
             release-assets/SHA256SUMS.txt
