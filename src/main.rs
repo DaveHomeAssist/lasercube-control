@@ -11,6 +11,7 @@ mod osc_feedback;
 mod patterns;
 mod probe;
 mod safety;
+mod showfile;
 mod server;
 mod svg_path;
 mod usb_output;

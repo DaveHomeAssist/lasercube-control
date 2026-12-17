@@ -1,0 +1,148 @@
+//! `.lcc` show files: the cue pads, scan rate and the whole safety config
+//! (master brightness, colour balance, keep-in zone and horizon floor,
+//! keep-out masks, flips / scale / offset calibration, dwell guard) as one
+//! versioned JSON document.
+//!
+//! Loading a show is a configuration change only: the engine blacks out first
+//! and stays DISARMED, so the operator re-arms (ARM, then LASER ON) on purpose.
+//! The safety config goes through the same `sanitized()` clamps as any UI edit.
+//! A clip loaded into the Clip Player cue is not part of the file.
+
+use crate::cues::CuePad;
+use crate::safety::SafetyConfig;
+use serde::{Deserialize, Serialize};
+
+pub const FORMAT: &str = "lasercube-show";
+pub const VERSION: u32 = 1;
+/// Larger request bodies are refused before parsing.
+pub const MAX_BYTES: usize = 256 * 1024;
+const MAX_CUES: usize = 64;
+const MAX_LABEL: usize = 40;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShowFile {
+    pub format: String,
+    pub version: u32,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub saved_utc: String,
+    pub cues: Vec<CuePad>,
+    pub active_cue: usize,
+    pub pps: u32,
+    pub safety: SafetyConfig,
+}
+
+impl ShowFile {
+    /// Check the document and normalise what can be normalised. Anything that
+    /// would leave the engine in an unclear state is refused as a whole.
+    pub fn validated(mut self) -> Result<ShowFile, String> {
+        if self.format != FORMAT {
+            return Err(format!("not a show file (format is '{}', expected '{FORMAT}')", self.format));
+        }
+        if self.version != VERSION {
+            return Err(format!("show file version {} is not supported (this build reads version {VERSION})", self.version));
+        }
+        if self.cues.is_empty() || self.cues.len() > MAX_CUES {
+            return Err(format!("a show needs 1 to {MAX_CUES} cue pads (this one has {})", self.cues.len()));
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for c in &mut self.cues {
+            if c.id == 0 || c.id > 999 {
+                return Err(format!("cue id {} is outside 1..999", c.id));
+            }
+            if !seen.insert(c.id) {
+                return Err(format!("cue id {} appears twice", c.id));
+            }
+            c.label = c.label.trim().chars().take(MAX_LABEL).collect();
+            if c.label.is_empty() {
+                return Err(format!("cue {} has no label", c.id));
+            }
+            let hex = c.color.strip_prefix('#').unwrap_or("");
+            if hex.len() != 6 || !hex.chars().all(|h| h.is_ascii_hexdigit()) {
+                return Err(format!("cue {} colour '{}' is not #rrggbb", c.id, c.color));
+            }
+        }
+        if !self.cues.iter().any(|c| c.id == self.active_cue) {
+            self.active_cue = self.cues[0].id;
+        }
+        self.name = self.name.trim().chars().take(80).collect();
+        self.safety = self.safety.sanitized();
+        Ok(self)
+    }
+
+    /// Parse a request body or file: `{ "show": {...} }` or the bare document.
+    pub fn parse(body: &[u8]) -> Result<ShowFile, String> {
+        if body.len() > MAX_BYTES {
+            return Err(format!("show file is larger than {} KiB", MAX_BYTES / 1024));
+        }
+        let v: serde_json::Value = serde_json::from_slice(body).map_err(|e| format!("show file is not JSON: {e}"))?;
+        let doc = match v.get("show") {
+            Some(inner) if v.get("format").is_none() => inner.clone(),
+            _ => v,
+        };
+        let show: ShowFile = serde_json::from_value(doc).map_err(|e| format!("show file: {e}"))?;
+        show.validated()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cues::default_cue_pads;
+
+    fn base() -> ShowFile {
+        ShowFile {
+            format: FORMAT.into(),
+            version: VERSION,
+            name: "t".into(),
+            saved_utc: String::new(),
+            cues: default_cue_pads(),
+            active_cue: 1,
+            pps: 25_000,
+            safety: SafetyConfig::default(),
+        }
+    }
+
+    #[test]
+    fn bad_documents_are_refused_whole() {
+        let mut wrong_format = base();
+        wrong_format.format = "x".into();
+        assert!(wrong_format.validated().is_err());
+        let mut future = base();
+        future.version = 2;
+        assert!(future.validated().unwrap_err().contains("version"));
+        let mut dup = base();
+        dup.cues[1].id = 1;
+        assert!(dup.validated().unwrap_err().contains("twice"));
+        let mut colour = base();
+        colour.cues[0].color = "red".into();
+        assert!(colour.validated().is_err());
+        let mut empty = base();
+        empty.cues.clear();
+        assert!(empty.validated().is_err());
+        assert!(ShowFile::parse(b"{\"format\":\"lasercube-show\",\"version\":1,\"extra\":1}").is_err());
+        assert!(ShowFile::parse(&vec![b' '; MAX_BYTES + 1]).is_err());
+    }
+
+    #[test]
+    fn values_are_clamped_like_any_ui_edit() {
+        let mut s = base();
+        s.safety.brightness_cap = 7.0;
+        s.safety.scale_x = 9.0;
+        s.active_cue = 77;
+        let v = s.validated().unwrap();
+        assert!(v.safety.brightness_cap <= 1.0);
+        assert!(v.safety.scale_x <= 1.5);
+        assert_eq!(v.active_cue, 1);
+    }
+
+    #[test]
+    fn parse_accepts_wrapped_and_bare_documents() {
+        let bare = serde_json::to_vec(&base()).unwrap();
+        assert!(ShowFile::parse(&bare).is_ok());
+        let wrapped = serde_json::to_vec(&serde_json::json!({ "show": base() })).unwrap();
+        assert!(ShowFile::parse(&wrapped).is_ok());
+    }
+}

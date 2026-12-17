@@ -762,6 +762,17 @@
           </details>
         </div>
 
+        <!-- SHOW FILE (.lcc): cues, scan rate, brightness, colour balance, zones, masks, calibration -->
+        <div id="showSection" class="section">
+          <h2>Show File <span class="hint">.lcc</span></h2>
+          <input id="showFileInput" type="file" accept=".lcc,application/json" aria-label="Choose a .lcc show file" style="display:none" />
+          <div class="btn-row">
+            <button id="btnShowSave" type="button">Save Show…</button>
+            <button id="btnShowLoad" type="button">Load Show…</button>
+          </div>
+          <div class="hint mono" id="showStatus" role="status">Loading a show blacks out; re-arm on purpose.</div>
+        </div>
+
         <div id="usbSection" class="section" style="display:none">
           <h2>Hardware USB <span class="hint">--allow-usb</span></h2>
           <div class="row" style="min-height:44px">
@@ -816,6 +827,7 @@ const canvas = document.getElementById('scope');
 const ctx = canvas.getContext('2d');
 let state = null;
 let cuesBuilt = false;
+let cuesBuiltKey = '';
 
 // The controls mirror the engine (GET /api/state), never their HTML defaults,
 // so a reload or a second tab cannot show a brightness cap the engine is not using.
@@ -1422,7 +1434,10 @@ function render() {
   if (!state) return;
   const s = state;
   syncControls(s);
-  if (!cuesBuilt && s.cues) {
+  // Rebuild the pads whenever the cue list changes (a loaded show can relabel them).
+  const cueKey = s.cues ? JSON.stringify(s.cues.map(c => [c.id, c.label, c.pattern])) : '';
+  if (s.cues && (!cuesBuilt || cueKey !== cuesBuiltKey)) {
+    cuesBuiltKey = cueKey;
     const grid = document.getElementById('cueGrid');
     grid.innerHTML = '';
     s.cues.forEach(c => {
@@ -1591,6 +1606,50 @@ document.getElementById('btnLogExport').onclick = () => {
   a.download = `lasercube-session-${n.getFullYear()}${pad2(n.getMonth() + 1)}${pad2(n.getDate())}-${pad2(n.getHours())}${pad2(n.getMinutes())}${pad2(n.getSeconds())}.log`;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+
+// Show files (.lcc): the engine builds and checks the document; loading blacks out.
+document.getElementById('btnShowSave').onclick = async () => {
+  const status = document.getElementById('showStatus');
+  const name = (prompt('Show name', 'LaserCube show') || '').trim();
+  if (!name) return;
+  try {
+    const res = await fetch('/api/show?name=' + encodeURIComponent(name));
+    if (!res.ok) throw new Error(res.status);
+    const show = await res.json();
+    const blob = new Blob([JSON.stringify(show, null, 2) + '\n'], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name.replace(/[^A-Za-z0-9 _-]+/g, '').trim().replace(/\s+/g, '-') + '.lcc';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    status.textContent = `Saved ${a.download} (${show.cues.length} cues)`;
+  } catch (e) {
+    status.textContent = 'Save failed: ' + e.message;
+  }
+};
+document.getElementById('btnShowLoad').onclick = () => document.getElementById('showFileInput').click();
+document.getElementById('showFileInput').onchange = async (ev) => {
+  const status = document.getElementById('showStatus');
+  const f = ev.target.files[0];
+  ev.target.value = '';
+  if (!f) return;
+  try {
+    const show = JSON.parse(await f.text());
+    editSeq++; // drop any edit in flight: the controls follow the loaded show
+    const res = await fetch('/api/show', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ show })
+    });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.error || res.status);
+    state = body;
+    render();
+    status.textContent = `Loaded ${show.name || f.name}: DISARMED, re-arm to output`;
+  } catch (e) {
+    status.textContent = 'Not loaded: ' + e.message;
+  }
 };
 
 async function poll() {

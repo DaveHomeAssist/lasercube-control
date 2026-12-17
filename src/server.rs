@@ -3,6 +3,7 @@
 use crate::burn::{BeamSpectrum, BurnConfig, BurnController, BurnSnapshot, BurnStatus};
 use crate::clip::{load_clip, sanitize_fps, Clip, ClipFile, ClipSnapshot};
 use crate::cues::{default_cue_pads, CuePad};
+use crate::showfile::ShowFile;
 use crate::events::{EventLog, EventSource, SessionEvent};
 use crate::osc::{decode_osc_packet, OscCommand, OscLimiter};
 use crate::osc_feedback::{feedback_messages, resolve_targets, FeedbackSnapshot};
@@ -169,6 +170,49 @@ impl AppState {
     /// Record one entry in the session event log.
     pub fn log_event(&self, source: EventSource, kind: &'static str, message: impl Into<String>) {
         self.events.lock().unwrap().push(source, kind, message);
+    }
+
+    /// The current show (cues, scan rate, full safety config) as a `.lcc` document.
+    pub fn export_show(&self, name: &str, saved_utc: &str) -> ShowFile {
+        let safety = self.safety.config();
+        let inner = self.inner.lock().unwrap();
+        ShowFile {
+            format: crate::showfile::FORMAT.into(),
+            version: crate::showfile::VERSION,
+            name: name.trim().chars().take(80).collect(),
+            saved_utc: saved_utc.into(),
+            cues: inner.cues.clone(),
+            active_cue: inner.active_cue,
+            pps: inner.pps,
+            safety,
+        }
+    }
+
+    /// Load a validated show. Blacks out first: a loaded show is never live until
+    /// the operator re-arms (ARM, then LASER ON).
+    pub fn load_show(&self, source: EventSource, show: ShowFile) -> Result<(), String> {
+        let show = show.validated()?;
+        self.blackout_by(source, Some("show file loading"));
+        let before = self.config_before();
+        self.safety.set_config(show.safety.clone());
+        {
+            let mut inner = self.inner.lock().unwrap();
+            let pattern = show.cues.iter().find(|c| c.id == show.active_cue).map(|c| c.pattern).unwrap_or_default();
+            inner.cues = show.cues.clone();
+            inner.active_cue = show.active_cue;
+            inner.pattern = pattern;
+            if show.pps != inner.pps {
+                inner.pps = self.usb.lock().unwrap().set_pps(show.pps);
+            }
+        }
+        self.log_config_change(source, before);
+        let name = if show.name.is_empty() { "untitled".to_string() } else { show.name.clone() };
+        self.log_event(
+            source,
+            "show",
+            format!("Show loaded: {name} ({} cues, cue {} active) · DISARMED", show.cues.len(), show.active_cue),
+        );
+        Ok(())
     }
 
     /// The settings a config change log line compares against.
@@ -1130,6 +1174,11 @@ pub(crate) fn handle_connection(
             send_json(&mut stream, &body)
         }
         ("GET", "/api/live") => send_json(&mut stream, &state.live_snapshot()),
+        ("GET", p) if p == "/api/show" || p.starts_with("/api/show?") => {
+            let name = query_param(p, "name").unwrap_or("");
+            let stamp = crate::walkthrough::runner::clock();
+            send_json(&mut stream, &state.export_show(&percent_decode(name), &stamp))
+        }
         ("GET", "/api/color_presets") => send_json(&mut stream, &crate::color_presets::presets()),
         ("GET", p) if p == "/api/events" || p.starts_with("/api/events?") => {
             let since = query_param(p, "since").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
@@ -1148,6 +1197,14 @@ pub(crate) fn handle_connection(
             }
             send_json(&mut stream, &build_state_response(state))
         }
+        ("POST", "/api/show") => match ShowFile::parse(&body).and_then(|s| state.load_show(EventSource::Ui, s)) {
+            Ok(()) => send_json(&mut stream, &build_state_response(state)),
+            Err(e) => {
+                state.log_event(EventSource::Ui, "show", format!("Show not loaded: {e}"));
+                let msg = serde_json::to_vec(&serde_json::json!({ "error": e })).unwrap_or_default();
+                send_response(&mut stream, "400 Bad Request", "application/json", &msg)
+            }
+        },
         ("POST", "/api/mode") => {
             if let Ok(req) = serde_json::from_slice::<ModeUpdate>(&body) {
                 state.set_operator_mode_by(EventSource::Ui, req.op_mode);
@@ -1311,6 +1368,30 @@ struct EventsResponse {
 }
 
 /// The value of `key` in a path's query string, if present.
+/// Decode `%XX` and `+` in a query value (show names).
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'+' => out.push(b' '),
+            b'%' if i + 2 < b.len() => {
+                match u8::from_str_radix(std::str::from_utf8(&b[i + 1..i + 3]).unwrap_or("zz"), 16) {
+                    Ok(v) => {
+                        out.push(v);
+                        i += 2;
+                    }
+                    Err(_) => out.push(b'%'),
+                }
+            }
+            c => out.push(c),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 fn query_param<'a>(path: &'a str, key: &str) -> Option<&'a str> {
     let (_, query) = path.split_once('?')?;
     query.split('&').find_map(|pair| {
@@ -1916,6 +1997,76 @@ mod tests {
         let anything = headers(Some("evil.example"), Some("https://example.com"), Some("text/plain"));
         assert!(check_request("POST", "/api/disarm", &anything, PORT, &[]).is_ok());
         assert!(check_request("POST", "/api/disarm", &RequestHeaders::default(), PORT, &[]).is_ok());
+    }
+
+    /// Filtered output of the active pattern, as the USB samples the cube would get.
+    fn output_samples(state: &AppState) -> Vec<String> {
+        use laser_dac::protocols::lasercube_usb::Sample;
+        let prior = state.safety.output_state();
+        state.safety.set_output_state(OutputState::LaserOn);
+        let (pattern, pps) = {
+            let inner = state.inner.lock().unwrap();
+            (inner.pattern, inner.pps)
+        };
+        let mut pts = generate_pattern(pattern, 0.25);
+        let mut filter = crate::safety::SafetyFilter::new(state.safety.clone());
+        filter.apply(&mut pts, pps);
+        state.safety.set_output_state(prior);
+        pts.iter().map(|p| format!("{:?}", Sample::from(p))).collect()
+    }
+
+    #[test]
+    fn show_file_round_trip_restores_the_same_output_bytes_and_stays_disarmed() {
+        let a = AppState::new(false, 0);
+        let mut cfg = a.safety.config();
+        cfg.brightness_cap = 0.37;
+        cfg.flip_x = true;
+        cfg.scale_x = 0.8;
+        cfg.offset_y = 0.1;
+        cfg.y_min = -0.2;
+        cfg.color_balance.g.max = 0.5;
+        cfg.color_balance.b.gamma = 2.0;
+        cfg.keep_out_masks = vec![crate::safety::ZoneRect { label: "door".into(), x_min: 0.1, x_max: 0.3, y_min: -0.1, y_max: 0.2 }];
+        a.safety.set_config(cfg);
+        {
+            let mut inner = a.inner.lock().unwrap();
+            inner.cues[2].label = "Opening fan".into();
+            inner.pps = a.usb.lock().unwrap().set_pps(20_000);
+        }
+        a.trigger_cue_by(EventSource::Ui, 3);
+        let file = serde_json::to_vec_pretty(&a.export_show("Round trip", "2026-12-17 14:50:00Z")).unwrap();
+
+        let b = AppState::new(false, 0);
+        b.safety.set_output_state(OutputState::LaserOn);
+        b.load_show(EventSource::Ui, ShowFile::parse(&file).unwrap()).unwrap();
+        assert_eq!(b.safety.output_state(), OutputState::Disarmed, "loading a show must disarm");
+
+        let (ea, eb) = (a.export_show("x", "t"), b.export_show("x", "t"));
+        assert_eq!(serde_json::to_value(&ea).unwrap(), serde_json::to_value(&eb).unwrap());
+        assert_eq!(eb.cues[2].label, "Opening fan");
+        assert_eq!(eb.active_cue, 3);
+        let (oa, ob) = (output_samples(&a), output_samples(&b));
+        assert!(!oa.is_empty());
+        assert_eq!(oa, ob, "same output bytes after load");
+        // And they differ from a fresh engine, so the comparison means something.
+        assert_ne!(oa, output_samples(&AppState::new(false, 0)));
+    }
+
+    #[test]
+    fn a_bad_show_file_changes_nothing() {
+        let s = AppState::new(false, 0);
+        let before = serde_json::to_value(s.export_show("x", "t")).unwrap();
+        assert!(ShowFile::parse(br#"{"format":"lasercube-show","version":9}"#).is_err());
+        let mut bad = s.export_show("x", "t");
+        bad.cues[0].id = bad.cues[1].id;
+        assert!(s.load_show(EventSource::Ui, bad).is_err());
+        assert_eq!(serde_json::to_value(s.export_show("x", "t")).unwrap(), before);
+    }
+
+    #[test]
+    fn show_names_decode_from_the_query() {
+        assert_eq!(percent_decode("Club+night%20%231"), "Club night #1");
+        assert_eq!(percent_decode("50%"), "50%");
     }
 
     #[test]
