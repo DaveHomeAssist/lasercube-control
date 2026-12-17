@@ -83,13 +83,13 @@ Nothing emits light until both the physical interlock and the software two-step 
 
 ## 4. What Re-lights Without GREEN (Verified T6 Findings)
 
-Hardware testing on 2026-12-17 (T6 Run 2, verified on camera) established which events re-latch the US E-stop box and which do not:
+Hardware testing on 2026-12-17 (T6 Run 2, verified on camera) established which events re-latch the US E-stop box and which do not. Rows marked *manual* come from the Wicked Lasers manual and LASERBOT's T43 note and were not re-tested on 12-17:
 
 | Event | Needs GREEN again? | Notes |
 | --- | --- | --- |
-| Main DC power loss or loose DC jack | **Yes** | Cycle keys OFF -> ON, E-stop OUT, wait for 2 white flashes, press GREEN once. |
+| Main DC power loss or loose DC jack (*manual*) | **Yes** | Cycle keys OFF -> ON, E-stop OUT, wait for 2 white flashes, press GREEN once. |
 | Red E-stop pressed or E-stop cable disconnected | **Yes** | Release E-stop, wait for 2 white flashes, press GREEN once. |
-| Key switch turned OFF | **Yes** | Turn keys ON, wait for 2 white flashes, press GREEN once. |
+| Key switch turned OFF (*manual*) | **Yes** | Turn keys ON, wait for 2 white flashes, press GREEN once. |
 | Server restart / reconnect | **No** | Re-arms via software `ARM -> LASER ON` without pressing GREEN. |
 | Idle stream / empty ring buffer | **No** | Resumes lighting as soon as lit samples resume. |
 | Software `SET_OUTPUT(0)` -> `SET_OUTPUT(1)` (BLACKOUT, watchdog) | **No** | Re-arms via software `ARM -> LASER ON` without pressing GREEN. |
