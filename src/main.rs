@@ -1,6 +1,7 @@
 mod burn;
 mod cam;
 mod clip;
+mod color_presets;
 mod cues;
 mod events;
 mod ilda;

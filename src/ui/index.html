@@ -710,6 +710,13 @@
           </div>
           <details id="cbDetails" style="margin-top:8px">
             <summary style="cursor:pointer;font-size:11px;letter-spacing:0.06em;text-transform:uppercase;color:var(--muted)">Color Balance (R / G / B min, max, gamma)</summary>
+            <div class="cb-preset" style="display:flex;gap:6px;align-items:center;margin-top:6px;font-size:11px">
+              <label for="cbPreset" class="hint" style="flex:none">Preset</label>
+              <select id="cbPreset" aria-describedby="cbPresetNote" style="flex:1;min-width:0">
+                <option value="">Custom</option>
+              </select>
+            </div>
+            <div id="cbPresetNote" class="hint" style="font-size:10px;margin-top:3px;min-height:1.2em"></div>
             <div style="display:grid;grid-template-columns:22px 1fr 1fr 1fr;gap:4px 6px;align-items:center;margin-top:6px;font-size:11px">
               <span></span><span class="hint">Min (0-20%)</span><span class="hint">Max (0-100%)</span><span class="hint">Gamma</span>
               <span class="mono" style="color:#ff6b6b">R</span>
@@ -948,6 +955,39 @@ document.getElementById('btnGeoReset').addEventListener('click', () => {
   document.getElementById(id).addEventListener('change', pushSafety);
   if (!id.startsWith('cb') && !id.startsWith('geo')) document.getElementById(id).addEventListener('input', pushSafety);
 });
+// Colour presets (GET /api/color_presets): picking one fills the nine fields and
+// sends them with the normal config update. It never arms or moves the dimmer.
+let cbPresets = [];
+const cbSame = (a, b) => ['r', 'g', 'b'].every(k =>
+  Math.round(a[k].min * 100) === Math.round(b[k].min * 100) &&
+  Math.round(a[k].max * 100) === Math.round(b[k].max * 100) &&
+  Math.abs(a[k].gamma - b[k].gamma) < 0.005);
+function syncCbPreset(cb) {
+  const sel = document.getElementById('cbPreset');
+  if (!cb || !cbPresets.length || document.activeElement === sel) return;
+  const hit = cbPresets.find(p => cbSame(p.color_balance, cb));
+  const v = hit ? hit.id : '';
+  if (sel.value !== v) sel.value = v;
+  document.getElementById('cbPresetNote').textContent = hit ? hit.note : 'Custom values.';
+}
+fetch('/api/color_presets').then(r => r.json()).then(list => {
+  cbPresets = list;
+  const sel = document.getElementById('cbPreset');
+  for (const p of list) sel.add(new Option(p.label, p.id));
+  if (state && state.safety) syncCbPreset(state.safety.color_balance);
+}).catch(() => {});
+document.getElementById('cbPreset').addEventListener('change', e => {
+  const p = cbPresets.find(x => x.id === e.target.value);
+  if (!p) return;
+  for (const [k, P] of [['r', 'R'], ['g', 'G'], ['b', 'B']]) {
+    const c = p.color_balance[k];
+    document.getElementById(`cb${P}Min`).value = String(Math.round(c.min * 100));
+    document.getElementById(`cb${P}Max`).value = String(Math.round(c.max * 100));
+    document.getElementById(`cb${P}Gamma`).value = String(Number(c.gamma.toFixed(2)));
+  }
+  document.getElementById('cbPresetNote').textContent = p.note;
+  pushSafety();
+});
 document.getElementById('btnCbReset').addEventListener('click', () => {
   for (const p of ['R', 'G', 'B']) {
     document.getElementById(`cb${p}Min`).value = '0';
@@ -1010,6 +1050,7 @@ function syncControls(s) {
     syncCh('R', s.safety.color_balance.r);
     syncCh('G', s.safety.color_balance.g);
     syncCh('B', s.safety.color_balance.b);
+    syncCbPreset(s.safety.color_balance);
   }
   if (s.burn) {
     const c = s.burn.config;

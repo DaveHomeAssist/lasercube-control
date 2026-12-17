@@ -1106,6 +1106,7 @@ pub(crate) fn handle_connection(
             send_json(&mut stream, &body)
         }
         ("GET", "/api/live") => send_json(&mut stream, &state.live_snapshot()),
+        ("GET", "/api/color_presets") => send_json(&mut stream, &crate::color_presets::presets()),
         ("GET", p) if p == "/api/events" || p.starts_with("/api/events?") => {
             let since = query_param(p, "since").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
             let log = state.events.lock().unwrap();

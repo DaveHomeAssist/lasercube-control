@@ -365,6 +365,33 @@ async function goLive(page) {
       await api(page, 'POST', '/api/blackout');
     }
 
+    // ---- T20: colour balance presets ----
+    {
+      await page.evaluate(() => { document.getElementById('cbDetails').open = true; });
+      await page.waitForFunction(() => document.querySelectorAll('#cbPreset option').length > 1, null, { timeout: 3000 });
+      const opts = await page.$$eval('#cbPreset option', o => o.map(x => x.value));
+      check('Colour presets load from /api/color_presets', opts.includes('default') && opts.includes('white_power'), opts.join(','));
+      await api(page, 'POST', '/api/blackout');
+      const dim0 = (await state(page)).safety.brightness_cap;
+      await page.selectOption('#cbPreset', 'white_power');
+      let s = await waitFor(page, s => Math.abs(s.safety.color_balance.g.max - 0.67) < 1e-3);
+      const cb = s.safety.color_balance;
+      check('White balance preset sends R 100% / G 67% / B 29%',
+        cb.r.max === 1 && Math.abs(cb.g.max - 0.67) < 1e-3 && Math.abs(cb.b.max - 0.29) < 1e-3, JSON.stringify(cb));
+      check('Picking a preset never arms or moves the dimmer', s.output_state === 'disarmed' && s.safety.brightness_cap === dim0,
+        `${s.output_state} dimmer ${s.safety.brightness_cap}`);
+      await page.fill('#cbRMax', '90');
+      await page.dispatchEvent('#cbRMax', 'change');
+      await page.locator('#dimmer').focus();
+      await waitFor(page, s => Math.abs(s.safety.color_balance.r.max - 0.9) < 1e-3);
+      await sleep(200);
+      check('Editing a field shows Custom', (await page.inputValue('#cbPreset')) === '', await page.inputValue('#cbPreset'));
+      await page.selectOption('#cbPreset', 'default');
+      s = await waitFor(page, s => ['r', 'g', 'b'].every(k => s.safety.color_balance[k].max === 1 && s.safety.color_balance[k].gamma === 1 && s.safety.color_balance[k].min === 0));
+      check('Default preset restores identity colour balance', ['r', 'g', 'b'].every(k => s.safety.color_balance[k].max === 1 && s.safety.color_balance[k].gamma === 1 && s.safety.color_balance[k].min === 0), JSON.stringify(s.safety.color_balance));
+      await page.evaluate(() => { document.getElementById('cbDetails').open = false; });
+    }
+
     // ---- Viewport lock (no page scroll) with the new controls ----
     for (const [w, h] of [[1440, 900], [375, 812], [2560, 720]]) {
       await page.setViewportSize({ width: w, height: h });
