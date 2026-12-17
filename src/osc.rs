@@ -173,4 +173,42 @@ mod tests {
             assert_eq!(decode_osc_packet(&m), None, "{addr}");
         }
     }
+
+    #[test]
+    fn osc_templates_match_the_decoder() {
+        // tools/osc-templates/addresses.json drives the Companion / QLab / Millumin
+        // templates and osc_fire_check.py: every command in it must decode to the
+        // command it claims, and no status address may ever decode as a command.
+        let spec: serde_json::Value =
+            serde_json::from_str(include_str!("../tools/osc-templates/addresses.json")).unwrap();
+        for c in spec["commands"].as_array().unwrap() {
+            let addr = c["address"].as_str().unwrap();
+            let ex = &c["example"];
+            let pkt = if let Some(f) = ex.as_f64().filter(|_| ex.is_f64()) {
+                encode_osc_message(addr, &[OscArg::Float(f as f32)])
+            } else if let Some(i) = ex.as_i64() {
+                encode_osc_message(addr, &[OscArg::Int(i as i32)])
+            } else if let Some(t) = ex.as_str() {
+                encode_osc_message(addr, &[OscArg::Str(t.into())])
+            } else {
+                encode_osc_message(addr, &[])
+            };
+            let got = decode_osc_packet(&pkt).unwrap_or_else(|| panic!("{addr} {ex} does not decode"));
+            match got {
+                OscCommand::Blackout => assert_eq!(addr, "/lasercube/blackout"),
+                OscCommand::Cue(n) => assert_eq!(addr, format!("/lasercube/cue/{n}")),
+                OscCommand::Dimmer(d) => {
+                    let want = ex.as_f64().map(|v| if ex.is_f64() { v } else { v / 100.0 }).unwrap() as f32;
+                    assert!((d - want).abs() < 1e-6, "{addr} {ex} -> {d}");
+                }
+                OscCommand::Mode(m) => assert_eq!(m, ex.as_str().unwrap()),
+            }
+        }
+        for a in spec["feedback"]["addresses"].as_array().unwrap() {
+            let addr = a.as_str().unwrap().replace("<n>", "3");
+            for args in [vec![], vec![OscArg::Int(1)], vec![OscArg::Float(1.0)], vec![OscArg::Str("show".into())]] {
+                assert!(decode_osc_packet(&encode_osc_message(&addr, &args)).is_none(), "{addr} decoded as a command");
+            }
+        }
+    }
 }

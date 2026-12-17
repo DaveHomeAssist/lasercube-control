@@ -1,0 +1,30 @@
+{
+  "about": "Every OSC address the LaserCube engine accepts (commands) or sends (status feedback). Checked against src/osc.rs by the osc_templates_match_the_decoder test. OSC can never ARM or turn LASER ON: arming is the operator console's two-step only.",
+  "engine_port_default": 9000,
+  "commands": [
+    { "address": "/lasercube/blackout", "args": "", "effect": "Instant blackout and DISARM (same as Space / Esc in the console)" },
+    { "address": "/lasercube/cue/1", "args": "", "effect": "Cue pad 1: Test Grid" },
+    { "address": "/lasercube/cue/2", "args": "", "effect": "Cue pad 2: RGB Circle" },
+    { "address": "/lasercube/cue/3", "args": "", "effect": "Cue pad 3: Horizon Fan" },
+    { "address": "/lasercube/cue/4", "args": "", "effect": "Cue pad 4: Tunnel" },
+    { "address": "/lasercube/cue/5", "args": "", "effect": "Cue pad 5: Liquid Sheet" },
+    { "address": "/lasercube/cue/6", "args": "", "effect": "Cue pad 6: Hex Polygon" },
+    { "address": "/lasercube/cue/7", "args": "", "effect": "Cue pad 7: RGB Bars" },
+    { "address": "/lasercube/cue/8", "args": "", "effect": "Cue pad 8: LASER Text" },
+    { "address": "/lasercube/cue/9", "args": "", "effect": "Cue pad 9: Blank / Park" },
+    { "address": "/lasercube/cue/10", "args": "", "effect": "Cue pad 10: Clip Player (plays the loaded .ild / .svg clip)" },
+    { "address": "/lasercube/dimmer", "args": "f 0.0..1.0", "example": 0.25, "effect": "Master dimmer as a float (clamped to 0..1)" },
+    { "address": "/lasercube/dimmer", "args": "i 0..100", "example": 25, "effect": "Master dimmer as a percent integer" },
+    { "address": "/lasercube/mode", "args": "s show|burn", "example": "show", "effect": "Switch mode; always disarms first" },
+    { "address": "/lasercube/mode", "args": "s show|burn", "example": "burn", "effect": "Switch mode; always disarms first" }
+  ],
+  "feedback": {
+    "note": "Only sent when the engine runs with --osc-feedback HOST:PORT. Read-only: nothing under /lasercube/status/ is ever decoded as a command.",
+    "addresses": [
+      "/lasercube/status/state", "/lasercube/status/disarmed", "/lasercube/status/armed", "/lasercube/status/laser_on",
+      "/lasercube/status/mode", "/lasercube/status/cue", "/lasercube/status/cue/<n>/active", "/lasercube/status/cue/<n>/label",
+      "/lasercube/status/dimmer", "/lasercube/status/dimmer_pct", "/lasercube/status/watchdog", "/lasercube/status/usb",
+      "/lasercube/status/burn", "/lasercube/status/event"
+    ]
+  }
+}
