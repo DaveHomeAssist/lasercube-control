@@ -44,6 +44,9 @@ pub struct ModeArgs {
     /// Override a parameter, e.g. --set ramp=0.10,0.15,0.20
     #[arg(long = "set", value_name = "NAME=VALUE")]
     pub sets: Vec<String>,
+    /// Allow a step file whose limits go above 50% brightness (up to 100%)
+    #[arg(long)]
+    pub allow_full_power: bool,
 }
 
 #[derive(Copy, Clone, PartialEq, Eq, ValueEnum)]
@@ -94,6 +97,12 @@ pub struct RunArgs {
     pub camera_exposure_ms: Option<f64>,
     #[arg(long)]
     pub mute_sfx: bool,
+    /// camwatch's camwatch.jsonl: passed to `serve --camwatch-log`, read back by expect_cam / relatch_check
+    #[arg(long)]
+    pub camwatch_log: Option<PathBuf>,
+    /// LIVE run without a camera feed: camera checks are logged as skipped instead of stopping the run
+    #[arg(long)]
+    pub no_cam: bool,
     /// Port for the --prompter window page (0 = any free port)
     #[arg(long, default_value_t = 8768)]
     pub window_port: u16,
@@ -108,7 +117,7 @@ fn overrides(sets: &[String]) -> Result<Vec<(String, serde_json::Value)>, String
 
 fn load(m: &ModeArgs) -> Result<(spec::Walkthrough, RunMode), String> {
     let text = std::fs::read_to_string(&m.file).map_err(|e| format!("{}: {e}", m.file.display()))?;
-    let mode = RunMode { live: m.live, hardware: m.hardware, auto: m.auto_confirm };
+    let mode = RunMode { live: m.live, hardware: m.hardware, auto: m.auto_confirm, full_power: m.allow_full_power };
     Ok((spec::load(&text, &overrides(&m.sets)?, mode)?, mode))
 }
 
@@ -130,8 +139,13 @@ pub fn run_cli(cmd: WalkCmd) -> i32 {
                         if live && (!hardware || auto) {
                             continue; // never valid
                         }
-                        let mode = RunMode { live, hardware, auto };
-                        match spec::load(&text, &[], mode) {
+                        let mut mode = RunMode { live, hardware, auto, full_power: false };
+                        let mut r = spec::load(&text, &[], mode);
+                        if matches!(&r, Err(e) if e.contains("--allow-full-power")) {
+                            mode.full_power = true;
+                            r = spec::load(&text, &[], mode);
+                        }
+                        match r {
                             Ok(wt) => println!("ok    {mode:?}: {} pop-ups, about {:.0} min", wt.prompt_count() + 1, (wt.est_total_sec() / 60.0).ceil()),
                             Err(e) if live && e.contains("keys-OFF") => println!("n/a   {mode:?}: {e}"),
                             Err(e) => {
@@ -175,6 +189,11 @@ fn run(a: RunArgs) -> i32 {
         eprintln!("this walkthrough uses find_light (an \"I DON'T SEE ANYTHING\" answer), which the window prompter does not offer yet; use --prompter popup or terminal");
         return 1;
     }
+    let uses_cam = wt.steps.iter().any(|s| matches!(s.op, spec::Op::ExpectCam { .. } | spec::Op::RelatchCheck { .. }));
+    if mode.live && uses_cam && a.camwatch_log.is_none() && !a.no_cam {
+        eprintln!("this LIVE walkthrough checks the camera: pass --camwatch-log <camwatch.jsonl> (or --no-cam to log those checks as skipped)");
+        return 1;
+    }
     if a.port == 8765 {
         eprintln!("--port 8765 is the everyday engine port; walkthroughs run their own server on a spare port");
         return 1;
@@ -189,6 +208,7 @@ fn run(a: RunArgs) -> i32 {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let evidence = a.evidence.clone().unwrap_or_else(|| runner::default_evidence(&cwd, &wt.name, mode));
     let file_dir = a.mode.file.parent().map(PathBuf::from).unwrap_or_default();
+    let mut gate_tool = None;
     let prompter: Box<dyn Prompter> = if mode.auto {
         Box::new(AutoPrompter::new(Duration::from_millis(a.auto_delay_ms), a.auto_no_at, a.auto_unseen_at.clone()))
     } else {
@@ -219,6 +239,7 @@ fn run(a: RunArgs) -> i32 {
                     eprintln!("evidence folder: {e}");
                     return 1;
                 }
+                gate_tool = Some(file_dir.join("..").join("nick-pc").join("nick-gate.ps1"));
                 Box::new(PopupPrompter::new(file_dir.join("ask.ps1"), a.sfx_dir.clone(), evidence.clone(), a.mute_sfx))
             }
         }
@@ -241,6 +262,10 @@ fn run(a: RunArgs) -> i32 {
         camera_script: a.camera_script.clone(),
         camera_exposure_ms: a.camera_exposure_ms,
         camera_tool: a.camera_script.clone().unwrap_or_else(|| file_dir.join("camera-check.ps1")),
+        gate_tool,
+        sfx_dir: a.sfx_dir.clone(),
+        camwatch_log: a.camwatch_log.clone(),
+        no_cam: a.no_cam,
     };
     let runner = match Runner::new(wt, settings, prompter) {
         Ok(r) => r,

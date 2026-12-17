@@ -396,3 +396,157 @@ fn window_runner_crash_leaves_the_engine_disarmed() {
     let _ = Command::new("kill").arg(&pid).status();
     assert!(disarmed, "engine still LASER ON {:?} after the runner crashed", t.elapsed());
 }
+
+// ---- live-session-v1 and the camera pass check (fake camwatch.jsonl feeds /api/live) ----
+
+/// `YYYY-MM-DDTHH:MM:SSZ` for now (camwatch's timestamp format).
+fn iso_now() -> String {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+    let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60)
+}
+
+/// Appends a fresh verdict every 200 ms; `pick` chooses it from the run's timeline so far.
+fn fake_camwatch(tag: &str, ev: PathBuf, pick: fn(&str) -> &'static str) -> (PathBuf, std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    use std::io::Write;
+    let dir = std::env::temp_dir().join(format!("lc-camwatch-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let log = dir.join("camwatch.jsonl");
+    std::fs::write(&log, "").unwrap();
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (l, s) = (log.clone(), stop.clone());
+    std::thread::spawn(move || {
+        while !s.load(std::sync::atomic::Ordering::SeqCst) {
+            let tl = std::fs::read_to_string(ev.join("timeline.txt")).unwrap_or_default();
+            let v = pick(&tl);
+            if let Ok(mut f) = std::fs::OpenOptions::new().append(true).open(&l) {
+                let _ = writeln!(f, "{{\"ts\":\"{}\",\"verdict\":\"{v}\",\"detail\":\"fake\",\"peak\":99}}", iso_now());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+    });
+    (log, stop)
+}
+
+const MINI_CAM: &str = r#"{"name":"mini-cam","title":"Mini cam","allows_live":true,"steps":[
+  {"do":"start_server"},
+  {"do":"laser_on","cap":0.1},
+  {"do":"expect_cam","what":"light at 10%","light":true,"wait_ms":3000},
+  {"do":"relatch_check","trigger":"software blackout + re-arm","cap":0.1,"rearm_steps":["press GREEN once"],"wait_ms":1500},
+  {"do":"finish_pass","text":"mini cam passed"}]}"#;
+
+fn mini_cam_run(tag: &str, port: u16, pick: fn(&str) -> &'static str) -> (i32, String, PathBuf) {
+    let ev = evidence(tag);
+    std::fs::create_dir_all(&ev).unwrap();
+    let wt = ev.join("mini-cam.json");
+    std::fs::write(&wt, MINI_CAM).unwrap();
+    let (log, stop) = fake_camwatch(tag, ev.clone(), pick);
+    let out = Command::new(BIN)
+        .args(["walkthrough", "run"])
+        .arg(&wt)
+        .args(["--auto-confirm", "--auto-delay-ms", "100", "--port", &port.to_string(), "--osc-port", &(port + 1000).to_string()])
+        .arg("--evidence")
+        .arg(&ev)
+        .arg("--camwatch-log")
+        .arg(&log)
+        .output()
+        .expect("run walkthrough");
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    let tl = std::fs::read_to_string(ev.join("timeline.txt")).unwrap_or_default();
+    assert!(!port_answers(port), "server left running");
+    (out.status.code().unwrap_or(-1), tl, ev)
+}
+
+#[test]
+fn camera_light_passes_and_records_no_relatch() {
+    let (code, tl, ev) = mini_cam_run("cam-light", 18_861, |_| "LIGHT(beam)");
+    assert_eq!(code, 0, "{tl}");
+    assert!(tl.contains("--camwatch-log"), "{tl}");
+    assert!(tl.contains("ok: cam LIGHT: light at 10%"), "{tl}");
+    let rl = std::fs::read_to_string(ev.join("relatch.txt")).unwrap();
+    assert!(rl.contains("software blackout + re-arm: did NOT re-latch"), "{rl}");
+}
+
+#[test]
+fn camera_dark_when_light_expected_blacks_out_and_stops() {
+    let (code, tl, _) = mini_cam_run("cam-dark", 18_871, |_| "DARK");
+    assert_eq!(code, 2, "{tl}");
+    assert!(tl.contains("UNEXPECTED: cam wanted LIGHT, saw DARK"), "{tl}");
+    let bad = tl.lines().position(|l| l.contains("UNEXPECTED: cam")).unwrap();
+    let rest: Vec<&str> = tl.lines().skip(bad + 1).collect();
+    let bo = rest.iter().find(|l| l.contains("BLACKOUT (")).expect("a blackout after the bad verdict");
+    assert!(bo.contains("BLACKOUT (Stopped: camera: light at 10%") && bo.contains("state=\"disarmed\""), "{bo}");
+    assert!(!rest.iter().any(|l| l.contains("LASER ON at")), "{tl}");
+}
+
+#[test]
+fn camera_relatch_dark_runs_the_green_gate_then_needs_light() {
+    // Light until the probe's LASER ON, dark for the probe, light again once the re-arm gate was answered.
+    let (code, tl, ev) = mini_cam_run("cam-relatch", 18_881, |tl| {
+        let probes = tl.matches("LASER ON at 10%").count();
+        if probes == 2 && !tl.contains("RE-LATCHED") {
+            "DARK"
+        } else {
+            "LIGHT(dots)"
+        }
+    });
+    assert_eq!(code, 0, "{tl}");
+    let rl = std::fs::read_to_string(ev.join("relatch.txt")).unwrap();
+    assert!(rl.contains("software blackout + re-arm: RE-LATCHED"), "{rl}");
+    assert!(tl.contains("BLACKOUT (re-latched by software blackout + re-arm) -> OK"), "{tl}");
+    assert!(tl.contains("press GREEN once"), "{tl}");
+    assert!(tl.contains("ok: cam LIGHT: light again after GREEN"), "{tl}");
+}
+
+#[test]
+fn live_session_v1_dry_run_passes_in_simulator() {
+    let (code, tl, res) = dry_run(
+        "live-session-v1.json",
+        18_891,
+        &["--allow-full-power", "--set", "idle_ms=500", "--set", "usb_gap_ms=500"],
+    );
+    assert_eq!(code, 0, "{tl}");
+    assert_eq!(res["result"], "passed");
+    let pid = tl.lines().find(|l| l.contains("server PID")).expect("server started");
+    assert!(!pid.contains("--allow-usb"), "{pid}");
+    // Only hands-on prompts: start gate, USB replug, E-stop press, E-stop re-arm gate, closing prompt.
+    assert_eq!(tl.lines().filter(|l| l.contains("ASK #")).count(), 5, "{tl}");
+    assert!(tl.contains("config brightness_cap=1.0 -> verified"), "{tl}");
+    assert!(tl.contains("config brightness_cap=0.1 -> verified"), "{tl}");
+    assert!(tl.contains("OSC /lasercube/dimmer"), "{tl}");
+    assert!(tl.contains("ok: OSC blackout disarmed"), "{tl}");
+    assert!(tl.contains("ok: watchdog disarmed after"), "{tl}");
+    assert_eq!(tl.matches("RELATCH ").count(), 4, "{tl}");
+}
+
+#[test]
+fn live_session_v1_needs_full_power_and_a_camera_when_live() {
+    let ev = evidence("lsv1-refuse");
+    let run = |extra: &[&str]| {
+        Command::new(BIN)
+            .args(["walkthrough", "run"])
+            .arg(file("live-session-v1.json"))
+            .args(["--port", "18901", "--evidence"])
+            .arg(&ev)
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+    let o = run(&["--auto-confirm"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("--allow-full-power"));
+    let o = run(&["--live", "--hardware", "--allow-full-power", "--prompter", "terminal"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("--camwatch-log"));
+    assert!(!port_answers(18_901));
+}

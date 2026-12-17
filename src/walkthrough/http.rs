@@ -64,6 +64,15 @@ impl Api {
         serde_json::from_str(&text).map_err(|e| format!("GET /api/state: {e}"))
     }
 
+    /// GET any JSON route, e.g. `/api/live`.
+    pub fn get(&self, path: &str) -> Result<Value, String> {
+        let (code, text) = self.request("GET", path, None)?;
+        if code != 200 {
+            return Err(format!("GET {path} -> HTTP {code}"));
+        }
+        serde_json::from_str(&text).map_err(|e| format!("GET {path}: {e}"))
+    }
+
     pub fn heartbeat(&self) {
         let _ = self.request("POST", "/api/heartbeat", Some(&Value::Object(Default::default())));
     }

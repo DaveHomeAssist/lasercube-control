@@ -12,8 +12,11 @@ use std::collections::BTreeMap;
 
 /// First LASER ON of any walkthrough may not exceed this brightness cap.
 pub const HARD_FIRST_CAP_MAX: f64 = 0.10;
-/// No walkthrough may set a brightness cap above this.
+/// No walkthrough may set a brightness cap above this...
 pub const HARD_CAP_MAX: f64 = 0.50;
+/// ...unless the file raises `limits.cap_max` to at most this and the run passes
+/// `--allow-full-power` (Dave approved all levels for live tests on 2026-12-17).
+pub const FULL_POWER_CAP_MAX: f64 = 1.0;
 /// Known SFX cue keys (the WAV map lives in `tools/walkthrough/ask.ps1`).
 pub const CUES: &[&str] = &[
     "none",
@@ -38,6 +41,8 @@ pub struct RunMode {
     pub hardware: bool,
     /// Every prompt answered automatically (dry runs only).
     pub auto: bool,
+    /// `--allow-full-power`: a file may set `limits.cap_max` above 50% (up to 100%).
+    pub full_power: bool,
 }
 
 impl RunMode {
@@ -140,6 +145,9 @@ fn empty_obj() -> Value {
 }
 fn watchdog_wait() -> u64 {
     4000
+}
+fn cam_wait() -> u64 {
+    8000
 }
 
 /// One concrete operation, after templates and `for_each` are expanded.
@@ -255,6 +263,49 @@ pub enum Op {
         #[serde(default)]
         min_width: u32,
     },
+    /// "Good time?" gate for a batch of hands-on steps (one pop-up for the lot, no
+    /// answer timeout). The runner blacks out first if the software is not DISARMED.
+    /// On Windows pop-ups it uses `tools/nick-pc/nick-gate.ps1` (Yes now / Snooze, then
+    /// Done / Not now); elsewhere one Yes/No prompt lists the steps.
+    Gate {
+        steps: Vec<String>,
+        stop: String,
+        #[serde(default = "default_cue")]
+        cue: String,
+        /// Steps shown instead in a DRY RUN.
+        dry_steps: Option<Vec<String>>,
+        set_physical: Option<PhysicalChange>,
+    },
+    /// Pass check from the webcam: the `cam` verdict in `/api/live` (server started
+    /// with `--camwatch-log`) must be fresh and LIGHT (`light: true`) or DARK within
+    /// `wait_ms`. With no camera feed it is skipped in a DRY RUN and fails a LIVE run
+    /// unless `--no-cam` was given.
+    ExpectCam {
+        what: String,
+        light: bool,
+        #[serde(default = "cam_wait")]
+        wait_ms: u64,
+    },
+    /// Re-latch probe after a trigger: LASER ON at `cap` (cue `cue_id`) and read the camera.
+    /// LIGHT: the trigger did not re-latch the cube. DARK: it did; the runner blacks out,
+    /// runs a gate with `rearm_steps` (GREEN button), turns LASER ON again and needs LIGHT.
+    /// Every result goes in `relatch.txt` in the evidence folder.
+    RelatchCheck {
+        trigger: String,
+        cap: f64,
+        #[serde(default = "one")]
+        cue_id: usize,
+        rearm_steps: Vec<String>,
+        #[serde(default = "cam_wait")]
+        wait_ms: u64,
+    },
+    /// Send one OSC message to this run's server (UDP on its --osc-port).
+    /// Args: numbers with a fraction are floats, whole numbers ints, strings strings.
+    Osc {
+        address: String,
+        #[serde(default)]
+        args: Vec<Value>,
+    },
     /// End of a passed run: blackout, disconnect, stop server, final pop-up.
     FinishPass { text: String },
 }
@@ -263,6 +314,9 @@ impl Op {
     fn default_est_sec(&self) -> f64 {
         match self {
             Op::Ask { .. } => 20.0,
+            Op::Gate { steps, .. } => 30.0 + 15.0 * steps.len() as f64,
+            Op::ExpectCam { .. } => 3.0,
+            Op::RelatchCheck { .. } => 6.0,
             Op::FindLight { .. } => 20.0,
             Op::Tell { .. } => 10.0,
             Op::StartServer {} => 4.0,
@@ -278,7 +332,7 @@ impl Op {
     }
 
     pub fn is_prompt(&self) -> bool {
-        matches!(self, Op::Ask { .. } | Op::Tell { .. } | Op::FindLight { .. })
+        matches!(self, Op::Ask { .. } | Op::Tell { .. } | Op::FindLight { .. } | Op::Gate { .. } | Op::RelatchCheck { .. })
     }
 }
 
@@ -369,6 +423,9 @@ pub fn parse_override(s: &str) -> Result<(String, Value), String> {
     let (k, v) = s.split_once('=').ok_or_else(|| format!("--set expects name=value, got '{s}'"))?;
     let parse_one = |x: &str| -> Value {
         let x = x.trim();
+        if let Ok(n) = x.parse::<i64>() {
+            return Value::Number(n.into()); // whole numbers stay integers (e.g. wait ms)
+        }
         x.parse::<f64>()
             .ok()
             .and_then(serde_json::Number::from_f64)
@@ -393,7 +450,15 @@ pub fn load(text: &str, overrides: &[(String, Value)], mode: RunMode) -> Result<
         }
         params.insert(k.clone(), v.clone());
     }
-    if raw.limits.first_cap_max > HARD_FIRST_CAP_MAX + 1e-9 || raw.limits.cap_max > HARD_CAP_MAX + 1e-9 {
+    if raw.limits.cap_max > HARD_CAP_MAX + 1e-9 && raw.limits.cap_max <= FULL_POWER_CAP_MAX + 1e-9 && !mode.full_power {
+        return Err(format!(
+            "this walkthrough goes up to {:.0}% brightness; run it with --allow-full-power (without it the cap limit is {:.0}%)",
+            raw.limits.cap_max * 100.0,
+            HARD_CAP_MAX * 100.0
+        ));
+    }
+    let cap_ceiling = if mode.full_power { FULL_POWER_CAP_MAX } else { HARD_CAP_MAX };
+    if raw.limits.first_cap_max > HARD_FIRST_CAP_MAX + 1e-9 || raw.limits.cap_max > cap_ceiling + 1e-9 {
         return Err(format!(
             "limits may not exceed the runner's hard limits (first LASER ON <= {:.0}%, cap <= {:.0}%)",
             HARD_FIRST_CAP_MAX * 100.0,
@@ -607,11 +672,17 @@ fn validate(wt: &Walkthrough, limits: &Limits, mode: RunMode) -> Result<(), Stri
     let mut physical = Physical::SAFE;
     for (i, step) in wt.steps.iter().enumerate() {
         match &step.op {
-            Op::Ask { text, cue, set_physical, .. } => {
+            Op::Ask { text, cue, set_physical, .. } | Op::Gate { stop: text, cue, set_physical, .. } => {
                 if text.trim().is_empty() {
                     return fail(i, "empty prompt text".into());
                 }
                 check_cue(cue).or_else(|e| fail(i, e))?;
+                if let Op::Gate { steps, dry_steps, .. } = &step.op {
+                    let shown = if mode.live { steps } else { dry_steps.as_ref().unwrap_or(steps) };
+                    if shown.is_empty() || shown.iter().any(|s| s.trim().is_empty()) {
+                        return fail(i, "a gate needs at least one non-empty step".into());
+                    }
+                }
                 if let Some(ch) = set_physical {
                     physical = physical.apply(ch);
                     if physical.keys == Keys::On && !mode.live {
@@ -639,6 +710,29 @@ fn validate(wt: &Walkthrough, limits: &Limits, mode: RunMode) -> Result<(), Stri
                 return fail(i, format!("exposure_ms {ms} is outside 0..1000"));
             }
             Op::StopServer {} => server_up = false,
+            Op::RelatchCheck { cap, rearm_steps, .. } => {
+                if !server_up || first_on {
+                    return fail(i, "relatch_check needs an earlier laser_on (it is never the first LASER ON)".into());
+                }
+                if *cap > limits.cap_max + 1e-9 || *cap < 0.0 {
+                    return fail(i, format!("brightness {:.0}% is outside 0..{:.0}%", cap * 100.0, limits.cap_max * 100.0));
+                }
+                if rearm_steps.is_empty() {
+                    return fail(i, "relatch_check needs rearm_steps (the GREEN button step)".into());
+                }
+            }
+            Op::Osc { address, args } => {
+                if !address.starts_with("/lasercube/") {
+                    return fail(i, format!("osc address '{address}' is not a /lasercube/ address"));
+                }
+                if address == "/lasercube/dimmer" {
+                    let v = args.first().and_then(Value::as_f64).ok_or("osc /lasercube/dimmer needs a number")?;
+                    let v = if v > 1.0 { v / 100.0 } else { v };
+                    if v > limits.cap_max + 1e-9 || v < 0.0 {
+                        return fail(i, format!("osc dimmer {:.0}% is outside 0..{:.0}%", v * 100.0, limits.cap_max * 100.0));
+                    }
+                }
+            }
             Op::FindLight { ladder, text, cue, .. } => {
                 if text.trim().is_empty() {
                     return fail(i, "empty prompt text".into());
@@ -700,6 +794,7 @@ fn validate(wt: &Walkthrough, limits: &Limits, mode: RunMode) -> Result<(), Stri
             step.op,
             Op::Expect { .. } | Op::SetSafety { .. } | Op::SaveSafety { .. } | Op::RestoreSafety { .. }
                 | Op::Record { .. } | Op::TryLaserOn {} | Op::Post { .. } | Op::WatchdogTest { .. }
+                | Op::ExpectCam { .. } | Op::Osc { .. }
         );
         if needs_server && !server_up {
             return fail(i, "needs the server, but start_server has not run".into());
@@ -723,8 +818,8 @@ fn check_cue(cue: &str) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    const DRY_SIM_AUTO: RunMode = RunMode { live: false, hardware: false, auto: true };
-    const LIVE: RunMode = RunMode { live: true, hardware: true, auto: false };
+    const DRY_SIM_AUTO: RunMode = RunMode { live: false, hardware: false, auto: true, full_power: false };
+    const LIVE: RunMode = RunMode { live: true, hardware: true, auto: false, full_power: false };
 
     fn wrap(steps: &str, extra: &str) -> String {
         format!(r#"{{"name":"t","title":"T",{extra}"params":{{"ramp":[0.1,0.2]}},"steps":[{steps}]}}"#)
@@ -736,17 +831,54 @@ mod tests {
             (include_str!("../../tools/walkthrough/checklist-b-first-light.json"), true),
             (include_str!("../../tools/walkthrough/checklist-a-step5-unplug.json"), false),
             (include_str!("../../tools/walkthrough/webcam-check.json"), false),
+            (include_str!("../../tools/walkthrough/live-session-v1.json"), true),
         ] {
             for live in [false, true] {
                 for hardware in [false, true] {
                     for auto in [false, true] {
-                        let mode = RunMode { live, hardware, auto };
+                        let mode = RunMode { live, hardware, auto, full_power: true };
                         let r = load(file, &[], mode);
                         let should = !live || (live_ok && hardware && !auto);
                         assert_eq!(r.is_ok(), should, "{mode:?}: {:?}", r.err());
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn full_power_needs_the_flag_and_never_goes_past_100() {
+        let f = include_str!("../../tools/walkthrough/live-session-v1.json");
+        let e = load(f, &[], DRY_SIM_AUTO).unwrap_err();
+        assert!(e.contains("--allow-full-power"), "{e}");
+        assert!(load(f, &[], RunMode { full_power: true, ..LIVE }).is_ok());
+        // Without a raised limit, the flag changes nothing: 60% is still refused.
+        let g = wrap(r#"{"do":"start_server"},{"do":"laser_on","cap":0.1},{"do":"set_safety","changes":{"brightness_cap":0.6}},{"do":"finish_pass","text":"x"}"#, "");
+        assert!(load(&g, &[], RunMode { full_power: true, ..DRY_SIM_AUTO }).is_err());
+        let h = wrap(r#"{"do":"start_server"},{"do":"laser_on","cap":0.1},{"do":"finish_pass","text":"x"}"#, r#""limits":{"cap_max":1.5},"#);
+        assert!(load(&h, &[], RunMode { full_power: true, ..DRY_SIM_AUTO }).is_err());
+        // The first LASER ON stays at 10% or less even at full power.
+        let k = wrap(r#"{"do":"start_server"},{"do":"laser_on","cap":0.3},{"do":"finish_pass","text":"x"}"#, r#""limits":{"cap_max":1.0},"#);
+        assert!(load(&k, &[], RunMode { full_power: true, ..DRY_SIM_AUTO }).is_err());
+    }
+
+    #[test]
+    fn gate_relatch_and_osc_rules() {
+        let ok = wrap(r#"{"do":"gate","stop":"s","steps":["a","b"]},{"do":"start_server"},{"do":"laser_on","cap":0.1},
+            {"do":"expect_cam","what":"w","light":true},{"do":"osc","address":"/lasercube/dimmer","args":[0.2]},
+            {"do":"relatch_check","trigger":"t","cap":0.1,"rearm_steps":["green"]},{"do":"finish_pass","text":"x"}"#, "");
+        let wt = load(&ok, &[], DRY_SIM_AUTO).unwrap();
+        assert_eq!(wt.prompt_count(), 2); // the gate + the worst-case re-arm gate
+        let bad = [
+            r#"{"do":"gate","stop":"s","steps":[]},{"do":"finish_pass","text":"x"}"#,
+            r#"{"do":"gate","stop":"s","steps":["keys"],"set_physical":{"keys":"on"}},{"do":"finish_pass","text":"x"}"#,
+            r#"{"do":"start_server"},{"do":"relatch_check","trigger":"t","cap":0.1,"rearm_steps":["g"]},{"do":"finish_pass","text":"x"}"#,
+            r#"{"do":"start_server"},{"do":"laser_on","cap":0.1},{"do":"osc","address":"/lasercube/dimmer","args":[0.9]},{"do":"finish_pass","text":"x"}"#,
+            r#"{"do":"start_server"},{"do":"osc","address":"/other","args":[]},{"do":"finish_pass","text":"x"}"#,
+            r#"{"do":"expect_cam","what":"w","light":true},{"do":"finish_pass","text":"x"}"#,
+        ];
+        for b in bad {
+            assert!(load(&wrap(b, ""), &[], DRY_SIM_AUTO).is_err(), "{b}");
         }
     }
 
@@ -784,7 +916,9 @@ mod tests {
         );
         assert!(load(&f, &[], DRY_SIM_AUTO).is_err());
         let loose = wrap(r#"{"do":"finish_pass","text":"x"}"#, r#""limits":{"cap_max":0.9},"#);
-        assert!(load(&loose, &[], DRY_SIM_AUTO).unwrap_err().contains("hard limits"));
+        assert!(load(&loose, &[], DRY_SIM_AUTO).unwrap_err().contains("--allow-full-power"));
+        let past_full = wrap(r#"{"do":"finish_pass","text":"x"}"#, r#""limits":{"cap_max":1.2},"#);
+        assert!(load(&past_full, &[], DRY_SIM_AUTO).unwrap_err().contains("hard limits"));
     }
 
     #[test]
@@ -806,8 +940,8 @@ mod tests {
     #[test]
     fn unsafe_mode_combinations_are_rejected() {
         let f = wrap(r#"{"do":"finish_pass","text":"x"}"#, r#""allows_live":true,"#);
-        assert!(load(&f, &[], RunMode { live: true, hardware: true, auto: true }).is_err());
-        assert!(load(&f, &[], RunMode { live: true, hardware: false, auto: false }).is_err());
+        assert!(load(&f, &[], RunMode { live: true, hardware: true, auto: true, full_power: false }).is_err());
+        assert!(load(&f, &[], RunMode { live: true, hardware: false, auto: false, full_power: false }).is_err());
     }
 
     #[test]
@@ -852,7 +986,7 @@ mod tests {
         );
         let wt = load(&f, &[], DRY_SIM_AUTO).unwrap();
         assert_eq!(wt.steps[0].op, Op::Log { msg: "stand-in".into() });
-        let wt = load(&f, &[], RunMode { live: false, hardware: true, auto: false }).unwrap();
+        let wt = load(&f, &[], RunMode { live: false, hardware: true, auto: false, full_power: false }).unwrap();
         assert_eq!(wt.steps[0].op, Op::Log { msg: "hw".into() });
     }
 }

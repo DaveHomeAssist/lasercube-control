@@ -23,6 +23,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const HEARTBEAT_EVERY: Duration = Duration::from_millis(250);
+/// A camera verdict must be stamped at least this long after a check starts to count.
+const CAM_SETTLE: Duration = Duration::from_millis(1000);
 
 /// The server child and port, reachable from the Ctrl-C handler.
 pub static SERVER: Mutex<Option<Child>> = Mutex::new(None);
@@ -61,6 +63,50 @@ pub struct Settings {
     pub camera_exposure_ms: Option<f64>,
     /// `camera-check.ps1`, run by `camera_check` steps.
     pub camera_tool: PathBuf,
+    /// `nick-gate.ps1`, used by `gate` steps with the Windows pop-up prompter.
+    pub gate_tool: Option<PathBuf>,
+    pub sfx_dir: Option<PathBuf>,
+    /// Passed to `serve --camwatch-log`: the webcam verdicts `expect_cam` reads from `/api/live`.
+    pub camwatch_log: Option<PathBuf>,
+    /// `--no-cam`: LIVE camera checks are skipped (logged) instead of failing the run.
+    pub no_cam: bool,
+}
+
+/// One camera reading from `/api/live`.
+#[derive(Debug, PartialEq)]
+enum CamRead {
+    /// The server has no camera feed (no `--camwatch-log`).
+    Missing,
+    /// A fresh LIGHT (`true`) or DARK (`false`) verdict.
+    Seen(bool, String),
+    /// Only stale or unusable verdicts (NO SIGNAL, CAMERA MOVED) until the deadline.
+    Unusable(String),
+}
+
+/// LIGHT(...) is light, DARK is dark, anything else (NO SIGNAL, CAMERA MOVED) is unusable.
+fn classify_cam(cam: &Value) -> Option<bool> {
+    if cam.get("stale").and_then(Value::as_bool).unwrap_or(true) {
+        return None;
+    }
+    let v = cam.get("verdict").and_then(Value::as_str).unwrap_or("");
+    if v.starts_with("LIGHT") {
+        Some(true)
+    } else if v == "DARK" {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// OSC argument from JSON: whole numbers are ints, other numbers floats, strings strings.
+fn osc_arg(v: &Value) -> Result<crate::osc::OscArg, String> {
+    use crate::osc::OscArg;
+    match v {
+        Value::Number(n) if n.is_i64() => Ok(OscArg::Int(n.as_i64().unwrap_or(0) as i32)),
+        Value::Number(n) => Ok(OscArg::Float(n.as_f64().unwrap_or(0.0) as f32)),
+        Value::String(s) => Ok(OscArg::Str(s.clone())),
+        other => Err(format!("osc argument {other} must be a number or a string")),
+    }
 }
 
 pub struct Runner {
@@ -82,6 +128,7 @@ pub struct Runner {
     captures: usize,
     /// The Windows Camera app was opened by a `camera_preview` step and is still open.
     preview_open: bool,
+    gates: usize,
 }
 
 impl Runner {
@@ -110,6 +157,7 @@ impl Runner {
             found_cap: None,
             captures: 0,
             preview_open: false,
+            gates: 0,
         })
     }
 
@@ -397,6 +445,9 @@ impl Runner {
         if self.s.mode.hardware {
             cmd.arg("--allow-usb");
         }
+        if let Some(p) = &self.s.camwatch_log {
+            cmd.arg("--camwatch-log").arg(p);
+        }
         cmd.env("RUST_LOG", "debug").stdin(Stdio::null()).stdout(out).stderr(err);
         let child = cmd.spawn().map_err(|e| format!("could not start {}: {e}", self.s.server_bin.display()))?;
         self.log(&format!(
@@ -406,6 +457,9 @@ impl Runner {
             self.s.osc_port,
             if self.s.mode.hardware { " --allow-usb" } else { "" }
         ));
+        if let Some(p) = &self.s.camwatch_log {
+            self.log(&format!("server camera feed: --camwatch-log {}", p.display()));
+        }
         *SERVER.lock().unwrap() = Some(child);
         SERVER_PORT.store(self.s.port, Ordering::SeqCst);
         self.server_up = true;
@@ -531,21 +585,19 @@ impl Runner {
                 self.set_safety(&ch)?;
             }
             Op::Record { path } => {
-                let s = self.state();
-                let v = s.as_ref().and_then(|s| at(s, path)).cloned().unwrap_or(Value::Null);
+                // `live:a.b` reads /api/live (camera verdict, peak bytes) instead of /api/state.
+                let s = match path.strip_prefix("live:") {
+                    Some(_) => self.api.get("/api/live").ok(),
+                    None => self.state(),
+                };
+                let key = path.strip_prefix("live:").unwrap_or(path);
+                let v = s.as_ref().and_then(|s| at(s, key)).cloned().unwrap_or(Value::Null);
                 self.log(&format!("record {path} = {v}"));
             }
             Op::LaserOn { cap, cue_id, use_found } => {
                 // Validation keeps every find_light rung within the cap limit, so the found value is too.
-                let cap = &(if *use_found { self.found_cap.unwrap_or(*cap) } else { *cap });
-                self.post("/api/cue", &json!({ "id": cue_id }))?;
-                let mut ch = Map::new();
-                ch.insert("brightness_cap".into(), json!(cap));
-                self.set_safety(&ch)?;
-                self.post("/api/arm_step", &json!({}))?;
-                self.post("/api/laser_on", &json!({}))?;
-                let want = Cond { output_state: Some("laser_on".into()), usb_connected: Some(true), brightness_cap: Some(*cap) };
-                self.expect(&format!("LASER ON at {:.0}% (cue {cue_id})", cap * 100.0), &want, 0)?;
+                let cap = if *use_found { self.found_cap.unwrap_or(*cap) } else { *cap };
+                self.laser_on(cap, *cue_id)?;
             }
             Op::TryLaserOn {} => {
                 self.post("/api/arm_step", &json!({}))?;
@@ -589,9 +641,217 @@ impl Runner {
             Op::CameraCheck { what, device, exposure_ms, min_width } => {
                 self.camera_check(what, device.as_deref(), *exposure_ms, *min_width)?
             }
+            Op::Gate { steps, stop, cue, dry_steps, set_physical } => {
+                let shown = if dry { dry_steps.as_ref().unwrap_or(steps) } else { steps };
+                if !self.gate(shown, cue, set_physical.as_ref())? {
+                    return Err(stop.clone());
+                }
+                if let Some(ch) = set_physical {
+                    self.physical = self.physical.apply(ch);
+                }
+            }
+            Op::ExpectCam { what, light, wait_ms } => self.expect_cam(what, *light, *wait_ms)?,
+            Op::RelatchCheck { trigger, cap, cue_id, rearm_steps, wait_ms } => {
+                self.relatch_check(trigger, *cap, *cue_id, rearm_steps, *wait_ms)?
+            }
+            Op::Osc { address, args } => {
+                let args = args.iter().map(osc_arg).collect::<Result<Vec<_>, _>>()?;
+                let pkt = crate::osc::encode_osc_message(address, &args);
+                let sock = std::net::UdpSocket::bind("127.0.0.1:0").map_err(|e| format!("osc socket: {e}"))?;
+                sock.send_to(&pkt, ("127.0.0.1", self.s.osc_port)).map_err(|e| format!("osc send {address}: {e}"))?;
+                self.wait(Duration::from_millis(300));
+                let s = self.state();
+                let b = Self::brief(&s);
+                self.log(&format!("OSC {address} {args:?} -> {b}"));
+            }
             Op::FinishPass { .. } => unreachable!("handled in run()"),
         }
         Ok(())
+    }
+
+    /// Test cue, set the cap, ARM -> LASER ON, and verify it took.
+    fn laser_on(&mut self, cap: f64, cue_id: usize) -> Result<(), String> {
+        self.post("/api/cue", &json!({ "id": cue_id }))?;
+        let mut ch = Map::new();
+        ch.insert("brightness_cap".into(), json!(cap));
+        self.set_safety(&ch)?;
+        self.post("/api/arm_step", &json!({}))?;
+        self.post("/api/laser_on", &json!({}))?;
+        let want = Cond { output_state: Some("laser_on".into()), usb_connected: Some(true), brightness_cap: Some(cap) };
+        self.expect(&format!("LASER ON at {:.0}% (cue {cue_id})", cap * 100.0), &want, 0)
+    }
+
+    /// One hands-on gate. Nothing may emit while the operator works, so DISARM first.
+    fn gate(&mut self, steps: &[String], cue: &str, change: Option<&PhysicalChange>) -> Result<bool, String> {
+        if self.server_up {
+            let out = self.state().and_then(|s| at(&s, "output_state").and_then(Value::as_str).map(str::to_string));
+            if out.as_deref() != Some("disarmed") {
+                self.blackout("before a hands-on gate", false)?;
+            }
+        }
+        if !self.s.mode.auto {
+            if let Some(tool) = self.s.gate_tool.clone().filter(|t| t.exists()) {
+                return self.gate_script(&tool, steps, cue);
+            }
+        }
+        let list: Vec<String> = steps.iter().enumerate().map(|(k, s)| format!("{}. {s}", k + 1)).collect();
+        let text = format!(
+            "Is now a good time? Then do these, in order:\n\n{}\n\nYES when every step is done. NO stops the run.",
+            list.join("\n")
+        );
+        Ok(self.prompt(&text, false, cue, change)? == Some(true))
+    }
+
+    /// `nick-gate.ps1`: "good time?" (with snooze), then one Done / Not now list. No timeout.
+    fn gate_script(&mut self, tool: &Path, steps: &[String], cue: &str) -> Result<bool, String> {
+        self.popup_no += 1;
+        self.gates += 1;
+        let steps_file = self.s.evidence.join(format!("gate-{}-steps.txt", self.gates));
+        let ans = self.s.evidence.join(format!("gate-{}-ans.txt", self.gates));
+        let _ = std::fs::remove_file(&ans);
+        let mut bytes = vec![0xEF, 0xBB, 0xBF];
+        bytes.extend_from_slice(steps.join("\r\n").as_bytes());
+        std::fs::write(&steps_file, bytes).map_err(|e| format!("write {}: {e}", steps_file.display()))?;
+        self.log(&format!("GATE #{} via {} [{}]: {}", self.popup_no, tool.display(), cue, steps.join(" / ")));
+        let mut c = Command::new("powershell.exe");
+        c.args(["-NoProfile", "-STA", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File"])
+            .arg(tool)
+            .arg("-StepsFile")
+            .arg(&steps_file)
+            .arg("-AnsFile")
+            .arg(&ans)
+            .arg("-Title")
+            .arg(&self.wt.title)
+            .arg("-Cue")
+            .arg(cue);
+        if let Some(d) = &self.s.sfx_dir {
+            c.arg("-SfxDir").arg(d);
+        }
+        let mut child = c.spawn().map_err(|e| format!("could not start {}: {e}", tool.display()))?;
+        loop {
+            if let Ok(t) = std::fs::read_to_string(&ans) {
+                let first = t.trim_start_matches('\u{feff}').lines().next().unwrap_or("").trim().to_string();
+                if !first.is_empty() {
+                    let _ = child.wait();
+                    self.log(&format!("  -> {first}"));
+                    return if first == "Done" { Ok(true) } else { Err(format!("gate pop-up: {first}")) };
+                }
+            }
+            if let Ok(Some(st)) = child.try_wait() {
+                if !ans.exists() {
+                    return Err(format!("gate pop-up closed without an answer ({st})"));
+                }
+            }
+            if self.server_up {
+                self.api.heartbeat();
+            }
+            std::thread::sleep(HEARTBEAT_EVERY);
+        }
+    }
+
+    /// Poll `/api/live` until a verdict (matching `want`, if given) or the deadline.
+    ///
+    /// Only verdicts stamped at least `CAM_SETTLE` after this call count: a frame from before
+    /// the last output change (an old LIGHT before a re-arm, say) must never pass a check.
+    /// camwatch stamps whole seconds (rounded down), so this errs on the side of waiting.
+    fn read_cam(&mut self, wait_ms: u64, want: Option<bool>) -> CamRead {
+        let start = Instant::now();
+        let until = start + Duration::from_millis(wait_ms.max(CAM_SETTLE.as_millis() as u64 + 2000));
+        loop {
+            let cam = self.api.get("/api/live").ok().and_then(|v| v.get("cam").cloned()).filter(|c| !c.is_null());
+            let Some(cam) = cam else {
+                return CamRead::Missing;
+            };
+            let verdict = cam.get("verdict").and_then(Value::as_str).unwrap_or("").to_string();
+            let age = cam.get("age_s").and_then(Value::as_f64).unwrap_or(-1.0);
+            let last = format!("{verdict} (age {age:.1} s)");
+            let after_start = start.elapsed().as_secs_f64() - age;
+            if after_start < CAM_SETTLE.as_secs_f64() {
+                if Instant::now() >= until {
+                    return CamRead::Unusable(format!("{last}, nothing newer than the last change"));
+                }
+                if self.server_up {
+                    self.api.heartbeat();
+                }
+                std::thread::sleep(HEARTBEAT_EVERY);
+                continue;
+            }
+            if let Some(l) = classify_cam(&cam) {
+                if want.is_none_or(|w| w == l) {
+                    return CamRead::Seen(l, last);
+                }
+            }
+            if Instant::now() >= until {
+                return match classify_cam(&cam) {
+                    Some(l) => CamRead::Seen(l, last),
+                    None => CamRead::Unusable(last),
+                };
+            }
+            if self.server_up {
+                self.api.heartbeat();
+            }
+            std::thread::sleep(HEARTBEAT_EVERY);
+        }
+    }
+
+    fn cam_missing(&mut self, what: &str) -> Result<(), String> {
+        if self.s.mode.live && !self.s.no_cam {
+            return Err(format!("no camera verdict in /api/live for '{what}' (run with --camwatch-log, or --no-cam to skip)"));
+        }
+        self.log(&format!("camera check skipped (no camera feed): {what}"));
+        Ok(())
+    }
+
+    fn expect_cam(&mut self, what: &str, light: bool, wait_ms: u64) -> Result<(), String> {
+        let want = if light { "LIGHT" } else { "DARK" };
+        match self.read_cam(wait_ms, Some(light)) {
+            CamRead::Missing => self.cam_missing(what),
+            CamRead::Seen(l, v) if l == light => {
+                self.log(&format!("ok: cam {want}: {what} [{v}]"));
+                self.capture(&format!("cam-{}", if light { "light" } else { "dark" }));
+                Ok(())
+            }
+            CamRead::Seen(_, v) | CamRead::Unusable(v) => {
+                self.log(&format!("UNEXPECTED: cam wanted {want}, saw {v}: {what}"));
+                self.capture("cam-unexpected");
+                Err(format!("camera: {what}: expected {want}, saw {v}"))
+            }
+        }
+    }
+
+    fn relatch_note(&mut self, line: &str) {
+        self.log(&format!("RELATCH {line}"));
+        if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(self.s.evidence.join("relatch.txt")) {
+            let _ = writeln!(f, "{} {line}", clock());
+        }
+    }
+
+    fn relatch_check(&mut self, trigger: &str, cap: f64, cue_id: usize, rearm: &[String], wait_ms: u64) -> Result<(), String> {
+        self.laser_on(cap, cue_id)?;
+        match self.read_cam(wait_ms, Some(true)) {
+            CamRead::Missing => {
+                self.relatch_note(&format!("{trigger}: NOT CHECKED (no camera feed)"));
+                self.cam_missing(&format!("re-latch probe after {trigger}"))
+            }
+            CamRead::Unusable(v) => {
+                self.relatch_note(&format!("{trigger}: UNKNOWN (camera: {v})"));
+                Err(format!("camera gave no usable verdict after {trigger}: {v}"))
+            }
+            CamRead::Seen(true, v) => {
+                self.relatch_note(&format!("{trigger}: did NOT re-latch (light after re-arm) [{v}]"));
+                Ok(())
+            }
+            CamRead::Seen(false, v) => {
+                self.relatch_note(&format!("{trigger}: RE-LATCHED (dark after re-arm) [{v}]"));
+                self.capture("relatched");
+                self.blackout(&format!("re-latched by {trigger}"), false)?;
+                if !self.gate(rearm, "riser_wobble", None)? {
+                    return Err(format!("operator stopped at the re-arm after {trigger}"));
+                }
+                self.laser_on(cap, cue_id)?;
+                self.expect_cam(&format!("light again after GREEN (re-latch by {trigger})"), true, wait_ms)
+            }
+        }
     }
 
     fn camera_preview(&mut self) -> Result<(), String> {
@@ -894,6 +1154,38 @@ pub fn plan_text(wt: &Walkthrough, mode: RunMode) -> String {
                     }
                     st["output_state"] = json!("disarmed");
                 }
+                _ => {}
+            },
+            Op::Gate { steps, dry_steps, cue, set_physical, .. } => {
+                n += 1;
+                let shown_steps = if mode.live { steps } else { dry_steps.as_ref().unwrap_or(steps) };
+                st["output_state"] = json!("disarmed");
+                let list: Vec<String> = shown_steps.iter().enumerate().map(|(k, s)| format!("{}. {s}", k + 1)).collect();
+                let t = format!("[GATE: good time? then Done / Not now; no timeout]\n{}", list.join("\n"));
+                emit(&mut out, n, &stage, left, shown(physical), set_physical.as_ref(), &st, server_up, &t, false, cue);
+                if let Some(ch) = set_physical {
+                    physical = physical.apply(ch);
+                }
+            }
+            Op::RelatchCheck { trigger, cap, rearm_steps, .. } => {
+                n += 1;
+                st["output_state"] = json!("disarmed"); // the gate blacks out first
+                st["safety"]["brightness_cap"] = json!(cap);
+                let t = format!(
+                    "[ONLY IF the camera sees DARK after re-arming (re-latched by {trigger})]\n{}",
+                    rearm_steps.iter().enumerate().map(|(k, s)| format!("{}. {s}", k + 1)).collect::<Vec<_>>().join("\n")
+                );
+                emit(&mut out, n, &stage, left, shown(physical), None, &st, server_up, &t, false, "riser_wobble");
+                st["output_state"] = json!("laser_on");
+            }
+            Op::Osc { address, args } => match address.as_str() {
+                "/lasercube/blackout" => st["output_state"] = json!("disarmed"),
+                "/lasercube/dimmer" => {
+                    if let Some(v) = args.first().and_then(Value::as_f64) {
+                        st["safety"]["brightness_cap"] = json!(if v > 1.0 { v / 100.0 } else { v });
+                    }
+                }
+                "/lasercube/mode" => st["output_state"] = json!("disarmed"),
                 _ => {}
             },
             Op::FinishPass { text } => {

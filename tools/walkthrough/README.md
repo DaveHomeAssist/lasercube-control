@@ -98,7 +98,11 @@ A string that is exactly one template keeps its number type.
 | `post` | `path`, `body` | Any `/api/` POST except arming |
 | `wait` | `ms` | Wait with heartbeats |
 | `watchdog_test` | `cue`, `max_wait_ms` | Stop heartbeats, time the watchdog disarm |
-| `record` | `path` | Log a state value, e.g. `telemetry.zone_clipped_points` |
+| `record` | `path` | Log a state value, e.g. `telemetry.zone_clipped_points`; `live:cam` reads `/api/live` instead |
+| `gate` | `steps`, `stop`, `cue`, `dry_steps`, `set_physical` | One hands-on pop-up for a batch of steps, no timeout. Blacks out first if the software is not DISARMED. Windows pop-ups use `tools/nick-pc/nick-gate.ps1` (good time? with snooze, then Done / Not now) |
+| `expect_cam` | `what`, `light`, `wait_ms` | Camera pass check: the `cam` verdict in `/api/live` must be LIGHT (or DARK) and stamped after the check began. No camera feed: skipped in a dry run, stops a LIVE run unless `--no-cam` |
+| `relatch_check` | `trigger`, `cap`, `cue_id`, `rearm_steps`, `wait_ms` | LASER ON without the GREEN button, then the camera: LIGHT = no re-latch; DARK = re-latched, so blackout, a gate with `rearm_steps`, LASER ON, and LIGHT is required. Results go in `relatch.txt` |
+| `osc` | `address`, `args` | One OSC message to the run's own server (`/lasercube/...`; the dimmer stays within `cap_max`) |
 | `sfx` / `log` | `cue` / `msg` | |
 | `for_each` | `var`, `in` (list param), `skip`, `steps` | Repeat steps per list item |
 | `finish_pass` | `text` | Must be last: blackout, disconnect, stop, final pop-up |
@@ -108,6 +112,33 @@ A string that is exactly one template keeps its number type.
 
 SFX cues: `riser_wobble`, `halftime_groove`, `bass_cannon`, `airhorn_sub`, `arming_riser`,
 `pass_chord`, `pass_chime`, `vinyl_brake`, `reactor_down`, `first_light_drop`, `none`.
+
+## Live session v1 (Nick's bundled hands-on session)
+
+`live-session-v1.json` is TASKS T6 as one run: a single start gate (eyewear, room,
+camera, keys ON, E-stop OUT, GREEN once after the white light flashes twice), then the
+software runs everything itself and checks each result with the webcam verdict:
+first light, a sweep from 100% down to 10% (camera verdict and a frame at each rung),
+the v1 feature pass (cues 1 to 9, OSC cue / dimmer / blackout, color balance, flips,
+scale, keep-in zone with horizon floor), re-latch probes (blackout, 10 s USB session
+end, 60 s idle with output ON, USB unplug and replug) and Checklist B's kill switches
+(E-stop with light on, software blackout, watchdog). Nick only gets pop-ups for
+hands-on steps: the start gate, the USB replug, the E-stop press, the E-stop re-arm,
+any GREEN re-arm after a re-latch, and the closing keys-OFF prompt. Burn Mode is left out
+on purpose (it needs the lens, enclosure and fume extraction).
+
+The sweep reaches 100%, so the file raises `limits.cap_max` to 1.0 and every run needs
+`--allow-full-power` (without it, 50% stays the ceiling). The first LASER ON is still 10%.
+A LIVE run also needs the camera feed (camwatch writing `camwatch.jsonl`):
+
+```powershell
+.\target\release\lasercube-control.exe walkthrough run tools\walkthrough\live-session-v1.json --allow-full-power --hardware --live --camwatch-log <path to camwatch.jsonl>
+# shorter dry run (simulator, auto Yes):
+.\target\release\lasercube-control.exe walkthrough run tools\walkthrough\live-session-v1.json --allow-full-power --auto-confirm --set idle_ms=500 --set usb_gap_ms=500
+```
+
+`--no-cam` runs it LIVE without a camera (each camera check is logged as skipped), which
+removes the pass check, so use it only if Dave says so.
 
 ## Window contract (for a richer window than the MessageBox)
 
