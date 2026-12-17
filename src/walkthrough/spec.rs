@@ -238,6 +238,23 @@ pub enum Op {
     Log { msg: String },
     /// Name the current stage (shown in every header until the next stage).
     Stage { name: String },
+    /// Open a live view for the operator: the webcam stream page if the stream runs,
+    /// else the Windows Camera app (closed again before the next `camera_check`).
+    CameraPreview {},
+    /// Run `camera-check.ps1`: find the webcam, save one frame into the evidence
+    /// folder, and fail the run unless it reports PASS.
+    CameraCheck {
+        what: String,
+        /// Substring of the camera name (default: first camera found).
+        #[serde(default)]
+        device: Option<String>,
+        /// Manual exposure for this frame, in ms (keeps laser dots from blowing out).
+        #[serde(default)]
+        exposure_ms: Option<f64>,
+        /// Fail unless the frame is at least this wide, in pixels.
+        #[serde(default)]
+        min_width: u32,
+    },
     /// End of a passed run: blackout, disconnect, stop server, final pop-up.
     FinishPass { text: String },
 }
@@ -253,6 +270,8 @@ impl Op {
             Op::Expect { wait_ms, .. } => *wait_ms as f64 / 1000.0,
             Op::Wait { ms } => *ms as f64 / 1000.0,
             Op::WatchdogTest { .. } => 3.0,
+            Op::CameraPreview {} => 3.0,
+            Op::CameraCheck { .. } => 6.0,
             Op::FinishPass { .. } => 15.0,
             _ => 0.0,
         }
@@ -303,6 +322,10 @@ struct RawFile {
     /// Only walkthroughs that set this may be run with `--live`.
     #[serde(default)]
     allows_live: bool,
+    /// `false` for walkthroughs that never touch the laser (e.g. the webcam check):
+    /// `start_server` is refused and the closing pop-up says no laser was used.
+    #[serde(default = "yes")]
+    uses_laser: bool,
     #[serde(default)]
     limits: Limits,
     #[serde(default)]
@@ -318,6 +341,7 @@ pub struct Walkthrough {
     pub description: String,
     pub operator: String,
     pub allows_live: bool,
+    pub uses_laser: bool,
     pub params: BTreeMap<String, Value>,
     pub steps: Vec<Step>,
 }
@@ -376,6 +400,9 @@ pub fn load(text: &str, overrides: &[(String, Value)], mode: RunMode) -> Result<
             HARD_CAP_MAX * 100.0
         ));
     }
+    if !raw.uses_laser && raw.allows_live {
+        return Err("a walkthrough with \"uses_laser\": false cannot allow --live".into());
+    }
     if mode.live && !raw.allows_live {
         return Err(format!("'{}' is a keys-OFF walkthrough and cannot be run with --live", raw.name));
     }
@@ -395,6 +422,7 @@ pub fn load(text: &str, overrides: &[(String, Value)], mode: RunMode) -> Result<
         description: raw.description,
         operator: raw.operator.unwrap_or_else(|| "the operator".into()),
         allows_live: raw.allows_live,
+        uses_laser: raw.uses_laser,
         params,
         steps: flat,
     };
@@ -601,7 +629,15 @@ fn validate(wt: &Walkthrough, limits: &Limits, mode: RunMode) -> Result<(), Stri
                 check_cue(cue).or_else(|e| fail(i, e))?;
             }
             Op::Sfx { cue } | Op::WatchdogTest { cue, .. } => check_cue(cue).or_else(|e| fail(i, e))?,
-            Op::StartServer {} => server_up = true,
+            Op::StartServer {} => {
+                if !wt.uses_laser {
+                    return fail(i, "start_server in a walkthrough marked \"uses_laser\": false".into());
+                }
+                server_up = true;
+            }
+            Op::CameraCheck { exposure_ms: Some(ms), .. } if !(*ms > 0.0 && *ms <= 1000.0) => {
+                return fail(i, format!("exposure_ms {ms} is outside 0..1000"));
+            }
             Op::StopServer {} => server_up = false,
             Op::FindLight { ladder, text, cue, .. } => {
                 if text.trim().is_empty() {
@@ -699,6 +735,7 @@ mod tests {
         for (file, live_ok) in [
             (include_str!("../../tools/walkthrough/checklist-b-first-light.json"), true),
             (include_str!("../../tools/walkthrough/checklist-a-step5-unplug.json"), false),
+            (include_str!("../../tools/walkthrough/webcam-check.json"), false),
         ] {
             for live in [false, true] {
                 for hardware in [false, true] {
@@ -788,6 +825,23 @@ mod tests {
         // Unknown --set names are refused.
         let f = wrap(r#"{"do":"finish_pass","text":"x"}"#, "");
         assert!(load(&f, &[parse_override("rmap=0.1").unwrap()], DRY_SIM_AUTO).is_err());
+    }
+
+    #[test]
+    fn no_laser_walkthroughs_refuse_the_server_and_live() {
+        let f = wrap(r#"{"do":"start_server"},{"do":"finish_pass","text":"x"}"#, r#""uses_laser":false,"#);
+        assert!(load(&f, &[], DRY_SIM_AUTO).unwrap_err().contains("uses_laser"));
+        let f = wrap(r#"{"do":"finish_pass","text":"x"}"#, r#""uses_laser":false,"allows_live":true,"#);
+        assert!(load(&f, &[], DRY_SIM_AUTO).is_err());
+        let f = wrap(
+            r#"{"do":"camera_preview"},{"do":"camera_check","what":"wall","exposure_ms":5,"min_width":640},{"do":"finish_pass","text":"x"}"#,
+            r#""uses_laser":false,"#,
+        );
+        let wt = load(&f, &[], DRY_SIM_AUTO).unwrap();
+        assert!(!wt.uses_laser);
+        assert_eq!(wt.steps[1].op, Op::CameraCheck { what: "wall".into(), device: None, exposure_ms: Some(5.0), min_width: 640 });
+        let f = wrap(r#"{"do":"camera_check","what":"w","exposure_ms":0},{"do":"finish_pass","text":"x"}"#, "");
+        assert!(load(&f, &[], DRY_SIM_AUTO).unwrap_err().contains("exposure_ms"));
     }
 
     #[test]

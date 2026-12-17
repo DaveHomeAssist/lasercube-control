@@ -85,7 +85,8 @@ pub struct RunArgs {
     /// Folder of the SFX WAV files (see ask.ps1 for names)
     #[arg(long)]
     pub sfx_dir: Option<PathBuf>,
-    /// Webcam script (tools/webcam-check/Test-Webcam.ps1): `capture` steps save a frame with it into the evidence folder
+    /// Webcam script (tools/webcam-check/Test-Webcam.ps1): `capture` steps save a frame with it into the evidence folder.
+    /// `camera_check` / `camera_preview` steps use it too, defaulting to camera-check.ps1 next to the step file.
     #[arg(long)]
     pub camera_script: Option<PathBuf>,
     /// Fixed exposure for the camera frames, in ms (keeps laser lines from blowing out)
@@ -239,6 +240,7 @@ fn run(a: RunArgs) -> i32 {
         evidence,
         camera_script: a.camera_script.clone(),
         camera_exposure_ms: a.camera_exposure_ms,
+        camera_tool: a.camera_script.clone().unwrap_or_else(|| file_dir.join("camera-check.ps1")),
     };
     let runner = match Runner::new(wt, settings, prompter) {
         Ok(r) => r,

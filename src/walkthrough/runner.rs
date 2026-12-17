@@ -59,6 +59,8 @@ pub struct Settings {
     pub evidence: PathBuf,
     pub camera_script: Option<PathBuf>,
     pub camera_exposure_ms: Option<f64>,
+    /// `camera-check.ps1`, run by `camera_check` steps.
+    pub camera_tool: PathBuf,
 }
 
 pub struct Runner {
@@ -78,6 +80,8 @@ pub struct Runner {
     /// Brightness at which the operator first saw light (set by find_light).
     found_cap: Option<f64>,
     captures: usize,
+    /// The Windows Camera app was opened by a `camera_preview` step and is still open.
+    preview_open: bool,
 }
 
 impl Runner {
@@ -105,6 +109,7 @@ impl Runner {
             saved: HashMap::new(),
             found_cap: None,
             captures: 0,
+            preview_open: false,
         })
     }
 
@@ -580,23 +585,125 @@ impl Runner {
             }
             Op::Sfx { cue } => self.prompter.play(cue),
             Op::Log { msg } => self.log(msg),
+            Op::CameraPreview {} => self.camera_preview()?,
+            Op::CameraCheck { what, device, exposure_ms, min_width } => {
+                self.camera_check(what, device.as_deref(), *exposure_ms, *min_width)?
+            }
             Op::FinishPass { .. } => unreachable!("handled in run()"),
         }
         Ok(())
     }
 
+    fn camera_preview(&mut self) -> Result<(), String> {
+        if self.s.mode.auto {
+            self.log("camera preview skipped (--auto-confirm)");
+            return Ok(());
+        }
+        if !cfg!(windows) {
+            return Err("camera_preview needs Windows".into());
+        }
+        // The script opens the live stream page when Start-WebcamStream.ps1 owns the camera,
+        // otherwise the Windows Camera app (which must be closed again before a frame is taken).
+        let out = Command::new("powershell.exe")
+            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+            .arg(&self.s.camera_tool)
+            .args(["-PreviewOnly", "-Json"])
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("could not open the camera preview: {e}"))?;
+        let kind = serde_json::from_slice::<Value>(&out.stdout)
+            .ok()
+            .and_then(|v| v.get("preview").and_then(Value::as_str).map(str::to_string))
+            .ok_or("the camera preview did not open")?;
+        self.preview_open = kind == "camera_app";
+        self.log(&format!("camera preview: opened ({kind})"));
+        self.wait(Duration::from_secs(2));
+        Ok(())
+    }
+
+    fn close_preview(&mut self) {
+        if !self.preview_open {
+            return;
+        }
+        let _ = Command::new("taskkill")
+            .args(["/IM", "WindowsCamera.exe", "/F"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        self.preview_open = false;
+        self.log("camera preview: closed the Windows Camera app");
+        self.wait(Duration::from_millis(1500)); // let Windows release the camera
+    }
+
+    fn camera_check(&mut self, what: &str, device: Option<&str>, exposure_ms: Option<f64>, min_width: u32) -> Result<(), String> {
+        self.close_preview();
+        if !cfg!(windows) {
+            return Err("camera_check needs Windows".into());
+        }
+        let mut cmd = Command::new("powershell.exe");
+        cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+            .arg(&self.s.camera_tool)
+            .arg("-Json")
+            .arg("-OutDir")
+            .arg(&self.s.evidence);
+        if let Some(d) = device {
+            cmd.arg("-Device").arg(d);
+        }
+        if let Some(ms) = exposure_ms {
+            cmd.arg("-ExposureMs").arg(ms.to_string());
+        }
+        let out = cmd
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("could not run {}: {e}", self.s.camera_tool.display()))?;
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        let _ = std::fs::write(self.s.evidence.join("camera-check.json"), &text);
+        let r: Value = match serde_json::from_str(text.trim()) {
+            Ok(v) => v,
+            Err(_) => {
+                let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                self.log(&format!("UNEXPECTED: {what}: the camera check gave no report ({err})"));
+                return Err(format!("camera check failed ({what})"));
+            }
+        };
+        let field = |k: &str| r.get(k).and_then(Value::as_str).unwrap_or("-").to_string();
+        let problems: Vec<String> = r
+            .get("problems")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(|p| p.as_str().map(str::to_string)).collect())
+            .unwrap_or_default();
+        let width: u32 = field("resolution").split('x').next().and_then(|w| w.parse().ok()).unwrap_or(0);
+        let summary = format!(
+            "camera={} frame={} resolution={} exposure={}{}",
+            field("deviceUsed"),
+            field("framePath"),
+            field("resolution"),
+            field("exposure"),
+            if problems.is_empty() { String::new() } else { format!(" problems=[{}]", problems.join("; ")) }
+        );
+        if field("result") != "PASS" {
+            self.log(&format!("UNEXPECTED: {what}; {summary}"));
+            let why = if problems.is_empty() { String::new() } else { format!(": {}", problems.join("; ")) };
+            return Err(format!("camera check failed ({what}){why}"));
+        }
+        if width < min_width {
+            self.log(&format!("UNEXPECTED: {what}: frame is {width} px wide, need {min_width}; {summary}"));
+            return Err(format!("camera frame too small ({what})"));
+        }
+        self.log(&format!("ok: {what}; {summary}"));
+        Ok(())
+    }
+
     fn finish(mut self, why: &str, passed: bool) -> Outcome {
+        self.close_preview();
         let _ = self.blackout(why, false);
         if self.server_up {
             let _ = self.api.post("/api/usb/disconnect", &json!({}));
         }
         self.stop_server();
         let cue = if passed { "first_light_drop" } else { "vinyl_brake" };
-        let text = format!(
-            "{why}\n\nThe laser is blacked out and the software is disconnected.\n\nNow: turn BOTH keys OFF and press the E-stop in. Click OK when done."
-        );
-        let change = PhysicalChange { keys: Some(super::spec::Keys::Off), estop: Some(super::spec::Estop::Pressed), usb: None };
-        let _ = self.prompt(&text, true, cue, Some(&change));
+        let (text, change) = finish_prompt(why, self.wt.uses_laser);
+        let _ = self.prompt(&text, true, cue, change.as_ref());
         self.physical = Physical { usb: self.physical.usb, ..Physical::SAFE };
         self.log(&format!("END: {why}"));
         self.prompter.end(why, passed);
@@ -624,6 +731,18 @@ impl Drop for Runner {
     fn drop(&mut self) {
         // Panics and early returns still end blacked out with the server stopped.
         emergency_stop();
+    }
+}
+
+/// The closing pop-up. A laser walkthrough always ends with keys OFF and the E-stop in.
+fn finish_prompt(why: &str, uses_laser: bool) -> (String, Option<PhysicalChange>) {
+    if uses_laser {
+        (
+            format!("{why}\n\nThe laser is blacked out and the software is disconnected.\n\nNow: turn BOTH keys OFF and press the E-stop in. Click OK when done."),
+            Some(PhysicalChange { keys: Some(super::spec::Keys::Off), estop: Some(super::spec::Estop::Pressed), usb: None }),
+        )
+    } else {
+        (format!("{why}\n\nNo laser was used in this check. Leave BOTH keys OFF and the E-stop pressed in.\n\nClick OK to close."), None)
     }
 }
 
@@ -779,9 +898,8 @@ pub fn plan_text(wt: &Walkthrough, mode: RunMode) -> String {
             },
             Op::FinishPass { text } => {
                 n += 1;
-                let ch = PhysicalChange { keys: Some(super::spec::Keys::Off), estop: Some(super::spec::Estop::Pressed), usb: None };
-                let t = format!("{text}\n\nThe laser is blacked out and the software is disconnected.\n\nNow: turn BOTH keys OFF and press the E-stop in. Click OK when done.");
-                emit(&mut out, n, &stage, left, shown(physical), Some(&ch), &st, false, &t, true, "first_light_drop");
+                let (t, ch) = finish_prompt(text, wt.uses_laser);
+                emit(&mut out, n, &stage, left, shown(physical), ch.as_ref(), &st, false, &t, true, "first_light_drop");
             }
             _ => {}
         }

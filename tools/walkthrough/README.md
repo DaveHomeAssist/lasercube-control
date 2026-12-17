@@ -137,3 +137,23 @@ JSON guard as the engine). `yes: false` is accepted at any moment and stops the 
 The window must not arm anything itself. Its NO / BLACKOUT may also post `/api/blackout`
 directly (always accepted), but the runner blacks out on No either way. Timeouts,
 heartbeats and every other safety rule stay in the runner.
+
+## Webcam check (no laser)
+
+`webcam-check.json` walks Nick through the wall webcam: plug it into a rear USB port, the runner finds it,
+a live view opens so he can aim it at the wall, and a test frame goes into the evidence folder. It sets
+`"uses_laser": false`, so the runner refuses `start_server` and `--live`, and the closing pop-up says no laser was used.
+
+```powershell
+target\debug\lasercube-control.exe walkthrough run tools\walkthrough\webcam-check.json --sfx-dir "C:\path\to\nick-dubstep-sfx"
+```
+
+| `do` | Fields | Effect |
+|---|---|---|
+| `camera_preview` | | Opens a live view: the webcam stream page if one is running, else the Windows Camera app (closed again before the next frame) |
+| `camera_check` | `what`, `device`, `exposure_ms`, `min_width` | Runs `camera-check.ps1`, saves one frame to the evidence folder, fails the run unless it reports PASS |
+
+`camera-check.ps1` (override with `--camera-script`) takes the frame from the live stream at
+`http://100.123.118.113:8770/snapshot.jpg` when the stream is running (the camera can only be open once),
+otherwise it opens the camera itself. It writes `camera-check.json` into the evidence folder. To use the
+check as a preflight in another walkthrough, copy its `camera_check` step(s) in before the first laser step.

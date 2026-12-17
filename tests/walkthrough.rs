@@ -89,6 +89,49 @@ fn checklist_a_step5_dry_run_passes_in_simulator() {
     assert!(!port_answers(18_831));
 }
 
+/// A stand-in for camera-check.ps1 that reports `result` without touching a real camera.
+#[cfg(windows)]
+fn fake_camera(tag: &str, result: &str) -> PathBuf {
+    let dir = evidence(&format!("fakecam-{tag}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = dir.join("fake-camera.ps1");
+    let frame = if result == "PASS" { "C:/fake/frame.jpg" } else { "" };
+    let problems = if result == "PASS" { "" } else { "'Windows sees no video capture device.'" };
+    std::fs::write(
+        &p,
+        format!(
+            "param([switch]$Json,[string]$OutDir,[string]$Device,[double]$ExposureMs)\n\
+             @{{ result='{result}'; deviceUsed='Fake Cam'; framePath='{frame}'; resolution='1920x1080'; exposure='auto'; problems=@({problems}) }} | ConvertTo-Json\n"
+        ),
+    )
+    .unwrap();
+    p
+}
+
+#[cfg(windows)]
+#[test]
+fn webcam_check_passes_and_never_starts_the_laser_server() {
+    let cam = fake_camera("pass", "PASS");
+    let (code, tl, res) = dry_run("webcam-check.json", 18_841, &["--camera-script", cam.to_str().unwrap()]);
+    assert_eq!(code, 0, "{tl}");
+    assert_eq!(res["result"], "passed");
+    assert!(tl.contains("ok: test frame of the wall; camera=Fake Cam"), "{tl}");
+    assert!(tl.contains("camera preview skipped (--auto-confirm)"), "{tl}");
+    assert!(!tl.contains("server PID"), "{tl}");
+    assert!(tl.contains("No laser was used in this check"), "{tl}");
+    assert!(!port_answers(18_841));
+}
+
+#[cfg(windows)]
+#[test]
+fn webcam_check_stops_when_no_camera_is_found() {
+    let cam = fake_camera("fail", "FAIL");
+    let (code, tl, res) = dry_run("webcam-check.json", 18_851, &["--camera-script", cam.to_str().unwrap()]);
+    assert_eq!(code, 2, "{tl}");
+    assert_eq!(res["result"], "stopped");
+    assert!(res["reason"].as_str().unwrap().contains("no video capture device"), "{res}");
+}
+
 #[test]
 fn unsafe_command_lines_are_refused() {
     let run = |args: &[&str]| {

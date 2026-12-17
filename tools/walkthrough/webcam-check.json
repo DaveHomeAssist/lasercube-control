@@ -1,0 +1,28 @@
+{
+  "name": "webcam-check",
+  "title": "Webcam check",
+  "description": "No laser. Finds the wall webcam on Nick's PC, opens a live preview so Nick can aim it at the projection wall, then saves a test frame into the evidence folder so Dave can check the wall remotely. Use it as the preflight before any walkthrough where Dave needs to see light on the wall.",
+  "operator": "Nick",
+  "allows_live": false,
+  "uses_laser": false,
+  "params": { "min_width": 640 },
+  "steps": [
+    { "do": "stage", "name": "PLUG IN" },
+    { "do": "ask", "cue": "riser_wobble", "stop": "webcam not plugged in",
+      "text": "Hi Nick. This is the webcam check. No laser is used: keep BOTH keys OFF and the E-stop pressed in the whole time.\nAnswer NO at any time to stop.\n\nPlug the webcam straight into a USB port on the BACK of the PC (not the USB hub).\nIs it plugged in?" },
+    { "do": "camera_check", "what": "webcam found by Windows" },
+
+    { "do": "stage", "name": "AIM" },
+    { "do": "camera_preview" },
+    { "do": "ask", "cue": "halftime_groove", "stop": "webcam not aimed at the wall",
+      "text": "A live camera view is now open on this PC.\nAim the webcam at the projection wall so the wall fills the picture. Point it ONLY at the wall, never at the LaserCube or into the beam path.\n\nDoes the live view show the wall?" },
+
+    { "do": "stage", "name": "TEST FRAME" },
+    { "do": "tell", "cue": "pass_chime",
+      "text": "Leave the webcam where it is. Click OK and I'll take a test photo of the wall." },
+    { "do": "camera_check", "what": "test frame of the wall", "min_width": "{min_width}" },
+
+    { "do": "finish_pass", "text": "WEBCAM CHECK COMPLETE. A test photo of the wall is saved for Dave. Please leave the webcam pointed at the wall. Thank you, Nick!" }
+  ]
+}
+
