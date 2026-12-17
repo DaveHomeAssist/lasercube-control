@@ -246,6 +246,7 @@
     font-size: 11px; letter-spacing: 0.1em; line-height: 1.2;
     color: var(--ink-2); background: rgba(0,0,0,0.3);
   }
+  .cue.clip-pad { grid-column: 1 / -1; min-height: 40px; }
   .cue.active {
     color: var(--ink); border-color: rgba(220,232,250,0.75);
     background: linear-gradient(180deg, rgba(196,210,232,0.16), rgba(196,210,232,0.04));
@@ -530,8 +531,19 @@
 
         <!-- SHOW MODE PANEL -->
         <div id="panelShow" class="section">
-          <h2>Cue Pad Grid <span class="hint">OSC /lasercube/cue/1..9</span></h2>
+          <h2>Cue Pad Grid <span class="hint">OSC /lasercube/cue/1..10</span></h2>
           <div id="cueGrid" class="cues"></div>
+          <h2 style="margin-top:10px">Clip Player <span class="hint">.ild / .svg · stills + numbered sequences</span></h2>
+          <input id="clipFiles" type="file" accept=".ild,.svg" multiple aria-label="Choose .ild or .svg files" style="display:none" />
+          <div class="btn-row">
+            <button id="btnClipChoose">Load Files…</button>
+            <button id="btnClipPlay" disabled>Play Clip</button>
+          </div>
+          <div class="field">
+            <div class="row"><label for="clipFps">Clip Rate (fps)</label><span class="mono" id="clipFpsVal">25</span></div>
+            <input id="clipFps" type="range" min="1" max="60" value="25" disabled />
+          </div>
+          <div class="row"><span class="label">Clip</span><span class="burn-status" id="clipInfo">none loaded</span></div>
         </div>
 
         <!-- BURN MODE PANEL -->
@@ -797,6 +809,38 @@ document.getElementById('btnLoadSvg').onclick = async () => {
   const svg = document.getElementById('burnSvg').value;
   if (svg.trim()) { state = await post('/api/burn', { svg }); render(); }
 };
+// ---------- Clip player (.ild / .svg) ----------
+let clipNote = 'none loaded'; // shown while no clip is loaded
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(',', 2)[1] || '');
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(file);
+  });
+}
+document.getElementById('btnClipChoose').onclick = () => document.getElementById('clipFiles').click();
+document.getElementById('clipFiles').onchange = async (e) => {
+  const list = Array.from(e.target.files || []);
+  if (!list.length) return;
+  clipNote = `reading ${list.length} file(s)…`;
+  document.getElementById('clipInfo').textContent = clipNote;
+  const files = await Promise.all(list.map(async f => ({ name: f.name, data: await fileToBase64(f) })));
+  state = await post('/api/clip', { action: 'load', files, fps: Number(document.getElementById('clipFps').value) });
+  e.target.value = '';
+  clipNote = state.clip ? 'none loaded' : (state.last_event || 'Clip rejected');
+  render();
+};
+document.getElementById('btnClipPlay').onclick = async () => { state = await post('/api/clip', { action: 'play' }); render(); };
+document.getElementById('clipFps').addEventListener('input', async () => {
+  const mySeq = ++editSeq;
+  const fps = Number(document.getElementById('clipFps').value);
+  document.getElementById('clipFpsVal').textContent = fps;
+  const next = await post('/api/clip', { action: 'fps', fps });
+  if (mySeq !== editSeq) return;
+  state = next; render();
+});
+
 document.getElementById('btnUsbConn').onclick = async () => { state = await post('/api/usb/connect'); render(); };
 document.getElementById('btnUsbDisc').onclick = async () => { state = await post('/api/usb/disconnect'); render(); };
 
@@ -1041,7 +1085,7 @@ function render() {
     grid.innerHTML = '';
     s.cues.forEach(c => {
       const b = document.createElement('button');
-      b.className = 'cue'; b.id = 'cue-' + c.id;
+      b.className = 'cue' + (c.pattern === 'clip' ? ' clip-pad' : ''); b.id = 'cue-' + c.id;
       b.textContent = `${c.id}. ${c.label}`;
       b.onclick = async () => { state = await post('/api/cue', { id: c.id }); render(); };
       grid.appendChild(b);
@@ -1050,7 +1094,7 @@ function render() {
   }
   s.cues.forEach(c => {
     const el = document.getElementById('cue-' + c.id);
-    if (el) el.className = 'cue' + (s.active_cue === c.id ? ' active' : '');
+    if (el) el.className = 'cue' + (c.pattern === 'clip' ? ' clip-pad' : '') + (s.active_cue === c.id ? ' active' : '');
   });
 
   document.getElementById('modePill').textContent = s.mode.toUpperCase();
@@ -1076,6 +1120,18 @@ function render() {
   document.getElementById('burnGate').checked = s.burn.gate_confirmed;
   document.getElementById('btnFramePrev').disabled = !s.burn.gate_confirmed;
   document.getElementById('btnBurnStart').disabled = !s.burn.framing_ready;
+  const clip = s.clip;
+  document.getElementById('btnClipPlay').disabled = !clip;
+  document.getElementById('clipFps').disabled = !clip;
+  if (clip) {
+    if (dragging !== 'clipFps') document.getElementById('clipFps').value = String(Math.round(clip.fps));
+    document.getElementById('clipFpsVal').textContent = Math.round(clip.fps);
+    const playing = s.pattern === 'clip';
+    document.getElementById('clipInfo').textContent =
+      `${clip.name} · ${clip.frames} fr · ≤${clip.max_points} pts` + (playing ? ` · ▶ ${s.clip_frame + 1}/${clip.frames}` : '');
+  } else {
+    document.getElementById('clipInfo').textContent = clipNote;
+  }
 
   tick('hudPts', s.point_count, 0);
   tick('hudPps', s.pps, 0);

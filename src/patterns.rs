@@ -17,6 +17,8 @@ pub enum PatternKind {
     Polygon,
     RgbBars,
     VectorText,
+    /// The loaded `.ild` / `.svg` clip (built by the clip player, not here).
+    Clip,
 }
 
 pub fn generate_pattern(kind: PatternKind, phase: f32) -> Vec<LaserPoint> {
@@ -30,6 +32,8 @@ pub fn generate_pattern(kind: PatternKind, phase: f32) -> Vec<LaserPoint> {
         PatternKind::Polygon => build_polygon(phase, 6),
         PatternKind::RgbBars => build_rgb_bars(),
         PatternKind::VectorText => build_vector_text("LASER"),
+        // Clip frames come from the server's clip player.
+        PatternKind::Clip => vec![LaserPoint::blanked(0.0, 0.0)],
     }
 }
 

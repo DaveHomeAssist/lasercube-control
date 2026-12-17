@@ -1,0 +1,365 @@
+//! Show Mode `.ild` / `.svg` clip player.
+//!
+//! A clip is an ordered list of frames played at a fixed rate:
+//! - one `.ild` file (one or many frames),
+//! - several `.ild` files (their frames are concatenated in numbered order),
+//! - one `.svg` file (a single still frame),
+//! - a numbered `.svg` sequence (`logo_001.svg`, `logo_002.svg`, ...).
+//!
+//! Files are sorted by the last number in their name, so `f2.svg` plays
+//! before `f10.svg`. SVG frames are rendered for the 25 kpps scanners with a
+//! fixed point budget; ILDA frames are played as authored. Every frame still
+//! passes through the SafetyFilter (zones, masks, dimmer, dwell guard) before
+//! it can reach the laser.
+
+use crate::ilda::parse_ilda;
+use crate::svg_path::{parse_svg_polylines, Polyline};
+use laser_dac::LaserPoint;
+use serde::{Deserialize, Serialize};
+
+/// Points per rendered SVG frame (~50 fps at 25 kpps).
+pub const SVG_FRAME_POINTS: usize = 500;
+pub const MAX_CLIP_FRAMES: usize = 5_000;
+pub const MAX_FRAME_POINTS: usize = 8_000;
+pub const DEFAULT_CLIP_FPS: f32 = 25.0;
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct ClipFile {
+    pub name: String,
+    /// File contents, base64 encoded (standard alphabet, padding optional).
+    pub data: String,
+}
+
+pub struct Clip {
+    pub name: String,
+    pub frames: Vec<Vec<LaserPoint>>,
+    pub fps: f32,
+    pub files: usize,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ClipSnapshot {
+    pub name: String,
+    pub frames: usize,
+    pub files: usize,
+    pub fps: f32,
+    pub max_points: usize,
+}
+
+impl Clip {
+    pub fn snapshot(&self) -> ClipSnapshot {
+        ClipSnapshot {
+            name: self.name.clone(),
+            frames: self.frames.len(),
+            files: self.files,
+            fps: self.fps,
+            max_points: self.frames.iter().map(Vec::len).max().unwrap_or(0),
+        }
+    }
+
+    /// Frame index to show `elapsed_secs` after Play (loops).
+    pub fn frame_index(&self, elapsed_secs: f32) -> usize {
+        if self.frames.len() <= 1 {
+            return 0;
+        }
+        ((elapsed_secs.max(0.0) * self.fps) as usize) % self.frames.len()
+    }
+
+    pub fn frame_at(&self, elapsed_secs: f32) -> Vec<LaserPoint> {
+        self.frames
+            .get(self.frame_index(elapsed_secs))
+            .cloned()
+            .unwrap_or_else(|| vec![LaserPoint::blanked(0.0, 0.0)])
+    }
+}
+
+pub fn sanitize_fps(fps: f32) -> f32 {
+    if fps.is_finite() {
+        fps.clamp(1.0, 60.0)
+    } else {
+        DEFAULT_CLIP_FPS
+    }
+}
+
+/// Build a clip from uploaded files (any mix of `.ild` and `.svg`).
+pub fn load_clip(mut files: Vec<ClipFile>, fps: Option<f32>) -> Result<Clip, String> {
+    if files.is_empty() {
+        return Err("No files selected".into());
+    }
+    files.sort_by_key(|f| sequence_key(&f.name));
+
+    let mut frames = Vec::new();
+    // First non-empty ILDA frame name, shown next to the file name.
+    let mut title: Option<String> = None;
+    for f in &files {
+        let lower = f.name.to_ascii_lowercase();
+        let bytes = decode_base64(&f.data).map_err(|e| format!("{}: {e}", f.name))?;
+        if lower.ends_with(".ild") {
+            let parsed = parse_ilda(&bytes).map_err(|e| format!("{}: {e}", f.name))?;
+            if title.is_none() {
+                title = parsed.iter().map(|fr| fr.name.clone()).find(|n| !n.is_empty());
+            }
+            frames.extend(parsed.into_iter().map(|fr| fr.points));
+        } else if lower.ends_with(".svg") {
+            let text = String::from_utf8(bytes).map_err(|_| format!("{}: not UTF-8 text", f.name))?;
+            let polylines = parse_svg_polylines(&text, 0.5).map_err(|e| format!("{}: {e}", f.name))?;
+            frames.push(svg_show_frame(&polylines, SVG_FRAME_POINTS));
+        } else {
+            return Err(format!("{}: only .ild and .svg files are supported", f.name));
+        }
+        if frames.len() > MAX_CLIP_FRAMES {
+            return Err(format!("Clip has more than {MAX_CLIP_FRAMES} frames"));
+        }
+    }
+    if let Some((i, fr)) = frames.iter().enumerate().find(|(_, fr)| fr.len() > MAX_FRAME_POINTS) {
+        return Err(format!(
+            "Frame {} has {} points (limit {MAX_FRAME_POINTS})",
+            i + 1,
+            fr.len()
+        ));
+    }
+    for fr in frames.iter_mut().filter(|fr| fr.is_empty()) {
+        fr.push(LaserPoint::blanked(0.0, 0.0));
+    }
+
+    let mut name = if files.len() == 1 {
+        files[0].name.clone()
+    } else {
+        format!("{} … {} ({} files)", files[0].name, files[files.len() - 1].name, files.len())
+    };
+    if let Some(t) = title {
+        name.push_str(&format!(" [{t}]"));
+    }
+    Ok(Clip {
+        name,
+        frames,
+        fps: sanitize_fps(fps.unwrap_or(DEFAULT_CLIP_FPS)),
+        files: files.len(),
+    })
+}
+
+/// Sort key for numbered sequences: the text without the last number, then
+/// the last number's value, then the full name.
+fn sequence_key(name: &str) -> (String, u64, String) {
+    let stem = name.rsplit_once('.').map(|(s, _)| s).unwrap_or(name);
+    let bytes = stem.as_bytes();
+    let end = bytes.iter().rposition(u8::is_ascii_digit).map(|i| i + 1);
+    match end {
+        Some(end) => {
+            let start = bytes[..end]
+                .iter()
+                .rposition(|b| !b.is_ascii_digit())
+                .map(|i| i + 1)
+                .unwrap_or(0);
+            let n = stem[start..end].parse::<u64>().unwrap_or(u64::MAX);
+            (
+                format!("{}{}", &stem[..start], &stem[end..]).to_ascii_lowercase(),
+                n,
+                name.to_string(),
+            )
+        }
+        None => (stem.to_ascii_lowercase(), 0, name.to_string()),
+    }
+}
+
+/// Render SVG polylines as one Show frame of about `budget` points: lit points
+/// spread evenly by path length, 6-point blanked jumps between paths.
+pub fn svg_show_frame(polylines: &[Polyline], budget: usize) -> Vec<LaserPoint> {
+    const JUMP: usize = 6;
+    let paths: Vec<&Polyline> = polylines.iter().filter(|p| p.points.len() >= 2).collect();
+    if paths.is_empty() {
+        return vec![LaserPoint::blanked(0.0, 0.0)];
+    }
+    let seg_len = |a: (f32, f32), b: (f32, f32)| ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt();
+    let total: f32 = paths
+        .iter()
+        .flat_map(|p| p.points.windows(2).map(|w| seg_len(w[0], w[1])))
+        .sum::<f32>()
+        .max(1e-6);
+    let lit_budget = budget.saturating_sub(paths.len() * (JUMP + 1)).max(paths.len() * 2);
+    let spacing = total / lit_budget as f32;
+
+    let mut out = Vec::with_capacity(budget + 16);
+    let mut pos = (0.0f32, 0.0f32);
+    for pl in paths {
+        let start = pl.points[0];
+        for j in 1..=JUMP {
+            let t = j as f32 / JUMP as f32;
+            out.push(LaserPoint::blanked(pos.0 + (start.0 - pos.0) * t, pos.1 + (start.1 - pos.1) * t));
+        }
+        let (r, g, b) = pl.color;
+        out.push(LaserPoint::new(start.0, start.1, r, g, b, 65535));
+        for w in pl.points.windows(2) {
+            let (a, c) = (w[0], w[1]);
+            let n = (seg_len(a, c) / spacing).round().max(1.0) as usize;
+            for s in 1..=n {
+                let t = s as f32 / n as f32;
+                out.push(LaserPoint::new(a.0 + (c.0 - a.0) * t, a.1 + (c.1 - a.1) * t, r, g, b, 65535));
+            }
+        }
+        pos = *pl.points.last().unwrap();
+    }
+    out
+}
+
+/// Standard base64 decoder (RFC 4648 alphabet; whitespace ignored, padding optional).
+pub fn decode_base64(s: &str) -> Result<Vec<u8>, String> {
+    fn val(c: u8) -> Option<u32> {
+        match c {
+            b'A'..=b'Z' => Some((c - b'A') as u32),
+            b'a'..=b'z' => Some((c - b'a') as u32 + 26),
+            b'0'..=b'9' => Some((c - b'0') as u32 + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    let mut out = Vec::with_capacity(s.len() * 3 / 4);
+    let mut acc = 0u32;
+    let mut bits = 0u32;
+    for c in s.bytes() {
+        if c.is_ascii_whitespace() {
+            continue;
+        }
+        if c == b'=' {
+            break;
+        }
+        let v = val(c).ok_or_else(|| "invalid base64 data".to_string())?;
+        acc = (acc << 6) | v;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::safety::is_lit;
+
+    fn b64(bytes: &[u8]) -> String {
+        const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut s = String::new();
+        for chunk in bytes.chunks(3) {
+            let n = chunk.iter().enumerate().fold(0u32, |acc, (i, &b)| acc | (b as u32) << (16 - 8 * i));
+            for i in 0..4 {
+                if i <= chunk.len() {
+                    s.push(A[((n >> (18 - 6 * i)) & 63) as usize] as char);
+                } else {
+                    s.push('=');
+                }
+            }
+        }
+        s
+    }
+
+    /// Format 5 ILDA file with one frame per entry in `frames` (points per frame).
+    fn ilda(frames: &[usize]) -> Vec<u8> {
+        let mut buf = Vec::new();
+        for (fi, &n) in frames.iter().enumerate() {
+            buf.extend_from_slice(b"ILDA");
+            buf.extend_from_slice(&[0, 0, 0, 5]);
+            buf.extend_from_slice(b"CLIP    ");
+            buf.extend_from_slice(b"TEST    ");
+            buf.extend_from_slice(&(n as u16).to_be_bytes());
+            buf.extend_from_slice(&(fi as u16).to_be_bytes());
+            buf.extend_from_slice(&(frames.len() as u16).to_be_bytes());
+            buf.extend_from_slice(&[0, 0]);
+            for i in 0..n {
+                buf.extend_from_slice(&((i % 300) as i16 * 100 + fi as i16).to_be_bytes());
+                buf.extend_from_slice(&0i16.to_be_bytes());
+                buf.extend_from_slice(&[0x00, 255, 0, 0]);
+            }
+        }
+        // End-of-file header (0 records).
+        buf.extend_from_slice(b"ILDA");
+        buf.extend_from_slice(&[0, 0, 0, 5]);
+        buf.extend_from_slice(&[0u8; 24]);
+        buf
+    }
+
+    fn svg_file(name: &str, x: u32) -> ClipFile {
+        // The stroke's blue channel carries `x`, so tests can see the play order.
+        let svg = format!(r##"<svg><path d="M {x} 0 L {} 100" stroke="#ff00{x:02x}"/></svg>"##, x + 10);
+        ClipFile { name: name.into(), data: b64(svg.as_bytes()) }
+    }
+
+    #[test]
+    fn base64_round_trip() {
+        for data in [&b""[..], b"f", b"fo", b"foo", b"foob", b"\x00\xff\x10ILDA"] {
+            assert_eq!(decode_base64(&b64(data)).unwrap(), data);
+        }
+        assert!(decode_base64("ab$d").is_err());
+    }
+
+    #[test]
+    fn ild_file_plays_all_frames_in_order() {
+        let clip = load_clip(
+            vec![ClipFile { name: "show.ild".into(), data: b64(&ilda(&[3, 4, 5])) }],
+            Some(10.0),
+        )
+        .unwrap();
+        assert_eq!(clip.frames.iter().map(Vec::len).collect::<Vec<_>>(), vec![3, 4, 5]);
+        assert_eq!(clip.frame_index(0.0), 0);
+        assert_eq!(clip.frame_index(0.15), 1);
+        assert_eq!(clip.frame_index(0.25), 2);
+        assert_eq!(clip.frame_index(0.35), 0, "loops");
+        assert!(clip.frame_at(0.0).iter().all(is_lit));
+        assert_eq!(clip.name, "show.ild [CLIP]");
+    }
+
+    #[test]
+    fn numbered_sequences_sort_by_number_not_text() {
+        let files = vec![
+            svg_file("logo_10.svg", 10),
+            svg_file("logo_2.svg", 2),
+            svg_file("logo_1.svg", 1),
+        ];
+        let clip = load_clip(files, None).unwrap();
+        assert_eq!(clip.frames.len(), 3);
+        assert_eq!(clip.fps, DEFAULT_CLIP_FPS);
+        // Play order follows 1, 2, 10 (blue channel = file number).
+        let order: Vec<u16> = clip
+            .frames
+            .iter()
+            .map(|f| f.iter().find(|p| is_lit(p)).unwrap().b / 257)
+            .collect();
+        assert_eq!(order, vec![1, 2, 10]);
+        assert!(clip.name.starts_with("logo_1.svg"));
+        assert!(clip.name.contains("logo_10.svg"));
+
+        let ilds = vec![
+            ClipFile { name: "b_002.ild".into(), data: b64(&ilda(&[2])) },
+            ClipFile { name: "b_001.ild".into(), data: b64(&ilda(&[1])) },
+        ];
+        let clip = load_clip(ilds, None).unwrap();
+        assert_eq!(clip.frames.iter().map(Vec::len).collect::<Vec<_>>(), vec![1, 2]);
+    }
+
+    #[test]
+    fn single_svg_is_a_still_within_the_25kpps_budget() {
+        let clip = load_clip(vec![svg_file("still.svg", 0)], None).unwrap();
+        assert_eq!(clip.frames.len(), 1);
+        assert_eq!(clip.frame_index(123.4), 0);
+        let n = clip.frames[0].len();
+        assert!((SVG_FRAME_POINTS / 2..=SVG_FRAME_POINTS + 16).contains(&n), "{n} points");
+    }
+
+    #[test]
+    fn bad_uploads_are_rejected() {
+        assert!(load_clip(vec![], None).is_err());
+        assert!(load_clip(vec![ClipFile { name: "a.png".into(), data: b64(b"x") }], None).is_err());
+        assert!(load_clip(vec![ClipFile { name: "a.ild".into(), data: b64(b"NOPE") }], None).is_err());
+        assert!(load_clip(
+            vec![ClipFile { name: "big.ild".into(), data: b64(&ilda(&[MAX_FRAME_POINTS + 1])) }],
+            None
+        )
+        .is_err());
+        assert_eq!(sanitize_fps(f32::NAN), DEFAULT_CLIP_FPS);
+        assert_eq!(sanitize_fps(500.0), 60.0);
+    }
+}

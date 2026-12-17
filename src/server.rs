@@ -1,6 +1,7 @@
 //! Local HTTP operator API, UDP OSC receiver, safety watchdog, and 60 Hz frame feeder (v1).
 
 use crate::burn::{BeamSpectrum, BurnConfig, BurnController, BurnSnapshot, BurnStatus};
+use crate::clip::{load_clip, sanitize_fps, Clip, ClipFile, ClipSnapshot};
 use crate::cues::{default_cue_pads, CuePad};
 use crate::events::{EventLog, EventSource, SessionEvent};
 use crate::osc::{decode_osc_packet, OscCommand};
@@ -96,6 +97,10 @@ pub struct EngineInner {
     pub burn_tick_at: Instant,
     pub last_event: Option<String>,
     pub osc_listening: bool,
+    /// Loaded `.ild` / `.svg` clip for the Show Mode player.
+    pub clip: Option<Arc<Clip>>,
+    /// Clip playback clock (restarted on Play / cue).
+    pub clip_started_at: Instant,
 }
 
 impl AppState {
@@ -123,6 +128,8 @@ impl AppState {
                 burn_tick_at: now,
                 last_event: None,
                 osc_listening: false,
+                clip: None,
+                clip_started_at: now,
             }),
             events: Mutex::new(EventLog::new()),
             config_trail: Mutex::new(None),
@@ -326,6 +333,72 @@ impl AppState {
         }
     }
 
+    /// Load, play, re-time or clear the Show Mode clip.
+    fn clip_request(&self, source: EventSource, req: ClipRequest) {
+        let clip_cue = self
+            .inner
+            .lock()
+            .unwrap()
+            .cues
+            .iter()
+            .find(|c| c.pattern == PatternKind::Clip)
+            .map(|c| c.id);
+        let msg = match req.action.as_str() {
+            "load" => match load_clip(req.files, req.fps) {
+                Ok(clip) => {
+                    let snap = clip.snapshot();
+                    let mut inner = self.inner.lock().unwrap();
+                    inner.clip = Some(Arc::new(clip));
+                    inner.clip_started_at = Instant::now();
+                    format!(
+                        "Clip loaded: {} · {} frame{} · {} pts max · {:.0} fps",
+                        snap.name,
+                        snap.frames,
+                        if snap.frames == 1 { "" } else { "s" },
+                        snap.max_points,
+                        snap.fps
+                    )
+                }
+                Err(e) => {
+                    self.inner.lock().unwrap().last_event = Some(format!("Clip rejected: {e}"));
+                    format!("Clip rejected: {e}")
+                }
+            },
+            "play" => {
+                if self.inner.lock().unwrap().clip.is_none() {
+                    "Play ignored: no clip loaded".to_string()
+                } else if let Some(id) = clip_cue {
+                    // Same path as the cue pad and OSC /lasercube/cue/<id>.
+                    self.trigger_cue_by(source, id);
+                    return;
+                } else {
+                    "Play ignored: no Clip Player pad".to_string()
+                }
+            }
+            "fps" => {
+                let mut inner = self.inner.lock().unwrap();
+                let fps = sanitize_fps(req.fps.unwrap_or(0.0));
+                let Some(clip) = inner.clip.clone() else {
+                    return;
+                };
+                inner.clip = Some(Arc::new(Clip {
+                    name: clip.name.clone(),
+                    frames: clip.frames.clone(),
+                    fps,
+                    files: clip.files,
+                }));
+                format!("Clip rate {fps:.0} fps")
+            }
+            "clear" => {
+                let mut inner = self.inner.lock().unwrap();
+                inner.clip = None;
+                "Clip cleared".to_string()
+            }
+            other => format!("Clip action '{other}' ignored"),
+        };
+        self.log_event(source, "clip", msg);
+    }
+
     pub fn trigger_cue_by(&self, source: EventSource, cue_id: usize) {
         let label = {
             let mut inner = self.inner.lock().unwrap();
@@ -333,6 +406,9 @@ impl AppState {
                 Some((pat, label)) => {
                     inner.active_cue = cue_id;
                     inner.pattern = pat;
+                    if pat == PatternKind::Clip {
+                        inner.clip_started_at = Instant::now();
+                    }
                     Some(label)
                 }
                 None => None,
@@ -409,6 +485,7 @@ impl AppState {
     fn current_raw_frame(&self) -> (Vec<LaserPoint>, u32) {
         enum Src {
             Pattern(PatternKind, f32),
+            Clip(Arc<Clip>, f32),
             Framing(Vec<Polyline>, f32),
             BurnJob,
             Blank,
@@ -418,7 +495,12 @@ impl AppState {
             let inner = self.inner.lock().unwrap();
             let phase = (inner.start_time.elapsed().as_secs_f32() * 0.25) % 1.0;
             let src = match inner.op_mode {
-                OperatorMode::Show => Src::Pattern(inner.pattern, phase),
+                OperatorMode::Show => match (inner.pattern, &inner.clip) {
+                    (PatternKind::Clip, Some(clip)) => {
+                        Src::Clip(clip.clone(), inner.clip_started_at.elapsed().as_secs_f32())
+                    }
+                    (kind, _) => Src::Pattern(kind, phase),
+                },
                 OperatorMode::Burn => match inner.burn.status {
                     BurnStatus::FramingPreview => Src::Framing(
                         inner.burn_polylines.clone(),
@@ -437,6 +519,7 @@ impl AppState {
         };
         let pts = match src {
             Src::Pattern(kind, phase) => generate_pattern(kind, phase),
+            Src::Clip(clip, elapsed) => clip.frame_at(elapsed),
             Src::Framing(polylines, cap) => compute_bounds(&polylines)
                 .map(|b| build_framing_preview(b, cap))
                 .unwrap_or_else(|| vec![LaserPoint::blanked(0.0, 0.0)]),
@@ -565,6 +648,8 @@ struct StateResponse {
     safety: SafetyConfig,
     telemetry: SafetyTelemetrySnapshot,
     burn: BurnSnapshot,
+    clip: Option<ClipSnapshot>,
+    clip_frame: usize,
     point_count: usize,
     est_fps: f32,
     preview: Vec<PreviewPoint>,
@@ -585,6 +670,15 @@ struct ModeUpdate {
 #[derive(Deserialize)]
 struct CueTrigger {
     id: usize,
+}
+
+#[derive(Deserialize)]
+struct ClipRequest {
+    /// "load" (with `files`), "play", "fps" or "clear".
+    action: String,
+    #[serde(default)]
+    files: Vec<ClipFile>,
+    fps: Option<f32>,
 }
 
 #[derive(Deserialize)]
@@ -825,7 +919,8 @@ fn handle_connection(mut stream: TcpStream, state: &AppState, port: u16) -> std:
         }
     }
 
-    let mut body = vec![0u8; content_length.min(262_144)];
+    // 8 MiB: room for base64 .ild clips. The server only binds 127.0.0.1.
+    let mut body = vec![0u8; content_length.min(8 * 1024 * 1024)];
     if !body.is_empty() {
         reader.read_exact(&mut body)?;
     }
@@ -889,6 +984,12 @@ fn handle_connection(mut stream: TcpStream, state: &AppState, port: u16) -> std:
         ("POST", "/api/cue") => {
             if let Ok(req) = serde_json::from_slice::<CueTrigger>(&body) {
                 state.trigger_cue_by(EventSource::Ui, req.id);
+            }
+            send_json(&mut stream, &build_state_response(state))
+        }
+        ("POST", "/api/clip") => {
+            if let Ok(req) = serde_json::from_slice::<ClipRequest>(&body) {
+                state.clip_request(EventSource::Ui, req);
             }
             send_json(&mut stream, &build_state_response(state))
         }
@@ -1220,6 +1321,12 @@ fn build_state_response(state: &AppState) -> StateResponse {
         safety: state.safety.config(),
         telemetry: state.safety.telemetry(),
         burn: inner.burn.snapshot(),
+        clip: inner.clip.as_ref().map(|c| c.snapshot()),
+        clip_frame: inner
+            .clip
+            .as_ref()
+            .map(|c| c.frame_index(inner.clip_started_at.elapsed().as_secs_f32()))
+            .unwrap_or(0),
         point_count,
         est_fps,
         preview,

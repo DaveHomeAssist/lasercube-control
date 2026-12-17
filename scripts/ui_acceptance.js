@@ -100,6 +100,78 @@ async function goLive(page) {
     }
     await api(page, 'POST', '/api/mode', { op_mode: 'show' });
 
+    // ---- Gap 6: .ild / .svg clip player in Show mode ----
+    {
+      const svg = n => Buffer.from(`<svg><path d="M ${n} 0 L ${n + 40} 80 L 0 80 Z" stroke="#00${n.toString(16).padStart(2, '0')}ff"/></svg>`);
+      await page.setInputFiles('#clipFiles', [
+        { name: 'seq_10.svg', mimeType: 'image/svg+xml', buffer: svg(10) },
+        { name: 'seq_2.svg', mimeType: 'image/svg+xml', buffer: svg(2) },
+        { name: 'seq_1.svg', mimeType: 'image/svg+xml', buffer: svg(1) },
+      ]);
+      let s = await waitFor(page, s => s.clip && s.clip.frames === 3);
+      check('Numbered .svg sequence loads as 3 frames', !!s.clip && s.clip.frames === 3,
+        s.clip ? `${s.clip.name}, ${s.clip.max_points} pts max` : String(s.last_event));
+      check('Play Clip enabled once loaded', !(await page.isDisabled('#btnClipPlay')));
+      await page.click('#btnClipPlay');
+      s = await waitFor(page, s => s.pattern === 'clip');
+      check('Play Clip selects the Clip Player cue', s.pattern === 'clip' && s.active_cue === 10, `pattern=${s.pattern} cue=${s.active_cue}`);
+      await page.evaluate(() => { const el = document.getElementById('clipFps'); el.value = '5'; el.dispatchEvent(new Event('input')); });
+      await waitFor(page, s => s.clip.fps === 5);
+      const seen = new Set();
+      const t0 = Date.now();
+      while (Date.now() - t0 < 1500) { seen.add((await state(page)).clip_frame); await sleep(40); }
+      check('Sequence advances through all frames at 5 fps', seen.size === 3, `frames seen ${[...seen].sort().join(',')}`);
+      await goLive(page);
+      s = await state(page);
+      check('Clip frames reach the post-filter preview while LASER ON', s.preview.some(p => p.lit) && s.point_count > 50,
+        `${s.preview.filter(p => p.lit).length} lit of ${s.point_count}`);
+      await api(page, 'POST', '/api/blackout');
+
+      // ILDA: a 2-frame Format 5 file.
+      const ild = [];
+      const hdr = (n, fi) => { const b = Buffer.alloc(32); b.write('ILDA', 0); b[7] = 5; b.write('DEMO', 8); b.writeUInt16BE(n, 24); b.writeUInt16BE(fi, 26); b.writeUInt16BE(2, 28); return b; };
+      for (const fi of [0, 1]) {
+        ild.push(hdr(40, fi));
+        for (let i = 0; i < 40; i++) {
+          const p = Buffer.alloc(8);
+          p.writeInt16BE(Math.round(Math.cos(i / 40 * 6.283) * 12000 * (fi + 1)), 0);
+          p.writeInt16BE(Math.round(Math.sin(i / 40 * 6.283) * 12000 * (fi + 1)), 2);
+          p[4] = 0; p[5] = 255; p[6] = 0; p[7] = 0;
+          ild.push(p);
+        }
+      }
+      ild.push(hdr(0, 0));
+      await page.setInputFiles('#clipFiles', [{ name: 'demo.ild', mimeType: 'application/octet-stream', buffer: Buffer.concat(ild) }]);
+      s = await waitFor(page, s => s.clip && s.clip.name.startsWith('demo.ild'));
+      check('.ild file loads all frames', !!s.clip && s.clip.frames === 2 && s.clip.max_points === 40, s.clip ? s.clip.name : String(s.last_event));
+      await page.setInputFiles('#clipFiles', [{ name: 'bad.ild', mimeType: 'application/octet-stream', buffer: Buffer.from('nope') }]);
+      await sleep(300);
+      s = await state(page);
+      const info = await page.textContent('#clipInfo');
+      check('Bad .ild is rejected and the last clip stays loaded', s.clip && s.clip.name.startsWith('demo.ild') && /rejected/i.test(s.last_event || ''), `${s.last_event}`);
+
+      // OSC /lasercube/cue/10 plays the clip like the pad.
+      await api(page, 'POST', '/api/cue', { id: 1 });
+      const dgram = require('dgram');
+      const pad = str => { const b = Buffer.from(str + '\0'); return Buffer.concat([b, Buffer.alloc((4 - b.length % 4) % 4)]); };
+      const sock = dgram.createSocket('udp4');
+      await new Promise(r => sock.send(Buffer.concat([pad('/lasercube/cue/10'), pad(',')]), OSC_PORT, '127.0.0.1', r));
+      sock.close();
+      s = await waitFor(page, s => s.active_cue === 10, 1000);
+      check('OSC /lasercube/cue/10 plays the clip', s.active_cue === 10 && s.pattern === 'clip', `cue=${s.active_cue}`);
+      void info;
+    }
+
+    // ---- Viewport lock (no page scroll) with the new controls ----
+    for (const [w, h] of [[1440, 900], [375, 812], [2560, 720]]) {
+      await page.setViewportSize({ width: w, height: h });
+      await sleep(200);
+      const m = await page.evaluate(() => ({ sh: document.documentElement.scrollHeight, ch: document.documentElement.clientHeight, sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }));
+      check(`No page scroll at ${w}x${h}`, m.sh <= m.ch && m.sw <= m.cw, JSON.stringify(m));
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/show-${w}x${h}.png` });
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+
     // ---- Gap 2: framing is mandatory before Start Burn ----
     await page.click('#tabBurn');
     await waitFor(page, s => s.op_mode === 'burn');
@@ -116,6 +188,7 @@ async function goLive(page) {
     await page.click('#btnArm');
     await page.click('#btnLaserOn');
     s = await waitFor(page, s => s.burn.framing_ready, 4000);
+    await page.waitForFunction(() => !document.getElementById('btnBurnStart').disabled, null, { timeout: 1000 }).catch(() => {});
     check('Framing with LASER ON for 2 s unlocks Start', s.burn.framing_ready && !(await page.isDisabled('#btnBurnStart')),
       `framing_secs=${s.burn.framing_secs.toFixed(2)}`);
 
@@ -155,18 +228,24 @@ async function goLive(page) {
     await api(page, 'POST', '/api/burn', { action: 'start' });
     s = await waitFor(page, s => s.burn.status === 'running', 3000);
     check('Slow burn running', s.burn.status === 'running' && s.output_state === 'laser_on', `points=${s.point_count}`);
-    // Kill the page's heartbeats, keep polling /api/state from a second page.
+    // Kill the page's heartbeats, then read the watchdog's own blackout time
+    // from the session log (a /api/state poll during a 385k-point burn is slow,
+    // so its response time would overstate the disarm time).
     const probe = await browser.newPage();
     await probe.goto(BASE + '/api/state');
+    const rev0 = (await api(probe, 'GET', '/api/events')).rev;
     await page.close();
     const tClose = Date.now();
-    let st = 'laser_on';
-    while (Date.now() - tClose < 4000) {
-      st = (await state(probe)).output_state;
-      if (st === 'disarmed') break;
+    let ev = null;
+    while (!ev && Date.now() - tClose < 4000) {
+      const r = await api(probe, 'GET', `/api/events?since=${rev0}`);
+      ev = r.events.find(e => /Watchdog timeout/.test(e.message || ''));
+      if (!ev) await sleep(50);
     }
-    const dt = Date.now() - tClose;
-    check('Watchdog disarms within 1.5 s (+ poll) during a heavy burn', st === 'disarmed' && dt <= 1650, `${dt} ms`);
+    const st = (await state(probe)).output_state;
+    const dt = ev ? ev.unix_ms - tClose : NaN;
+    check('Watchdog disarms within 1.5 s of the last heartbeat during a heavy burn', st === 'disarmed' && dt <= 1550,
+      `${dt} ms after the tab closed (last heartbeat was 0-250 ms earlier)`);
 
     exitCode = results.every(r => r.ok) ? 0 : 1;
   } catch (e) {

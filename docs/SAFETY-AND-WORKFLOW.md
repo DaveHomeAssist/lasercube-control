@@ -17,12 +17,14 @@ Every presented point slice passes through a deterministic `SafetyFilter` right 
 3. **Scan-Zone Masking (Horizon & Bounds):**
    - Hard X/Y bounding box (`x_min..=x_max`, `y_min..=y_max`; default `-0.5..=0.5` for initial bench tests).
    - Any point outside the allowed zone (including below the horizon floor `y_min`) is clamped in position and **blanked** (`RGB 0,0,0`).
-4. **Static-Beam / Dwell Guard:** Tracks consecutive lit points within a small radius (`epsilon`). If dwell exceeds the configured threshold (e.g., `10 ms` at current PPS), subsequent lit points are blanked until the beam moves.
+4. **Static-Beam / Dwell Guard:** Tracks consecutive lit points within a small radius (`dwell_radius`, default `0.015`). If dwell exceeds the configured threshold (default `10 ms` at current PPS), subsequent lit points are blanked until the beam moves.
+   - **Burn stall guard (running Burn job only, chosen by Dave 2026-12-17):** a burn deliberately crawls (0.15 units/s means about 100 ms inside one `0.015` radius), so while a job is `Running` the limit becomes `1.5 x dwell_radius / planned_speed` (never below the Show limit). A parked or slower-than-planned beam is still blanked. Show mode, framing, cooldown, completion and every blackout use the unchanged Show limit. Defaults are unchanged.
 5. **PPS Guard:** Clamps target point rate to `<= 25_000` PPS by default for Gen 1 1.2W AT-25K scanners (and always `<= device.max_dac_rate`).
 
 ## 3. Fault, Disconnect, Crash & Restart Behavior
 - **USB stall / timeout / disconnect:** `laser-dac-rs` surfaces a fatal write timeout or disconnect -> engine immediately transitions to `DISARMED` and requires an explicit operator re-arm after reconnection.
-- **UI Watchdog:** While `Armed` on live hardware, the web UI sends a heartbeat every `250 ms`. If no heartbeat arrives for `1500 ms` (tab closed, browser hung, network drop), the engine auto-disarms and blanks output.
+- **UI Watchdog:** While `Armed` on live hardware, the web UI sends a heartbeat every `250 ms`. If no heartbeat arrives for `1500 ms` (tab closed, browser hung, network drop), the engine auto-disarms and blanks output. The heartbeat is an atomic timestamp checked by a dedicated thread every `10 ms` that disarms before it takes any lock, so a slow frame build or a stalled USB call cannot delay it.
+- **Burn job:** Start Burn is refused until the low-power framing outline has been shown with LASER ON for `2 s` (new SVG, blackout, gate off or a mode switch clears it; a mode switch also clears the gate). Passes run `Running -> Cooldown -> Running ... -> Completed`; pass time only counts while LASER ON, and the hard job watchdog covers the whole job including cooldowns.
 - **Operator Panic Stop (`Space` / `Esc` / big red UI button):** Immediately transitions to `DISARMED`, sends blank frame, calls `disable_output()` + `clear_ringbuffer()`.
 - **Process exit / `Ctrl+C`:** Signal handler + `Stream::drop` issue `disable_output()` + `clear_ringbuffer()` before releasing USB interfaces.
 

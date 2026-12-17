@@ -1,8 +1,7 @@
 mod burn;
+mod clip;
 mod cues;
 mod events;
-// The .ild parser is tested but not yet wired into the Show Mode player.
-#[cfg_attr(not(test), allow(dead_code))]
 mod ilda;
 mod osc;
 mod osc_feedback;
