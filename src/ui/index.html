@@ -715,11 +715,22 @@ document.getElementById('btnArm').onclick = async () => { state = await post('/a
 document.getElementById('btnLaserOn').onclick = async () => { state = await post('/api/laser_on'); render(); };
 async function blackout() { state = await post('/api/blackout'); render(); }
 document.getElementById('btnBlackout').onclick = blackout;
+// Blackout keys. Registered in the capture phase on window so no focused
+// element (textarea, select, slider, button) can swallow them first.
+// Esc ALWAYS blacks out, from every focus. Space blacks out everywhere except
+// while typing in a text field, where it must still insert a space.
+function isTextEntry(el) {
+  if (!el) return false;
+  if (el.tagName === 'TEXTAREA' || el.isContentEditable) return true;
+  return el.tagName === 'INPUT' && /^(text|search|number|url|email|password)$/i.test(el.type || 'text');
+}
 window.addEventListener('keydown', e => {
-  if ((e.code === 'Space' || e.code === 'Escape') && document.activeElement.tagName !== 'TEXTAREA') {
-    e.preventDefault(); blackout();
+  const isEsc = e.code === 'Escape' || e.key === 'Escape' || e.key === 'Esc';
+  const isSpace = e.code === 'Space' || e.key === ' ';
+  if (isEsc || (isSpace && !isTextEntry(document.activeElement))) {
+    e.preventDefault(); e.stopPropagation(); blackout();
   }
-});
+}, true);
 
 document.getElementById('tabShow').onclick = async () => { state = await post('/api/mode', { op_mode: 'show' }); render(); };
 document.getElementById('tabBurn').onclick = async () => { state = await post('/api/mode', { op_mode: 'burn' }); render(); };
