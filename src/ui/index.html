@@ -561,6 +561,7 @@
     </div>
     <div class="cell c-lsps"><span class="label">Samples/s</span><span class="v" id="lvSps">-</span></div>
     <div class="cell c-lrate"><span class="label">DAC rate</span><span class="v" id="lvRate">-</span></div>
+    <div class="cell c-lcam" id="lvCamCell" style="display:none" title="Camera verdict from --camwatch-log"><span class="label">Cam</span><span class="v" id="lvCam">-</span></div>
     <div class="cell c-lerr"><span class="label">Last USB error</span><span class="v" id="lvErr">none</span></div>
   </section>
 
@@ -1361,6 +1362,19 @@ function renderLive(t) {
   }
   el('lvSps').textContent = t.samples_per_sec ? Math.round(t.samples_per_sec).toLocaleString() : '0';
   el('lvRate').textContent = t.dac_rate == null ? '-' : t.dac_rate.toLocaleString();
+  const camCell = el('lvCamCell');
+  if (t.cam) {
+    camCell.style.display = '';
+    const c = t.cam;
+    const det = c.detail ? `(${c.detail})` : '';
+    const pk = c.peak ? ` pk${c.peak}` : '';
+    el('lvCam').textContent = c.stale
+      ? `STALE (${c.age_s.toFixed(1)}s)`
+      : `${c.verdict}${det}${pk} · ${c.age_s.toFixed(1)}s`;
+    el('lvCam').classList.toggle('err', !!c.stale || c.verdict === 'NO SIGNAL' || c.verdict === 'CAMERA MOVED');
+  } else {
+    camCell.style.display = 'none';
+  }
   const err = el('lvErr');
   if (t.last_usb_error) {
     const age = t.last_usb_error_age_ms == null ? '' : ` (${Math.round(t.last_usb_error_age_ms / 1000)}s ago)`;

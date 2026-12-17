@@ -36,6 +36,20 @@ python3 camwatch.py --once --json
 python3 camwatch.py --selftest
 ```
 
+### Running beside `lasercube-control` on Nick's PC (Windows)
+
+Start `camwatch.py` against the local webcam stream (`http://127.0.0.1:8770/stream`) so it continuously writes `out\camwatch.jsonl`, then pass `--camwatch-log` to `lasercube-control.exe serve`:
+
+```powershell
+# Terminal 1: run camwatch against the local stream
+cd C:\Users\nickt\Code\lasercube-control\tools\camwatch
+python camwatch.py --url http://127.0.0.1:8770/stream --out out
+
+# Terminal 2: run the server with live camera verdicts in GET /api/live and the UI
+cd C:\Users\nickt\Code\lasercube-control
+target\debug\lasercube-control.exe serve --allow-usb --port 8766 --camwatch-log tools\camwatch\out\camwatch.jsonl
+```
+
 If no baseline exists, the watcher learns one first (`--relearn` forces a fresh
 one). Learn it **with the laser off**: anything steady during learning goes into the
 mask and is ignored afterwards. The learn step prints a warning when a learning frame

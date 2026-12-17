@@ -21,6 +21,7 @@ use laser_dac::LaserPoint;
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -49,6 +50,8 @@ pub struct AppState {
     pub usb: Mutex<UsbOutputManager>,
     /// Live monitor telemetry, readable without the `usb` lock.
     pub live: SharedLive,
+    /// Optional path to `camwatch.jsonl` for tail-only camera verdicts in `/api/live`.
+    pub camwatch_log: Option<PathBuf>,
     pub inner: Mutex<EngineInner>,
     /// Session event log. Lock it on its own, never while holding another lock.
     pub events: Mutex<EventLog>,
@@ -107,7 +110,16 @@ pub struct EngineInner {
 }
 
 impl AppState {
+    #[cfg(test)]
     pub fn new(allow_usb: bool, osc_port: u16) -> Arc<Self> {
+        Self::with_camwatch_log(allow_usb, osc_port, None)
+    }
+
+    pub fn with_camwatch_log(
+        allow_usb: bool,
+        osc_port: u16,
+        camwatch_log: Option<PathBuf>,
+    ) -> Arc<Self> {
         let now = Instant::now();
         let safety = SharedSafety::default();
         let usb = UsbOutputManager::new(allow_usb, safety.clone());
@@ -119,6 +131,7 @@ impl AppState {
             osc_port,
             usb: Mutex::new(usb),
             live,
+            camwatch_log,
             inner: Mutex::new(EngineInner {
                 op_mode: OperatorMode::Show,
                 cues: default_cue_pads(),
@@ -450,10 +463,17 @@ impl AppState {
         }
     }
 
-    /// Snapshot of live USB telemetry enriched with the active color balance.
+    /// Snapshot of live USB telemetry enriched with active color balance and optional camwatch verdict.
     pub fn live_snapshot(&self) -> LiveTelemetry {
-        let mut snap = self.live.snapshot();
+        let now = crate::live::now_ms();
+        let mut snap = self.live.snapshot_at(now);
         snap.color_balance = self.safety.config().color_balance;
+        if let Some(ref path) = self.camwatch_log {
+            snap.cam = Some(crate::live::read_camwatch_tail(path, now));
+            let (line, fault) = crate::live::combined_verdict(&snap, snap.data_age_ms);
+            snap.verdict = line;
+            snap.fault = fault;
+        }
         snap
     }
 
@@ -740,10 +760,11 @@ pub fn run_server(
     allow_usb: bool,
     osc_feedback: &[String],
     allow_host: &[String],
+    camwatch_log: Option<PathBuf>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let extra_hosts: Arc<[String]> = validate_allow_hosts(allow_usb, allow_host)?.into();
     let feedback_targets = resolve_targets(osc_feedback, osc_port)?;
-    let state = AppState::new(allow_usb, osc_port);
+    let state = AppState::with_camwatch_log(allow_usb, osc_port, camwatch_log);
     *state.osc_feedback.lock().unwrap() = feedback_targets.iter().map(|a| a.to_string()).collect();
     state.log_event(
         EventSource::Engine,
@@ -1753,7 +1774,7 @@ mod tests {
     #[test]
     fn run_server_refuses_allow_host_with_allow_usb_before_binding() {
         // Fails during argument validation: no USB connect, no socket bind.
-        let err = run_server(0, 0, true, &[], &["100.123.118.113:8765".to_string()]).unwrap_err();
+        let err = run_server(0, 0, true, &[], &["100.123.118.113:8765".to_string()], None).unwrap_err();
         assert!(err.to_string().contains("cannot be combined with --allow-usb"), "{err}");
     }
 
@@ -1870,9 +1891,10 @@ mod tests {
         assert!((after["safety"]["color_balance"]["g"]["min"].as_f64().unwrap() - 0.15).abs() < 1e-5);
         assert!((after["safety"]["color_balance"]["g"]["max"].as_f64().unwrap() - 0.90).abs() < 1e-5);
 
-        // 3. GET /api/live includes the active color_balance
+        // 3. GET /api/live includes the active color_balance and omits cam when unset
         let live = req("GET", "/api/live", None);
         assert!((live["color_balance"]["g"]["min"].as_f64().unwrap() - 0.15).abs() < 1e-5);
         assert!((live["color_balance"]["g"]["gamma"].as_f64().unwrap() - 1.20).abs() < 1e-5);
+        assert!(live.get("cam").is_none(), "cam must be absent when --camwatch-log is unset");
     }
 }

@@ -66,7 +66,31 @@ everything else, and red for `last_usb_error` text.
 | `last_usb_error`, `last_usb_error_at_ms`, `last_usb_error_age_ms` | last USB or read-back error, when it happened (Unix ms) and how long ago |
 | `updated_at_ms` | Unix ms of the last telemetry update |
 | `last_write_at_ms`, `data_age_ms` | Unix ms of the last USB data write, and its age when served |
+| `cam` | Optional object present only when `--camwatch-log PATH` is passed: `verdict`, `detail`, `peak`, `ts`, `age_s`, `stale` (`true` if older than 5 s). Read by tailing only the last 4 KiB of `camwatch.jsonl` (non-blocking, no lock on the output path). |
 
-Code: `src/live.rs` (telemetry, verdict, console line), `src/usb_output.rs`
+## Combining USB telemetry with camwatch (`--camwatch-log`)
+
+When `lasercube-control serve` is started with `--camwatch-log PATH`, `GET /api/live` includes the `cam` object and folds a fresh (`<= 5 s`) camera verdict into the main verdict line while output is ON and lit bytes are flowing:
+
+- `Sending light, cam sees LIGHT` (cam reports `LIGHT`)
+- `Sending light, cam sees nothing (check keys, E-stop, GREEN arm button)` (cam reports `DARK`)
+
+### Running camwatch beside the server on Nick's PC (Windows)
+
+In terminal 1, start `camwatch.py` against Nick's local webcam stream (`http://127.0.0.1:8770/stream`):
+
+```powershell
+cd C:\Users\nickt\Code\lasercube-control\tools\camwatch
+python camwatch.py --url http://127.0.0.1:8770/stream --out out
+```
+
+In terminal 2, start the server pointing at `out\camwatch.jsonl`:
+
+```powershell
+cd C:\Users\nickt\Code\lasercube-control
+target\debug\lasercube-control.exe serve --allow-usb --port 8766 --camwatch-log tools\camwatch\out\camwatch.jsonl
+```
+
+Code: `src/live.rs` (telemetry, verdict, camwatch tail reader, console line), `src/usb_output.rs`
 (`VerifiedLaserCubeBackend` records writes and read-backs), `src/server.rs`
 (`/api/live`), `src/ui/index.html` (`renderLive`).

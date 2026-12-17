@@ -13,6 +13,9 @@
 use crate::safety::ColorBalance;
 use laser_dac::protocols::lasercube_usb::Sample as LaserCubeUsbSample;
 use serde::Serialize;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -22,6 +25,10 @@ pub const STATUS_READ_INTERVAL: Duration = Duration::from_millis(400);
 pub const WINDOW: Duration = Duration::from_millis(1000);
 /// No USB write for this long while connected means the stream has stalled.
 pub const STALE_AFTER_MS: u64 = 1500;
+/// Camera log entries older than this are marked stale.
+pub const CAM_STALE_AFTER_SECS: f64 = 5.0;
+/// Maximum tail bytes read from `camwatch.jsonl` (never reads the whole file).
+const CAM_TAIL_BYTES: u64 = 4096;
 
 pub const V_SIMULATOR: &str = "Simulator only (USB output not enabled)";
 pub const V_NOT_CONNECTED: &str = "Cube not connected";
@@ -32,6 +39,20 @@ pub const V_WAITING: &str = "Sending light, waiting for the cube's read-back";
 pub const V_STUCK: &str = "Sending light, cube not consuming (buffer stuck)";
 pub const V_CONSUMING: &str =
     "Sending light, cube consuming — if you see nothing: keys ON, E-stop OUT, interlock re-armed (GREEN button twice)?";
+pub const V_CAM_LIGHT: &str = "Sending light, cam sees LIGHT";
+pub const V_CAM_DARK: &str =
+    "Sending light, cam sees nothing (check keys, E-stop, GREEN arm button)";
+
+/// Latest camera verdict read from the tail of `camwatch.jsonl`.
+#[derive(Clone, Debug, Default, Serialize, PartialEq)]
+pub struct CamTelemetry {
+    pub verdict: String,
+    pub detail: String,
+    pub peak: u32,
+    pub ts: String,
+    pub age_s: f64,
+    pub stale: bool,
+}
 
 /// What the cube reported on one status read-back (`refresh_device_info`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -94,6 +115,9 @@ pub struct LiveTelemetry {
     /// Unix ms of the last USB data write, and its age when served.
     pub last_write_at_ms: Option<u64>,
     pub data_age_ms: Option<u64>,
+    /// Latest camera verdict from `--camwatch-log` (absent unless configured).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cam: Option<CamTelemetry>,
 }
 
 /// Pure verdict. `data_age_ms` is how long ago the last USB write happened
@@ -120,6 +144,183 @@ pub fn verdict(t: &LiveTelemetry, data_age_ms: Option<u64>) -> (&'static str, bo
         None => (V_WAITING, false),
         Some(false) => (V_STUCK, true),
         Some(true) => (V_CONSUMING, false),
+    }
+}
+
+/// Verdict enriched with the camera feed when `--camwatch-log` is configured.
+/// When output is ON and lit bytes are flowing, merges the fresh camera verdict.
+pub fn combined_verdict(t: &LiveTelemetry, data_age_ms: Option<u64>) -> (String, bool) {
+    let (base, fault) = verdict(t, data_age_ms);
+    if matches!(base, V_CONSUMING | V_WAITING) {
+        if let Some(cam) = &t.cam {
+            if !cam.stale {
+                if cam.verdict.starts_with("LIGHT") {
+                    return (V_CAM_LIGHT.to_string(), false);
+                }
+                if cam.verdict == "DARK" {
+                    return (V_CAM_DARK.to_string(), false);
+                }
+                return (format!("Sending light, cam: {}", cam.verdict), false);
+            }
+        }
+    }
+    (base.to_string(), fault)
+}
+
+/// Convert a civil date (year, month 1..12, day 1..31) to days since 1970-01-01.
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = y - if m <= 2 { 1 } else { 0 };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// Parse an ISO-8601 timestamp (`YYYY-MM-DDTHH:MM:SS[.fff](Z|+HH:MM|-HH:MM)`) to Unix ms.
+pub fn parse_iso8601_ms(ts: &str) -> Option<u64> {
+    let s = ts.trim();
+    if s.len() < 19 {
+        return None;
+    }
+    let b = s.as_bytes();
+    if b[4] != b'-' || b[7] != b'-' || (b[10] != b'T' && b[10] != b' ') || b[13] != b':' || b[16] != b':' {
+        return None;
+    }
+    let y: i64 = s[0..4].parse().ok()?;
+    let m: i64 = s[5..7].parse().ok()?;
+    let d: i64 = s[8..10].parse().ok()?;
+    let hh: i64 = s[11..13].parse().ok()?;
+    let mm: i64 = s[14..16].parse().ok()?;
+    let ss: i64 = s[17..19].parse().ok()?;
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) || !(0..=23).contains(&hh) || !(0..=59).contains(&mm) || !(0..=60).contains(&ss) {
+        return None;
+    }
+    let mut rest = &s[19..];
+    let mut frac_ms: i64 = 0;
+    if let Some(after_dot) = rest.strip_prefix('.') {
+        let digits: String = after_dot.chars().take_while(|c| c.is_ascii_digit()).collect();
+        rest = &after_dot[digits.len()..];
+        if !digits.is_empty() {
+            let mut padded = digits;
+            while padded.len() < 3 {
+                padded.push('0');
+            }
+            frac_ms = padded[..3].parse().unwrap_or(0);
+        }
+    }
+    let tz_offset_secs: i64 = if rest.is_empty() || rest == "Z" || rest == "z" {
+        0
+    } else if (rest.starts_with('+') || rest.starts_with('-')) && rest.len() >= 6 && rest.as_bytes()[3] == b':' {
+        let sign = if rest.starts_with('-') { -1 } else { 1 };
+        let th: i64 = rest[1..3].parse().ok()?;
+        let tm: i64 = rest[4..6].parse().ok()?;
+        sign * (th * 3600 + tm * 60)
+    } else {
+        return None;
+    };
+    let days = days_from_civil(y, m, d);
+    let secs = days * 86_400 + hh * 3600 + mm * 60 + ss - tz_offset_secs;
+    if secs < 0 {
+        return None;
+    }
+    Some((secs as u64) * 1000 + frac_ms as u64)
+}
+
+/// Read only the tail (at most 4 KiB) of a `camwatch.jsonl` file and parse the
+/// newest verdict line. Non-blocking, read-only, never reads the whole file.
+pub fn read_camwatch_tail(path: &Path, now_ms_val: u64) -> CamTelemetry {
+    let mut file = match File::open(path) {
+        Ok(f) => f,
+        Err(_) => {
+            return CamTelemetry {
+                verdict: "NO SIGNAL".into(),
+                detail: "camwatch log not found".into(),
+                peak: 0,
+                ts: String::new(),
+                age_s: 0.0,
+                stale: true,
+            };
+        }
+    };
+    let meta = file.metadata().ok();
+    let len = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+    let mtime_ms = meta
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64);
+
+    let start = len.saturating_sub(CAM_TAIL_BYTES);
+    if file.seek(SeekFrom::Start(start)).is_err() {
+        return CamTelemetry {
+            verdict: "NO SIGNAL".into(),
+            detail: "camwatch log unreadable".into(),
+            peak: 0,
+            ts: String::new(),
+            age_s: 0.0,
+            stale: true,
+        };
+    }
+    let mut buf = Vec::with_capacity((len - start).min(CAM_TAIL_BYTES) as usize);
+    if file.read_to_end(&mut buf).is_err() {
+        return CamTelemetry {
+            verdict: "NO SIGNAL".into(),
+            detail: "camwatch log read error".into(),
+            peak: 0,
+            ts: String::new(),
+            age_s: 0.0,
+            stale: true,
+        };
+    }
+    let text = String::from_utf8_lossy(&buf);
+    for line in text.lines().rev() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || !trimmed.starts_with('{') {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+            continue;
+        };
+        let Some(verdict_str) = v.get("verdict").and_then(|x| x.as_str()) else {
+            // Skip non-verdict event lines such as {"event": "baseline", ...}
+            continue;
+        };
+        let detail = v
+            .get("detail")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string();
+        let peak = v.get("peak").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
+        let ts = v
+            .get("ts")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string();
+        let record_ms = parse_iso8601_ms(&ts).or(mtime_ms);
+        let (age_s, stale) = match record_ms {
+            Some(rms) => {
+                let raw_age = now_ms_val.saturating_sub(rms) as f64 / 1000.0;
+                let rounded = (raw_age * 10.0).round() / 10.0;
+                (rounded, raw_age > CAM_STALE_AFTER_SECS)
+            }
+            None => (0.0, true),
+        };
+        return CamTelemetry {
+            verdict: verdict_str.to_string(),
+            detail,
+            peak,
+            ts,
+            age_s,
+            stale,
+        };
+    }
+    CamTelemetry {
+        verdict: "NO SIGNAL".into(),
+        detail: "no verdict in camwatch log".into(),
+        peak: 0,
+        ts: String::new(),
+        age_s: 0.0,
+        stale: true,
     }
 }
 
@@ -504,5 +705,87 @@ mod tests {
         assert!((s.samples_per_sec - 1100.0).abs() < 1.0, "{}", s.samples_per_sec);
         assert_eq!(s.verdict, V_BLACK);
         assert!(console_line(&s).starts_with("LIVE usb=on"));
+    }
+
+    #[test]
+    fn camwatch_tail_parses_latest_verdict_and_skips_baseline_events() {
+        let dir = std::env::temp_dir().join(format!("lc-camwatch-test-{}", now_ms()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("camwatch.jsonl");
+        let ts = "2026-12-17T14:10:00Z";
+        let ts_ms = parse_iso8601_ms(ts).unwrap();
+        let content = format!(
+            "{{\"ts\":\"2026-12-17T14:09:50Z\",\"verdict\":\"DARK\",\"detail\":\"\",\"peak\":0}}\n\
+             {{\"ts\":\"{ts}\",\"verdict\":\"LIGHT\",\"detail\":\"beam\",\"peak\":142}}\n\
+             {{\"ts\":\"2026-12-17T14:10:01Z\",\"event\":\"baseline\",\"mask_px\":1200}}\n"
+        );
+        std::fs::write(&path, content).unwrap();
+
+        let fresh = read_camwatch_tail(&path, ts_ms + 2_000);
+        assert_eq!(fresh.verdict, "LIGHT");
+        assert_eq!(fresh.detail, "beam");
+        assert_eq!(fresh.peak, 142);
+        assert_eq!(fresh.ts, ts);
+        assert!((fresh.age_s - 2.0).abs() < 1e-6);
+        assert!(!fresh.stale);
+
+        let stale = read_camwatch_tail(&path, ts_ms + 6_500);
+        assert!(stale.stale);
+        assert!((stale.age_s - 6.5).abs() < 1e-6);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn combined_verdict_merges_fresh_cam_and_ignores_stale_or_absent() {
+        let base = LiveTelemetry {
+            usb_allowed: true,
+            usb_connected: true,
+            cube_output_enabled: Some(true),
+            peak_g: 128,
+            ring_draining: Some(true),
+            ..LiveTelemetry::default()
+        };
+
+        // Absent cam keeps existing verdict.
+        let (v, f) = combined_verdict(&base, Some(50));
+        assert_eq!(v, V_CONSUMING);
+        assert!(!f);
+
+        // Fresh LIGHT verdict.
+        let mut with_light = base.clone();
+        with_light.cam = Some(CamTelemetry {
+            verdict: "LIGHT".into(),
+            detail: "beam".into(),
+            peak: 150,
+            ts: "2026-12-17T14:10:00Z".into(),
+            age_s: 1.0,
+            stale: false,
+        });
+        let (v, f) = combined_verdict(&with_light, Some(50));
+        assert_eq!(v, V_CAM_LIGHT);
+        assert!(!f);
+
+        // Fresh DARK verdict warns to check physical arming controls.
+        let mut with_dark = base.clone();
+        with_dark.cam = Some(CamTelemetry {
+            verdict: "DARK".into(),
+            detail: String::new(),
+            peak: 0,
+            ts: "2026-12-17T14:10:00Z".into(),
+            age_s: 1.5,
+            stale: false,
+        });
+        let (v, f) = combined_verdict(&with_dark, Some(50));
+        assert_eq!(v, V_CAM_DARK);
+        assert!(!f);
+
+        // Stale cam falls back to USB-only consuming verdict.
+        let mut with_stale = with_dark.clone();
+        with_stale.cam.as_mut().unwrap().stale = true;
+        with_stale.cam.as_mut().unwrap().age_s = 8.0;
+        let (v, f) = combined_verdict(&with_stale, Some(50));
+        assert_eq!(v, V_CONSUMING);
+        assert!(!f);
     }
 }

@@ -15,6 +15,7 @@ mod usb_output;
 mod walkthrough;
 
 use clap::{Parser, Subcommand};
+use std::path::PathBuf;
 
 #[derive(Parser)]
 #[command(name = "lasercube-control", about = "Safety-first v1 operator console and offline simulator for LaserCube Gen 1 USB")]
@@ -47,6 +48,9 @@ enum Command {
         /// The firewall stays the real boundary: Host/Origin checks do not stop non-browser clients.
         #[arg(long = "allow-host", value_name = "HOST:PORT")]
         allow_host: Vec<String>,
+        /// Optional path to camwatch's `camwatch.jsonl` log to include camera verdicts in `/api/live`.
+        #[arg(long = "camwatch-log", value_name = "PATH")]
+        camwatch_log: Option<PathBuf>,
     },
     /// Guided operator walkthroughs from step files (DRY RUN unless --live; see tools/walkthrough/)
     Walkthrough {
@@ -67,7 +71,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             allow_usb,
             osc_feedback,
             allow_host,
-        } => server::run_server(port, osc_port, allow_usb, &osc_feedback, &allow_host),
+            camwatch_log,
+        } => server::run_server(
+            port,
+            osc_port,
+            allow_usb,
+            &osc_feedback,
+            &allow_host,
+            camwatch_log,
+        ),
         Command::Walkthrough { cmd } => std::process::exit(walkthrough::run_cli(cmd)),
     }
 }
