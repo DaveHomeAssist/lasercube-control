@@ -32,6 +32,8 @@ pub enum EventSource {
     Midi,
     /// Audio-reactive input (cpal).
     Audio,
+    /// Timecode cue stack (MTC or OSC timecode).
+    Timecode,
     /// The engine itself (startup, USB, shutdown).
     Engine,
     /// A safety watchdog (UI heartbeat or burn job).
