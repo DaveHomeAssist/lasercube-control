@@ -3,6 +3,7 @@
 //! See `tools/walkthrough/README.md` for the step file format and how to run one.
 
 pub mod http;
+pub mod pause;
 pub mod prompt;
 pub mod report;
 pub mod runner;
@@ -217,6 +218,25 @@ fn run(a: RunArgs) -> i32 {
     if mode.live && uses_cam && a.camwatch_log.is_none() && a.cam_url.is_none() && !a.no_cam {
         eprintln!("this LIVE walkthrough checks the camera: pass --cam-url <MJPEG stream> or --camwatch-log <camwatch.jsonl> (or --no-cam to log those checks as skipped)");
         return 1;
+    }
+    if mode.hardware || mode.live {
+        let start = a.mode.file.parent().filter(|p| !p.as_os_str().is_empty()).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+        let root = pause::find_root(&start).or_else(|| std::env::current_dir().ok().and_then(|d| pause::find_root(&d)));
+        match root {
+            Some(root) => {
+                let c = pause::check(&root, true);
+                println!("pause check: {}", c.checked.join(", "));
+                for n in &c.notes {
+                    println!("pause check note: {n}");
+                }
+                if c.is_paused() {
+                    eprintln!("{}", c.message());
+                    return 1;
+                }
+                println!("pause check: clear");
+            }
+            None => println!("pause check: no STATUS.md or PAUSED file found above {}; nothing to check", start.display()),
+        }
     }
     if a.port == 8765 {
         eprintln!("--port 8765 is the everyday engine port; walkthroughs run their own server on a spare port");

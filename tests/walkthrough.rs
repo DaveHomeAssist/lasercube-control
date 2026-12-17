@@ -629,3 +629,52 @@ fn dark_at_a_stage_change_shows_the_green_gate_at_once() {
     // A laser_on while already ON only changes cue and cap: no second ARM.
     assert!(tl.contains("already LASER ON: cue 2 at 10%, no re-arm"), "{tl}");
 }
+
+#[test]
+fn paused_project_refuses_hardware_runs_but_not_simulator_dry_runs() {
+    // T68: a PAUSED line in STATUS.md (or a PAUSED file) stops any --hardware or
+    // --live run before a server starts. The simulator dry run still works.
+    let root = evidence("pause-root");
+    std::fs::create_dir_all(root.join("tools/walkthrough")).unwrap();
+    std::fs::write(root.join("STATUS.md"), "PAUSED: cube shut down for the night (test)\n\n# STATUS.md\n").unwrap();
+    let step = root.join("tools/walkthrough/mini-pause.json");
+    std::fs::write(
+        &step,
+        r#"{"name":"mini-pause","title":"Mini pause","allows_live":true,"steps":[
+  {"do":"start_server"},
+  {"do":"finish_pass","text":"mini pause passed"}]}"#,
+    )
+    .unwrap();
+    let ev = root.join("evidence");
+    let run = |extra: &[&str]| {
+        Command::new(BIN)
+            .args(["walkthrough", "run"])
+            .arg(&step)
+            .args(["--port", "18981", "--osc-port", "19981", "--auto-delay-ms", "50", "--evidence"])
+            .arg(&ev)
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+    let o = run(&["--hardware", "--auto-confirm"]);
+    let err = String::from_utf8_lossy(&o.stderr).to_string();
+    assert_eq!(o.status.code(), Some(1), "{err}");
+    assert!(err.contains("REFUSED: the project is PAUSED"), "{err}");
+    assert!(err.contains("local STATUS.md: PAUSED: cube shut down for the night (test)"), "{err}");
+    assert!(!port_answers(18_981));
+    assert!(!ev.join("timeline.txt").exists(), "nothing started");
+    let o = run(&["--live", "--hardware", "--prompter", "terminal"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("PAUSED"));
+    // A local PAUSED file alone also blocks.
+    std::fs::write(root.join("STATUS.md"), "# STATUS.md\nAll clear.\n").unwrap();
+    std::fs::write(root.join("PAUSED"), "fan noise\n").unwrap();
+    let o = run(&["--hardware", "--auto-confirm"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("local PAUSED file: fan noise"));
+    // Simulator dry runs are never blocked.
+    let o = run(&["--auto-confirm"]);
+    assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(!port_answers(18_981));
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -114,6 +114,18 @@ A string that is exactly one template keeps its number type.
 SFX cues: `riser_wobble`, `halftime_groove`, `bass_cannon`, `airhorn_sub`, `arming_riser`,
 `pass_chord`, `pass_chime`, `vinyl_brake`, `reactor_down`, `first_light_drop`, `none`.
 
+## PAUSED guard
+
+Before any `--hardware` or `--live` run the runner looks for a pause flag and refuses to start (exit 1, nothing started, the cube is not touched) if it finds one:
+
+| Source | Paused when |
+|---|---|
+| `STATUS.md` in this checkout | any line begins with `PAUSED` (leading `#`, `*`, `>` or `-` ignored) |
+| `STATUS.md` on `origin/main` | same rule, after `git fetch origin main` (15 s limit; falls back to the last fetched copy and says so) |
+| `PAUSED` file at the repo root | the file exists (its first line is shown) |
+
+The repo root is found by walking up from the step file (then the current folder) to the first folder holding `STATUS.md`, `.git` or `PAUSED`. The refusal quotes every PAUSED line it found. To run again, Dave clears the line in STATUS.md, pushes it to main, and deletes any local `PAUSED` file. Simulator dry runs (no `--hardware`) are never blocked.
+
 ## Evidence report
 
 Every run, dry runs included, ends by writing `report.md` into its evidence folder next to
