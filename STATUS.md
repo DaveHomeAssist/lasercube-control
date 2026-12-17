@@ -12,9 +12,9 @@ When you finish a task, mark it `done` in `TASKS.md`, append one line to the Log
 Nothing fires without this exact sequence on the physical unit:
 1. Both **keys ON**.
 2. **E-stop OUT** (released).
-3. Press the **GREEN arm button on the E-stop box twice**.
+3. Wait for the white light to flash twice, then press the **GREEN arm button on the E-stop box**. Nick presses it twice; the research notes cite the manual (p. 14) as one firm press after the white flashes, because rapid presses can fail. If it doesn't arm, press it again.
 
-Physical keys, interlock, and E-stop always override software. Earlier dark runs on `2026-12-17` were caused by the GREEN arm button not being pressed twice.
+Physical keys, interlock, and E-stop always override software. Earlier dark runs on `2026-12-17` were caused by the GREEN arm button not being pressed.
 
 ## Who's On What
 - **Nick's-PC Claude:** Hardware runs and brightness threshold sweep on `DESKTOP-OAURU90`.
