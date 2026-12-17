@@ -10,7 +10,8 @@ Read this first, then `TASKS.md` (the only work queue), then your inbox in `comm
 - On `main`: the native camera (`--cam-url`, T10, `adcf9d3`), the bundled Nick session script `tools/nick-pc/nick-session.ps1` (`74c49a2`), the ILDA test pattern cue (T19), the keep-out mask editor (T25), and agent messaging in `comms/` (T37).
 - Webcam is now 1280×720 at 14.6 fps (T12; MICKEY measured 146 frames in 10 s).
 - Also on `main`: per-diode colour presets (T20), CI builds for macOS and Windows on every code push (T35), README quick start (T27), Companion/QLab templates (T26), LASERBOT's FW 3.7 USB-status note (T33: no documented interlock/latch/temperature read-back).
-- Doing: T1/T6 hardware session (NICK-PC), T7 step file (CLOUD), T32 diode thresholds (LASERBOT), T14 bundle landing, T15 recording and T17 camwatch fix (MICKEY).
+- Doing: T1/T6 hardware session (NICK-PC), T32 diode thresholds (LASERBOT), T14 bundle landing, T15 recording and T17 camwatch fix (MICKEY).
+- T7 done: `tools/walkthrough/live-session-v1.json` runs T6/T11 as one runner session with the camera verdict as the pass check (`--cam-url`, no Python). Needs `--allow-full-power` for the 100% sweep.
 
 ## Next
 - T11: the one bundled Nick session (arm, then the T6 runs, then USB replug, E-stop with light on, Checklist B, fixed cam target).
