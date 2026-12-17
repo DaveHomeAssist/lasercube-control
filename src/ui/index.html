@@ -227,16 +227,25 @@ const canvas = document.getElementById('scope');
 const ctx = canvas.getContext('2d');
 let state = null;
 
+// The controls mirror the engine (GET /api/state), never their HTML defaults,
+// so a reload or a second tab cannot show a brightness cap the engine is not using.
+let editSeq = 0;     // bumps on every local control edit
+let dragging = null; // id of the range input the pointer is dragging
+
 async function post(url, body) {
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body || {})
   });
+  if (!res.ok) throw new Error(`${url}: ${res.status} ${await res.text()}`);
   return res.json();
 }
 
 async function pushConfig() {
+  // Until the engine state has loaded, never push the HTML defaults over it.
+  if (!state) return;
+  const mySeq = ++editSeq;
   const bound = Number(document.getElementById('bound').value) / 100;
   const ymin = Number(document.getElementById('ymin').value) / 100;
   const bright = Number(document.getElementById('bright').value) / 100;
@@ -249,27 +258,57 @@ async function pushConfig() {
   document.getElementById('yminVal').textContent = ymin.toFixed(2);
   document.getElementById('boundVal').textContent = bound.toFixed(2);
 
-  state = await post('/api/config', {
+  const next = await post('/api/config', {
     pattern,
     pps,
     safety: {
+      // Start from the engine's own values so fields with no control here keep them.
+      ...state.safety,
       brightness_cap: bright,
       x_min: -bound,
       x_max: bound,
       y_min: Math.min(ymin, bound),
       y_max: bound,
-      dwell_guard_enabled: dwell,
-      dwell_radius: 0.015,
-      dwell_max_ms: 10.0,
-      max_pps: 25000
+      dwell_guard_enabled: dwell
     }
   });
+  // A newer edit is already on its way; its response will update the page.
+  if (mySeq !== editSeq) return;
+  state = next;
   render();
 }
 
 ['pattern', 'pps', 'bright', 'ymin', 'bound', 'dwellGuard'].forEach(id => {
   document.getElementById(id).addEventListener('input', pushConfig);
 });
+
+document.querySelectorAll('input[type="range"]').forEach(el => {
+  el.addEventListener('pointerdown', () => { dragging = el.id; });
+});
+['pointerup', 'pointercancel'].forEach(type => {
+  window.addEventListener(type, () => { dragging = null; });
+});
+
+// Show the values the engine is actually applying, after its own clamping.
+function syncControls(s) {
+  const put = (id, value) => {
+    if (id === dragging) return; // don't yank a slider out from under the pointer
+    const el = document.getElementById(id);
+    if (el.type === 'checkbox') el.checked = value;
+    else if (el.value !== String(value)) el.value = String(value);
+  };
+  put('pattern', s.pattern);
+  put('pps', s.pps);
+  put('bright', Math.round(s.safety.brightness_cap * 100));
+  put('ymin', Math.round(s.safety.y_min * 100));
+  put('bound', Math.round(s.safety.x_max * 100));
+  put('dwellGuard', s.safety.dwell_guard_enabled);
+
+  document.getElementById('ppsVal').textContent = s.pps;
+  document.getElementById('brightVal').textContent = Math.round(s.safety.brightness_cap * 100) + '%';
+  document.getElementById('yminVal').textContent = s.safety.y_min.toFixed(2);
+  document.getElementById('boundVal').textContent = s.safety.x_max.toFixed(2);
+}
 
 document.getElementById('btnUnlock').addEventListener('click', async () => {
   const next = !(state && state.unlock_ready);
@@ -312,6 +351,7 @@ function toPx(x, y) {
 function render() {
   if (!state) return;
   const s = state;
+  syncControls(s);
   document.getElementById('modePill').textContent = s.mode.toUpperCase();
   const armPill = document.getElementById('armPill');
   armPill.textContent = s.armed ? 'ARMED' : 'DISARMED';
@@ -378,9 +418,13 @@ function render() {
 }
 
 async function poll() {
+  const seq = editSeq;
   try {
     const res = await fetch('/api/state');
-    state = await res.json();
+    const next = await res.json();
+    // A local edit happened while this request was out; that edit's own response wins.
+    if (seq !== editSeq) return;
+    state = next;
     render();
   } catch (_) {}
 }

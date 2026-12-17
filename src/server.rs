@@ -186,7 +186,7 @@ pub fn run_server(port: u16, allow_usb: bool) -> Result<(), Box<dyn std::error::
             Ok(stream) => {
                 let s = state.clone();
                 std::thread::spawn(move || {
-                    let _ = handle_connection(stream, &s);
+                    let _ = handle_connection(stream, &s, port);
                 });
             }
             Err(e) => log::error!("Accept error: {e}"),
@@ -195,7 +195,80 @@ pub fn run_server(port: u16, allow_usb: bool) -> Result<(), Box<dyn std::error::
     Ok(())
 }
 
-fn handle_connection(mut stream: TcpStream, state: &AppState) -> std::io::Result<()> {
+/// The request headers the API guard needs.
+#[derive(Default)]
+struct RequestHeaders {
+    host: Option<String>,
+    origin: Option<String>,
+    content_type: Option<String>,
+}
+
+/// Decide whether a request may reach the operator API.
+///
+/// Any web page open in the same browser can send requests to 127.0.0.1. Without
+/// this guard, a page on another site could unlock, arm and heartbeat the laser
+/// with plain `text/plain` POSTs (CSRF), and a DNS-rebinding page could do the same
+/// under its own hostname. So every request must name this server in `Host`, and
+/// every POST must also carry this server's `Origin` and a JSON `Content-Type`
+/// (a cross-site page cannot send `application/json` without a CORS preflight,
+/// which this server never approves).
+///
+/// The panic stop (`POST /api/disarm`) is always accepted: stopping output is the
+/// safe direction, and it must never fail on a header detail.
+fn check_request(
+    method: &str,
+    path: &str,
+    headers: &RequestHeaders,
+    port: u16,
+) -> Result<(), (&'static str, &'static str)> {
+    if method == "POST" && path == "/api/disarm" {
+        return Ok(());
+    }
+
+    let local_hosts = [format!("127.0.0.1:{port}"), format!("localhost:{port}")];
+    let host_ok = headers
+        .host
+        .as_deref()
+        .is_some_and(|h| local_hosts.iter().any(|l| l.eq_ignore_ascii_case(h)));
+    if !host_ok {
+        return Err((
+            "403 Forbidden",
+            "Forbidden: the Host header must be 127.0.0.1 or localhost on this port",
+        ));
+    }
+
+    if method == "POST" {
+        let origin_ok = headers.origin.as_deref().is_some_and(|o| {
+            local_hosts
+                .iter()
+                .any(|l| o.eq_ignore_ascii_case(&format!("http://{l}")))
+        });
+        if !origin_ok {
+            return Err((
+                "403 Forbidden",
+                "Forbidden: POST requests must come from this operator UI (Origin)",
+            ));
+        }
+
+        let is_json = headers.content_type.as_deref().is_some_and(|ct| {
+            ct.split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .eq_ignore_ascii_case("application/json")
+        });
+        if !is_json {
+            return Err((
+                "415 Unsupported Media Type",
+                "POST requests must use Content-Type: application/json",
+            ));
+        }
+    }
+
+    Ok(())
+}
+
+fn handle_connection(mut stream: TcpStream, state: &AppState, port: u16) -> std::io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
     let mut reader = BufReader::new(stream.try_clone()?);
 
@@ -211,6 +284,7 @@ fn handle_connection(mut stream: TcpStream, state: &AppState) -> std::io::Result
     let path = parts[1];
 
     let mut content_length = 0usize;
+    let mut headers = RequestHeaders::default();
     loop {
         let mut line = String::new();
         reader.read_line(&mut line)?;
@@ -219,8 +293,15 @@ fn handle_connection(mut stream: TcpStream, state: &AppState) -> std::io::Result
             break;
         }
         if let Some((k, v)) = trimmed.split_once(':') {
+            let v = v.trim();
             if k.eq_ignore_ascii_case("content-length") {
-                content_length = v.trim().parse().unwrap_or(0);
+                content_length = v.parse().unwrap_or(0);
+            } else if k.eq_ignore_ascii_case("host") {
+                headers.host = Some(v.to_string());
+            } else if k.eq_ignore_ascii_case("origin") {
+                headers.origin = Some(v.to_string());
+            } else if k.eq_ignore_ascii_case("content-type") {
+                headers.content_type = Some(v.to_string());
             }
         }
     }
@@ -228,6 +309,15 @@ fn handle_connection(mut stream: TcpStream, state: &AppState) -> std::io::Result
     let mut body = vec![0u8; content_length.min(65536)];
     if !body.is_empty() {
         reader.read_exact(&mut body)?;
+    }
+
+    if let Err((status, reason)) = check_request(method, path, &headers, port) {
+        log::warn!(
+            "Rejected {method} {path} (Host {:?}, Origin {:?}): {reason}",
+            headers.host,
+            headers.origin
+        );
+        return send_response(&mut stream, status, "text/plain; charset=utf-8", reason.as_bytes());
     }
 
     match (method, path) {
@@ -402,4 +492,103 @@ fn send_response(
     stream.write_all(header.as_bytes())?;
     stream.write_all(body)?;
     stream.flush()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PORT: u16 = 8765;
+
+    fn headers(host: Option<&str>, origin: Option<&str>, content_type: Option<&str>) -> RequestHeaders {
+        RequestHeaders {
+            host: host.map(str::to_string),
+            origin: origin.map(str::to_string),
+            content_type: content_type.map(str::to_string),
+        }
+    }
+
+    fn ui_post() -> RequestHeaders {
+        headers(
+            Some("127.0.0.1:8765"),
+            Some("http://127.0.0.1:8765"),
+            Some("application/json"),
+        )
+    }
+
+    #[test]
+    fn operator_ui_posts_are_allowed() {
+        for path in ["/api/config", "/api/unlock", "/api/arm", "/api/heartbeat", "/api/usb/connect"] {
+            assert!(check_request("POST", path, &ui_post(), PORT).is_ok(), "{path}");
+        }
+        let localhost = headers(
+            Some("localhost:8765"),
+            Some("http://localhost:8765"),
+            Some("application/json; charset=utf-8"),
+        );
+        assert!(check_request("POST", "/api/arm", &localhost, PORT).is_ok());
+    }
+
+    #[test]
+    fn cross_site_posts_are_rejected() {
+        let other_site = headers(
+            Some("127.0.0.1:8765"),
+            Some("https://example.com"),
+            Some("text/plain"),
+        );
+        for path in ["/api/config", "/api/unlock", "/api/arm", "/api/heartbeat"] {
+            let err = check_request("POST", path, &other_site, PORT).unwrap_err();
+            assert_eq!(err.0, "403 Forbidden", "{path}");
+        }
+        let null_origin = headers(Some("127.0.0.1:8765"), Some("null"), Some("application/json"));
+        assert!(check_request("POST", "/api/arm", &null_origin, PORT).is_err());
+    }
+
+    #[test]
+    fn posts_without_origin_are_rejected() {
+        let no_origin = headers(Some("127.0.0.1:8765"), None, Some("application/json"));
+        assert_eq!(
+            check_request("POST", "/api/unlock", &no_origin, PORT).unwrap_err().0,
+            "403 Forbidden"
+        );
+    }
+
+    #[test]
+    fn non_json_posts_are_rejected() {
+        let form = headers(
+            Some("127.0.0.1:8765"),
+            Some("http://127.0.0.1:8765"),
+            Some("text/plain;charset=UTF-8"),
+        );
+        assert_eq!(
+            check_request("POST", "/api/arm", &form, PORT).unwrap_err().0,
+            "415 Unsupported Media Type"
+        );
+        let missing = headers(Some("127.0.0.1:8765"), Some("http://127.0.0.1:8765"), None);
+        assert!(check_request("POST", "/api/arm", &missing, PORT).is_err());
+    }
+
+    #[test]
+    fn dns_rebinding_hosts_are_rejected() {
+        let rebound = headers(Some("evil.example:8765"), None, None);
+        assert!(check_request("GET", "/api/state", &rebound, PORT).is_err());
+        assert!(check_request("GET", "/", &rebound, PORT).is_err());
+        let wrong_port = headers(Some("127.0.0.1:9999"), None, None);
+        assert!(check_request("GET", "/api/state", &wrong_port, PORT).is_err());
+        assert!(check_request("GET", "/api/state", &RequestHeaders::default(), PORT).is_err());
+    }
+
+    #[test]
+    fn same_host_gets_are_allowed_without_origin() {
+        let get = headers(Some("127.0.0.1:8765"), None, None);
+        assert!(check_request("GET", "/", &get, PORT).is_ok());
+        assert!(check_request("GET", "/api/state", &get, PORT).is_ok());
+    }
+
+    #[test]
+    fn panic_stop_is_always_accepted() {
+        let anything = headers(Some("evil.example"), Some("https://example.com"), Some("text/plain"));
+        assert!(check_request("POST", "/api/disarm", &anything, PORT).is_ok());
+        assert!(check_request("POST", "/api/disarm", &RequestHeaders::default(), PORT).is_ok());
+    }
 }
