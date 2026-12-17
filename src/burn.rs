@@ -28,6 +28,14 @@ pub enum BurnStatus {
     Aborted,
 }
 
+/// T64: framing used to be 5% *of the dimmer* (6/255 at 50%), too dim to see.
+/// It is now an absolute level: 12% of full output (31/255 green), above the
+/// lowest level the camera saw lit in the 12-17 sweep (26/255), and still
+/// capped by the master dimmer, so it is never brighter than Show output.
+pub const FRAMING_LEVEL_DEFAULT: f32 = 0.12;
+pub const FRAMING_LEVEL_MIN: f32 = 0.04;
+pub const FRAMING_LEVEL_MAX: f32 = 0.15;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct BurnConfig {
     pub spectrum: BeamSpectrum,
@@ -35,6 +43,8 @@ pub struct BurnConfig {
     pub passes: u32,
     pub cooldown_secs: f32,
     pub max_job_secs: f32,
+    /// Framing outline level as an absolute fraction of full output (T64),
+    /// never brighter than the master dimmer.
     pub framing_power_cap: f32,
 }
 
@@ -46,7 +56,7 @@ impl Default for BurnConfig {
             passes: 1,
             cooldown_secs: 3.0,
             max_job_secs: 60.0,
-            framing_power_cap: 0.05,
+            framing_power_cap: FRAMING_LEVEL_DEFAULT,
         }
     }
 }
@@ -57,7 +67,7 @@ impl BurnConfig {
         self.passes = self.passes.clamp(1, 20);
         self.cooldown_secs = self.cooldown_secs.clamp(0.5, 60.0);
         self.max_job_secs = self.max_job_secs.clamp(5.0, 300.0);
-        self.framing_power_cap = self.framing_power_cap.clamp(0.01, 0.10);
+        self.framing_power_cap = self.framing_power_cap.clamp(FRAMING_LEVEL_MIN, FRAMING_LEVEL_MAX);
         self
     }
 }

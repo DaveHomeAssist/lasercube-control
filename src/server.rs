@@ -730,7 +730,7 @@ impl AppState {
             Src::Pattern(kind, phase) => generate_pattern(kind, phase),
             Src::Clip(clip, elapsed) => clip.frame_at(elapsed),
             Src::Framing(polylines, cap) => compute_bounds(&polylines)
-                .map(|b| build_framing_preview(b, cap))
+                .map(|b| build_framing_preview(b, cap, self.safety.brightness_cap()))
                 .unwrap_or_else(|| vec![LaserPoint::blanked(0.0, 0.0)]),
             Src::BurnJob => self.burn_job().as_ref().clone(),
             Src::Blank => vec![LaserPoint::blanked(0.0, 0.0)],
@@ -917,6 +917,8 @@ struct StateResponse {
     frame_build_us: FrameBuildTiming,
     usb_auto_reconnect: bool,
     usb_reconnect_pending: bool,
+    /// T64: the green byte the Burn framing outline sends at the current dimmer.
+    framing_green_byte: u8,
     events_rev: u64,
     last_event: Option<String>,
     cues: Vec<CuePad>,
@@ -1688,6 +1690,14 @@ fn spawn_osc_feedback(state: Arc<AppState>, targets: Vec<SocketAddr>) {
     });
 }
 
+/// Green byte on the wire for the framing outline: `min(level, dimmer)` of full
+/// output, rounded like `laser-dac`'s 16 -> 8 bit conversion (T64).
+pub fn framing_green_byte(level: f32, dimmer: f32) -> u8 {
+    let level = level.clamp(crate::burn::FRAMING_LEVEL_MIN, crate::burn::FRAMING_LEVEL_MAX);
+    let v = (level.min(dimmer.clamp(0.0, 1.0)) * 65535.0).round() as u32;
+    ((v * 255 + 32767) / 65535) as u8
+}
+
 fn build_state_response(state: &AppState) -> StateResponse {
     let t0 = Instant::now();
     let (mut raw, pps) = state.current_raw_frame();
@@ -1746,6 +1756,10 @@ fn build_state_response(state: &AppState) -> StateResponse {
         osc_listening: inner.osc_listening,
         osc_error: inner.osc_error.clone(),
         osc_dropped: state.osc_dropped.load(Ordering::Relaxed),
+        framing_green_byte: framing_green_byte(
+            inner.burn.config.framing_power_cap,
+            state.safety.brightness_cap(),
+        ),
         usb_auto_reconnect: state.usb_auto_reconnect.load(Ordering::SeqCst),
         usb_reconnect_pending: state.reconnect.lock().unwrap().pending(),
         frame_build_us: FrameBuildTiming {
@@ -2366,5 +2380,33 @@ mod tests {
         assert!(worst <= WATCHDOG_SPEC, "worst-case trip {worst:?} after the last heartbeat sent");
         // ...and 4 heartbeats can still be lost without a false blackout.
         assert!(WATCHDOG_TIMEOUT > HEARTBEAT_INTERVAL * 4);
+    }
+    #[test]
+    fn framing_outline_is_visible_on_the_wire_and_never_above_the_dimmer() {
+        // T64: Nick's run sent green 6/255 (5% framing x 50% dimmer).
+        use laser_dac::protocols::lasercube_usb::Sample;
+        let peak_green = |dimmer: f32| -> u8 {
+            let state = AppState::new(false, 0);
+            state.safety.set_dimmer(dimmer);
+            state.set_operator_mode_by(EventSource::Ui, OperatorMode::Burn);
+            {
+                let mut inner = state.inner.lock().unwrap();
+                inner.burn.gate_confirmed = true;
+                inner.burn.start_framing().unwrap();
+            }
+            state.safety.set_output_state(OutputState::LaserOn);
+            let (mut raw, pps) = state.current_raw_frame();
+            SafetyFilter::new(state.safety.clone()).apply(&mut raw, pps);
+            raw.iter().map(|p| Sample::from(p).to_bytes()[1]).max().unwrap()
+        };
+        assert!(peak_green(0.5) >= 26, "framing at 50% dimmer = {}", peak_green(0.5));
+        assert_eq!(peak_green(0.5), 31);
+        // At or below the framing level the dimmer wins: same byte as Show at that dimmer.
+        assert_eq!(peak_green(0.10), 26);
+        assert_eq!(peak_green(0.05), 13);
+        assert_eq!(peak_green(0.0), 0);
+        for d in [0.0, 0.05, 0.10, 0.12, 0.5, 1.0] {
+            assert_eq!(framing_green_byte(0.12, d), peak_green(d), "dimmer {d}");
+        }
     }
 }

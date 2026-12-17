@@ -133,8 +133,14 @@ pub fn compute_bounds(polylines: &[Polyline]) -> Option<Bounds> {
 }
 
 /// Build a low-power Framing Preview rectangle around `bounds`.
-pub fn build_framing_preview(bounds: Bounds, intensity_cap: f32) -> Vec<LaserPoint> {
-    let inten = (intensity_cap.clamp(0.01, 0.10) * 65535.0) as u16;
+/// Green framing outline at an absolute `level` of full output (T64). The
+/// safety filter multiplies every lit point by the master `dimmer`, so the
+/// points carry `level / dimmer` and come out at `min(level, dimmer)`: visible,
+/// never brighter than the dimmer, and dark when the dimmer is 0.
+pub fn build_framing_preview(bounds: Bounds, level: f32, dimmer: f32) -> Vec<LaserPoint> {
+    let level = level.clamp(crate::burn::FRAMING_LEVEL_MIN, crate::burn::FRAMING_LEVEL_MAX);
+    let rel = if dimmer > 0.0 { (level / dimmer).min(1.0) } else { 0.0 };
+    let inten = (rel * 65535.0).round() as u16;
     let corners = [
         (bounds.x_min, bounds.y_max),
         (bounds.x_max, bounds.y_max),
@@ -366,8 +372,12 @@ mod tests {
         assert_eq!(pls.len(), 1);
         let bounds = compute_bounds(&pls).unwrap();
         assert!((bounds.x_max - 0.4).abs() < 1e-3);
-        let preview = build_framing_preview(bounds, 0.05);
-        assert!(preview.iter().all(|p| p.intensity <= 3300));
+        // 12% framing under a 50% dimmer: points carry 24% so the output is 12%.
+        let preview = build_framing_preview(bounds, 0.12, 0.5);
+        assert!(preview.iter().all(|p| p.intensity == (0.24f32 * 65535.0).round() as u16));
+        // Under a 10% dimmer it can't exceed the dimmer.
+        assert!(build_framing_preview(bounds, 0.12, 0.10).iter().all(|p| p.intensity == 65535));
+        assert!(build_framing_preview(bounds, 0.12, 0.0).iter().all(|p| p.intensity == 0));
 
         let burn_pts = resample_constant_velocity(&pls, 5000, 0.5, true);
         assert!(burn_pts.iter().filter(|p| p.intensity > 0).all(|p| p.r == 0 && p.g == 0 && p.b == 65535));
