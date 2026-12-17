@@ -305,7 +305,9 @@ pub fn hatch_fill(polylines: &[Polyline], spacing: f32, angle_deg: f32) -> Vec<P
             .collect();
         xs.sort_by(|a, b| a.total_cmp(b));
         let mut spans: Vec<(f32, f32)> = xs
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .filter(|c| c[1] - c[0] > 1e-6)
             .map(|c| (c[0], c[1]))
             .collect();
