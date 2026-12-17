@@ -7,7 +7,8 @@ Read this first, then `TASKS.md` (the only work queue), then your inbox in `comm
 **Pause rule:** if this file ever starts with `PAUSED`, NICK-PC blacks out at once, stops every run and pop-up in progress, and shows Nick the pop-up text in the `PAUSE` row of `TASKS.md` (neutral buttons, no red). Nothing resumes until that row is `done`.
 
 ## Now
-- 14:48:26 UTC: NICK-PC's live T6/T11 session. The recording shows our software lighting the cube at every sweep step down to 10% (the white tower behind the cube glows green), plus colour balance, the feature pass and the re-latch probes (per-step numbers in T1/T6). camwatch's own verdicts are still unreliable (status LEDs), T17 is fixing that. The pause above applies after the session.
+- Hardware session done (T1, T2, T6, T11, T13): run 1 14:47-14:52 and run 2 15:00-15:06 UTC. Every step sent lit data and the cube consumed it; the cam shows light down to 10% green. Report: `docs/verification/2026-12-17-nick-session/`. Nick turned the keys OFF at 15:06:06 and saw the PAUSE pop-up.
+- Found in the session: T63 watchdog worst case ~1.76 s vs the 1.5 s spec (P0), T64 burn framing too dim to see, T65 `/api/live` stale after blackout.
 - First light passed 2026-12-17 at 14:10 UTC: our server on Nick's PC (`:8766`, USB) lit the cube at 30/50/100%.
 - Arming order: keys ON → E-stop OUT → wait for the white light to flash twice → GREEN once (again if it doesn't arm). Nothing fires without it.
 - On `main`: the native camera (`--cam-url`, T10, `adcf9d3`), the bundled Nick session script `tools/nick-pc/nick-session.ps1` (`74c49a2`), the ILDA test pattern cue (T19), the keep-out mask editor (T25), and agent messaging in `comms/` (T37).
