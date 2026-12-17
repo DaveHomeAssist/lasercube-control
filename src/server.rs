@@ -30,7 +30,21 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const INDEX_HTML: &str = include_str!("ui/index.html");
-const WATCHDOG_TIMEOUT: Duration = Duration::from_millis(1500);
+/// Spec: the beam goes out within 1.5 s of the last heartbeat the UI sent.
+pub const WATCHDOG_SPEC: Duration = Duration::from_millis(1500);
+/// The UI's heartbeat period (`setInterval(..., 250)` in `ui/index.html`).
+pub const HEARTBEAT_INTERVAL: Duration = Duration::from_millis(250);
+/// T63: the engine can only see heartbeats it received, and the last one the UI
+/// sent may be a whole interval before the UI went silent. Trip early enough
+/// that even then, plus one watchdog poll and a little margin, the blackout
+/// lands inside the spec: 1500 - 250 - 10 - 10 = 1230 ms after the last
+/// heartbeat received (4 heartbeats can still be lost).
+const WATCHDOG_TIMEOUT: Duration = Duration::from_millis(
+    WATCHDOG_SPEC.as_millis() as u64
+        - HEARTBEAT_INTERVAL.as_millis() as u64
+        - WATCHDOG_POLL.as_millis() as u64
+        - 10,
+);
 const FEEDER_TICK: Duration = Duration::from_millis(16);
 /// T45: building one frame (pattern / clip / framing / cached burn job) plus the
 /// safety filter must fit in a quarter of a feeder tick, leaving the rest for USB.
@@ -342,8 +356,14 @@ impl AppState {
             // Atomic disarm first: the SafetyFilter blanks from this instant,
             // whatever happens to the locks below.
             self.safety.disarm();
-            log::warn!("UI heartbeat watchdog expired (>1500ms) — auto-blackout");
-            self.blackout_by(EventSource::Watchdog, Some("Watchdog timeout (>1500ms without UI heartbeat)"));
+            log::warn!("UI heartbeat watchdog expired (>{}ms) — auto-blackout", WATCHDOG_TIMEOUT.as_millis());
+            self.blackout_by(
+                EventSource::Watchdog,
+                Some(&format!(
+                    "Watchdog timeout (>{} ms without UI heartbeat; spec 1.5 s)",
+                    WATCHDOG_TIMEOUT.as_millis()
+                )),
+            );
             return true;
         }
         false
@@ -1863,8 +1883,8 @@ mod tests {
 
     /// Gate 3 gap: with a slow burn running, `/api/state` held `inner` while it
     /// built a 385k-point frame and the watchdog disarmed at 2.06 s. Hold
-    /// `inner` (and then `usb`) for 3 s and require the disarm inside 1.5 s
-    /// plus one poll.
+    /// `inner` (and then `usb`) for 3 s and require the disarm at the
+    /// watchdog timeout plus one poll.
     #[test]
     fn heartbeat_watchdog_holds_1500ms_while_locks_are_held() {
         for hog_usb in [false, true] {
@@ -2321,5 +2341,28 @@ mod tests {
             assert!(best <= FRAME_BUILD_BUDGET, "cue {id} took {best:?} (> {FRAME_BUILD_BUDGET:?})");
         }
         eprintln!("frame build budget: {}", report.join(", "));
+    }
+    #[test]
+    fn watchdog_worst_case_trip_is_within_spec_of_the_last_heartbeat_sent() {
+        // T63: Nick's session measured 1.51 s after heartbeats stopped, and the
+        // last heartbeat may have been sent a full interval before that.
+        const { assert!(WATCHDOG_TIMEOUT.as_millis() + HEARTBEAT_INTERVAL.as_millis() + WATCHDOG_POLL.as_millis() < WATCHDOG_SPEC.as_millis()) };
+        let mut worst = Duration::ZERO;
+        for _ in 0..3 {
+            let state = AppState::new(false, 0);
+            go_live(&state);
+            // The UI "sent" its last heartbeat one interval before this one arrived.
+            let sent = Instant::now() - HEARTBEAT_INTERVAL;
+            state.touch_heartbeat();
+            spawn_watchdog(state.clone());
+            while state.safety.is_armed() && sent.elapsed() < Duration::from_secs(3) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert!(!state.safety.is_armed(), "never disarmed");
+            worst = worst.max(sent.elapsed());
+        }
+        assert!(worst <= WATCHDOG_SPEC, "worst-case trip {worst:?} after the last heartbeat sent");
+        // ...and 4 heartbeats can still be lost without a false blackout.
+        assert!(WATCHDOG_TIMEOUT > HEARTBEAT_INTERVAL * 4);
     }
 }
