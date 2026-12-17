@@ -30,6 +30,9 @@ use std::time::{Duration, Instant};
 const INDEX_HTML: &str = include_str!("ui/index.html");
 const WATCHDOG_TIMEOUT: Duration = Duration::from_millis(1500);
 const FEEDER_TICK: Duration = Duration::from_millis(16);
+/// T45: building one frame (pattern / clip / framing / cached burn job) plus the
+/// safety filter must fit in a quarter of a feeder tick, leaving the rest for USB.
+pub const FRAME_BUILD_BUDGET: Duration = Duration::from_millis(4);
 const WATCHDOG_POLL: Duration = Duration::from_millis(10);
 /// The UI only needs a picture of the stream, not every point of a long burn job.
 const MAX_PREVIEW_POINTS: usize = 8_000;
@@ -65,6 +68,9 @@ pub struct AppState {
     pub osc_feedback: Mutex<Vec<String>>,
     /// OSC commands dropped by the rate limiter (T44). Blackout is never dropped.
     pub osc_dropped: AtomicU64,
+    /// Feeder frame build time in microseconds: last and worst since start (T45).
+    pub frame_build_us_last: AtomicU64,
+    pub frame_build_us_max: AtomicU64,
     /// Monotonic clock origin for `heartbeat_ms`.
     epoch: Instant,
     /// Last UI heartbeat, in ms since `epoch`. Atomic so the safety watchdog
@@ -162,6 +168,8 @@ impl AppState {
             config_trail: Mutex::new(None),
             osc_feedback: Mutex::new(Vec::new()),
             osc_dropped: AtomicU64::new(0),
+            frame_build_us_last: AtomicU64::new(0),
+            frame_build_us_max: AtomicU64::new(0),
             epoch: now,
             heartbeat_ms: AtomicU64::new(0),
         })
@@ -698,7 +706,9 @@ impl AppState {
 
         // 5. Output.
         if self.allow_usb {
+            let t0 = Instant::now();
             let (pts, _) = self.current_raw_frame();
+            self.record_frame_build(t0.elapsed());
             let usb = self.usb.lock().unwrap();
             if usb.status().connected {
                 if self.safety.is_laser_on() {
@@ -708,6 +718,15 @@ impl AppState {
                 }
             }
         }
+    }
+}
+
+impl AppState {
+    /// Record one frame build time for `/api/state` (T45).
+    pub fn record_frame_build(&self, took: Duration) {
+        let us = took.as_micros().min(u64::MAX as u128) as u64;
+        self.frame_build_us_last.store(us, Ordering::Relaxed);
+        self.frame_build_us_max.fetch_max(us, Ordering::Relaxed);
     }
 }
 
@@ -740,6 +759,13 @@ struct PreviewPoint {
 }
 
 #[derive(Serialize)]
+struct FrameBuildTiming {
+    last: u64,
+    max: u64,
+    budget: u64,
+}
+
+#[derive(Serialize)]
 struct StateResponse {
     mode: &'static str,
     op_mode: OperatorMode,
@@ -754,6 +780,7 @@ struct StateResponse {
     osc_error: Option<String>,
     osc_feedback: Vec<String>,
     osc_dropped: u64,
+    frame_build_us: FrameBuildTiming,
     events_rev: u64,
     last_event: Option<String>,
     cues: Vec<CuePad>,
@@ -1519,9 +1546,14 @@ fn spawn_osc_feedback(state: Arc<AppState>, targets: Vec<SocketAddr>) {
 }
 
 fn build_state_response(state: &AppState) -> StateResponse {
+    let t0 = Instant::now();
     let (mut raw, pps) = state.current_raw_frame();
     let mut filter = SafetyFilter::new(state.safety.clone());
     filter.apply(&mut raw, pps);
+    // The simulator has no feeder output step, so time the preview build there.
+    if !state.allow_usb {
+        state.record_frame_build(t0.elapsed());
+    }
 
     let point_count = raw.len().max(1);
     let est_fps = pps as f32 / point_count as f32;
@@ -1571,6 +1603,11 @@ fn build_state_response(state: &AppState) -> StateResponse {
         osc_listening: inner.osc_listening,
         osc_error: inner.osc_error.clone(),
         osc_dropped: state.osc_dropped.load(Ordering::Relaxed),
+        frame_build_us: FrameBuildTiming {
+            last: state.frame_build_us_last.load(Ordering::Relaxed),
+            max: state.frame_build_us_max.load(Ordering::Relaxed),
+            budget: FRAME_BUILD_BUDGET.as_micros() as u64,
+        },
         osc_feedback,
         events_rev,
         last_event: inner.last_event.clone(),
@@ -2136,5 +2173,30 @@ mod tests {
         assert!((live["color_balance"]["g"]["min"].as_f64().unwrap() - 0.15).abs() < 1e-5);
         assert!((live["color_balance"]["g"]["gamma"].as_f64().unwrap() - 1.20).abs() < 1e-5);
         assert!(live.get("cam").is_none(), "cam must be absent when --camwatch-log is unset");
+    }
+    #[test]
+    fn every_built_in_cue_builds_within_the_frame_budget() {
+        // T45: frame build + safety filter, best of 15 runs per cue so a busy CI
+        // box doesn't fail it; a real regression is slow on every run.
+        let state = AppState::new(false, 0);
+        state.safety.set_output_state(OutputState::LaserOn);
+        let ids: Vec<usize> = state.inner.lock().unwrap().cues.iter().map(|c| c.id).collect();
+        let mut report = Vec::new();
+        for id in ids {
+            state.trigger_cue_by(EventSource::Ui, id);
+            let mut best = Duration::MAX;
+            let mut points = 0;
+            for _ in 0..15 {
+                let t0 = Instant::now();
+                let (mut raw, pps) = state.current_raw_frame();
+                let mut filter = SafetyFilter::new(state.safety.clone());
+                filter.apply(&mut raw, pps);
+                best = best.min(t0.elapsed());
+                points = raw.len();
+            }
+            report.push(format!("cue {id}: {points} pts {} us", best.as_micros()));
+            assert!(best <= FRAME_BUILD_BUDGET, "cue {id} took {best:?} (> {FRAME_BUILD_BUDGET:?})");
+        }
+        eprintln!("frame build budget: {}", report.join(", "));
     }
 }
