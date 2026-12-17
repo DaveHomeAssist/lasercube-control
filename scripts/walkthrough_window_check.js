@@ -51,7 +51,7 @@ async function shot(page, name) {
 }
 
 (async () => {
-  const browser = await chromium.launch();
+  const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
 
   // ---- Run 1: YES through first light, then Space = BLACKOUT while LASER ON ----

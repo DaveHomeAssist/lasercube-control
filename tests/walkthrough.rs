@@ -204,7 +204,48 @@ fn view(win: u16) -> Option<serde_json::Value> {
     http(win, "GET", "/view", None, "").and_then(|(_, b)| serde_json::from_str(&b).ok())
 }
 
-fn spawn_window_run(name: &str, port: u16, win: u16, extra: &[&str]) -> (Child, PathBuf) {
+/// A window-prompter run that cleans up after itself. If a test panics mid-run,
+/// Drop kills the runner and its simulator server, so one failure can't leave
+/// servers on the fixed test ports and fail every later run ("port already
+/// answering").
+struct Run {
+    child: Child,
+    ev: PathBuf,
+}
+
+impl std::ops::Deref for Run {
+    type Target = Child;
+    fn deref(&self) -> &Child {
+        &self.child
+    }
+}
+
+impl std::ops::DerefMut for Run {
+    fn deref_mut(&mut self) -> &mut Child {
+        &mut self.child
+    }
+}
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        if matches!(self.child.try_wait(), Ok(None)) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+        // Only after a failed test: the server PID may be orphaned. (On a normal
+        // finish the runner has already stopped it, and its PID may be reused.)
+        if std::thread::panicking() {
+            let tl = std::fs::read_to_string(self.ev.join("timeline.txt")).unwrap_or_default();
+            if let Some(pid) = tl.split("server PID ").nth(1).and_then(|r| r.split_whitespace().next()) {
+                if pid.chars().all(|c| c.is_ascii_digit()) {
+                    let _ = Command::new("kill").arg(pid).status();
+                }
+            }
+        }
+    }
+}
+
+fn spawn_window_run(name: &str, port: u16, win: u16, extra: &[&str]) -> (Run, PathBuf) {
     let ev = evidence(&format!("win{port}"));
     let child = Command::new(BIN)
         .args(["walkthrough", "run"])
@@ -218,7 +259,7 @@ fn spawn_window_run(name: &str, port: u16, win: u16, extra: &[&str]) -> (Child, 
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
-    (child, ev)
+    (Run { child, ev: ev.clone() }, ev)
 }
 
 /// Wait for prompt number `n` to be on screen; returns its seq and view.
