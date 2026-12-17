@@ -263,12 +263,19 @@ fn window_blackout_stops_the_run() {
 fn window_timeout_counts_as_no() {
     let (port, win) = (18_871, 18_872);
     let (mut c, ev) = spawn_window_run("checklist-a-step5-unplug.json", port, win, &["--answer-timeout-sec", "2"]);
-    wait_prompt(win, 1);
+    // Prompts while the software is DISARMED wait for the operator (no timeout): wait past 2 s, then answer.
+    let (seq, _) = wait_prompt(win, 1);
+    std::thread::sleep(Duration::from_millis(3000));
+    answer_yes(win, seq);
+    let (seq, _) = wait_prompt(win, 2);
+    answer_yes(win, seq);
+    wait_prompt(win, 3); // engine is LASER ON here: the timeout applies
     // Nobody answers. After 2 s the run stops; the closing prompt also times out.
     assert_eq!(wait_exit(&mut c, 20), 2);
     let r = result_of(&ev);
-    assert_eq!(r["reason"], "Stopped: keys/E-stop not in safe state at start");
+    assert!(r["reason"].as_str().unwrap_or("").starts_with("Stopped:"), "{r}");
     let tl = std::fs::read_to_string(ev.join("timeline.txt")).unwrap();
+    assert!(tl.contains("(no answer timeout: the software is DISARMED"), "{tl}");
     assert!(tl.contains("TIMEOUT (treated as No)"), "{tl}");
 }
 

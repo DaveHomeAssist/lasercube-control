@@ -131,13 +131,14 @@ impl Prompter for WindowPrompter {
         s.answer = None;
         Ok(())
     }
-    fn poll(&mut self) -> Option<bool> {
+    fn poll(&mut self) -> Option<super::prompt::Answer> {
         let mut s = self.shared.lock().unwrap();
         let a = s.answer.take();
         if a.is_some() {
             s.view = None;
         }
-        a
+        // No third button in the window yet: walkthroughs with find_light refuse --prompter window.
+        a.map(|yes| if yes { super::prompt::Answer::Yes } else { super::prompt::Answer::No })
     }
     fn cancel(&mut self) {
         let mut s = self.shared.lock().unwrap();
@@ -327,7 +328,7 @@ mod tests {
         assert_eq!(post(p, &origin, &format!(r#"{{"seq":{},"yes":true}}"#, seq + 5)), 409);
         assert_eq!(w.poll(), None);
         assert_eq!(post(p, &origin, &format!(r#"{{"seq":{seq},"yes":true}}"#)), 200);
-        assert_eq!(w.poll(), Some(true));
+        assert_eq!(w.poll(), Some(super::super::prompt::Answer::Yes));
         assert!(!w.aborted());
     }
 
@@ -341,7 +342,7 @@ mod tests {
         assert!(w.aborted());
         w.begin(&view()).unwrap();
         assert_eq!(post(p, &origin, r#"{"seq":999,"yes":false}"#), 200);
-        assert_eq!(w.poll(), Some(false));
+        assert_eq!(w.poll(), Some(super::super::prompt::Answer::No));
     }
 
     #[test]

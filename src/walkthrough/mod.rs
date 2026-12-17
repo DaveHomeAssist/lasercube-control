@@ -63,6 +63,9 @@ pub struct RunArgs {
     /// With --auto-confirm: answer No at this pop-up number (tests the stop path)
     #[arg(long)]
     pub auto_no_at: Option<usize>,
+    /// With --auto-confirm: answer "I DON'T SEE ANYTHING" at these pop-up numbers (find_light only), e.g. 6,7
+    #[arg(long, value_delimiter = ',')]
+    pub auto_unseen_at: Vec<usize>,
     /// With --auto-confirm: how long each auto answer waits (heartbeats keep running)
     #[arg(long, default_value_t = 600)]
     pub auto_delay_ms: u64,
@@ -82,6 +85,12 @@ pub struct RunArgs {
     /// Folder of the SFX WAV files (see ask.ps1 for names)
     #[arg(long)]
     pub sfx_dir: Option<PathBuf>,
+    /// Webcam script (tools/webcam-check/Test-Webcam.ps1): `capture` steps save a frame with it into the evidence folder
+    #[arg(long)]
+    pub camera_script: Option<PathBuf>,
+    /// Fixed exposure for the camera frames, in ms (keeps laser lines from blowing out)
+    #[arg(long)]
+    pub camera_exposure_ms: Option<f64>,
     #[arg(long)]
     pub mute_sfx: bool,
     /// Port for the --prompter window page (0 = any free port)
@@ -156,8 +165,13 @@ fn run(a: RunArgs) -> i32 {
             return 1;
         }
     };
-    if a.auto_no_at.is_some() && !mode.auto {
-        eprintln!("--auto-no-at needs --auto-confirm");
+    if (a.auto_no_at.is_some() || !a.auto_unseen_at.is_empty()) && !mode.auto {
+        eprintln!("--auto-no-at / --auto-unseen-at need --auto-confirm");
+        return 1;
+    }
+    let has_find_light = wt.steps.iter().any(|s| matches!(s.op, spec::Op::FindLight { .. }));
+    if has_find_light && !mode.auto && matches!(a.prompter, Some(PromptKind::Window)) {
+        eprintln!("this walkthrough uses find_light (an \"I DON'T SEE ANYTHING\" answer), which the window prompter does not offer yet; use --prompter popup or terminal");
         return 1;
     }
     if a.port == 8765 {
@@ -175,7 +189,7 @@ fn run(a: RunArgs) -> i32 {
     let evidence = a.evidence.clone().unwrap_or_else(|| runner::default_evidence(&cwd, &wt.name, mode));
     let file_dir = a.mode.file.parent().map(PathBuf::from).unwrap_or_default();
     let prompter: Box<dyn Prompter> = if mode.auto {
-        Box::new(AutoPrompter::new(Duration::from_millis(a.auto_delay_ms), a.auto_no_at))
+        Box::new(AutoPrompter::new(Duration::from_millis(a.auto_delay_ms), a.auto_no_at, a.auto_unseen_at.clone()))
     } else {
         let kind = a.prompter.unwrap_or(if cfg!(windows) { PromptKind::Popup } else { PromptKind::Terminal });
         match kind {
@@ -223,6 +237,8 @@ fn run(a: RunArgs) -> i32 {
         server_bin,
         answer_timeout: Duration::from_secs(a.answer_timeout_sec),
         evidence,
+        camera_script: a.camera_script.clone(),
+        camera_exposure_ms: a.camera_exposure_ms,
     };
     let runner = match Runner::new(wt, settings, prompter) {
         Ok(r) => r,

@@ -37,6 +37,23 @@ pub struct PromptView {
     pub cue: String,
     /// Header + text + answer hint, ready for a MessageBox or a terminal.
     pub body: String,
+    /// Label of a third answer, offered only by `find_light` prompts.
+    pub third: Option<String>,
+}
+
+/// The third answer `find_light` prompts offer.
+pub const UNSEEN_LABEL: &str = "I DON'T SEE ANYTHING";
+
+impl PromptView {
+    /// Offer the "I don't see anything" answer and say so in the plain-text body.
+    pub fn with_unseen(mut self) -> Self {
+        self.body = self.body.replace(
+            "YES = done / yes.     NO = STOP (instant blackout).",
+            "YES = I see laser light.\nI DON'T SEE ANYTHING = nothing yet (the next try is brighter).\nNO = STOP (instant blackout).",
+        );
+        self.third = Some(UNSEEN_LABEL.to_string());
+        self
+    }
 }
 
 pub fn keys_label(k: Keys) -> &'static str {
@@ -190,6 +207,7 @@ pub fn build(i: &ViewInput) -> PromptView {
         ok_only: i.ok_only,
         cue: i.cue.to_string(),
         body,
+        third: None,
     }
 }
 

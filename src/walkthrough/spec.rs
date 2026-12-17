@@ -193,9 +193,26 @@ pub enum Op {
         cap: f64,
         #[serde(default = "one")]
         cue_id: usize,
+        /// Use the brightness `find_light` settled on instead of `cap` (`cap` is the
+        /// fallback if no find_light ran). Never above the file's cap limit.
+        #[serde(default)]
+        use_found: bool,
     },
     /// ARM -> LASER ON without expecting success (used to prove a refusal).
     TryLaserOn {},
+    /// With the laser already ON: ask "do you see ANY light?" at each brightness in
+    /// `ladder` (ascending). YES settles the brightness and moves on. "I DON'T SEE
+    /// ANYTHING" raises the software cap to the next rung and asks again. NO, a
+    /// timeout, or no light at the last rung blacks out and stops. `{cap%}` in the
+    /// texts is the current rung.
+    FindLight {
+        ladder: Vec<f64>,
+        text: String,
+        stop: String,
+        #[serde(default = "default_cue")]
+        cue: String,
+        dry_text: Option<String>,
+    },
     Blackout {
         why: String,
         #[serde(default = "yes")]
@@ -216,6 +233,8 @@ pub enum Op {
         max_wait_ms: u64,
     },
     Sfx { cue: String },
+    /// Save one webcam frame to the evidence folder (frames/NN-name). Never blocks or fails the run.
+    Capture { name: String },
     Log { msg: String },
     /// Name the current stage (shown in every header until the next stage).
     Stage { name: String },
@@ -227,6 +246,7 @@ impl Op {
     fn default_est_sec(&self) -> f64 {
         match self {
             Op::Ask { .. } => 20.0,
+            Op::FindLight { .. } => 20.0,
             Op::Tell { .. } => 10.0,
             Op::StartServer {} => 4.0,
             Op::LaserOn { .. } | Op::TryLaserOn {} => 2.0,
@@ -239,7 +259,7 @@ impl Op {
     }
 
     pub fn is_prompt(&self) -> bool {
-        matches!(self, Op::Ask { .. } | Op::Tell { .. })
+        matches!(self, Op::Ask { .. } | Op::Tell { .. } | Op::FindLight { .. })
     }
 }
 
@@ -304,7 +324,15 @@ pub struct Walkthrough {
 
 impl Walkthrough {
     pub fn prompt_count(&self) -> usize {
-        self.steps.iter().filter(|s| s.op.is_prompt()).count()
+        // A find_light step can ask once per rung: count the worst case.
+        self.steps
+            .iter()
+            .map(|s| match &s.op {
+                Op::FindLight { ladder, .. } => ladder.len(),
+                op if op.is_prompt() => 1,
+                _ => 0,
+            })
+            .sum()
     }
 
     pub fn est_total_sec(&self) -> f64 {
@@ -414,8 +442,24 @@ fn expand(
             continue;
         }
 
-        let resolved = subst_value(&Value::Object(obj), params, locals)
+        // find_light fills in `{cap%}` itself at each rung: keep it out of template expansion.
+        const CAP_MARK: &str = "\u{1}cap%\u{1}";
+        if label == "find_light" {
+            for k in ["text", "dry_text"] {
+                if let Some(Value::String(s)) = obj.get_mut(k) {
+                    *s = s.replace("{cap%}", CAP_MARK);
+                }
+            }
+        }
+        let mut resolved = subst_value(&Value::Object(obj), params, locals)
             .map_err(|e| format!("step {} ({label}): {e}", i + 1))?;
+        if label == "find_light" {
+            for k in ["text", "dry_text"] {
+                if let Some(Value::String(s)) = resolved.get_mut(k) {
+                    *s = s.replace(CAP_MARK, "{cap%}");
+                }
+            }
+        }
         let op: Op = serde_json::from_value(resolved).map_err(|e| format!("step {} ({label}): {e}", i + 1))?;
         let est_sec = match est {
             Some(v) => v.as_f64().ok_or_else(|| format!("step {} ({label}): est_sec must be a number", i + 1))?,
@@ -531,6 +575,7 @@ fn validate(wt: &Walkthrough, limits: &Limits, mode: RunMode) -> Result<(), Stri
     let fail = |i: usize, m: String| Err(format!("step {} after expansion: {m}", i + 1));
     let mut server_up = false;
     let mut first_on = true;
+    let mut found_max: f64 = 0.0;
     let mut physical = Physical::SAFE;
     for (i, step) in wt.steps.iter().enumerate() {
         match &step.op {
@@ -558,9 +603,36 @@ fn validate(wt: &Walkthrough, limits: &Limits, mode: RunMode) -> Result<(), Stri
             Op::Sfx { cue } | Op::WatchdogTest { cue, .. } => check_cue(cue).or_else(|e| fail(i, e))?,
             Op::StartServer {} => server_up = true,
             Op::StopServer {} => server_up = false,
-            Op::LaserOn { cap, .. } => {
+            Op::FindLight { ladder, text, cue, .. } => {
+                if text.trim().is_empty() {
+                    return fail(i, "empty prompt text".into());
+                }
+                check_cue(cue).or_else(|e| fail(i, e))?;
+                if !server_up || first_on {
+                    return fail(i, "find_light needs the laser already ON (a laser_on step before it)".into());
+                }
+                if ladder.is_empty() {
+                    return fail(i, "find_light needs at least one brightness in \"ladder\"".into());
+                }
+                for (k, c) in ladder.iter().enumerate() {
+                    if *c > limits.cap_max + 1e-9 || *c < 0.0 {
+                        return fail(i, format!("brightness {:.0}% is outside 0..{:.0}%", c * 100.0, limits.cap_max * 100.0));
+                    }
+                    if k > 0 && *c <= ladder[k - 1] {
+                        return fail(i, "find_light ladder must go up step by step".into());
+                    }
+                }
+                found_max = found_max.max(*ladder.last().unwrap());
+            }
+            Op::LaserOn { cap, use_found, .. } => {
                 if !server_up {
                     return fail(i, "laser_on before start_server".into());
+                }
+                if *use_found && first_on {
+                    return fail(i, "laser_on with use_found cannot be the first LASER ON".into());
+                }
+                if *use_found && found_max > limits.cap_max + 1e-9 {
+                    return fail(i, "use_found brightness could exceed the cap limit".into());
                 }
                 if first_on && *cap > limits.first_cap_max + 1e-9 {
                     return fail(i, format!("first LASER ON at {:.0}% is above {:.0}%", cap * 100.0, limits.first_cap_max * 100.0));
@@ -652,7 +724,7 @@ mod tests {
             "",
         );
         let wt = load(&f, &[], DRY_SIM_AUTO).unwrap();
-        assert_eq!(wt.steps[1].op, Op::LaserOn { cap: 0.1, cue_id: 1 });
+        assert_eq!(wt.steps[1].op, Op::LaserOn { cap: 0.1, cue_id: 1, use_found: false });
         assert_eq!(wt.steps[3].op, Op::Log { msg: "now 20% of max 20%".into() });
         match &wt.steps[2].op {
             Op::SetSafety { changes } => assert_eq!(changes["brightness_cap"].as_f64(), Some(0.2)),

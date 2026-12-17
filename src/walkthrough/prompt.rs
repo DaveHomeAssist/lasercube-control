@@ -10,6 +10,17 @@ use std::process::{Child, Command};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
+/// The operator's answer to one prompt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// YES (or OK on an OK-only prompt).
+    Yes,
+    /// NO / BLACKOUT: the run stops.
+    No,
+    /// "I DON'T SEE ANYTHING": only offered by `find_light` prompts (`PromptView::third`).
+    Unseen,
+}
+
 /// What a prompter may want to know before the first prompt.
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct RunInfo {
@@ -32,8 +43,8 @@ pub trait Prompter {
     /// Show a prompt. The view carries both the structured status (for a rich
     /// window) and the rendered plain-text body (for pop-ups and terminals).
     fn begin(&mut self, view: &PromptView) -> Result<(), String>;
-    /// `Some(true)` for Yes/OK, `Some(false)` for No, `None` while waiting.
-    fn poll(&mut self) -> Option<bool>;
+    /// The answer once given, `None` while waiting. `Unseen` only when the view offered `third`.
+    fn poll(&mut self) -> Option<Answer>;
     /// Close a prompt that timed out.
     fn cancel(&mut self);
     /// Play a cue outside a prompt (blackout, watchdog beat).
@@ -41,31 +52,39 @@ pub trait Prompter {
     fn label(&self) -> &'static str;
 }
 
-/// Dry runs only: answers Yes after `delay`, or No at one chosen prompt.
+/// Dry runs only: answers Yes after `delay`, No at one chosen prompt, and
+/// "I don't see anything" at chosen prompts that offer it.
 pub struct AutoPrompter {
     pub delay: Duration,
     pub no_at: Option<usize>,
-    started: Option<(Instant, usize)>,
+    pub unseen_at: Vec<usize>,
+    started: Option<(Instant, usize, bool)>,
 }
 
 impl AutoPrompter {
-    pub fn new(delay: Duration, no_at: Option<usize>) -> Self {
-        AutoPrompter { delay, no_at, started: None }
+    pub fn new(delay: Duration, no_at: Option<usize>, unseen_at: Vec<usize>) -> Self {
+        AutoPrompter { delay, no_at, unseen_at, started: None }
     }
 }
 
 impl Prompter for AutoPrompter {
     fn begin(&mut self, view: &PromptView) -> Result<(), String> {
-        self.started = Some((Instant::now(), view.popup_no));
+        self.started = Some((Instant::now(), view.popup_no, view.third.is_some()));
         Ok(())
     }
-    fn poll(&mut self) -> Option<bool> {
-        let (t, n) = self.started?;
+    fn poll(&mut self) -> Option<Answer> {
+        let (t, n, third) = self.started?;
         if t.elapsed() < self.delay {
             return None;
         }
         self.started = None;
-        Some(self.no_at != Some(n))
+        Some(if self.no_at == Some(n) {
+            Answer::No
+        } else if third && self.unseen_at.contains(&n) {
+            Answer::Unseen
+        } else {
+            Answer::Yes
+        })
     }
     fn cancel(&mut self) {
         self.started = None;
@@ -80,6 +99,7 @@ impl Prompter for AutoPrompter {
 pub struct TerminalPrompter {
     rx: Receiver<String>,
     ok_only: bool,
+    third: bool,
     mute: bool,
 }
 
@@ -99,7 +119,7 @@ impl TerminalPrompter {
                 }
             }
         });
-        TerminalPrompter { rx, ok_only: false, mute }
+        TerminalPrompter { rx, ok_only: false, third: false, mute }
     }
 }
 
@@ -107,15 +127,31 @@ impl Prompter for TerminalPrompter {
     fn begin(&mut self, view: &PromptView) -> Result<(), String> {
         while self.rx.try_recv().is_ok() {} // drop type-ahead: every answer must be fresh
         self.ok_only = view.ok_only;
+        self.third = view.third.is_some();
         self.play(&view.cue);
         println!("\n==== {} ====\n{}", view.title, view.body);
-        println!("{}", if view.ok_only { "[press Enter for OK]" } else { "[y = YES, anything else = NO / STOP]" });
+        println!(
+            "{}",
+            if view.ok_only {
+                "[press Enter for OK]"
+            } else if self.third {
+                "[y = YES, u = I DON'T SEE ANYTHING, anything else = NO / STOP]"
+            } else {
+                "[y = YES, anything else = NO / STOP]"
+            }
+        );
         Ok(())
     }
-    fn poll(&mut self) -> Option<bool> {
+    fn poll(&mut self) -> Option<Answer> {
         let line = self.rx.try_recv().ok()?;
         let a = line.trim().to_ascii_lowercase();
-        Some(self.ok_only || a == "y" || a == "yes")
+        Some(if self.ok_only || a == "y" || a == "yes" {
+            Answer::Yes
+        } else if self.third && a == "u" {
+            Answer::Unseen
+        } else {
+            Answer::No
+        })
     }
     fn cancel(&mut self) {
         println!("(no answer in time: treated as NO)");
@@ -148,7 +184,9 @@ impl PopupPrompter {
 
     fn base_cmd(&self, cue: &str) -> Command {
         let mut c = Command::new("powershell.exe");
-        c.args(["-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File"]);
+        // Hidden from the start so no console window flashes; ask.ps1 spends the
+        // hidden flag on its own console, then shows its form normally.
+        c.args(["-NoProfile", "-STA", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File"]);
         c.arg(&self.asker);
         c.arg("-Cue").arg(if self.mute { "none" } else { cue });
         if let Some(d) = &self.sfx_dir {
@@ -173,10 +211,13 @@ impl Prompter for PopupPrompter {
         if view.ok_only {
             c.arg("-OkOnly");
         }
+        if let Some(t) = &view.third {
+            c.arg("-ThirdLabel").arg(t);
+        }
         self.child = Some(c.spawn().map_err(|e| format!("could not start the pop-up ({}): {e}", self.asker.display()))?);
         Ok(())
     }
-    fn poll(&mut self) -> Option<bool> {
+    fn poll(&mut self) -> Option<Answer> {
         let text = std::fs::read_to_string(&self.ans).ok()?;
         let a = text.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
         if a.is_empty() {
@@ -185,7 +226,11 @@ impl Prompter for PopupPrompter {
         if let Some(mut c) = self.child.take() {
             let _ = c.wait();
         }
-        Some(a == "Yes" || a == "OK")
+        Some(match a {
+            "Yes" | "OK" => Answer::Yes,
+            "Unseen" => Answer::Unseen,
+            _ => Answer::No,
+        })
     }
     fn cancel(&mut self) {
         if let Some(mut c) = self.child.take() {

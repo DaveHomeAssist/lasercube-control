@@ -9,7 +9,7 @@
 //! - a timeline, the plan, the server log and a result file go to the evidence folder.
 
 use super::http::{at, Api};
-use super::prompt::Prompter;
+use super::prompt::{Answer, Prompter};
 use super::spec::{Cable, Cond, Op, Physical, PhysicalChange, RunMode, Walkthrough};
 use super::view::{self, PromptView, ViewInput};
 use serde_json::{json, Map, Value};
@@ -57,6 +57,8 @@ pub struct Settings {
     pub server_bin: PathBuf,
     pub answer_timeout: Duration,
     pub evidence: PathBuf,
+    pub camera_script: Option<PathBuf>,
+    pub camera_exposure_ms: Option<f64>,
 }
 
 pub struct Runner {
@@ -73,6 +75,9 @@ pub struct Runner {
     popup_total: usize,
     secs_left: f64,
     saved: HashMap<String, Value>,
+    /// Brightness at which the operator first saw light (set by find_light).
+    found_cap: Option<f64>,
+    captures: usize,
 }
 
 impl Runner {
@@ -98,6 +103,8 @@ impl Runner {
             stage: String::new(),
             popup_no: 0,
             saved: HashMap::new(),
+            found_cap: None,
+            captures: 0,
         })
     }
 
@@ -196,8 +203,44 @@ impl Runner {
         }
     }
 
+    /// Start a webcam frame grab into `frames/NN-name/` in the evidence folder. Fire and
+    /// forget: it never delays a prompt, a heartbeat or a blackout, and never fails the run.
+    fn capture(&mut self, name: &str) {
+        self.captures += 1;
+        let Some(script) = self.s.camera_script.clone() else {
+            self.log(&format!("capture '{name}': no --camera-script, skipped"));
+            return;
+        };
+        let dir = self.s.evidence.join("frames").join(format!("{:02}-{name}", self.captures));
+        let mut c = Command::new("powershell.exe");
+        c.args(["-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File"]);
+        c.arg(&script).arg("-OutDir").arg(&dir).arg("-Json");
+        if let Some(ms) = self.s.camera_exposure_ms {
+            c.arg("-ExposureMs").arg(ms.to_string());
+        }
+        let log = File::create(dir.with_extension("json")).ok();
+        let _ = std::fs::create_dir_all(&dir);
+        if let Some(f) = log {
+            c.stdout(Stdio::from(f));
+        }
+        c.stderr(Stdio::null());
+        match c.spawn() {
+            Ok(_) => self.log(&format!("capture '{name}': webcam frame -> {}", dir.display())),
+            Err(e) => self.log(&format!("capture '{name}': could not start the webcam script: {e}")),
+        }
+    }
+
     /// Show one prompt. `Some(true)` Yes/OK, `Some(false)` No/BLACKOUT, `None` timeout.
     fn prompt(&mut self, text: &str, ok_only: bool, cue: &str, change: Option<&PhysicalChange>) -> Result<Option<bool>, String> {
+        Ok(self.prompt_any(text, ok_only, cue, change, false)?.map(|a| a == Answer::Yes))
+    }
+
+    /// Show one prompt, optionally with the "I DON'T SEE ANYTHING" answer. `None` is a timeout.
+    ///
+    /// The answer timeout runs only while light is possible (software ARMED or LASER ON)
+    /// and on OK-only prompts. A Yes/No question asked while the software is DISARMED
+    /// or stopped waits for the operator: nothing can emit while they read it.
+    fn prompt_any(&mut self, text: &str, ok_only: bool, cue: &str, change: Option<&PhysicalChange>, unseen: bool) -> Result<Option<Answer>, String> {
         self.popup_no += 1;
         let state = self.state();
         let dry_change = change.map(|c| PhysicalChange { keys: None, estop: None, usb: c.usb });
@@ -218,6 +261,10 @@ impl Runner {
             ok_only,
             cue,
         });
+        let v = if unseen { v.with_unseen() } else { v };
+        let out = state.as_ref().and_then(|s| at(s, "output_state")).and_then(Value::as_str).unwrap_or("");
+        let light_possible = self.server_up && (out == "laser_on" || out == "armed" || out.is_empty());
+        let timed = ok_only || light_possible;
         self.log(&format!(
             "ASK #{} [{}] keys={} estop={} usb_cable={} cube_usb={} software={} light_expected={}: {}",
             self.popup_no,
@@ -230,14 +277,24 @@ impl Runner {
             if v.light_expected { "YES" } else { "NO" },
             text.replace('\n', " / ")
         ));
+        if !timed {
+            self.log("  (no answer timeout: the software is DISARMED, no light possible)");
+        }
         self.prompter.begin(&v)?;
         let deadline = Instant::now() + self.s.answer_timeout;
         loop {
             if let Some(a) = self.prompter.poll() {
-                self.log(&format!("  -> {}", if a { if ok_only { "OK" } else { "Yes" } } else { "No" }));
+                let a = if a == Answer::Unseen && !unseen { Answer::No } else { a };
+                let word = match a {
+                    Answer::Yes if ok_only => "OK",
+                    Answer::Yes => "Yes",
+                    Answer::No => "No",
+                    Answer::Unseen => "I DON'T SEE ANYTHING",
+                };
+                self.log(&format!("  -> {word}"));
                 return Ok(Some(a));
             }
-            if Instant::now() > deadline {
+            if timed && Instant::now() > deadline {
                 self.prompter.cancel();
                 self.log("  -> TIMEOUT (treated as No)");
                 return Ok(None);
@@ -407,6 +464,34 @@ impl Runner {
                     debug_assert!(!(dry && self.physical.keys == super::spec::Keys::On));
                 }
             }
+            Op::FindLight { ladder, text, stop, cue, dry_text } => {
+                let t = if dry { dry_text.as_deref().unwrap_or(text) } else { text };
+                for (k, cap) in ladder.iter().enumerate() {
+                    if k > 0 {
+                        let mut ch = Map::new();
+                        ch.insert("brightness_cap".into(), json!(cap));
+                        self.set_safety(&ch)?;
+                        let want = Cond { output_state: Some("laser_on".into()), usb_connected: None, brightness_cap: Some(*cap) };
+                        self.expect(&format!("brighter: LASER ON at {:.0}%", cap * 100.0), &want, 0)?;
+                    } else {
+                        let want = Cond { output_state: Some("laser_on".into()), usb_connected: None, brightness_cap: None };
+                        self.expect("LASER ON before asking about light", &want, 0)?;
+                    }
+                    let pct = format!("{}", (cap * 100.0).round() as i64);
+                    let shown = t.replace("{cap%}", &pct);
+                    match self.prompt_any(&shown, false, cue, None, true)? {
+                        Some(Answer::Yes) => {
+                            self.found_cap = Some(*cap);
+                            self.log(&format!("LIGHT SEEN at {pct}%"));
+                            return Ok(());
+                        }
+                        Some(Answer::Unseen) => self.log(&format!("no light seen at {pct}%")),
+                        _ => return Err(stop.clone()),
+                    }
+                }
+                let top = ladder.last().map(|c| (c * 100.0).round() as i64).unwrap_or(0);
+                return Err(format!("no light seen up to {top}%"));
+            }
             Op::Tell { text, cue, dry_text } => {
                 let t = if dry { dry_text.as_deref().unwrap_or(text) } else { text };
                 // OK-only: a timeout just moves on, but BLACKOUT pressed on it stops the run.
@@ -445,7 +530,9 @@ impl Runner {
                 let v = s.as_ref().and_then(|s| at(s, path)).cloned().unwrap_or(Value::Null);
                 self.log(&format!("record {path} = {v}"));
             }
-            Op::LaserOn { cap, cue_id } => {
+            Op::LaserOn { cap, cue_id, use_found } => {
+                // Validation keeps every find_light rung within the cap limit, so the found value is too.
+                let cap = &(if *use_found { self.found_cap.unwrap_or(*cap) } else { *cap });
                 self.post("/api/cue", &json!({ "id": cue_id }))?;
                 let mut ch = Map::new();
                 ch.insert("brightness_cap".into(), json!(cap));
@@ -470,6 +557,7 @@ impl Runner {
                 self.log(&format!("POST {path} -> OK; {b}"));
             }
             Op::Wait { ms } => self.wait(Duration::from_millis(*ms)),
+            Op::Capture { name } => self.capture(name),
             Op::WatchdogTest { cue, max_wait_ms } => {
                 self.log("watchdog test: heartbeats stopped");
                 self.prompter.play(cue);
@@ -644,6 +732,21 @@ pub fn plan_text(wt: &Walkthrough, mode: RunMode) -> String {
                 n += 1;
                 let t = if mode.live { text } else { dry_text.as_ref().unwrap_or(text) };
                 emit(&mut out, n, &stage, left, shown(physical), None, &st, server_up, t, true, cue);
+            }
+            Op::FindLight { ladder, text, cue, dry_text, .. } => {
+                let t = if mode.live { text } else { dry_text.as_ref().unwrap_or(text) };
+                for (k, cap) in ladder.iter().enumerate() {
+                    n += 1;
+                    st["safety"]["brightness_cap"] = json!(cap);
+                    let shown_t = format!(
+                        "{}\n\n[find_light rung {} of {}: YES settles here; I DON'T SEE ANYTHING goes to the next rung{}]",
+                        t.replace("{cap%}", &format!("{}", (cap * 100.0).round() as i64)),
+                        k + 1,
+                        ladder.len(),
+                        if k + 1 == ladder.len() { " (none left: the run stops)" } else { "" }
+                    );
+                    emit(&mut out, n, &stage, left, shown(physical), None, &st, server_up, &shown_t, false, cue);
+                }
             }
             Op::StartServer {} => {
                 server_up = true;
