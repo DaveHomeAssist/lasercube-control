@@ -1,5 +1,7 @@
 # Session Handoff (2026-12-17)
 
+> **Start here:** Read `STATUS.md` first. When you finish a task, mark it `done` in `TASKS.md`, append a one-line entry to the `STATUS.md` Log, and take the next `todo` task you own without waiting to be asked.
+
 ## Current State
 - **Repo:** `~/Code/lasercube-control` · Public GitHub: `https://github.com/DaveHomeAssist/lasercube-control` (`main` at `1d153e0` + Gate 2B first-light docs, zero warnings in `cargo build`, `cargo test`, and `cargo clippy --all-targets`).
   - Software fixes landed on `main` on 2026-12-17: black-samples fix (`65f99b6`, `blank_frame()` instead of an empty `Frame`), live monitor `GET /api/live` (`feba10f`), `tools/nick-pc/nick-gate.ps1` good-time gate with snooze 5/30 (`30a006c`), dimmer-stall fix where the output filter never waits on the config lock (`62f9a39`), `tools/camwatch` beam detector (`772e757`), Gate 2B docs (`9b2e72d`), and `tools/sweep/threshold_sweep.py` brightness sweep (`1d153e0`).
