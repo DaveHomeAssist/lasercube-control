@@ -74,6 +74,67 @@ impl ZoneRect {
     pub fn contains(&self, x: f32, y: f32) -> bool {
         x >= self.x_min && x <= self.x_max && y >= self.y_min && y <= self.y_max
     }
+
+    /// True if the straight line segment `(x0, y0) -> (x1, y1)` crosses through
+    /// the interior of this keep-out rectangle (Liang-Barsky). Segments that only
+    /// touch the outer boundary or corner without entering the interior return `false`.
+    #[inline]
+    pub fn segment_crosses_interior(&self, x0: f32, y0: f32, x1: f32, y1: f32) -> bool {
+        let mut t0 = 0.0_f32;
+        let mut t1 = 1.0_f32;
+        let dx = x1 - x0;
+        let dy = y1 - y0;
+
+        for (p0, d, min, max) in [
+            (x0, dx, self.x_min, self.x_max),
+            (y0, dy, self.y_min, self.y_max),
+        ] {
+            if d.abs() < 1e-9 {
+                if p0 <= min || p0 >= max {
+                    return false;
+                }
+            } else {
+                let mut t_enter = (min - p0) / d;
+                let mut t_exit = (max - p0) / d;
+                if t_enter > t_exit {
+                    std::mem::swap(&mut t_enter, &mut t_exit);
+                }
+                t0 = t0.max(t_enter);
+                t1 = t1.min(t_exit);
+                if t0 >= t1 {
+                    return false;
+                }
+            }
+        }
+        t0 < t1 - 1e-6
+    }
+}
+
+/// Insert blanked transit points (`blank at prev`, `blank dwell at target`) around
+/// any lit segment whose straight path crosses the interior of any keep-out mask.
+pub fn insert_keepout_transits(points: Vec<LaserPoint>, masks: &[ZoneRect]) -> Vec<LaserPoint> {
+    if masks.is_empty() || points.len() < 2 {
+        return points;
+    }
+    let mut out = Vec::with_capacity(points.len() + 8);
+    let mut prev_lit: Option<(f32, f32)> = None;
+    for p in points {
+        let lit = p.intensity > 0 && (p.r > 0 || p.g > 0 || p.b > 0);
+        if lit {
+            if let Some((px, py)) = prev_lit {
+                if masks.iter().any(|m| m.segment_crosses_interior(px, py, p.x, p.y)) {
+                    out.push(LaserPoint::blanked(px, py));
+                    out.push(LaserPoint::blanked(p.x, p.y));
+                    out.push(LaserPoint::blanked(p.x, p.y));
+                }
+            }
+            prev_lit = Some((p.x, p.y));
+        } else {
+            prev_lit = None;
+        }
+        out.push(p);
+    }
+    out
 }
 
 /// Most beam attenuation zones kept (T98).
@@ -817,6 +878,8 @@ pub struct SafetyFilter {
     /// Cross-chunk per-channel colour delay line for `PathTiming` (cleared on
     /// `reset()` and whenever output leaves `LaserOn`).
     timing_history: VecDeque<(u16, u16, u16)>,
+    /// Previous lit post-transform coordinate for segment-aware keep-out blanking (T128).
+    prev_lit_pos: Option<(f32, f32)>,
 }
 
 impl SafetyFilter {
@@ -834,6 +897,7 @@ impl SafetyFilter {
             post_anchor: None,
             post_points: 0,
             timing_history: VecDeque::with_capacity(TIMING_HISTORY_CAP),
+            prev_lit_pos: None,
         }
     }
 
@@ -878,6 +942,7 @@ impl SafetyFilter {
             self.post_anchor = None;
             self.post_points = 0;
             self.timing_history.clear();
+            self.prev_lit_pos = None;
             for p in points.iter_mut() {
                 *p = LaserPoint::blanked(0.0, 0.0);
             }
@@ -944,6 +1009,7 @@ impl SafetyFilter {
                     clipped += 1;
                 }
                 *p = LaserPoint::blanked(cx, cy);
+                self.prev_lit_pos = None;
                 if track_blocked {
                     blocked[i] = true;
                 }
@@ -954,12 +1020,21 @@ impl SafetyFilter {
                 continue;
             }
 
-            // 3. Keep-out blanking masks
-            if cfg.keep_out_masks.iter().any(|m| m.contains(p.x, p.y)) {
+            // 3. Keep-out blanking masks (point-in-rect AND segment-crossing-rect, T128)
+            let point_in_keepout = cfg.keep_out_masks.iter().any(|m| m.contains(p.x, p.y));
+            let segment_crosses_keepout = !point_in_keepout
+                && is_lit(p)
+                && self.prev_lit_pos.is_some_and(|(px, py)| {
+                    cfg.keep_out_masks
+                        .iter()
+                        .any(|m| m.segment_crosses_interior(px, py, p.x, p.y))
+                });
+            if point_in_keepout || segment_crosses_keepout {
                 if is_lit(p) {
                     keep_out_hits += 1;
                 }
                 *p = LaserPoint::blanked(p.x, p.y);
+                self.prev_lit_pos = None;
                 if track_blocked {
                     blocked[i] = true;
                 }
@@ -1034,6 +1109,8 @@ impl SafetyFilter {
                 self.dwell_anchor = None;
                 self.dwell_points = 0;
             }
+
+            self.prev_lit_pos = if is_lit(p) { Some((p.x, p.y)) } else { None };
         }
 
         if clipped > 0 {
@@ -1100,6 +1177,7 @@ impl OutputFilter for SafetyFilter {
         self.post_anchor = None;
         self.post_points = 0;
         self.timing_history.clear();
+        self.prev_lit_pos = None;
     }
 
     fn filter(&mut self, points: &mut [LaserPoint], ctx: &OutputFilterContext) {
