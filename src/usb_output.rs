@@ -1,21 +1,41 @@
-//! Live USB output manager backed by `laser-dac-rs` `FrameSession`.
+//! Live USB output manager backed by `laser-dac-rs` `FrameSession` and a
+//! verified LaserCube USB backend.
 //!
 //! Safety invariants:
 //! - Only active when `--allow-usb` is explicitly passed.
+//! - Uses `VerifiedLaserCubeBackend` instead of `laser-dac`'s stock
+//!   `LaserCubeUsbBackend`, because stock `connect()` briefly sends
+//!   `SET_OUTPUT(1)` before `FrameSession` sends `SET_OUTPUT(0)` and never
+//!   reads `CMD_GET_OUTPUT` (`0x81`) back.
+//! - On connect: opens `Stream::open(device)` (never sends `SET_OUTPUT(1)`),
+//!   sends `SET_OUTPUT(0)` (`0x80 0x00`), reads `CMD_GET_OUTPUT` (`0x81`) back
+//!   over the same owned Interface 0 handle, and refuses to continue unless
+//!   the device reports `0`.
+//! - On every disarm (`set_shutter(false)`): sends `SET_OUTPUT(0)` and reads
+//!   `CMD_GET_OUTPUT` (`0x81`) back; any mismatch or read error immediately
+//!   disarms `SharedSafety`, disconnects the USB handle, and surfaces an error.
+//! - Never sends `SET_OUTPUT(1)` unless `SharedSafety` is armed.
 //! - Attaches `SafetyFilter` directly to `FrameSessionConfig::with_output_filter`.
 //! - Always starts DISARMED (`IdlePolicy::Blank`, 2 ms startup blanking).
-//! - On USB disconnect or stall, immediately disarms `SharedSafety` so a
-//!   reconnected cable can NEVER auto-rearm live output.
+//! - No automatic reconnect: on USB unplug, write timeout, or read-back fault,
+//!   immediately disarms `SharedSafety` and disconnects cleanly until the
+//!   operator explicitly reconnects.
 
 use crate::safety::{SafetyFilter, SharedSafety};
+use laser_dac::buffer_estimate::{BufferEstimator, SoftwareDecayEstimator};
+use laser_dac::protocols::lasercube_usb::{
+    default_capabilities, get_serial_number, rusb, DacController, Error as UsbError,
+    Sample as LaserCubeUsbSample, Stream as LaserCubeStream,
+};
 use laser_dac::{
-    list_devices, open_device, DacType, Frame, FrameSession, FrameSessionConfig, IdlePolicy,
-    LaserPoint, ReconnectConfig,
+    BackendKind, Dac, DacBackend, DacCapabilities, DacInfo, DacType, Error as DacError,
+    FifoBackend, Frame, FrameSession, FrameSessionConfig, IdlePolicy, LaserPoint,
+    Result as DacResult, WriteOutcome,
 };
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct UsbStatusSnapshot {
@@ -27,10 +47,341 @@ pub struct UsbStatusSnapshot {
     pub last_error: Option<String>,
 }
 
+/// Transport error classified into fatal (disconnect) vs. transient.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TransportError {
+    Fatal(String),
+    Transient(String),
+}
+
+impl std::fmt::Display for TransportError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            TransportError::Fatal(msg) | TransportError::Transient(msg) => write!(f, "{msg}"),
+        }
+    }
+}
+
+/// Abstraction over a LaserCube USB control + data stream so connect/disarm
+/// `SET_OUTPUT(0)` + `0x81` read-back verification can be unit-tested without
+/// physical hardware.
+pub trait LaserCubeTransport: Send {
+    fn max_dac_rate(&self) -> u32;
+    fn enable_output(&mut self) -> Result<(), TransportError>;
+    fn disable_output(&mut self) -> Result<(), TransportError>;
+    /// Reads `CMD_GET_OUTPUT` (`0x81`) live from the hardware over Interface 0.
+    fn read_output_enabled(&mut self) -> Result<bool, TransportError>;
+    fn write_frame(
+        &mut self,
+        samples: &[LaserCubeUsbSample],
+        pps: u32,
+    ) -> Result<u32, TransportError>;
+    fn clear_ringbuffer(&mut self) -> Result<(), TransportError>;
+    fn stop(&mut self) -> Result<(), TransportError>;
+}
+
+/// Production transport wrapping `laser-dac`'s `Stream<rusb::DeviceHandle<Context>>`.
+///
+/// Owns Interface 0 & Interface 1 exclusively so `disable_output()` (`0x80 0x00`)
+/// and `refresh_device_info()` (which reads `CMD_GET_OUTPUT` `0x81`) execute on
+/// the same USB handle with no dual-handle contention on Windows/libusbK or macOS.
+struct RealLaserCubeTransport {
+    stream: LaserCubeStream<rusb::DeviceHandle<rusb::Context>>,
+}
+
+impl RealLaserCubeTransport {
+    fn open(device: rusb::Device<rusb::Context>) -> Result<Self, TransportError> {
+        let stream = LaserCubeStream::open(device).map_err(classify_usb_error)?;
+        Ok(Self { stream })
+    }
+}
+
+fn classify_usb_error(err: UsbError) -> TransportError {
+    match err {
+        UsbError::Usb(
+            rusb::Error::NoDevice | rusb::Error::Io | rusb::Error::Pipe | rusb::Error::Other,
+        )
+        | UsbError::DeviceNotOpened => TransportError::Fatal(format!("USB device error: {err}")),
+        other => TransportError::Transient(format!("USB error: {other}")),
+    }
+}
+
+fn classify_write_error(err: UsbError) -> TransportError {
+    match err {
+        UsbError::Usb(rusb::Error::Timeout) => {
+            TransportError::Fatal("LaserCube USB write timeout (device stalled)".to_string())
+        }
+        other => classify_usb_error(other),
+    }
+}
+
+impl LaserCubeTransport for RealLaserCubeTransport {
+    fn max_dac_rate(&self) -> u32 {
+        self.stream.info().max_dac_rate
+    }
+
+    fn enable_output(&mut self) -> Result<(), TransportError> {
+        self.stream.enable_output().map_err(classify_usb_error)
+    }
+
+    fn disable_output(&mut self) -> Result<(), TransportError> {
+        self.stream.disable_output().map_err(classify_usb_error)
+    }
+
+    fn read_output_enabled(&mut self) -> Result<bool, TransportError> {
+        self.stream
+            .refresh_device_info()
+            .map_err(classify_usb_error)?;
+        Ok(self.stream.info().output_enabled)
+    }
+
+    fn write_frame(
+        &mut self,
+        samples: &[LaserCubeUsbSample],
+        pps: u32,
+    ) -> Result<u32, TransportError> {
+        self.stream
+            .write_frame(samples, pps)
+            .map_err(classify_write_error)
+    }
+
+    fn clear_ringbuffer(&mut self) -> Result<(), TransportError> {
+        self.stream.clear_ringbuffer().map_err(classify_usb_error)
+    }
+
+    fn stop(&mut self) -> Result<(), TransportError> {
+        self.stream.stop().map_err(classify_usb_error)
+    }
+}
+
+type TransportOpener =
+    Box<dyn FnOnce() -> Result<Box<dyn LaserCubeTransport>, TransportError> + Send>;
+
+/// Safety-verified LaserCube USB backend for `laser-dac` `FrameSession`.
+///
+/// Guarantees:
+/// 1. `connect()` NEVER sends `SET_OUTPUT(1)`. It opens the stream, sends
+///    `SET_OUTPUT(0)`, reads `0x81` back, and refuses to stay connected unless
+///    read-back is `0`.
+/// 2. `set_shutter(false)` sends `SET_OUTPUT(0)`, reads `0x81` back, and on
+///    any mismatch or error immediately disarms `SharedSafety`, drops the
+///    transport, records the error, and signals disconnect.
+/// 3. `set_shutter(true)` refuses to send `SET_OUTPUT(1)` unless `SharedSafety`
+///    is armed.
+pub struct VerifiedLaserCubeBackend {
+    opener: Option<TransportOpener>,
+    transport: Option<Box<dyn LaserCubeTransport>>,
+    caps: DacCapabilities,
+    point_buffer: Vec<LaserCubeUsbSample>,
+    estimator: SoftwareDecayEstimator,
+    safety: SharedSafety,
+    disconnected_flag: Arc<AtomicBool>,
+    shared_error: Arc<Mutex<Option<String>>>,
+}
+
+impl VerifiedLaserCubeBackend {
+    pub fn with_opener(
+        opener: TransportOpener,
+        safety: SharedSafety,
+        disconnected_flag: Arc<AtomicBool>,
+        shared_error: Arc<Mutex<Option<String>>>,
+    ) -> Self {
+        Self {
+            opener: Some(opener),
+            transport: None,
+            caps: default_capabilities(),
+            point_buffer: Vec::new(),
+            estimator: SoftwareDecayEstimator::new(),
+            safety,
+            disconnected_flag,
+            shared_error,
+        }
+    }
+
+    fn for_usb_device(
+        device: rusb::Device<rusb::Context>,
+        safety: SharedSafety,
+        disconnected_flag: Arc<AtomicBool>,
+        shared_error: Arc<Mutex<Option<String>>>,
+    ) -> Self {
+        let opener: TransportOpener = Box::new(move || {
+            let real = RealLaserCubeTransport::open(device)?;
+            Ok(Box::new(real) as Box<dyn LaserCubeTransport>)
+        });
+        Self::with_opener(opener, safety, disconnected_flag, shared_error)
+    }
+
+    fn record_fault(&mut self, msg: String) -> DacError {
+        log::error!("{msg}");
+        self.safety.disarm();
+        if let Ok(mut slot) = self.shared_error.lock() {
+            *slot = Some(msg.clone());
+        }
+        self.disconnected_flag.store(true, Ordering::SeqCst);
+        self.transport = None;
+        DacError::disconnected(msg)
+    }
+
+    fn disable_and_verify_zero(&mut self, context: &str) -> DacResult<()> {
+        let Some(transport) = self.transport.as_mut() else {
+            return Ok(());
+        };
+
+        if let Err(err) = transport.disable_output() {
+            return Err(self.record_fault(format!(
+                "LaserCube SET_OUTPUT(0) failed during {context}: {err}"
+            )));
+        }
+
+        match transport.read_output_enabled() {
+            Ok(false) => Ok(()),
+            Ok(true) => Err(self.record_fault(format!(
+                "LaserCube safety read-back mismatch during {context}: GET_OUTPUT (0x81) reported 1 after SET_OUTPUT(0)"
+            ))),
+            Err(err) => Err(self.record_fault(format!(
+                "LaserCube GET_OUTPUT (0x81) read-back failed during {context}: {err}"
+            ))),
+        }
+    }
+
+    fn handle_transport_error(&mut self, err: TransportError) -> DacError {
+        match err {
+            TransportError::Fatal(msg) => self.record_fault(msg),
+            TransportError::Transient(msg) => DacError::disconnected(msg),
+        }
+    }
+}
+
+impl DacBackend for VerifiedLaserCubeBackend {
+    fn dac_type(&self) -> DacType {
+        DacType::LaserCubeUsb
+    }
+
+    fn caps(&self) -> &DacCapabilities {
+        &self.caps
+    }
+
+    fn connect(&mut self) -> DacResult<()> {
+        if self.transport.is_some() {
+            return Ok(());
+        }
+
+        let opener = self
+            .opener
+            .take()
+            .ok_or_else(|| DacError::disconnected("No USB device handle available"))?;
+
+        let transport = opener().map_err(|err| {
+            self.record_fault(format!("Failed to open LaserCube USB stream: {err}"))
+        })?;
+
+        let max_rate = transport.max_dac_rate();
+        if max_rate > 0 {
+            self.caps.pps_max = max_rate;
+        }
+        self.transport = Some(transport);
+
+        // Mandatory safety check: explicitly send SET_OUTPUT(0) and verify
+        // GET_OUTPUT (0x81) == 0 before allowing the session to proceed.
+        // Never send SET_OUTPUT(1) on connect.
+        self.disable_and_verify_zero("connect")?;
+        Ok(())
+    }
+
+    fn disconnect(&mut self) -> DacResult<()> {
+        if let Some(mut transport) = self.transport.take() {
+            let _ = transport.stop();
+        }
+        Ok(())
+    }
+
+    fn is_connected(&self) -> bool {
+        self.transport.is_some()
+    }
+
+    fn stop(&mut self) -> DacResult<()> {
+        if self.transport.is_none() {
+            return Ok(());
+        }
+        self.disable_and_verify_zero("stop")?;
+        if let Some(transport) = self.transport.as_mut() {
+            if let Err(err) = transport.clear_ringbuffer() {
+                return Err(self.handle_transport_error(err));
+            }
+        }
+        Ok(())
+    }
+
+    fn set_shutter(&mut self, open: bool) -> DacResult<()> {
+        if self.transport.is_none() {
+            return Ok(());
+        }
+
+        if !open {
+            return self.disable_and_verify_zero("disarm");
+        }
+
+        // Defense-in-depth: never send SET_OUTPUT(1) unless SharedSafety is armed.
+        if !self.safety.is_armed() {
+            return self.disable_and_verify_zero("arm-rejected-while-disarmed");
+        }
+
+        let result = self
+            .transport
+            .as_mut()
+            .expect("transport checked above")
+            .enable_output();
+        match result {
+            Ok(()) => Ok(()),
+            Err(err) => Err(self.handle_transport_error(err)),
+        }
+    }
+}
+
+impl FifoBackend for VerifiedLaserCubeBackend {
+    fn try_write_points(&mut self, pps: u32, points: &[LaserPoint]) -> DacResult<WriteOutcome> {
+        let Some(transport) = self.transport.as_mut() else {
+            return Err(DacError::disconnected("Not connected"));
+        };
+
+        self.point_buffer.clear();
+        self.point_buffer
+            .extend(points.iter().map(LaserCubeUsbSample::from));
+
+        let n = self.point_buffer.len();
+        match transport.write_frame(&self.point_buffer, pps) {
+            Ok(effective_pps) => {
+                self.estimator
+                    .record_send(Instant::now(), n as u64, effective_pps);
+                Ok(WriteOutcome::Written)
+            }
+            Err(err) => Err(self.handle_transport_error(err)),
+        }
+    }
+
+    fn estimator(&self) -> &dyn BufferEstimator {
+        &self.estimator
+    }
+
+    fn reset_device_buffer(&mut self) -> DacResult<()> {
+        let Some(transport) = self.transport.as_mut() else {
+            return Ok(());
+        };
+        match transport.clear_ringbuffer() {
+            Ok(()) => {
+                self.estimator.reset(Instant::now());
+                Ok(())
+            }
+            Err(err) => Err(self.handle_transport_error(err)),
+        }
+    }
+}
+
 pub struct UsbOutputManager {
     allowed: bool,
     safety: SharedSafety,
     disconnected_flag: Arc<AtomicBool>,
+    shared_error: Arc<Mutex<Option<String>>>,
     session: Option<ActiveSession>,
     last_error: Option<String>,
 }
@@ -48,20 +399,30 @@ impl UsbOutputManager {
             allowed,
             safety,
             disconnected_flag: Arc::new(AtomicBool::new(false)),
+            shared_error: Arc::new(Mutex::new(None)),
             session: None,
             last_error: None,
         }
     }
 
+    fn current_error(&self) -> Option<String> {
+        self.shared_error
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+            .or_else(|| self.last_error.clone())
+    }
+
     pub fn status(&self) -> UsbStatusSnapshot {
+        let err = self.current_error();
         match &self.session {
             Some(active) => UsbStatusSnapshot {
                 allowed: self.allowed,
-                connected: active.session.metrics().connected(),
+                connected: active.session.metrics().connected() && !active.session.is_finished(),
                 device_id: Some(active.device_id.clone()),
                 device_name: Some(active.device_name.clone()),
                 hardware_max_pps: Some(active.hardware_max_pps),
-                last_error: self.last_error.clone(),
+                last_error: err,
             },
             None => UsbStatusSnapshot {
                 allowed: self.allowed,
@@ -69,7 +430,7 @@ impl UsbOutputManager {
                 device_id: None,
                 device_name: None,
                 hardware_max_pps: None,
-                last_error: self.last_error.clone(),
+                last_error: err,
             },
         }
     }
@@ -78,12 +439,27 @@ impl UsbOutputManager {
         self.session.as_ref().map(|s| s.hardware_max_pps)
     }
 
-    /// Returns true once when a USB disconnect has occurred since the last check.
+    /// Returns true once when a USB disconnect or safety read-back fault occurred.
+    #[cfg(test)]
     pub fn take_disconnect_event(&self) -> bool {
         self.disconnected_flag.swap(false, Ordering::SeqCst)
     }
 
-    /// Discover and open the first connected LaserCube USB device in DISARMED state.
+    /// Returns the disconnect/fault reason once when the USB session drops or
+    /// fails a `GET_OUTPUT` (`0x81`) read-back check.
+    pub fn take_disconnect_reason(&self) -> Option<String> {
+        if self.disconnected_flag.swap(false, Ordering::SeqCst) {
+            Some(
+                self.current_error()
+                    .unwrap_or_else(|| "USB disconnected — auto-blackout".to_string()),
+            )
+        } else {
+            None
+        }
+    }
+
+    /// Discover and open the first connected LaserCube USB device in verified
+    /// DISARMED state (`SET_OUTPUT(0)` + `GET_OUTPUT (0x81) == 0`).
     pub fn connect(&mut self, initial_pps: u32) -> Result<(), String> {
         if !self.allowed {
             let msg = "USB output is disabled (start with --allow-usb to enable)".to_string();
@@ -94,54 +470,73 @@ impl UsbOutputManager {
         // Always disarm before opening hardware.
         self.safety.disarm();
         self.disconnect();
+        self.disconnected_flag.store(false, Ordering::SeqCst);
+        if let Ok(mut slot) = self.shared_error.lock() {
+            *slot = None;
+        }
+        self.last_error = None;
 
-        let devices = list_devices().map_err(|e| {
+        let controller = DacController::new().map_err(|e| {
+            let msg = format!("USB controller init failed: {e}");
+            self.last_error = Some(msg.clone());
+            msg
+        })?;
+        let devices = controller.list_devices().map_err(|e| {
             let msg = format!("USB scan failed: {e}");
             self.last_error = Some(msg.clone());
             msg
         })?;
 
-        let target = devices
-            .into_iter()
-            .find(|d| d.kind == DacType::LaserCubeUsb)
-            .ok_or_else(|| {
-                let msg = "No LaserCube USB (0x1fc9:0x04d8) device found".to_string();
-                self.last_error = Some(msg.clone());
-                msg
-            })?;
-
-        let dac = open_device(&target.id).map_err(|e| {
-            let msg = format!("Failed to open {}: {e}", target.id);
+        let device = devices.into_iter().next().ok_or_else(|| {
+            let msg = "No LaserCube USB (0x1fc9:0x04d8) device found".to_string();
             self.last_error = Some(msg.clone());
             msg
         })?;
 
-        let safety_on_disc = self.safety.clone();
-        let disc_flag = self.disconnected_flag.clone();
+        let serial = get_serial_number(&device)
+            .unwrap_or_else(|| format!("bus{}-addr{}", device.bus_number(), device.address()));
+        let device_id = format!("lasercube-usb-{serial}");
+        let device_name = format!("LaserCube USB ({serial})");
+
+        let backend = VerifiedLaserCubeBackend::for_usb_device(
+            device,
+            self.safety.clone(),
+            self.disconnected_flag.clone(),
+            self.shared_error.clone(),
+        );
+        self.connect_with_backend(device_id, device_name, backend, initial_pps)
+    }
+
+    fn connect_with_backend(
+        &mut self,
+        device_id: String,
+        device_name: String,
+        backend: VerifiedLaserCubeBackend,
+        initial_pps: u32,
+    ) -> Result<(), String> {
+        let info = DacInfo {
+            id: device_id.clone(),
+            name: device_name.clone(),
+            kind: DacType::LaserCubeUsb,
+            caps: default_capabilities(),
+        };
+        let backend_kind = BackendKind::fifo(Box::new(backend)).map_err(|e| {
+            let msg = format!("Failed to initialize FIFO backend: {e}");
+            self.last_error = Some(msg.clone());
+            msg
+        })?;
+        let dac = Dac::new(info, backend_kind);
 
         let clamped_pps = self.safety.config().clamp_pps(initial_pps, None);
         let config = FrameSessionConfig::new(clamped_pps)
             .with_startup_blank(Duration::from_millis(2))
             .with_idle_policy(IdlePolicy::Blank)
-            .with_output_filter(Box::new(SafetyFilter::new(self.safety.clone())))
-            .with_reconnect(
-                ReconnectConfig::new()
-                    .backoff(Duration::from_secs(1))
-                    .on_disconnect(move |err| {
-                        log::warn!("LaserCube USB disconnected ({err}) — forcing immediate disarm");
-                        safety_on_disc.disarm();
-                        disc_flag.store(true, Ordering::SeqCst);
-                    })
-                    .on_reconnect(|info| {
-                        log::info!(
-                            "LaserCube USB reconnected ({}) — staying DISARMED until operator re-arms",
-                            info.name
-                        );
-                    }),
-            );
+            .with_output_filter(Box::new(SafetyFilter::new(self.safety.clone())));
 
         let (session, info) = dac.start_frame_session(config).map_err(|e| {
-            let msg = format!("Failed to start FrameSession: {e}");
+            let msg = self
+                .current_error()
+                .unwrap_or_else(|| format!("Failed to start verified USB FrameSession: {e}"));
             self.last_error = Some(msg.clone());
             msg
         })?;
@@ -157,17 +552,16 @@ impl UsbOutputManager {
         }
 
         log::info!(
-            "Connected to LaserCube USB {} ({}), hw_max_pps={}, state=DISARMED",
-            target.id,
-            info.name,
+            "Connected to {} (hw_max_pps={}, state=DISARMED, GET_OUTPUT 0x81 verified 0)",
+            device_name,
             hw_max
         );
 
         self.last_error = None;
         self.session = Some(ActiveSession {
             session,
-            device_id: target.id,
-            device_name: info.name,
+            device_id,
+            device_name,
             hardware_max_pps: hw_max,
         });
         Ok(())
@@ -185,7 +579,7 @@ impl UsbOutputManager {
 
     pub fn arm(&mut self) -> Result<(), String> {
         if let Some(active) = &self.session {
-            if !active.session.metrics().connected() {
+            if !active.session.metrics().connected() || active.session.is_finished() {
                 return Err("Cannot arm USB: device is disconnected".to_string());
             }
             active
@@ -235,6 +629,94 @@ impl Drop for UsbOutputManager {
 mod tests {
     use super::*;
 
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    enum MockOp {
+        SetOutput(u8),
+        GetOutput(u8),
+        ClearRingbuffer,
+        Stop,
+    }
+
+    #[derive(Clone)]
+    struct MockState {
+        output_enabled: bool,
+        /// When true, SET_OUTPUT(0) fails to clear the simulated firmware register
+        /// so GET_OUTPUT (0x81) still reads back 1.
+        stuck_output_high: bool,
+        ops: Vec<MockOp>,
+    }
+
+    struct MockTransport {
+        state: Arc<Mutex<MockState>>,
+    }
+
+    impl MockTransport {
+        fn new(initial_output_enabled: bool, stuck_output_high: bool) -> (Self, Arc<Mutex<MockState>>) {
+            let state = Arc::new(Mutex::new(MockState {
+                output_enabled: initial_output_enabled,
+                stuck_output_high,
+                ops: Vec::new(),
+            }));
+            (
+                Self {
+                    state: state.clone(),
+                },
+                state,
+            )
+        }
+    }
+
+    impl LaserCubeTransport for MockTransport {
+        fn max_dac_rate(&self) -> u32 {
+            64_000
+        }
+
+        fn enable_output(&mut self) -> Result<(), TransportError> {
+            let mut s = self.state.lock().unwrap();
+            s.output_enabled = true;
+            s.ops.push(MockOp::SetOutput(1));
+            Ok(())
+        }
+
+        fn disable_output(&mut self) -> Result<(), TransportError> {
+            let mut s = self.state.lock().unwrap();
+            if !s.stuck_output_high {
+                s.output_enabled = false;
+            }
+            s.ops.push(MockOp::SetOutput(0));
+            Ok(())
+        }
+
+        fn read_output_enabled(&mut self) -> Result<bool, TransportError> {
+            let mut s = self.state.lock().unwrap();
+            let val = s.output_enabled;
+            s.ops.push(MockOp::GetOutput(if val { 1 } else { 0 }));
+            Ok(val)
+        }
+
+        fn write_frame(
+            &mut self,
+            _samples: &[LaserCubeUsbSample],
+            pps: u32,
+        ) -> Result<u32, TransportError> {
+            Ok(pps.min(64_000))
+        }
+
+        fn clear_ringbuffer(&mut self) -> Result<(), TransportError> {
+            self.state.lock().unwrap().ops.push(MockOp::ClearRingbuffer);
+            Ok(())
+        }
+
+        fn stop(&mut self) -> Result<(), TransportError> {
+            let mut s = self.state.lock().unwrap();
+            if !s.stuck_output_high {
+                s.output_enabled = false;
+            }
+            s.ops.push(MockOp::Stop);
+            Ok(())
+        }
+    }
+
     #[test]
     fn refuses_usb_connect_when_not_allowed() {
         let safety = SharedSafety::default();
@@ -249,11 +731,180 @@ mod tests {
         let safety = SharedSafety::default();
         safety.set_armed(true);
         let mgr = UsbOutputManager::new(true, safety.clone());
-        // Simulate what the on_disconnect closure does
         safety.disarm();
         mgr.disconnected_flag.store(true, Ordering::SeqCst);
         assert!(!safety.is_armed());
         assert!(mgr.take_disconnect_event());
         assert!(!mgr.take_disconnect_event());
+    }
+
+    #[test]
+    fn connect_sends_set_output_zero_never_one_and_verifies_readback() {
+        // Firmware 3.7 boots with output_enabled = 1.
+        let (transport, state) = MockTransport::new(true, false);
+        let safety = SharedSafety::default();
+        let disc = Arc::new(AtomicBool::new(false));
+        let err = Arc::new(Mutex::new(None));
+
+        let mut backend = VerifiedLaserCubeBackend::with_opener(
+            Box::new(move || Ok(Box::new(transport) as Box<dyn LaserCubeTransport>)),
+            safety.clone(),
+            disc.clone(),
+            err.clone(),
+        );
+
+        backend.connect().expect("connect should succeed when 0x81 reads back 0");
+        assert!(backend.is_connected());
+        assert_eq!(backend.caps().pps_max, 64_000);
+
+        let st = state.lock().unwrap();
+        assert!(!st.output_enabled, "connect must leave firmware output at 0");
+        assert!(
+            !st.ops.contains(&MockOp::SetOutput(1)),
+            "connect must NEVER send SET_OUTPUT(1)"
+        );
+        assert_eq!(st.ops, vec![MockOp::SetOutput(0), MockOp::GetOutput(0)]);
+        assert!(!disc.load(Ordering::SeqCst));
+        assert!(err.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn disarm_sends_set_output_zero_and_verifies_readback() {
+        let (transport, state) = MockTransport::new(true, false);
+        let safety = SharedSafety::default();
+        let disc = Arc::new(AtomicBool::new(false));
+        let err = Arc::new(Mutex::new(None));
+
+        let mut backend = VerifiedLaserCubeBackend::with_opener(
+            Box::new(move || Ok(Box::new(transport) as Box<dyn LaserCubeTransport>)),
+            safety.clone(),
+            disc.clone(),
+            err.clone(),
+        );
+        backend.connect().unwrap();
+
+        // Arm via SharedSafety, open shutter, then disarm.
+        safety.set_armed(true);
+        backend.set_shutter(true).unwrap();
+        assert!(state.lock().unwrap().output_enabled);
+
+        safety.disarm();
+        backend.set_shutter(false).expect("disarm should verify 0x81 == 0");
+        assert!(backend.is_connected());
+
+        let st = state.lock().unwrap();
+        assert!(!st.output_enabled);
+        assert_eq!(
+            st.ops,
+            vec![
+                MockOp::SetOutput(0),
+                MockOp::GetOutput(0),
+                MockOp::SetOutput(1),
+                MockOp::SetOutput(0),
+                MockOp::GetOutput(0),
+            ]
+        );
+    }
+
+    #[test]
+    fn connect_readback_mismatch_disarms_disconnects_and_errors() {
+        let (transport, state) = MockTransport::new(true, true);
+        let safety = SharedSafety::default();
+        safety.set_armed(true);
+        let disc = Arc::new(AtomicBool::new(false));
+        let err = Arc::new(Mutex::new(None));
+
+        let mut backend = VerifiedLaserCubeBackend::with_opener(
+            Box::new(move || Ok(Box::new(transport) as Box<dyn LaserCubeTransport>)),
+            safety.clone(),
+            disc.clone(),
+            err.clone(),
+        );
+
+        let res = backend.connect();
+        assert!(res.is_err(), "connect must fail if 0x81 stays 1");
+        assert!(!backend.is_connected(), "backend must disconnect on mismatch");
+        assert!(!safety.is_armed(), "safety must be disarmed on mismatch");
+        assert!(disc.load(Ordering::SeqCst));
+        assert!(
+            err.lock()
+                .unwrap()
+                .as_deref()
+                .unwrap_or("")
+                .contains("read-back mismatch"),
+            "shared error should describe read-back mismatch"
+        );
+        assert_eq!(
+            state.lock().unwrap().ops,
+            vec![MockOp::SetOutput(0), MockOp::GetOutput(1)]
+        );
+    }
+
+    #[test]
+    fn disarm_readback_mismatch_disarms_disconnects_and_errors() {
+        let (transport, state) = MockTransport::new(true, false);
+        let safety = SharedSafety::default();
+        let disc = Arc::new(AtomicBool::new(false));
+        let err = Arc::new(Mutex::new(None));
+
+        let mut backend = VerifiedLaserCubeBackend::with_opener(
+            Box::new(move || Ok(Box::new(transport) as Box<dyn LaserCubeTransport>)),
+            safety.clone(),
+            disc.clone(),
+            err.clone(),
+        );
+        backend.connect().unwrap();
+
+        safety.set_armed(true);
+        backend.set_shutter(true).unwrap();
+
+        // Simulate firmware failing to clear output_enabled on disarm.
+        state.lock().unwrap().stuck_output_high = true;
+
+        let res = backend.set_shutter(false);
+        assert!(res.is_err(), "disarm must error when 0x81 reads back 1");
+        assert!(!backend.is_connected(), "backend must disconnect on mismatch");
+        assert!(!safety.is_armed(), "safety must be disarmed on mismatch");
+        assert!(disc.load(Ordering::SeqCst));
+        assert!(err
+            .lock()
+            .unwrap()
+            .as_deref()
+            .unwrap_or("")
+            .contains("GET_OUTPUT (0x81) reported 1"));
+    }
+
+    #[test]
+    fn frame_session_connect_and_disarm_verified_end_to_end() {
+        let (transport, state) = MockTransport::new(true, false);
+        let safety = SharedSafety::default();
+        let mut mgr = UsbOutputManager::new(true, safety.clone());
+        let backend = VerifiedLaserCubeBackend::with_opener(
+            Box::new(move || Ok(Box::new(transport) as Box<dyn LaserCubeTransport>)),
+            safety.clone(),
+            mgr.disconnected_flag.clone(),
+            mgr.shared_error.clone(),
+        );
+
+        mgr.connect_with_backend(
+            "mock-lc".to_string(),
+            "Mock LaserCube".to_string(),
+            backend,
+            25_000,
+        )
+        .expect("FrameSession connect should succeed");
+        assert!(mgr.status().connected);
+        assert_eq!(mgr.hardware_max_pps(), Some(64_000));
+
+        // Ensure connect never sent SET_OUTPUT(1) and verified output == 0.
+        {
+            let st = state.lock().unwrap();
+            assert!(!st.output_enabled);
+            assert!(!st.ops.contains(&MockOp::SetOutput(1)));
+            assert!(st.ops.contains(&MockOp::GetOutput(0)));
+        }
+
+        mgr.disconnect();
+        assert!(!mgr.status().connected);
     }
 }

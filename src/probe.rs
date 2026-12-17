@@ -38,6 +38,13 @@ fn read_u32<T: rusb::UsbContext>(handle: &rusb::DeviceHandle<T>, cmd: u8) -> rus
     Ok(u32::from_le_bytes([resp[2], resp[3], resp[4], resp[5]]))
 }
 
+fn fmt_res<T: std::fmt::Display>(res: &rusb::Result<T>) -> String {
+    match res {
+        Ok(v) => v.to_string(),
+        Err(e) => format!("<error: {e}>"),
+    }
+}
+
 pub fn run_probe_info() -> Result<(), Box<dyn std::error::Error>> {
     let controller = DacController::new()?;
     let devices = controller.list_devices()?;
@@ -85,16 +92,27 @@ pub fn run_probe_info() -> Result<(), Box<dyn std::error::Error>> {
         let fw_minor = read_u32(&handle, CMD_GET_VERSION_MINOR);
         let bulk_pkts = read_u32(&handle, CMD_GET_BULK_PACKET_SAMPLE_COUNT);
 
-        println!("  Firmware version        : {:?}.{:?}", fw_major, fw_minor);
-        println!("  Output enabled (0x81)   : {:?} (note: Gen 1 FW boots at 1; keys/E-stop hold emission off)", output_enabled);
-        println!("  Current DAC rate (0x83) : {:?} pps", current_rate);
-        println!("  Max DAC rate (0x84)     : {:?} pps", max_rate);
-        println!("  Sample elements (0x85)  : {:?}", sample_elems);
-        println!("  ISO packet samples(0x86): {:?}", iso_pkts);
-        println!("  DAC value range         : {:?}..={:?}", min_val, max_val);
-        println!("  Ring buffer capacity    : {:?} samples", ring_cap);
-        println!("  Ring buffer free space  : {:?} samples", ring_free);
-        println!("  Bulk packet size (0x8E) : {:?} samples", bulk_pkts);
+        let fw_str = match (&fw_major, &fw_minor) {
+            (Ok(maj), Ok(min)) => format!("{maj}.{min}"),
+            _ => format!("{}.{}", fmt_res(&fw_major), fmt_res(&fw_minor)),
+        };
+        println!("  Firmware version        : {fw_str}");
+        println!(
+            "  Output enabled (0x81)   : {} (note: Gen 1 FW boots at 1; keys/E-stop hold emission off)",
+            fmt_res(&output_enabled)
+        );
+        println!("  Current DAC rate (0x83) : {} pps", fmt_res(&current_rate));
+        println!("  Max DAC rate (0x84)     : {} pps", fmt_res(&max_rate));
+        println!("  Sample elements (0x85)  : {}", fmt_res(&sample_elems));
+        println!("  ISO packet samples(0x86): {}", fmt_res(&iso_pkts));
+        println!(
+            "  DAC value range         : {}..={}",
+            fmt_res(&min_val),
+            fmt_res(&max_val)
+        );
+        println!("  Ring buffer capacity    : {} samples", fmt_res(&ring_cap));
+        println!("  Ring buffer free space  : {} samples", fmt_res(&ring_free));
+        println!("  Bulk packet size (0x8E) : {} samples", fmt_res(&bulk_pkts));
 
         let _ = handle.release_interface(CONTROL_INTERFACE);
     }

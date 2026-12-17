@@ -261,8 +261,10 @@ pub fn run_server(
         std::thread::spawn(move || loop {
             std::thread::sleep(Duration::from_millis(16));
 
-            if s.usb.lock().unwrap().take_disconnect_event() {
-                s.blackout(Some("USB disconnected — auto-blackout"));
+            let disconnect_reason = s.usb.lock().unwrap().take_disconnect_reason();
+            if let Some(reason) = disconnect_reason {
+                s.usb.lock().unwrap().disconnect();
+                s.blackout(Some(&reason));
             }
 
             if s.safety.is_armed() {

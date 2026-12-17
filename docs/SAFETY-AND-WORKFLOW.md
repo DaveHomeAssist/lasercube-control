@@ -4,7 +4,7 @@
 
 ## 1. Default & Startup Invariants
 - Engine always starts **DISARMED** (`output_enabled = false`) and in **Simulator** mode.
-- **Hardware quirk verified 2026-12-17 (Firmware 3.7):** The LaserCube boots with hardware `output_enabled = 1` at rest — only the physical keys and E-stop hold emission off. Therefore, on every USB connect and every disarm, software explicitly sends `SET_OUTPUT(0)` (`0x80 0x00`) and blanks output.
+- **Hardware quirk verified 2026-12-17 (Firmware 3.7):** The LaserCube boots with hardware `output_enabled = 1` at rest — only the physical keys and E-stop hold emission off. `VerifiedLaserCubeBackend` opens the USB stream directly via `Stream::open()` (never sending `SET_OUTPUT(1)` on connect), explicitly sends `SET_OUTPUT(0)` (`0x80 0x00`), and reads `CMD_GET_OUTPUT` (`0x81`) back over the same owned Interface 0 handle on connect and on every disarm. If `0x81` does not read back `0`, the app immediately disarms, disconnects, and surfaces an error.
 - Connecting or reconnecting a USB LaserCube **never** auto-arms output.
 - Idle policy defaults to `IdlePolicy::Blank` (laser off, scanners parked at center `(0, 0)`).
 - Startup blanking defaults to `2 ms` after arming so galvos settle before diodes fire.
@@ -32,8 +32,8 @@ Every presented point slice passes through a deterministic `SafetyFilter` right 
    - Select pattern (test grid, horizon frame, circle, blank, custom pattern), adjust scan zone, brightness cap, and PPS (`<= 25 kpps`).
    - Verify live post-filter preview shows exact blanking, zone clipping, and FPS/point-count budget.
 2. **Read-Only Hardware Info Check (keys OFF, E-stop engaged):**
-   - Run `probe-info` subcommand (opens USB Interfaces 0 & 1, reads `DeviceInfo`: firmware major/minor, `max_dac_rate`, `ringbuffer_capacity`, `bulk_packet_sample_count`, `output_enabled`, then closes).
-   - **Never calls `enable_output()` (`0x80 0x01`).**
+   - Run `probe-info` subcommand (claims **only Interface 0** `0x01`/`0x81` via `rusb` directly, sends strictly read-only `GET` opcodes: firmware major/minor, `max_dac_rate`, `ringbuffer_capacity`, `bulk_packet_sample_count`, `output_enabled`, then releases Interface 0).
+   - **Never claims Interface 1 and never sends `SET_OUTPUT` (`0x80`), `SET_DAC_RATE` (`0x82`), `CLEAR_RINGBUFFER` (`0x8D`), or `RUNNER_MODE` (`0xC0`).**
 3. **Armed Bench Acceptance (future gate — requires physical safety sign-off):**
    - Controlled environment, beam dump/termination, laser safety eyewear, keys + E-stop ready, brightness cap at `<= 10%`, tight scan zone.
    - Explicit two-step UI arming (`Unlock Live Output` -> `ARM`), verify `Space` panic stop and USB unplug kill.
