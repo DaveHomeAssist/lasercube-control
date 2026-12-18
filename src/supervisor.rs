@@ -82,6 +82,19 @@ pub const EXIT_SUPERVISOR_LOST: i32 = 75;
 /// Supervisor exit code: the cube could not be verified off. PRESS E-STOP.
 pub const EXIT_PRESS_ESTOP: i32 = 99;
 
+/// Env var a native shell sets on `serve --supervised`: `watch` makes EOF on the
+/// supervisor's own stdin an operator shutdown (the same flag Ctrl+C sets), so a
+/// parent that quits, crashes or is killed never orphans a live server. Opt-in,
+/// because a terminal launch with stdin at `/dev/null` would otherwise stop at once.
+pub const STDIN_WATCH_ENV: &str = "LASERCUBE_SUPERVISOR_STDIN";
+/// Env var: `1` writes the PRESS E-STOP banner once instead of
+/// [`ALARM_REPEATS`] times (no terminal to read it; session end has seconds).
+/// `safe_off` still runs in full.
+pub const ALARM_ONCE_ENV: &str = "LASERCUBE_ALARM_ONCE";
+/// Env var: a file path; on exit the supervisor writes one JSON line there
+/// (exit code, ending, safe_off outcome, unix time) for the shell to show.
+pub const EXIT_RECORD_ENV: &str = "LASERCUBE_EXIT_RECORD";
+
 /// Output state carried by each heartbeat, so the log shows how urgent a miss was.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum BeatState {
@@ -221,6 +234,41 @@ pub fn watch_parent(input: &mut dyn Read) -> String {
             Err(e) => return format!("supervisor pipe error: {e}"),
         }
     }
+}
+
+/// Parent: block on this process's own stdin until it closes, then set
+/// `shutdown` (the Ctrl+C flag). Used only when [`STDIN_WATCH_ENV`] is `watch`.
+pub fn watch_own_stdin(input: &mut dyn Read, shutdown: &AtomicBool) -> String {
+    let why = watch_parent(input);
+    shutdown.store(true, Ordering::SeqCst);
+    why
+}
+
+/// Supervisor config adjusted by the environment (only [`ALARM_ONCE_ENV`]).
+pub fn config_from_env(alarm_once: Option<&str>) -> SupervisorConfig {
+    let mut cfg = SupervisorConfig::default();
+    if alarm_once == Some("1") {
+        cfg.alarm_repeats = 1;
+    }
+    cfg
+}
+
+/// One JSON line describing how the supervisor ended.
+pub fn exit_record(report: &Report, unix_secs: u64) -> String {
+    let ending = match &report.ending {
+        Ending::Shutdown => "shutdown".to_string(),
+        Ending::ChildStopped(_) => "child_stopped".to_string(),
+        Ending::Fault(f) => format!("fault: {f}"),
+    };
+    serde_json::json!({
+        "exit": report.exit_code(),
+        "ending": ending,
+        "killed": report.killed,
+        "safe_off": format!("{:?}", report.safe_off),
+        "alarm": report.alarm,
+        "unix_time": unix_secs,
+    })
+    .to_string()
 }
 
 // ---------------------------------------------------------------------------
@@ -904,6 +952,17 @@ pub fn run_supervised(allow_usb: bool) -> i32 {
             log::warn!("supervisor: Ctrl+C handler not installed: {e}");
         }
     }
+    if std::env::var(STDIN_WATCH_ENV).as_deref() == Ok("watch") {
+        let flag = shutdown.clone();
+        std::thread::Builder::new()
+            .name("supervisor-stdin".into())
+            .spawn(move || {
+                let why = watch_own_stdin(&mut io::stdin(), &flag);
+                log::warn!("supervisor: parent gone ({why}); shutting down the server");
+            })
+            .ok();
+    }
+    let cfg = config_from_env(std::env::var(ALARM_ONCE_ENV).ok().as_deref());
     let mut usb = crate::usb_output::UsbCubeOpener;
     let cube: Option<&mut dyn CubeOpener> = if allow_usb { Some(&mut usb) } else { None };
     let report = supervise(
@@ -912,7 +971,7 @@ pub fn run_supervised(allow_usb: bool) -> i32 {
         cube,
         &shutdown,
         &mut io::stderr(),
-        &SupervisorConfig::default(),
+        &cfg,
     );
     log::info!(
         "supervisor: done: {:?}; {} heartbeats, longest gap {} ms; cube {:?}; exit code {}",
@@ -922,6 +981,14 @@ pub fn run_supervised(allow_usb: bool) -> i32 {
         report.safe_off,
         report.exit_code()
     );
+    if let Some(path) = std::env::var_os(EXIT_RECORD_ENV) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        if let Err(e) = std::fs::write(&path, exit_record(&report, now) + "\n") {
+            log::warn!("supervisor: could not write the exit record: {e}");
+        }
+    }
     report.exit_code()
 }
 
@@ -982,6 +1049,24 @@ mod tests {
         tx.offer(0, BeatState::Armed);
         let why = pump_beats(rx, &mut BrokenPipe);
         assert!(why.contains("heartbeat write to the supervisor failed"), "{why}");
+    }
+
+    #[test]
+    fn own_stdin_eof_sets_the_shutdown_flag() {
+        let flag = AtomicBool::new(false);
+        let mut input: &[u8] = b"";
+        assert_eq!(
+            watch_own_stdin(&mut input, &flag),
+            "supervisor pipe closed (stdin EOF)"
+        );
+        assert!(flag.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn alarm_once_env_writes_one_banner_and_defaults_keep_repeats() {
+        assert_eq!(config_from_env(None).alarm_repeats, ALARM_REPEATS);
+        assert_eq!(config_from_env(Some("0")).alarm_repeats, ALARM_REPEATS);
+        assert_eq!(config_from_env(Some("1")).alarm_repeats, 1);
     }
 
     #[test]
@@ -1260,6 +1345,26 @@ mod tests {
         assert!(child.closed && !report.killed);
         assert_eq!(report.child_exit, Some(status(EXIT_SUPERVISOR_LOST)));
         assert_eq!(report.exit_code(), 0);
+    }
+
+    #[test]
+    fn parent_stdin_eof_is_a_clean_shutdown_and_is_recorded() {
+        let mut child = FakeChild::new();
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let flag = shutdown.clone();
+        let (report, alarm) = run(&mut child, None, &shutdown, move |tx| {
+            beats_for(&tx, 5, BeatState::Disarmed);
+            let mut closed_pipe: &[u8] = b"";
+            watch_own_stdin(&mut closed_pipe, &flag);
+        });
+        assert_eq!(report.ending, Ending::Shutdown);
+        assert!(child.closed && !report.killed);
+        assert_eq!(report.exit_code(), 0);
+        assert!(alarm.is_empty());
+        let rec: serde_json::Value = serde_json::from_str(&exit_record(&report, 42)).unwrap();
+        assert_eq!(rec["exit"], 0);
+        assert_eq!(rec["ending"], "shutdown");
+        assert_eq!(rec["unix_time"], 42);
     }
 
     #[test]
