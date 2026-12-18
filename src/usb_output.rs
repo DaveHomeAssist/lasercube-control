@@ -2650,6 +2650,8 @@ mod tests {
         assert!(!mock.lock().unwrap().output_enabled);
         let note = state.live_snapshot().relatch_risk.expect("relatch note after hard blackout");
         assert!(note.contains("green RESET"), "{note}");
+        assert!(!note.contains("Use Blank"), "stale T59 advice: {note}");
+        assert!(note.contains("BLACKOUT stays the safety stop"), "{note}");
         state.usb.lock().unwrap().disconnect();
     }
 

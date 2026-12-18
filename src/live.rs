@@ -158,8 +158,9 @@ pub struct LiveTelemetry {
     pub paused: Option<String>,
 }
 
-/// Relatch note shown in `/api/live` after a hard blackout (T59).
-pub const RELATCH_NOTE: &str = "Hard BLACKOUT sent SET_OUTPUT(0). A US cube may stay dark until the green RESET is pressed again (once, after the white light flashes twice). (Suspected, not confirmed.) Use Blank, not Blackout, between stages.";
+/// Relatch note shown in `/api/live` after a hard blackout (T59). Reworded
+/// after T6 Run 2 proved SET_OUTPUT(0) -> (1) re-lights without GREEN (T194).
+pub const RELATCH_NOTE: &str = "Hard BLACKOUT sent SET_OUTPUT(0). This does not re-latch the US E-stop box (T6 Run 2, 2026-12-17): ARM then LASER ON lights it again, no green RESET needed. If the target stays dark after LASER ON, check keys ON, E-stop OUT and the green RESET (once, after the white light flashes twice). BLACKOUT stays the safety stop.";
 
 /// Optional camera evidence about emission. Read-only: a sensor never sends
 /// anything to the cube or the session. With no camera ([`NoCamera`]) the
