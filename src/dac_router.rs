@@ -85,8 +85,11 @@ pub trait DacOutput: Send {
     fn set_pps(&mut self, pps: u32) -> u32;
     /// T157: operator Clear Fault. Reset this DAC's fault flag and fault
     /// reason. `DacRouter` calls it only while the DAC is disarmed. It must
-    /// not arm, enable output or send data: the DAC stays disarmed until an
-    /// explicit ARM.
+    /// not arm, enable output or send a frame: the DAC stays disarmed until
+    /// an explicit ARM.
+    ///
+    /// A Helios DAC also reopens a closed USB handle here and sends `STOP`
+    /// plus shutter closed. If that reopen fails, leave `faulted` set.
     fn clear_fault(&mut self);
 }
 
@@ -727,8 +730,9 @@ impl DacRouter {
                         *status_bg.lock().unwrap() = worker_status(dac.as_ref(), worker_faulted);
                     }
                     DacCmd::ClearFault { faults: seen, reply } => {
-                        // T157: flag only. Never arms, never sends a frame;
-                        // the DAC stays disarmed until an explicit ARM.
+                        // T157: never arms and never sends a frame. Helios may
+                        // reopen USB and send STOP + shutter closed. If the DAC
+                        // is still faulted afterwards, the clear failed.
                         let res = if faults_bg.load(Ordering::SeqCst) != seen {
                             Err(format!(
                                 "DAC '{}' faulted again after this clear was requested; still faulted, check it and clear again",
@@ -738,8 +742,16 @@ impl DacRouter {
                             Err(format!("DAC '{}' is armed; BLACKOUT first", dac.id()))
                         } else {
                             dac.clear_fault();
-                            worker_faulted = false;
-                            Ok(())
+                            let st = dac.status();
+                            if st.faulted {
+                                worker_faulted = true;
+                                Err(st.last_error.unwrap_or_else(|| {
+                                    format!("DAC '{}' stayed faulted after clear", dac.id())
+                                }))
+                            } else {
+                                worker_faulted = false;
+                                Ok(())
+                            }
                         };
                         *status_bg.lock().unwrap() = worker_status(dac.as_ref(), worker_faulted);
                         let _ = reply.send(res);

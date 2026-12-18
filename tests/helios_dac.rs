@@ -1,13 +1,17 @@
 //! T126: fake-transport integration tests for `HeliosOutput` behind `DacOutput`
 //! and `DacRouter`, matching LASERBOT's T118 protocol and safety note.
 
-use laser_dac::LaserPoint;
+use laser_dac::protocols::helios::test_support::FakeUsb;
+use laser_dac::protocols::helios::HeliosDac;
+use laser_dac::{rusb, LaserPoint};
 use lasercube_control::dac_router::{
-    BlackoutPlane, DacOutput, DacOutputKind, DacRouter, SimDacFaults, SimulatorDac,
+    BlackoutPlane, ClearFaultError, ClearFaultOutcome, DacOutput, DacOutputKind, DacRouter,
+    SimDacFaults, SimulatorDac,
 };
 use lasercube_control::helios::{
     encode_helios_wire_frame, HeliosOutput, HeliosTransport, HeliosTransportError,
-    HELIOS_MAX_POINTS, HELIOS_PPS_MAX, HELIOS_PPS_MIN, HELIOS_STATUS_ERROR_LIMIT,
+    LaserDacHeliosTransport, HELIOS_MAX_POINTS, HELIOS_PPS_MAX, HELIOS_PPS_MIN,
+    HELIOS_STATUS_ERROR_LIMIT,
 };
 use lasercube_control::safety::{OutputState, SafetyConfig, SharedSafety};
 use std::collections::VecDeque;
@@ -265,6 +269,14 @@ fn status_polling_skips_not_ready_and_faults_after_50_transient_errors() {
     assert!(st.faulted);
     assert!(!st.armed);
     assert!(!st.connected);
+    assert!(st.hard_cuts >= 1, "the status-poll fault must run the hard cut");
+    let s = state.lock().unwrap();
+    assert!(!s.shutter_open, "status-poll fault must close the shutter");
+    let n = s.ops.len();
+    assert!(n >= 3, "{:?}", s.ops);
+    assert_eq!(s.ops[n - 3], HeliosOp::Stop, "limit must send STOP before closing");
+    assert_eq!(s.ops[n - 2], HeliosOp::SetShutter(false));
+    assert_eq!(s.ops[n - 1], HeliosOp::Disconnect);
 }
 
 #[test]
@@ -410,4 +422,255 @@ fn unplug_mid_stream_isolates_sibling_dacs_and_reconnect_stays_disarmed() {
     dac3.arm().expect("explicit ARM after clear_fault succeeds");
     assert!(dac3.status().armed);
     assert!(s3.lock().unwrap().shutter_open);
+}
+
+fn open_scripted(fake: &FakeUsb) -> LaserDacHeliosTransport {
+    LaserDacHeliosTransport::from_dac(HeliosDac::from_endpoints(fake.clone(), Some(7)))
+}
+
+/// The real `laser-dac` wrapper, over `FakeUsb` (no hardware). Proves
+/// `poll_status` does not collapse a USB failure into NotReady.
+#[test]
+fn real_transport_maps_not_ready_transient_and_disconnected() {
+    let not_ready = FakeUsb::default();
+    not_ready.script_int_in([Ok(vec![0x83, 0])]);
+    let mut transport = open_scripted(&not_ready);
+    assert!(!transport.poll_status().unwrap(), "NotReady is Ok(false), not an error");
+    assert!(transport.is_connected());
+
+    let ready = FakeUsb::default();
+    ready.script_int_in([Ok(vec![0x83, 1])]);
+    let mut transport = open_scripted(&ready);
+    assert!(transport.poll_status().unwrap(), "Ready is Ok(true)");
+    assert!(transport.is_connected());
+
+    let timeout = FakeUsb::default();
+    timeout.script_int_in([Err(rusb::Error::Timeout)]);
+    let mut transport = open_scripted(&timeout);
+    let err = transport.poll_status().unwrap_err();
+    assert!(
+        matches!(err, HeliosTransportError::Transient(_)),
+        "timeout must be a transient poll error, not NotReady: {err}"
+    );
+    assert!(transport.is_connected(), "transient poll must leave the handle open");
+
+    let gone = FakeUsb::default();
+    gone.script_int_in([Err(rusb::Error::NoDevice)]);
+    let mut transport = open_scripted(&gone);
+    let err = transport.poll_status().unwrap_err();
+    assert!(
+        matches!(err, HeliosTransportError::Disconnected(_)),
+        "NoDevice must be disconnected: {err}"
+    );
+    assert!(!transport.is_connected());
+}
+
+#[test]
+fn real_transport_not_ready_skips_and_ready_writes_a_frame() {
+    let fake = FakeUsb::default();
+    fake.script_int_in([Ok(vec![0x83, 0]), Ok(vec![0x83, 1])]);
+    let plane = BlackoutPlane::new();
+    let mut dac = HeliosOutput::new("helios-real", open_scripted(&fake), plane, 25_000);
+    dac.connect().unwrap();
+    dac.arm().unwrap();
+
+    dac.send_frame(&[white(0.2, 0.2)]).unwrap();
+    assert_eq!(dac.not_ready_skips(), 1);
+    assert_eq!(dac.status().lit_chunks_sent, 0);
+    assert!(fake.bulk_writes().is_empty(), "NotReady must not write a frame");
+    assert!(!dac.status().faulted);
+
+    dac.send_frame(&[white(0.2, 0.2)]).unwrap();
+    assert_eq!(dac.status().lit_chunks_sent, 1);
+    assert_eq!(fake.bulk_writes().len(), 1);
+}
+
+#[test]
+fn real_transport_repeated_status_errors_stop_close_shutter_and_fault() {
+    let fake = FakeUsb::default();
+    // Empty interrupt-IN queue: every GET_STATUS read is a timeout, which is
+    // what a stuck control pipe returns. Connect and ARM only write.
+    let plane = BlackoutPlane::new();
+    let mut dac = HeliosOutput::new("helios-real", open_scripted(&fake), plane, 25_000);
+    dac.connect().unwrap();
+    dac.arm().unwrap();
+
+    for i in 1..HELIOS_STATUS_ERROR_LIMIT {
+        dac.send_frame(&[white(0.0, 0.0)]).unwrap();
+        assert!(!dac.status().faulted, "faulted early at poll {i}");
+        assert!(dac.status().armed, "disarmed early at poll {i}");
+    }
+    let before = fake.interrupt_writes();
+    assert_eq!(
+        before.last().map(Vec::as_slice),
+        Some([0x03, 0].as_slice()),
+        "polls under the limit must keep reading GET_STATUS, not black out yet: {before:?}"
+    );
+
+    let err = dac.send_frame(&[white(0.0, 0.0)]).unwrap_err();
+    assert!(
+        err.contains("50 consecutive status poll failures"),
+        "got: {err}"
+    );
+    let st = dac.status();
+    assert!(st.faulted);
+    assert!(!st.armed);
+    assert!(!st.connected);
+    assert!(st.hard_cuts >= 1);
+    assert!(
+        st.last_error.as_deref().is_some_and(|e| e.contains("status poll")),
+        "fault reason must name the status poll: {:?}",
+        st.last_error
+    );
+
+    let writes = fake.interrupt_writes();
+    let n = writes.len();
+    assert!(n >= 2, "{writes:?}");
+    assert_eq!(writes[n - 2].as_slice(), [0x01, 0], "STOP: {writes:?}");
+    assert_eq!(writes[n - 1].as_slice(), [0x02, 0], "SET_SHUTTER(0): {writes:?}");
+    assert!(
+        fake.bulk_writes().is_empty(),
+        "a status-poll fault must not write a frame"
+    );
+
+    // A NotReady between failures resets the run, so 49 + 49 timeouts do not fault.
+    let fake = FakeUsb::default();
+    fake.script_int_in([Err(rusb::Error::Timeout), Ok(vec![0x83, 0])]);
+    let mut dac = HeliosOutput::new(
+        "helios-reset",
+        open_scripted(&fake),
+        BlackoutPlane::new(),
+        25_000,
+    );
+    dac.connect().unwrap();
+    dac.arm().unwrap();
+    dac.send_frame(&[white(0.0, 0.0)]).unwrap();
+    dac.send_frame(&[white(0.0, 0.0)]).unwrap();
+    assert_eq!(dac.not_ready_skips(), 1);
+    for _ in 0..(HELIOS_STATUS_ERROR_LIMIT - 1) {
+        dac.send_frame(&[white(0.0, 0.0)]).unwrap();
+        assert!(!dac.status().faulted);
+    }
+    let err = dac.send_frame(&[white(0.0, 0.0)]).unwrap_err();
+    assert!(err.contains("50 consecutive status poll failures"), "got: {err}");
+}
+
+#[test]
+fn real_transport_fatal_status_error_faults_immediately() {
+    let fake = FakeUsb::default();
+    fake.script_int_in([Err(rusb::Error::NoDevice)]);
+    let mut dac = HeliosOutput::new(
+        "helios-gone",
+        open_scripted(&fake),
+        BlackoutPlane::new(),
+        25_000,
+    );
+    dac.connect().unwrap();
+    dac.arm().unwrap();
+    let err = dac.send_frame(&[white(0.0, 0.0)]).unwrap_err();
+    assert!(err.contains("fatal status poll"), "got: {err}");
+    let st = dac.status();
+    assert!(st.faulted);
+    assert!(!st.armed);
+    assert!(!st.connected);
+    let writes = fake.interrupt_writes();
+    assert_eq!(
+        writes.last().map(Vec::as_slice),
+        Some([0x03, 0].as_slice()),
+        "a dead device cannot take STOP after the failed poll: {writes:?}"
+    );
+}
+
+#[test]
+fn clear_fault_reconnects_replugged_helios_and_stays_disarmed() {
+    let plane = BlackoutPlane::new();
+    let (transport, state) = FakeHeliosTransport::new();
+    let mut helios = HeliosOutput::new("helios-0", transport, plane.clone(), 25_000);
+    helios.connect().unwrap();
+
+    let safety = SharedSafety::new(SafetyConfig {
+        brightness_cap: 1.0,
+        ..SafetyConfig::default()
+    });
+    safety.set_output_state(OutputState::LaserOn);
+
+    let mut router = DacRouter::new(plane.clone());
+    router.add_dac_with_safety(Box::new(helios), safety.clone());
+    router.add_dac_with_safety(
+        Box::new(SimulatorDac::new("sim-1", plane, SimDacFaults::connected())),
+        safety,
+    );
+
+    router.arm_all();
+    assert!(wait_until(Duration::from_secs(2), || {
+        router.statuses().iter().all(|s| s.armed)
+    }));
+
+    state.lock().unwrap().unplugged = true;
+    router.send_frame_all(Arc::new(vec![white(0.0, 0.0)]));
+    assert!(wait_until(Duration::from_secs(2), || {
+        let sts = router.statuses();
+        let h = sts.iter().find(|s| s.id == "helios-0").unwrap();
+        let sim = sts.iter().find(|s| s.id == "sim-1").unwrap();
+        h.faulted && !h.armed && !h.connected && sim.armed && !sim.faulted
+    }));
+
+    let refused = router
+        .clear_fault("helios-0")
+        .expect("dac exists")
+        .wait(Duration::from_secs(2))
+        .expect_err("absent Helios must stay faulted");
+    match refused {
+        ClearFaultError::Refused(msg) => {
+            assert!(msg.contains("connect failed"), "got: {msg}");
+        }
+        other => panic!("expected a refused clear, got {other:?}"),
+    }
+    {
+        let sts = router.statuses();
+        let h = sts.iter().find(|s| s.id == "helios-0").unwrap();
+        let sim = sts.iter().find(|s| s.id == "sim-1").unwrap();
+        assert!(h.faulted && !h.armed && !h.connected);
+        assert!(sim.armed && !sim.faulted, "sibling DAC stays up");
+        assert!(!state.lock().unwrap().shutter_open);
+    }
+
+    state.lock().unwrap().unplugged = false;
+    let cleared = router
+        .clear_fault("helios-0")
+        .expect("dac exists")
+        .wait(Duration::from_secs(2))
+        .expect("replugged Helios clears");
+    assert_eq!(cleared, ClearFaultOutcome::Cleared);
+    {
+        let sts = router.statuses();
+        let h = sts.iter().find(|s| s.id == "helios-0").unwrap();
+        assert!(h.connected, "clear_fault must reopen the Helios");
+        assert!(!h.armed, "reopen must stay DISARMED");
+        assert!(!h.faulted);
+        assert!(!state.lock().unwrap().shutter_open);
+        let ops = &state.lock().unwrap().ops;
+        let n = ops.len();
+        assert!(n >= 4, "{ops:?}");
+        assert_eq!(
+            &ops[n - 4..],
+            &[
+                HeliosOp::Disconnect,
+                HeliosOp::Connect,
+                HeliosOp::Stop,
+                HeliosOp::SetShutter(false),
+            ],
+            "clear_fault reconnect must safe-off and must not open the shutter: {ops:?}"
+        );
+    }
+
+    router.arm_dac("helios-0").expect("explicit ARM after a successful clear");
+    assert!(wait_until(Duration::from_secs(2), || {
+        router
+            .statuses()
+            .iter()
+            .find(|s| s.id == "helios-0")
+            .is_some_and(|s| s.armed && !s.faulted)
+    }));
+    assert!(state.lock().unwrap().shutter_open, "only the later ARM opens the shutter");
 }

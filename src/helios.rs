@@ -9,6 +9,13 @@
 //!   so any playing/queued frame stops immediately.
 //! - Every frame polls `GET_STATUS` (0x03) before writing, clamps PPS to 7..=65535,
 //!   caps frames to 4095 points, and encodes with `WriteFrameFlags::SINGLE_MODE`.
+//! - `GET_STATUS` failures are transient or fatal errors, distinct from NotReady.
+//!   [`HELIOS_STATUS_ERROR_LIMIT`] consecutive transient failures run the
+//!   two-stage blackout (`STOP` then `SET_SHUTTER(0)`), then disarm and fault.
+//! - `clear_fault` reopens a replugged DAC through [`HeliosOutput::reconnect`]:
+//!   `HeliosBackend::connect` (same USB port), then `STOP` and `SET_SHUTTER(0)`.
+//!   It does not use laser-dac's presentation reconnect, which would open the
+//!   shutter again. The DAC stays DISARMED until an explicit ARM.
 
 use crate::dac_router::{BlackoutPlane, DacOutput, DacOutputKind, DacOutputStatus};
 use crate::safety::is_lit;
@@ -73,7 +80,11 @@ pub trait HeliosTransport: Send {
     fn connect(&mut self) -> Result<(), HeliosTransportError>;
     fn disconnect(&mut self) -> Result<(), HeliosTransportError>;
     fn is_connected(&self) -> bool;
-    /// Poll `GET_STATUS` (0x03). `Ok(true)` = Ready (`0x83, 1`), `Ok(false)` = NotReady (`0x83, 0`).
+    /// Poll `GET_STATUS` (0x03).
+    ///
+    /// `Ok(true)` is Ready (`0x83, 1`). `Ok(false)` is NotReady (`0x83, 0`).
+    /// `Err(Transient)` is a failed poll (timeout, short read, bad reply).
+    /// `Err(Disconnected)` is a fatal USB error or a closed handle.
     fn poll_status(&mut self) -> Result<bool, HeliosTransportError>;
     /// Send `SET_SHUTTER` (0x02).
     fn set_shutter(&mut self, open: bool) -> Result<(), HeliosTransportError>;
@@ -123,18 +134,12 @@ impl HeliosTransport for LaserDacHeliosTransport {
     }
 
     fn poll_status(&mut self) -> Result<bool, HeliosTransportError> {
-        if !self.backend.is_connected() {
-            return Err(HeliosTransportError::Disconnected(
-                "Helios DAC is not connected".to_string(),
-            ));
-        }
-        let ready = self.backend.is_ready_for_frame();
-        if !self.backend.is_connected() {
-            return Err(HeliosTransportError::Disconnected(
-                "Helios DAC disconnected during status poll".to_string(),
-            ));
-        }
-        Ok(ready)
+        // `is_ready_for_frame` returns false for both NotReady and a failed
+        // GET_STATUS, then closes the handle at its own limit of 50. That
+        // hides the fault until the DAC looks unplugged, with the shutter
+        // still open. `poll_status` returns the error and leaves a non-fatal
+        // failure's handle open so we can still send STOP and SET_SHUTTER(0).
+        self.backend.poll_status().map_err(Self::map_err)
     }
 
     fn set_shutter(&mut self, open: bool) -> Result<(), HeliosTransportError> {
@@ -208,8 +213,14 @@ impl<T: HeliosTransport> HeliosOutput<T> {
         Ok(())
     }
 
-    /// Reconnect after an unplug or fault. Mirrors T118 §3 item 1: always
-    /// disarms before/after reconnect and never reopens the shutter on return.
+    /// Reconnect after an unplug or fault. Mirrors T118 section 3 item 1:
+    /// always disarms and never reopens the shutter on return.
+    ///
+    /// Uses this transport's `disconnect` + `connect` (Helios: `HeliosBackend::connect`,
+    /// which re-binds the same USB port and does not touch the shutter) and
+    /// then [`Self::enforce_safe_off`]. It does not call laser-dac's
+    /// presentation `reconnect()`, which would run the arm sequence and
+    /// `set_shutter(true)`.
     pub fn reconnect(&mut self) -> Result<(), String> {
         self.armed = false;
         let _ = self.transport.disconnect();
@@ -252,6 +263,27 @@ impl<T: HeliosTransport> HeliosOutput<T> {
         self.last_peak_intensity = 0;
         self.last_error = Some(msg.clone());
         let _ = self.transport.disconnect();
+        msg
+    }
+
+    /// Fifty transient `GET_STATUS` failures: two-stage blackout while the
+    /// handle is still open, then close it and fault. A fatal unplug uses
+    /// [`Self::fault_disconnect`] instead, because the handle is already gone.
+    fn fault_status_limit(&mut self, detail: &HeliosTransportError) -> String {
+        let poll_msg = format!(
+            "Helios '{}' closed after {} consecutive status poll failures: {detail}",
+            self.id, self.consecutive_status_errors
+        );
+        let cut = self.hard_cut();
+        let _ = self.transport.disconnect();
+        self.armed = false;
+        self.faulted = true;
+        self.last_peak_intensity = 0;
+        let msg = match cut {
+            Ok(()) => poll_msg,
+            Err(cut_err) => format!("{poll_msg}; blackout: {cut_err}"),
+        };
+        self.last_error = Some(msg.clone());
         msg
     }
 
@@ -368,10 +400,7 @@ impl<T: HeliosTransport> DacOutput for HeliosOutput<T> {
             Err(e) => {
                 self.consecutive_status_errors += 1;
                 if self.consecutive_status_errors >= HELIOS_STATUS_ERROR_LIMIT {
-                    return Err(self.fault_disconnect(format!(
-                        "Helios '{}' closed after {} consecutive status poll failures: {e}",
-                        self.id, self.consecutive_status_errors
-                    )));
+                    return Err(self.fault_status_limit(&e));
                 }
                 self.last_error = Some(format!("Helios '{}' status poll: {e}", self.id));
                 return Ok(());
@@ -406,9 +435,23 @@ impl<T: HeliosTransport> DacOutput for HeliosOutput<T> {
     }
 
     fn clear_fault(&mut self) {
-        self.faulted = false;
-        self.last_error = None;
         self.consecutive_status_errors = 0;
+        // Reopen a replugged DAC. `reconnect` stays DISARMED and sends
+        // STOP + SET_SHUTTER(0). It does not use laser-dac's session
+        // reconnect, which would open the shutter. A failed reopen keeps
+        // the fault so the operator can try again once the DAC is back.
+        match self.reconnect() {
+            Ok(()) => {
+                self.faulted = false;
+                self.armed = false;
+                self.last_error = None;
+            }
+            Err(e) => {
+                self.armed = false;
+                self.faulted = true;
+                self.last_error = Some(e);
+            }
+        }
     }
 }
 

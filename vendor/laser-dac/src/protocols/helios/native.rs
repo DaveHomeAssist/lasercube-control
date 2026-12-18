@@ -648,13 +648,16 @@ impl<H: UsbEndpoints> HeliosComm<H> {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "testutils"))]
 impl HeliosDac {
     /// Build an `Open` DAC over an arbitrary [`UsbEndpoints`] transport (a fake
     /// in tests), with no backing `rusb::Device`. Bypasses the `open()` init
     /// handshake so the backend's public frame/status path can be exercised
     /// end-to-end without hardware. The USB analogue of `Stream::from_parts`.
-    pub(crate) fn from_endpoints(
+    ///
+    /// Available in this crate's tests and to downstream tests that enable the
+    /// `testutils` feature.
+    pub fn from_endpoints(
         handle: impl UsbEndpoints + Send + 'static,
         firmware_version: Option<u32>,
     ) -> Self {
@@ -668,12 +671,13 @@ impl HeliosDac {
     }
 }
 
-/// Shared test-only fake `UsbEndpoints` transport. Lives outside `mod tests` so
-/// both this module's comm tests and `backend.rs`'s integration tests drive the
-/// same fake through the seam (the finding requires one fake, not two).
-#[cfg(test)]
-pub(crate) mod test_support {
-    use super::ENDPOINT_BULK_OUT;
+/// Shared fake `UsbEndpoints` transport. Lives outside `mod tests` so this
+/// module's comm tests and `backend.rs` drive the same fake (one fake, not two).
+/// Downstream crates reach it with the `testutils` feature
+/// (`laser_dac::protocols::helios::test_support`).
+#[cfg(any(test, feature = "testutils"))]
+pub mod test_support {
+    use super::{ENDPOINT_BULK_OUT, ENDPOINT_INT_OUT};
     use crate::protocols::usb_transfer::UsbEndpoints;
     use std::collections::VecDeque;
     use std::sync::{Arc, Mutex};
@@ -705,7 +709,7 @@ pub(crate) mod test_support {
     /// (and, through it, `HeliosDac`/`HeliosBackend`) can be driven without
     /// hardware. The USB analogue of the network transports' `FakeSocket`.
     #[derive(Clone, Default)]
-    pub(crate) struct FakeUsb {
+    pub struct FakeUsb {
         pub(crate) inner: Arc<Mutex<FakeInner>>,
     }
 
@@ -738,8 +742,15 @@ pub(crate) mod test_support {
         }
 
         /// Bytes written to the bulk-OUT (frame) endpoint, in order.
-        pub(crate) fn bulk_writes(&self) -> Vec<Vec<u8>> {
+        pub fn bulk_writes(&self) -> Vec<Vec<u8>> {
             self.writes_to(ENDPOINT_BULK_OUT)
+        }
+
+        /// Bytes written to the interrupt-OUT (control) endpoint, in order.
+        /// `STOP` is `[0x01, 0]`, `SET_SHUTTER` is `[0x02, flag]`, `GET_STATUS`
+        /// is `[0x03, 0]`.
+        pub fn interrupt_writes(&self) -> Vec<Vec<u8>> {
+            self.writes_to(ENDPOINT_INT_OUT)
         }
 
         pub(crate) fn clear_halt_calls(&self) -> Vec<u8> {
@@ -754,7 +765,7 @@ pub(crate) mod test_support {
             self.inner.lock().unwrap().int_out.extend(scripts);
         }
 
-        pub(crate) fn script_int_in(&self, reads: impl IntoIterator<Item = rusb::Result<Vec<u8>>>) {
+        pub fn script_int_in(&self, reads: impl IntoIterator<Item = rusb::Result<Vec<u8>>>) {
             self.inner.lock().unwrap().int_in.extend(reads);
         }
     }
