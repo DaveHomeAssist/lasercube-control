@@ -256,6 +256,48 @@ impl HeliosBackend {
             .as_ref()
             .and_then(HeliosDac::probed_firmware_version)
     }
+
+    /// Poll `GET_STATUS` (`0x03`) and return the device's answer.
+    ///
+    /// `Ok(true)` is Ready (`0x83, 1`). `Ok(false)` is NotReady (`0x83, 0`).
+    /// A USB or protocol failure is `Err`.
+    ///
+    /// A non-fatal error leaves the handle open so the caller can send
+    /// `STOP` (`0x01`) and `SET_SHUTTER(0)` (`0x02`) before closing it.
+    /// A fatal USB error (`NoDevice`, `Io`, `Pipe`) sets the disconnect flag
+    /// and leaks the handle so `Drop` does not call `libusb_close`.
+    ///
+    /// [`FrameSwapBackend::is_ready_for_frame`] folds a poll failure into
+    /// `false` and closes the handle after [`STATUS_ERROR_LIMIT`] consecutive
+    /// non-fatal failures. Callers that must black out on a repeated poll
+    /// fault use this method, where the error is still distinct and the
+    /// handle is still open.
+    pub fn poll_status(&mut self) -> Result<bool> {
+        let Some(dac) = self.dac.as_mut() else {
+            return Err(Error::disconnected("Helios DAC is not connected"));
+        };
+        let location = dac.usb_location();
+        match dac.status() {
+            Ok(DeviceStatus::Ready) => {
+                self.mark_status_ok();
+                Ok(true)
+            }
+            Ok(DeviceStatus::NotReady) => {
+                self.mark_status_ok();
+                Ok(false)
+            }
+            Err(e) => {
+                let fatal = Self::is_fatal_usb_error(&e);
+                let mapped = Self::map_err_with_context("helios GET_STATUS", e);
+                if fatal {
+                    log::warn!("helios: fatal GET_STATUS failure at {location}: {mapped}");
+                    self.fatal_disconnect = true;
+                    self.leak_handle();
+                }
+                Err(mapped)
+            }
+        }
+    }
 }
 
 impl DacBackend for HeliosBackend {
@@ -376,6 +418,9 @@ impl FrameSwapBackend for HeliosBackend {
     }
 
     fn is_ready_for_frame(&mut self) -> bool {
+        // Stream helper only. A failed GET_STATUS is `false` here, same as
+        // NotReady, and 50 non-fatal failures close the handle. Fault handling
+        // that must send STOP while the handle is open belongs in `poll_status`.
         let Some(dac) = self.dac.as_mut() else {
             return false;
         };
@@ -742,6 +787,73 @@ mod tests {
         assert!(!backend.is_ready_for_frame());
         // Reached on_status_error's fatal branch through the real status path.
         assert!(backend.fatal_disconnect);
+    }
+
+    // poll_status keeps NotReady, a transient poll failure, and a fatal
+    // disconnect distinct. Non-fatal failures must not close the handle:
+    // the caller still has to send STOP and SET_SHUTTER(0).
+
+    #[test]
+    fn poll_status_distinguishes_not_ready_transient_and_disconnected() {
+        let not_ready = FakeUsb::default();
+        not_ready.script_int_in([Ok(vec![0x83, 0])]);
+        let mut backend = backend_over(&not_ready);
+        assert_eq!(backend.poll_status().unwrap(), false);
+        assert!(backend.is_connected());
+        assert_eq!(backend.status_error_count, 0);
+
+        let ready = FakeUsb::default();
+        ready.script_int_in([Ok(vec![0x83, 1])]);
+        let mut backend = backend_over(&ready);
+        assert_eq!(backend.poll_status().unwrap(), true);
+        assert!(backend.is_connected());
+
+        let timeout = FakeUsb::default();
+        timeout.script_int_in([Err(rusb::Error::Timeout)]);
+        let mut backend = backend_over(&timeout);
+        let err = backend.poll_status().unwrap_err();
+        assert!(
+            !err.is_disconnected(),
+            "a timeout is a transient poll failure, not NotReady or unplug: {err}"
+        );
+        assert!(
+            backend.is_connected(),
+            "a transient GET_STATUS error must leave the handle open"
+        );
+        assert!(!backend.fatal_disconnect);
+
+        let gone = FakeUsb::default();
+        gone.script_int_in([Err(rusb::Error::NoDevice)]);
+        let mut backend = backend_over(&gone);
+        let err = backend.poll_status().unwrap_err();
+        assert!(err.is_disconnected(), "NoDevice must surface as disconnected: {err}");
+        assert!(backend.fatal_disconnect);
+        assert!(!backend.is_connected());
+    }
+
+    #[test]
+    fn poll_status_nonfatal_errors_do_not_close_the_handle_at_the_old_limit() {
+        let fake = FakeUsb::default();
+        let mut backend = backend_over(&fake);
+        for _ in 0..STATUS_ERROR_LIMIT {
+            let err = backend.poll_status().unwrap_err();
+            assert!(!err.is_disconnected(), "{err}");
+        }
+        assert!(
+            backend.is_connected(),
+            "poll_status must not close the handle; the caller blackouts first"
+        );
+        backend.stop().unwrap();
+        backend.set_shutter(false).unwrap();
+        let writes = fake.interrupt_writes();
+        assert!(
+            writes.iter().any(|w| w.as_slice() == [0x01, 0]),
+            "STOP must still be writable after {STATUS_ERROR_LIMIT} poll failures: {writes:?}"
+        );
+        assert!(
+            writes.iter().any(|w| w.as_slice() == [0x02, 0]),
+            "SET_SHUTTER(0) must still be writable after repeated poll failures: {writes:?}"
+        );
     }
 
     // (3) public write_frame success path: Ready -> write_frame_after_ready -> Written.

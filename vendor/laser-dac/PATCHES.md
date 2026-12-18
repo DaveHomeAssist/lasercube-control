@@ -21,8 +21,9 @@ builds the concrete `rusb` handle), so this needs a patch, not a wrapper.
 
 ## What changed
 
-Only `src/protocols/lasercube_usb/dac/stream.rs`, plus a `[lints]` table at the
-end of `Cargo.toml`:
+`src/protocols/lasercube_usb/dac/stream.rs`, `src/protocols/helios/backend.rs`,
+`src/protocols/helios/native.rs` (test fake visible with `testutils`), plus a
+`[lints]` table at the end of `Cargo.toml`:
 
 1. `Stream::set_data_timeout(Duration)` / `Stream::data_timeout()`: a bound on
    every data-endpoint transfer. The default stays `Duration::ZERO` (upstream
@@ -41,7 +42,25 @@ last ring clear) lives in our code, `usb_output::data_write_timeout` and
 `DataWriteBound`, from LASERBOT's T160 note
 (`docs/research/gen1-host-stop-midstream-and-write-timeout.md`).
 
-Check the patch is still only this:
+## Helios GET_STATUS
+
+`HeliosBackend::is_ready_for_frame` still returns `false` for both NotReady and
+a failed `GET_STATUS`, and it closes the handle after 50 non-fatal failures.
+That is upstream's stream helper. Callers that must black out on a poll fault
+use `HeliosBackend::poll_status`:
+
+- `Ok(true)` Ready, `Ok(false)` NotReady.
+- `Err` on a real poll failure.
+- A non-fatal error leaves the handle open so the caller can send `STOP` and
+  `SET_SHUTTER(0)` before closing.
+- A fatal USB error (`NoDevice`, `Io`, `Pipe`) still flags disconnect and leaks
+  the handle.
+
+`src/helios.rs` `LaserDacHeliosTransport::poll_status` calls `poll_status`.
+Downstream tests enable the empty `testutils` feature (not `asio`) to build a
+`HeliosDac` over `FakeUsb`.
+
+Check the patch against the registry crate:
 
 ```
 diff -ru ~/.cargo/registry/src/index.crates.io-*/laser-dac-0.14.2/src vendor/laser-dac/src
@@ -66,6 +85,10 @@ at 1 kpps) and has no setter. When a release with PR #50 ships:
 
 Either way, rerun `cargo test` (the T159 tests in `src/usb_output.rs`) and
 `python3 -I tools/licenses/check_notices.py --check`.
+
+`HeliosBackend::poll_status` is a separate local change. Re-vendoring drops it
+too, and `src/helios.rs` stops compiling until it is put back or upstream grows
+an equivalent that returns `GET_STATUS` errors with the handle still open.
 
 ## Licence
 

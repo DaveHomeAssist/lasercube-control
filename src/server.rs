@@ -371,9 +371,11 @@ impl AppState {
     ///
     /// Only while the output is DISARMED: refused (fault kept) while ARMED or
     /// LASER ON, or while the DAC itself reports armed. It clears the fault
-    /// flag and reason and nothing else: it never arms, never clears the
-    /// blackout plane and never sends a frame, so the DAC stays DISARMED until
-    /// a normal ARM -> LASER ON. Allowed while PAUSED (it lights nothing;
+    /// flag and reason: it never arms, never clears the blackout plane and
+    /// never sends a frame, so the DAC stays DISARMED until a normal ARM ->
+    /// LASER ON. A faulted Helios is reopened on this path (`STOP`, then
+    /// `SET_SHUTTER(0)`, shutter stays closed). If that reopen fails the fault
+    /// stays and the call is refused. Allowed while PAUSED (it lights nothing;
     /// ARM stays refused). Logged with its source and the DAC id.
     ///
     /// The DISARMED check runs under the `multi_dac` lock, which LASER ON
