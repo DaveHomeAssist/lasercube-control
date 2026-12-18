@@ -1,0 +1,191 @@
+# Changelog
+
+All notable changes to lasercube-control and its native app, **Laser Live**, are
+recorded here, newest first. The format follows
+[Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) and versions follow
+[Semantic Versioning](https://semver.org/). How to add entries is in
+[README.md, Versioning and history](README.md#versioning-and-history).
+
+**Where versions come from.** A release is a `vX.Y.Z` git tag on `main`; the
+`Release (v* tags)` workflow builds and publishes it, and a tag with a suffix
+(`-test.N`, `-rc.N`) is published as a pre-release. The `version` fields in
+`Cargo.toml` and `shell/Cargo.toml` still read `0.1.0` and have not been bumped
+to match the tags yet; the tag is the source of truth until they are.
+
+Every entry is simulator-verified only unless it says otherwise. Live laser
+emission has been checked on hardware only where an entry names the hardware
+evidence. Task numbers (Txx) refer to rows in [TASKS.md](TASKS.md); decision
+numbers (D1 to D6, P1, P2) to [docs/DECISIONS.md](docs/DECISIONS.md).
+
+## [Unreleased]
+
+On `main` after `v0.9.0-test.2`.
+
+### Added
+- Laser Forge imports a strict laser G-code subset (`.gcode`, `.nc`, `.gc`,
+  GRBL 1.1 or Marlin inline dialect) as a burn job, compiled upstream of
+  `SafetyFilter`. Loading never arms; Blackout pauses the job and leaves it
+  disarmed (`d84c787`, PR #6).
+- Project history: this changelog, a decision log
+  ([docs/DECISIONS.md](docs/DECISIONS.md)), versioned UI spec files
+  ([docs/specs/](docs/specs/README.md)) and the versioning rules in the README.
+
+### Fixed
+- USB recovery test waits for the router snapshot after a slow cube replug
+  instead of reading it once (`7f0fb18`, PR #5; test only).
+
+## [0.9.0-test.2] - 2026-12-18
+
+Test pre-release, simulator only. Tag at `4acd31d`.
+
+### Changed
+- Operator console restyled to the AV by Dave **Stage Slate** theme: vendored
+  Stage Slate and Warm Paper tokens, DM Sans and IBM Plex Mono; laid out as
+  header, stage, rack and output bar. Safety behaviour unchanged
+  (`904bca1`, merged as PR 4 in `3c52b52`).
+- Honest top bar: with no cube on USB, Output and Frame rate show a dash and
+  ARM is disabled with the reason; Watchdog says why it is late; new Lock cell
+  (Sim / Clear / Locked, with who and why from `PAUSE.json`); LASER ON gets its
+  own magenta so it never reads as the BLACKOUT red. The engine now reports
+  `heartbeat_age_ms` and `watchdog_limit_ms` in `/api/state` (`3045fb1`).
+
+### Fixed
+- Blind Apply writes only the pads, look and scan rate that Blind edited, so a
+  cue change that arrived by OSC, DMX, MIDI, timecode or audio during Blind is
+  no longer put back. Apply still never arms (`53ed024`, merged as PR 3 in
+  `9c9b4b9`).
+- A stale USB auto-reconnect timer no longer blacks out a laser that was
+  re-armed after the cube came back by another path; new test p13
+  (`4acd31d`).
+
+## [0.9.0-test.1] - 2026-12-18
+
+Test pre-release, simulator only. Tag at `8b89c3a`. First tagged build: it
+contains everything from the first commit (`38c40d1`, 2026-12-17) up to the tag.
+Grouped by the day the work landed; the full list is
+`git log --reverse 8b89c3a`.
+
+### Added (2026-12-18)
+- **Laser Live** native app for Windows and macOS: a thin Rust shell (`shell/`,
+  tao + wry + tray icon) around `serve --supervised` on loopback. Starts a
+  DISARMED simulator, never arms, never passes `--allow-usb`; closing the
+  window blacks out first; the shell exiting or crashing shuts the engine down
+  (`eb63731`, supervisor support `44f8012`). Plan: `4c770cb`, PR #1.
+- CI builds, smoke-tests (including a force-kill test) and packages unsigned
+  `laser-live-*` downloads: macOS `.dmg` and `.tar.gz`, Windows installer and
+  portable zip (`d6e22d3`). Install and use guide:
+  [docs/NATIVE-APPS.md](docs/NATIVE-APPS.md) (`043ce0d`).
+- **Blind mode** (Eos-style): console edits are staged and never reach the
+  laser while the show runs; Apply or Discard never arms; dimmer, zones and
+  Blackout stay live; Forge start, framing and resume are refused while Blind
+  is on. A Live view is drawn from the frame actually sent (`f75c4e9`).
+- **Live / Forge switch** and Blind key in the header, with a colour per mode
+  (teal Live, violet Forge, striped orchid Blind) and the two views
+  (`d01b88b`).
+- Operator guide section "Console modes: Live, Forge and Blind"
+  ([docs/OPERATOR.md](docs/OPERATOR.md), `0498097`).
+- Session 1 safety-core walkthrough pop-ups for Nick (USB first, keys off)
+  (`e35a11e`).
+- One deliberate, fail-safe hardware lock for every emit path: `PAUSE.json`
+  only, missing or unreadable counts as locked, a lock on `origin/main` locks
+  too, 250 ms poll (T195, `bdb48d1`).
+- USB auto-reconnect turned on, always DISARMED, flap limit 3 in 10 minutes
+  (D3/T47, `a35cf3c`); opt-out flag and UI toggle (T156) and live monitor
+  thermal advisories (T171) (`3a2c40b`).
+- Burn speed floor: 0.02 units/s hard floor, SLOW band below 0.05, Burn-only
+  point rate (D4/P2, T22, `48d566d`).
+- Helios USB DAC behind `DacOutput`, fake-transport tests only (T126,
+  `71780bb`).
+
+### Fixed (2026-12-18)
+- Live view no longer shows a dark frame from before LASER ON; regression test
+  added (`ca1a5ad`).
+- Header stays readable with the mode switch, and the Blind label is clear
+  (`17de553`).
+- Helios: GET_STATUS faults are surfaced and reconnect comes back disarmed
+  (`3885c32`, PR #2).
+- Colour-balance floor is clamped under the master dimmer (D2/T193,
+  `b75bf9a`).
+- Burn stall guard tracks path progress on sharp corners and narrow outlines
+  (T142, `618b644`).
+- Post-BLACKOUT relatch note reworded to match T6 Run 2 (T194, `40135fa`).
+- Release workflow marks suffixed tags as pre-releases and fixes the
+  SHA256SUMS asset glob (`8b89c3a`).
+
+### Added (2026-12-17)
+- Engine and safety core: safety filter, read-only `probe-info` on Interface 0,
+  offline simulator UI (`38c40d1`); `--allow-usb` FrameSession backend with
+  auto-disarm (`244d7de`); `SET_OUTPUT(0)` with `0x81` read-back on connect and
+  disarm (`2a44a20`); heartbeat watchdog (`08986d8`, `e0aeaf9`); Host/Origin
+  checks on API calls (`c09760c`).
+- Show and Burn modes, ILDA and SVG parsers, keep-out masks, Cue Grid and OSC
+  receiver (`cb94a31`); `.ild` / `.svg` clip player (`1abc0df`); ILDA test
+  pattern cue (T19, `760bdc2`); `.lcc` show files (`f8fce45`); ILDA palettes
+  and parse limits (T182, `0823b39`).
+- Burn: mandatory framing preview before Start, multi-pass and cooldown
+  (`dcee91c`); Burn-only stall guard (`d87ef03`); estimate and remaining time
+  (T99, `dc10f39`); safe pause and resume with re-frame (T100, `dbac678`);
+  hatch-fill planner (T106, `730f119`); over-limit plans refused (T108,
+  `7f56ccf`).
+- Path and optics: 25 kpps blanking and RGB colour-shift timing (T40,
+  `8b6bc9f`); corner-pin / keystone warp and wizard (T77, T80, `32f0706`,
+  `99b88a6`); nearest-neighbour SVG order and flicker warning (T81, T82,
+  `4a25d5a`); adaptive corner dwell (T88, `4cad4ca`); per-channel colour
+  balance and diode presets (`8d9c86a`, `4c7b9fa`).
+- Safety extras: Show static-beam guard (T34, `1f809c2`); soft blank (T59,
+  `46b9d2d`); beam attenuation zones (T98, `7ce8fd5`); segment-aware keep-out
+  blanking (T128, `8f9b54b`); multi-point hot-spot guard (T139, `57edcbf`);
+  black out when a pause appears while live (T143, `773bfbf`); opt-in
+  supervisor that kills a hung server and blacks out the cube (T165,
+  `e3576a3`); bounded USB writes with drop counter (T159, `ecff2ee`); read-only
+  USB keep-alive (T155, `54008e3`).
+- Live monitoring: telemetry, verdict and `/api/live` (`feba10f`); camwatch
+  webcam detector and native MJPEG detector (`772e757`, `adcf9d3`); E-stop
+  latch verdict (`5336530`); CAM tile (`f4c16a5`).
+- Inputs: session event log and read-only OSC feedback for Companion
+  (`ee7348f`); OSC rate limit (T44, `6c82816`); Art-Net / sACN receiver
+  (T102, `53583b1`); MIDI learn and clock (T103, `75f3138`); audio-reactive
+  gain (T110, `eaf760b`); DMX fixture profiles (T111, `36fad88`); MTC and OSC
+  timecode (T121, T122, `41e7e09`, `604ff4e`); tap tempo (T107, `3d88f91`).
+- Multi-DAC groundwork behind `--multi-dac`: `DacOutput` trait and
+  BlackoutPlane (T117, `4dcc027`), DacRouter (T120, T123), two-stage hard cut
+  (T133, `931d742`), crossfades (T125) and effect layers (T131); fault
+  isolation suite (T147, `b3b6b3d`).
+- Operator walkthrough runner with popup and full-screen prompters, profiles,
+  REMAIN countdown, receipts and reports (`8ee6f93`, `f74fb2e`, `f2f0151`,
+  `4a2401f`, `f42846c`); Nick's PC scripts (`0bf465e`, `87e92ee`).
+- UI: FOH console restyle (`4dbc115`); keep-out mask editor and scale/offset
+  controls (T25, `78198dd`); shortcuts help (T48); sparklines (T49); light
+  theme (T61, `c56b6ca`).
+- Release tooling: unsigned macOS and Windows artifacts (T35, `d1199ad`);
+  GitHub Release on `v*` tags (T41, `565466c`); `.app`/`.dmg` and Windows zip
+  (T84, `897baba`); smoke tests (T94, `3a40673`); THIRD-PARTY-NOTICES (T132,
+  `57e0501`).
+- Docs: AGENTS.md and HANDOFF.md (`e4b5345`); product roadmap v0.9 to v2.0
+  (`eddaba4`); operator manual (T93, `e5d8a6b`); decision memos
+  (`6b7c0f0`, `93448e7`).
+
+### Fixed (2026-12-17)
+- Never send an empty frame, which left the cube emitting only black
+  (`65f99b6`).
+- LASER ON arm-failure deadlock; LASER ON refused with no USB device
+  (`f6d175d`).
+- Dimmer changes apply live and the output filter never waits on the config
+  lock (`62f9a39`).
+- Esc blacks out from every focus (`4e0e7ad`); `/api/live` drops the lit frame
+  at once on blackout (T65, `5802d77`); framing outline at a visible level
+  capped by the dimmer (T64, `a99bdd5`); emission-path safety audit fixes
+  (T89, `6a79ef7`, `7085243`).
+- Config edits go out in order and state polls never repaint over an edit in
+  flight (T51, `63433f2`); test and CI de-flakes (T39, T124, T141, T146).
+
+### Hardware evidence (2026-12-17)
+- First light passed at 14:10 UTC on Nick's PC; the earlier dark runs were the
+  E-stop box latch, not software (`ff53a41`, see
+  [docs/verification/gate2b-12-17/NOTES.md](docs/verification/gate2b-12-17/NOTES.md)).
+- Hardware locked since 2026-12-17 19:22 UTC (`PAUSE.json`); nothing in this
+  release has run on the cube since.
+
+[Unreleased]: https://github.com/DaveHomeAssist/lasercube-control/compare/v0.9.0-test.2...main
+[0.9.0-test.2]: https://github.com/DaveHomeAssist/lasercube-control/compare/v0.9.0-test.1...v0.9.0-test.2
+[0.9.0-test.1]: https://github.com/DaveHomeAssist/lasercube-control/commits/v0.9.0-test.1

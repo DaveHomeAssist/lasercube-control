@@ -112,6 +112,15 @@ Hardware arming order. Nothing fires without it:
 - Stream Deck / Companion, QLab and Millumin: [tools/osc-templates/README.md](tools/osc-templates/README.md). OSC can select cues, set the dimmer, switch mode and black out. It can never arm.
 - OSC status feedback and the session log: [docs/OSC-FEEDBACK-AND-SESSION-LOG.md](docs/OSC-FEEDBACK-AND-SESSION-LOG.md). Live monitor: [docs/LIVE_MONITOR.md](docs/LIVE_MONITOR.md).
 
+## Versioning and history
+
+Every change, decision and spec version is traceable in the repo, not only in chat.
+
+- **Versions:** [Semantic Versioning](https://semver.org/). A release is a `vX.Y.Z` tag on `main`; a suffix (`-test.N`, `-rc.N`) makes it a pre-release. The tag is the source of truth until the `version` fields in `Cargo.toml` and `shell/Cargo.toml` (still `0.1.0`) are bumped to match.
+- **Changelog:** every push that changes behaviour, the UI, packaging or docs people rely on adds a line under `[Unreleased]` in [CHANGELOG.md](CHANGELOG.md) (Added, Changed, Fixed, Removed, Security), with the commit hash and task number. When a tag is cut, rename `[Unreleased]` to the version and date and start a new empty `[Unreleased]`.
+- **Decisions:** every call Dave makes gets a dated row at the top of [docs/DECISIONS.md](docs/DECISIONS.md): what was decided, why, and where it is recorded (commit, doc or message). Open calls stay in [docs/DECISIONS-PENDING.md](docs/DECISIONS-PENDING.md) until decided.
+- **Specs and plans:** a new version is a new file (`docs/specs/<name>-vN.md`) with a header (version, date, status, source) and a new row at the top of its change log; the old file is marked superseded and otherwise left alone. Never rewrite a spec in place under its old version. Index: [docs/specs/README.md](docs/specs/README.md).
+
 ## Verified Hardware Evidence
 - [docs/verification/lasercube-usb-verification-12-17.md](docs/verification/lasercube-usb-verification-12-17.md) — 2026-12-17 read-only USB descriptor verification (`0x1fc9:0x04d8`, `WICKED` / `Laserdock.`, Interfaces 0 & 1 Alt 1 confirmed).
 - [docs/verification/lasercube-descriptors.txt](docs/verification/lasercube-descriptors.txt) — Raw USB descriptors.
