@@ -648,17 +648,94 @@
   html[data-theme="light"] .ch-g { color: #237a35; }
   html[data-theme="light"] .ch-b { color: #1a5f9e; }
   .theme-btn { position: absolute; z-index: 6; top: 4px; right: 74px; height: 28px; min-width: 44px; padding: 0 10px; font-family: var(--cond); font-weight: 700; font-size: 12px; letter-spacing: 0.14em; }
+
+  /* ---------- Mode colours: Laser Live, Laser Forge, Blind ----------
+     The frame rim tells the laser state (amber ARMED, red LASER ON). The mode
+     colour tells which console you are in: teal Live, violet Forge (the 445 nm
+     burn diode), striped orchid Blind. Every mode is also named in text, so
+     colour is never the only cue. Red stays reserved for LASER ON + BLACKOUT. */
+  :root { --live: #2dd4bf; --forge: #a78bfa; --blind: #f0abfc; --mode: var(--live); --mode-ink: #03201c; }
+  body[data-op="forge"] { --mode: var(--forge); --mode-ink: #150a33; }
+  body[data-blind="on"] { --mode: var(--blind); --mode-ink: #2a0a2e; }
+  html[data-theme="light"] { --live: #0f766e; --forge: #6d28d9; --blind: #a21caf; }
+  html[data-theme="light"] body[data-op] { --mode-ink: #ffffff; }
+  header.status { box-shadow: inset 0 -3px 0 var(--mode); }
+  .brand-name { color: var(--mode); }
+  .modesw { display: flex; align-items: center; gap: 6px; padding: 0 14px; border-right: 1px solid var(--hair); }
+  .msw {
+    height: 38px; min-width: 76px; padding: 0 14px; border-radius: 3px; cursor: pointer;
+    border: 1px solid var(--hair-hi); background: transparent; color: var(--ink-2);
+    font-family: var(--cond); font-weight: 800; font-size: 14px; letter-spacing: 0.2em; text-transform: uppercase;
+  }
+  .msw small { display: block; font-size: 9px; font-weight: 600; letter-spacing: 0.14em; opacity: 0.85; }
+  .msw-live[aria-pressed="true"] { background: var(--live); border-color: var(--live); color: var(--mode-ink); }
+  .msw-forge[aria-pressed="true"] { background: var(--forge); border-color: var(--forge); color: var(--mode-ink); }
+  .msw-blind { border-style: dashed; border-color: var(--blind); color: var(--blind); }
+  .msw-blind[aria-pressed="true"] {
+    border-style: solid; color: var(--mode-ink);
+    background: repeating-linear-gradient(135deg, var(--blind) 0 9px, color-mix(in srgb, var(--blind) 82%, #000) 9px 18px);
+  }
+  html[data-theme="light"] .msw-live[aria-pressed="true"] { background: var(--live); }
+  html[data-theme="light"] .msw-forge[aria-pressed="true"] { background: var(--forge); }
+  html[data-theme="light"] .msw-blind[aria-pressed="true"] { background: repeating-linear-gradient(135deg, var(--blind) 0 9px, color-mix(in srgb, var(--blind) 82%, #000) 9px 18px); }
+  .tab.active { box-shadow: inset 0 -3px 0 var(--mode); }
+  .corner.tl.view-label { color: var(--mode); font-weight: 800; font-size: 11px; }
+  /* Blind: a dashed orchid inner rim, inside the state rim, on the editing view. */
+  body[data-blind="on"] .frame::before {
+    content: ""; position: absolute; inset: 5px; z-index: 1; pointer-events: none;
+    border: 2px dashed var(--blind); border-radius: 4px;
+  }
+  body[data-blind="on"] .stage-msg { top: 64px; transform: translateX(-50%); }
+  .live-mini {
+    position: absolute; z-index: 4; right: 12px; bottom: 48px; width: 30%; aspect-ratio: 1;
+    border: 2px solid var(--live); border-radius: 4px; background: #020306; overflow: hidden;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.6);
+  }
+  .live-mini[hidden] { display: none; }
+  .live-mini canvas { display: block; width: 100%; height: 100%; }
+  .live-mini .lm-label, .live-mini .lm-state {
+    position: absolute; left: 6px; font-family: var(--cond); font-weight: 800; font-size: 10px;
+    letter-spacing: 0.16em; text-transform: uppercase; padding: 2px 6px; border-radius: 2px;
+  }
+  .live-mini .lm-label { top: 6px; background: var(--live); color: #03201c; }
+  .live-mini .lm-state { bottom: 6px; background: rgba(5,6,9,0.85); color: #e3e9f2; }
+  body[data-op="forge"] .live-mini { border-color: var(--forge); }
+  body[data-op="forge"] .live-mini .lm-label { background: var(--forge); color: #150a33; }
+  body[data-state="armed"] .live-mini .lm-state { background: #ffb020; color: #1a1204; }
+  body[data-state="laser_on"] .live-mini { border-color: var(--red); box-shadow: 0 0 0 2px rgba(255,31,45,0.6), 0 0 24px rgba(255,31,45,0.45); }
+  body[data-state="laser_on"] .live-mini .lm-state { background: var(--red); color: #fff; }
+  .blind-bar {
+    display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; margin: 0 0 4px;
+    border: 2px dashed var(--blind); border-radius: 4px;
+    background: color-mix(in srgb, var(--blind) 10%, transparent);
+  }
+  .blind-bar[hidden] { display: none; }
+  .blind-bar b { color: var(--blind); font-size: 15px; letter-spacing: 0.24em; }
+  .blind-bar small { display: block; margin-top: 3px; color: var(--ink-2); font-size: 12px; line-height: 1.35; }
+  .blind-bar .btn-row button.apply { border-color: var(--blind); color: var(--blind); font-weight: 800; }
+  .blind-bar.flash { animation: blindflash 0.9s ease-in-out 2; }
+  @media (max-width: 720px) {
+    .modesw { order: 3; flex-basis: 100%; padding: 6px 10px; border-right: 0; border-top: 1px solid var(--hair); }
+    .msw { flex: 1; height: 34px; min-width: 0; }
+    .live-mini { width: 38%; }
+  }
+  @keyframes blindflash { 50% { background: color-mix(in srgb, var(--blind) 30%, transparent); } }
 </style>
 </head>
-<body data-state="disarmed">
+<body data-state="disarmed" data-op="live" data-blind="off">
 <div class="shell">
   <header class="status" aria-label="Status">
     <div class="brand">
       <span class="brand-mark" aria-hidden="true"></span>
       <div>
-        <span class="brand-name">LaserCube v1</span>
-        <span class="brand-sub">Operator Console</span>
+        <span class="brand-name" id="brandName">Laser Live</span>
+        <span class="brand-sub" id="brandSub">Operator Console</span>
       </div>
+    </div>
+    <div class="modesw" role="group" aria-label="Console mode">
+      <button id="modeLive" class="msw msw-live" type="button" aria-pressed="true" title="Laser Live: shows and cues. Switching modes always disarms the laser.">Live<small>Shows</small></button>
+      <button id="modeForge" class="msw msw-forge" type="button" aria-pressed="false" title="Laser Forge: burn and engrave. Switching modes always disarms the laser.">Forge<small>Burn</small></button>
+      <button id="btnBlind" class="msw msw-blind" type="button" aria-pressed="false" title="Blind: edit cues and looks without touching the live output, like the Eos Blind key. Never arms.">Blind<small>Edit</small></button>
     </div>
     <div class="badges">
       <span id="modePill" class="pill pill-sim">SIMULATOR</span>
@@ -720,7 +797,7 @@
     <section class="stage" aria-label="Post-filter beam preview">
       <div class="frame">
         <canvas id="scope" width="1024" height="1024" aria-label="Post-filter preview of the laser output"></canvas>
-        <span class="corner tl">Preview · Post-Filter</span>
+        <span class="corner tl view-label" id="viewLabel">Live view · post-filter</span>
         <span class="corner tr">635 · 520 · 445 nm</span>
         <button id="btnTheme" class="theme-btn" type="button" aria-pressed="false" title="Switch between the dark booth theme and a light theme">Light</button>
         <button id="btnKeys" class="keys-btn" type="button" aria-controls="keysHelp" aria-expanded="false" aria-keyshortcuts="?" title="Keyboard shortcuts (?)">? Keys</button>
@@ -729,6 +806,11 @@
         <div id="eventMsg" role="status" aria-live="polite"></div>
         <div class="stage-msg"><b id="stageMsgHead">Disarmed</b><span id="stageMsgSub">Output blanked</span></div>
         <div class="live-tag" aria-hidden="true">LASER ON</div>
+        <div id="liveMini" class="live-mini" hidden aria-label="Live output view">
+          <canvas id="liveMiniCv" width="360" height="360"></canvas>
+          <span class="lm-label" id="lmLabel">Live output</span>
+          <span class="lm-state" id="lmState">Dark</span>
+        </div>
         <div id="keysHelp" role="dialog" aria-label="Keyboard shortcuts">
           <h3>Keyboard</h3>
           <dl>
@@ -744,9 +826,17 @@
 
     <aside aria-label="Controls">
       <div class="controls" tabindex="0" aria-label="Mode, cue and safety controls">
+        <div id="blindBar" class="blind-bar" hidden role="region" aria-label="Blind mode">
+          <div><b>BLIND</b> <span id="blindEdits">0 staged edits</span>
+            <small>Edits here are staged and never sent to the laser. The live show keeps running. Dimmer, zones and BLACKOUT still act live. Leaving Blind never arms.</small></div>
+          <div class="btn-row">
+            <button id="btnBlindApply" class="apply" type="button">Apply to Live</button>
+            <button id="btnBlindDiscard" type="button">Discard</button>
+          </div>
+        </div>
         <div class="tabs">
-          <button id="tabShow" class="tab active">Show Mode</button>
-          <button id="tabBurn" class="tab burn">Burn / Engrave</button>
+          <button id="tabShow" class="tab active">Live · Show</button>
+          <button id="tabBurn" class="tab burn">Forge · Burn / Engrave</button>
         </div>
 
         <!-- SHOW MODE PANEL -->
@@ -1328,8 +1418,40 @@ window.addEventListener('keydown', e => {
   }
 }, true);
 
-document.getElementById('tabShow').onclick = async () => { state = await post('/api/mode', { op_mode: 'show' }); render(); };
-document.getElementById('tabBurn').onclick = async () => { state = await post('/api/mode', { op_mode: 'burn' }); render(); };
+// Live / Forge switch. The engine disarms on every mode switch; while lit,
+// ask first so a stray click doesn't black out a running show.
+async function setOpMode(m) {
+  if (!state || state.op_mode === m) return;
+  const name = m === 'burn' ? 'Laser Forge' : 'Laser Live';
+  if (state.output_state === 'laser_on' && !confirm(`Switch to ${name}? The laser is ON: switching blacks out and disarms it.`)) return;
+  state = await post('/api/mode', { op_mode: m }); render();
+}
+document.getElementById('tabShow').onclick = () => setOpMode('show');
+document.getElementById('tabBurn').onclick = () => setOpMode('burn');
+document.getElementById('modeLive').onclick = () => setOpMode('show');
+document.getElementById('modeForge').onclick = () => setOpMode('burn');
+// Blind (Eos-style): enter stages edits; leaving is an explicit Apply or Discard.
+// None of these ever arms: the output state is the engine's alone.
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+document.getElementById('btnBlind').onclick = async () => {
+  if (!state) return;
+  if (!state.blind) { state = await post('/api/blind', { action: 'enter' }); render(); return; }
+  if (state.blind.edits === 0) { state = await post('/api/blind', { action: 'discard' }); render(); return; }
+  const bar = document.getElementById('blindBar');
+  bar.classList.remove('flash'); void bar.offsetWidth; bar.classList.add('flash');
+  document.getElementById('btnBlindApply').focus();
+};
+document.getElementById('btnBlindApply').onclick = async () => {
+  if (!state || !state.blind) return;
+  const n = plural(state.blind.edits, 'staged edit');
+  if (state.output_state === 'laser_on' && !confirm(`The laser is ON. Apply ${n} to the live output now?`)) return;
+  state = await post('/api/blind', { action: 'apply' }); render();
+};
+document.getElementById('btnBlindDiscard').onclick = async () => {
+  if (!state || !state.blind) return;
+  if (state.blind.edits > 0 && !confirm(`Discard ${plural(state.blind.edits, 'staged edit')}?`)) return;
+  state = await post('/api/blind', { action: 'discard' }); render();
+};
 
 document.getElementById('burnGate').onchange = async () => {
   state = await post('/api/burn', { gate_confirmed: document.getElementById('burnGate').checked }); render();
@@ -1342,7 +1464,7 @@ function readBurnConfig() {
     passes: v('burnPasses'),
     cooldown_secs: v('burnCool') / 2,
     max_job_secs: v('burnMaxJob'),
-    framing_power_cap: state && state.burn ? state.burn.config.framing_power_cap : 0.12
+    framing_power_cap: state && state.blind ? state.blind.burn_config.framing_power_cap : state && state.burn ? state.burn.config.framing_power_cap : 0.12
   };
 }
 // T22: the engine never runs Burn slower than burn_speed.min (0.02 units/s);
@@ -1547,7 +1669,8 @@ function drawScope(s) {
   }
 
   // 2. Additive beams, grouped by color: halo, bloom, body and core passes.
-  const pts = s.preview;
+  // Blind: the big view shows the staged look; the live output goes to the inset.
+  const pts = s.blind ? (s.blind_preview || []) : s.preview;
   const groups = new Map();
   for (let i = 1; i < pts.length; i++) {
     const b = pts[i];
@@ -1799,17 +1922,83 @@ function decorate(s) {
   }
 }
 
+// What the controls edit: the staged copy while Blind is on, else the live show.
+// Telemetry, the Live view and the safety controls always read the live state.
+function edited(s) {
+  if (!s.blind) return s;
+  const b = s.blind;
+  return Object.assign({}, s, {
+    cues: b.cues, active_cue: b.active_cue, pattern: b.pattern, pps: b.pps, clip: b.clip,
+    burn: Object.assign({}, s.burn, { config: b.burn_config }),
+  });
+}
+
+function drawLiveMini(s) {
+  const cv = document.getElementById('liveMiniCv');
+  const c = cv.getContext('2d');
+  const W = cv.width, H = cv.height;
+  c.globalCompositeOperation = 'source-over';
+  c.globalAlpha = 1;
+  c.fillStyle = '#020306';
+  c.fillRect(0, 0, W, H);
+  c.strokeStyle = 'rgba(150,170,200,0.08)';
+  c.beginPath(); c.moveTo(W / 2, 0); c.lineTo(W / 2, H); c.moveTo(0, H / 2); c.lineTo(W, H / 2); c.stroke();
+  const px = (x, y) => [(x + 1) * 0.5 * W, (1 - (y + 1) * 0.5) * H];
+  const pts = s.preview || [];
+  c.globalCompositeOperation = 'lighter';
+  c.lineCap = 'round';
+  for (let i = 1; i < pts.length; i++) {
+    const b = pts[i];
+    if (!b.lit) continue;
+    const a = pts[i - 1];
+    const [ax, ay] = px(a.x, a.y), [bx, by] = px(b.x, b.y);
+    c.strokeStyle = beamColor(b);
+    c.globalAlpha = 0.25; c.lineWidth = 5; c.beginPath(); c.moveTo(ax, ay); c.lineTo(bx, by); c.stroke();
+    c.globalAlpha = 0.95; c.lineWidth = 1.4; c.beginPath(); c.moveTo(ax, ay); c.lineTo(bx, by); c.stroke();
+  }
+  c.globalAlpha = 1;
+  c.globalCompositeOperation = 'source-over';
+}
+
+function renderModes(s) {
+  const forge = s.op_mode === 'burn';
+  const blind = !!s.blind;
+  const body = document.body;
+  if (body.dataset.op !== (forge ? 'forge' : 'live')) body.dataset.op = forge ? 'forge' : 'live';
+  if (body.dataset.blind !== (blind ? 'on' : 'off')) body.dataset.blind = blind ? 'on' : 'off';
+  const st = s.output_state === 'laser_on' ? 'LASER ON' : s.output_state === 'armed' ? 'ARMED' : 'DISARMED';
+  document.getElementById('brandName').textContent = forge ? 'Laser Forge' : 'Laser Live';
+  document.getElementById('brandSub').textContent = blind ? 'Blind · editing offline' : (forge ? 'Burn / Engrave' : 'Operator Console');
+  document.getElementById('modeLive').setAttribute('aria-pressed', String(!forge));
+  document.getElementById('modeForge').setAttribute('aria-pressed', String(forge));
+  document.getElementById('btnBlind').setAttribute('aria-pressed', String(blind));
+  document.getElementById('viewLabel').textContent = blind
+    ? `Blind preview · ${forge ? 'Forge' : 'Live'} · not sent to laser`
+    : `${forge ? 'Forge' : 'Live'} view · post-filter · ${st}`;
+  document.getElementById('blindBar').hidden = !blind;
+  document.getElementById('liveMini').hidden = !blind;
+  if (blind) {
+    document.getElementById('blindEdits').textContent = plural(s.blind.edits, 'staged edit');
+    document.getElementById('btnBlindApply').disabled = s.blind.edits === 0;
+    document.getElementById('lmLabel').textContent = forge ? 'Forge output' : 'Live output';
+    document.getElementById('lmState').textContent = st === 'LASER ON' ? 'Emitting · LASER ON' : `${st} · dark`;
+    drawLiveMini(s);
+  }
+}
+
 function render() {
   if (!state) return;
   const s = state;
-  syncControls(s);
+  const e = edited(s);
+  renderModes(s);
+  syncControls(e);
   // Rebuild the pads whenever the cue list changes (a loaded show can relabel them).
-  const cueKey = s.cues ? JSON.stringify(s.cues.map(c => [c.id, c.label, c.pattern, c.effects || []])) : '';
-  if (s.cues && (!cuesBuilt || cueKey !== cuesBuiltKey)) {
+  const cueKey = e.cues ? JSON.stringify(e.cues.map(c => [c.id, c.label, c.pattern, c.effects || []])) : '';
+  if (e.cues && (!cuesBuilt || cueKey !== cuesBuiltKey)) {
     cuesBuiltKey = cueKey;
     const grid = document.getElementById('cueGrid');
     grid.innerHTML = '';
-    s.cues.forEach(c => {
+    e.cues.forEach(c => {
       const b = document.createElement('button');
       b.className = 'cue' + (c.pattern === 'clip' ? ' clip-pad' : ''); b.id = 'cue-' + c.id;
       b.textContent = `${c.id}. ${c.label}`;
@@ -1824,9 +2013,9 @@ function render() {
     });
     cuesBuilt = true;
   }
-  s.cues.forEach(c => {
+  e.cues.forEach(c => {
     const el = document.getElementById('cue-' + c.id);
-    if (el) el.className = 'cue' + (c.pattern === 'clip' ? ' clip-pad' : '') + (s.active_cue === c.id ? ' active' : '');
+    if (el) el.className = 'cue' + (c.pattern === 'clip' ? ' clip-pad' : '') + (e.active_cue === c.id ? ' active' : '');
   });
 
   document.getElementById('modePill').textContent = s.mode.toUpperCase();
@@ -1886,13 +2075,13 @@ function render() {
   document.getElementById('burnGate').checked = s.burn.gate_confirmed;
   document.getElementById('btnFramePrev').disabled = !s.burn.gate_confirmed;
   document.getElementById('btnBurnStart').disabled = !s.burn.framing_ready;
-  const clip = s.clip;
+  const clip = e.clip;
   document.getElementById('btnClipPlay').disabled = !clip;
   document.getElementById('clipFps').disabled = !clip;
   if (clip) {
     if (dragging !== 'clipFps') document.getElementById('clipFps').value = String(Math.round(clip.fps));
     document.getElementById('clipFpsVal').textContent = Math.round(clip.fps);
-    const playing = s.pattern === 'clip';
+    const playing = e.pattern === 'clip';
     const warnings = clip.warnings || []; // T182: big frames, stray colours
     document.getElementById('clipInfo').textContent =
       `${clip.name} · ${clip.frames} fr · ≤${clip.max_points} pts` + (playing ? ` · ▶ ${s.clip_frame + 1}/${clip.frames}` : '') +
