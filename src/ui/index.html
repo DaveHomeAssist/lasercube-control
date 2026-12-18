@@ -685,6 +685,8 @@
     content: ""; position: absolute; inset: 5px; z-index: 1; pointer-events: none;
     border: 2px dashed var(--blind); border-radius: 4px;
   }
+  /* In Blind the inset carries the LASER ON tag, so it can't cover the Blind label. */
+  body[data-blind="on"][data-state="laser_on"] .live-tag { display: none; }
   body[data-blind="on"] .stage-msg { top: 64px; transform: translateX(-50%); }
   .live-mini {
     position: absolute; z-index: 4; right: 12px; bottom: 48px; width: 30%; aspect-ratio: 1;
@@ -714,6 +716,24 @@
   .blind-bar small { display: block; margin-top: 3px; color: var(--ink-2); font-size: 12px; line-height: 1.35; }
   .blind-bar .btn-row button.apply { border-color: var(--blind); color: var(--blind); font-weight: 800; }
   .blind-bar.flash { animation: blindflash 0.9s ease-in-out 2; }
+  /* The mode switch takes header room: on mid-width screens make it compact and
+     drop the least urgent telemetry (ring fill is not reported yet) so cells
+     never overlap. Cells clip rather than draw over each other. */
+  .telemetry .cell { overflow: hidden; }
+  .modesw, .brand, .badges { flex: none; }
+  @media (max-width: 1760px) and (min-width: 721px) {
+    .msw { min-width: 0; height: 34px; padding: 0 11px; font-size: 13px; letter-spacing: 0.16em; }
+    .msw small { display: none; }
+    .modesw { padding: 0 10px; gap: 5px; }
+    .brand { padding: 0 12px; }
+    .brand-sub { display: none; }
+    .c-ring { display: none; }
+    .cell { padding: 6px 10px; }
+    .cell.meter-cell { min-width: 120px; }
+  }
+  @media (max-width: 1500px) and (min-width: 721px) {
+    .c-mask { display: none; }
+  }
   @media (max-width: 720px) {
     .modesw { order: 3; flex-basis: 100%; padding: 6px 10px; border-right: 0; border-top: 1px solid var(--hair); }
     .msw { flex: 1; height: 34px; min-width: 0; }
