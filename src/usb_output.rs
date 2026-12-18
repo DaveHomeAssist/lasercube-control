@@ -17,11 +17,12 @@
 //! - Never sends `SET_OUTPUT(1)` unless `SharedSafety` is armed.
 //! - Attaches `SafetyFilter` directly to `FrameSessionConfig::with_output_filter`.
 //! - Always starts DISARMED (`IdlePolicy::Blank`, 2 ms startup blanking).
-//! - No automatic reconnect: on USB unplug, write timeout, or read-back fault,
-//!   immediately disarms `SharedSafety` and disconnects cleanly until the
-//!   operator explicitly reconnects. (T47 option, OFF by default: see
-//!   `reconnect.rs`; when on, the feeder retries this same verified connect
-//!   with backoff and never arms.)
+//! - On USB unplug, write timeout, or read-back fault: immediately disarms
+//!   `SharedSafety` and disconnects cleanly. Then (T47, ON by default, see
+//!   `reconnect.rs`) the feeder retries this same verified connect with
+//!   backoff: SET_OUTPUT(0) + `0x81` check, always DISARMED, never
+//!   SET_OUTPUT(1). After 3 automatic reconnects in 10 minutes it stops and
+//!   the operator reconnects by hand.
 //! - Every USB data transfer is bounded (T159, [`data_write_timeout`]; stock
 //!   `laser-dac` 0.14.2 waits forever, see `vendor/laser-dac/PATCHES.md`). A
 //!   cube that stops accepting data is a write-timeout fault: DISARMED first,
@@ -96,7 +97,8 @@ impl std::fmt::Display for TransportError {
 /// backpressure block there (ring + packet = 832 samples, 33 ms). Value from
 /// LASERBOT's T160 note (`docs/research/gen1-host-stop-midstream-and-write-timeout.md`);
 /// revisit after its `lit-stop` bench test on the real cube. Do not go below
-/// about 250 ms: a false timeout is a show drop (no auto-reconnect, D3).
+/// about 250 ms: a false timeout is a show drop (auto-reconnect brings the link
+/// back DISARMED, D3/T47, but the operator must ARM and LASER ON again).
 pub const USB_DATA_WRITE_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// Margin on the longest legitimate block, `(ring + packet) / rate`, so low
@@ -2756,9 +2758,16 @@ mod tests {
     }
 
     #[test]
-    fn auto_reconnect_off_by_default_keeps_manual_reconnect() {
+    fn auto_reconnect_on_by_default() {
+        // T47: Dave chose auto-reconnect; a fresh engine starts with it on.
         let state = AppState::new(true, 0);
-        assert!(!state.usb_auto_reconnect.load(Ordering::SeqCst));
+        assert!(state.usb_auto_reconnect.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn auto_reconnect_switched_off_keeps_manual_reconnect() {
+        let state = AppState::new(true, 0);
+        state.usb_auto_reconnect.store(false, Ordering::SeqCst);
         let mock = connect_mock(&state);
         let (_mocks, calls) = mock_connector(&state, 0);
         *state.reconnect.lock().unwrap() = crate::reconnect::ReconnectPolicy::new(5, 20);

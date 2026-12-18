@@ -144,7 +144,7 @@ The project-wide `PAUSED` flag stops all hardware output while keeping the simul
 ### USB disconnect or device not found
 - **Immediate behavior:** A USB drop mid-stream disarms within one feeder tick, stops all USB writes, sets `usb.connected = false`, and keeps `/api/state` responsive.
 - **Physical recovery:** Unplug Micro-USB, wait 10 seconds, and plug straight into a rear motherboard USB port (avoid front-panel or unpowered hubs). Check that the DC power barrel jack is seated firmly; a loose DC plug resets the cube and drops USB.
-- **Reconnect:** Manual reconnect is the default (`USB_AUTO_RECONNECT = false`). Click Connect in the console; it sends `SET_OUTPUT(0)` and verifies `0x81 == 0` while staying DISARMED.
+- **Reconnect:** Automatic (`USB_AUTO_RECONNECT = true`, Dave's T47 call). After a drop the engine blacks out, then retries every 1, 2, 4 ... up to 30 s. Each try sends `SET_OUTPUT(0)` and verifies `0x81 == 0`; it never arms. When the link is back the console still reads DISARMED: press ARM and LASER ON again (and GREEN on the E-stop box if the cube asks). After 3 automatic reconnects in 10 minutes it stops retrying (the event log says so) and you click Connect by hand; check the cable before you do. Clicking Disconnect never reconnects by itself.
 - **macOS `libusb` warning:** Never install or link Homebrew `libusb 1.0.29` on Apple Silicon / macOS 26+ (known `IOUSBHostFamily` kernel panic). Prebuilt binaries and `Cargo.toml` bundle vendored `libusb 1.0.27`.
 
 ### Fan noise

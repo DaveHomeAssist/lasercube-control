@@ -270,9 +270,30 @@ impl EmissionSensor for FakeEmissionSensor {
     }
 }
 
+/// Auto-reconnect (on by default since T47) reopens the fake cube, never a
+/// real USB device, so these tests stay hardware-free on any machine.
+fn install_fake_connector(state: &Arc<AppState>, cube: &Arc<Mutex<FakeCubeState>>) {
+    let c0 = cube.clone();
+    *state.usb_connector.lock().unwrap() = Box::new(move |usb: &mut UsbOutputManager, pps: u32| {
+        let c = c0.clone();
+        usb.connect_with_opener(
+            "lasercube-usb-sim".to_string(),
+            "LaserCube USB (SIM)".to_string(),
+            Box::new(move || {
+                if c.lock().unwrap().unplugged {
+                    return Err(TransportError::Fatal("No LaserCube USB found".to_string()));
+                }
+                Ok(Box::new(FakeCubeTransport::new(c)))
+            }),
+            pps,
+        )
+    });
+}
+
 fn new_test_app(cube: Arc<Mutex<FakeCubeState>>) -> Arc<AppState> {
-    let sensor = Box::new(FakeEmissionSensor { cube });
+    let sensor = Box::new(FakeEmissionSensor { cube: cube.clone() });
     let state = AppState::with_camera(true, 0, sensor);
+    install_fake_connector(&state, &cube);
     // Use an isolated (empty, never created) dir so no PAUSED file or STATUS.md,
     // in the workspace or the shared temp dir, ever interferes.
     *state.pause_dir.lock().unwrap() = Some(std::env::temp_dir().join("lc-usb-recovery-no-pause-flag"));
@@ -475,16 +496,14 @@ fn p2_camera_goes_dark_on_unplug_and_stays_dark_until_rearm() {
     );
 }
 
-/// Point 3: Replug in manual mode (`USB_AUTO_RECONNECT == false`) stays
+/// Point 3: Replug in manual mode (auto-reconnect switched off) stays
 /// disconnected and DISARMED; attempting `LASER ON` while disconnected is
 /// refused.
 #[test]
 fn p3_replug_in_manual_mode_stays_disconnected_and_refuses_laser_on() {
-    const { assert!(!USB_AUTO_RECONNECT) };
-
     let cube = FakeCubeState::new_fw37_boot();
     let state = new_test_app(cube.clone());
-    assert!(!state.usb_auto_reconnect.load(Ordering::SeqCst));
+    state.usb_auto_reconnect.store(false, Ordering::SeqCst);
 
     connect_fake(&state, &cube, 25_000).expect("initial connect");
     arm_and_laser_on(&state);
@@ -733,13 +752,13 @@ fn p7_five_consecutive_disconnect_recovery_cycles_and_outage_cap() {
     assert_eq!(policy.delay_ms(), 30_000, "backoff must cap at 30 s");
 }
 
-/// Point 8: Auto-reconnect policy (`USB_AUTO_RECONNECT == false` default,
-/// backoff `1, 2, 4, 8, 16, 30, 30 s`, operator `cancel()`, and when enabled
+/// Point 8: Auto-reconnect policy (`USB_AUTO_RECONNECT == true` default
+/// since T47, backoff `1, 2, 4, 8, 16, 30, 30 s`, operator `cancel()`, and
 /// auto-reconnect never arms the laser).
 #[test]
 fn p8_auto_reconnect_policy_backoff_cancel_and_never_arms() {
-    // Default off.
-    const { assert!(!USB_AUTO_RECONNECT) };
+    // Default on (T47).
+    const { assert!(USB_AUTO_RECONNECT) };
 
     // Verify exact backoff schedule and cancel().
     let mut policy = ReconnectPolicy::default();
@@ -927,4 +946,95 @@ fn t123_multi_dac_usb_recovery_and_byte_identical_samples() {
         single_bytes, multi_bytes,
         "fake USB transport must receive byte-identical samples with and without --multi-dac"
     );
+}
+
+/// Point 10 (T47): with the shipped default (auto-reconnect ON, no test
+/// toggles), an unplug while LASER ON blacks out, the replug reconnects by
+/// itself, and the cube stays DISARMED with output off: SET_OUTPUT(0) and the
+/// 0x81 read-back, no SET_OUTPUT(1), no lit samples until ARM + LASER ON.
+#[test]
+fn p10_default_engine_replug_reconnects_disarmed_and_never_relatches_output() {
+    let cube = FakeCubeState::new_fw37_boot();
+    let state = new_test_app(cube.clone());
+    assert!(state.usb_auto_reconnect.load(Ordering::SeqCst), "T47 default must be on");
+    *state.reconnect.lock().unwrap() = ReconnectPolicy::new(10, 50);
+
+    connect_fake(&state, &cube, 25_000).expect("initial connect");
+    arm_and_laser_on(&state);
+    assert!(tick_until(&state, WAIT, || cube.lock().unwrap().lit_writes >= 1));
+
+    cube.lock().unwrap().simulate_unplug();
+    assert!(tick_until(&state, WAIT, || {
+        state.safety.output_state() == OutputState::Disarmed && !state.usb.lock().unwrap().status().connected
+    }));
+    cube.lock().unwrap().unplugged = true;
+    assert!(state.reconnect.lock().unwrap().pending(), "default engine did not schedule a reconnect");
+
+    cube.lock().unwrap().simulate_replug_fw37();
+    assert!(
+        tick_until(&state, WAIT, || state.usb.lock().unwrap().status().connected),
+        "default engine should reconnect after replug"
+    );
+    for _ in 0..10 {
+        state.touch_heartbeat();
+        state.feeder_tick();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+    {
+        let s = cube.lock().unwrap();
+        assert!(!s.output_enabled, "replug re-latched output");
+        assert!(!s.ops.contains(&CubeOp::EnableOutput), "replug sent SET_OUTPUT(1): {:?}", s.ops);
+        assert_eq!(s.lit_samples, 0, "lit samples after replug without ARM");
+    }
+
+    // Light only comes back through the normal two-step arm.
+    arm_and_laser_on(&state);
+    assert!(tick_until(&state, WAIT, || cube.lock().unwrap().lit_samples > 0));
+    state.blackout_by(EventSource::Ui, None);
+}
+
+/// Point 11 (T47 + T153 flap limit): after FLAP_MAX_RECONNECTS automatic
+/// reconnects inside the window, the next unplug stops auto-reconnect; the
+/// replugged cube stays disconnected until the operator clicks Connect.
+#[test]
+fn p11_flap_limit_requires_manual_connect() {
+    use lasercube_control::reconnect::FLAP_MAX_RECONNECTS;
+    let cube = FakeCubeState::new_fw37_boot();
+    let state = new_test_app(cube.clone());
+    *state.reconnect.lock().unwrap() = ReconnectPolicy::new(5, 20);
+    connect_fake(&state, &cube, 25_000).expect("initial connect");
+
+    // A drop shows up on the next data write, so stream (LASER ON) first and
+    // keep the device gone until the replug.
+    let drop_cube = |label: String| {
+        arm_and_laser_on(&state);
+        cube.lock().unwrap().simulate_unplug();
+        assert!(tick_until(&state, WAIT, || !state.usb.lock().unwrap().status().connected), "{label}");
+        cube.lock().unwrap().unplugged = true;
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+    };
+    for i in 0..FLAP_MAX_RECONNECTS {
+        drop_cube(format!("drop {i}"));
+        cube.lock().unwrap().simulate_replug_fw37();
+        assert!(tick_until(&state, WAIT, || state.usb.lock().unwrap().status().connected), "reconnect {i}");
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+    }
+
+    drop_cube("last drop".to_string());
+    cube.lock().unwrap().simulate_replug_fw37();
+    for _ in 0..20 {
+        state.touch_heartbeat();
+        state.feeder_tick();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!state.usb.lock().unwrap().status().connected, "flap limit did not stop auto-reconnect");
+    assert!(state.reconnect.lock().unwrap().flap_tripped());
+    assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+
+    // The operator's Connect clears the limit.
+    state.reconnect.lock().unwrap().cancel();
+    connect_fake(&state, &cube, 25_000).expect("manual connect");
+    assert!(!state.reconnect.lock().unwrap().flap_tripped());
+    assert!(!cube.lock().unwrap().output_enabled);
 }

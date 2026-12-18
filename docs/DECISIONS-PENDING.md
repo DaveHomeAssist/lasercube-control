@@ -8,7 +8,7 @@ needs. Code facts only. Record the choice in the matching TASKS.md row.
 |---|---|---|---|---|
 | D1 | PAUSED while the cube is already live | (new) | Refuses new ARM / LASER ON only | 🟠 B: black out once when a pause appears |
 | D2 | Colour balance floor above the dimmer | T193 | ✅ Decided 2026-12-18: B, clamp (dimmer wins). Done | - |
-| D3 | USB auto-reconnect on or off | T47 | Off (manual reconnect) | 🟡 A: keep off for v1 |
+| D3 | USB auto-reconnect on or off | T47 | ✅ Decided 2026-12-18: B, on (always DISARMED, flap limit 3 in 10 min). Done | - |
 | D4 | Burn speed floor | T22 | 0.15 u/s request runs at 0.25 | 🟡 A: make the UI honest at 0.25 |
 | D5 | Move today's pause into PAUSE.json | (new) | Pause lives in the STATUS.md first line | 🟡 A: set PAUSE.json, keep STATUS line until cleared |
 | D6 | Hatch job time vs the 60 s job limit | (new) | Default hatch job (113 s) is refused at Start | 🟡 B: show the estimate before Start and offer the limit |
@@ -57,6 +57,8 @@ needs. Code facts only. Record the choice in the matching TASKS.md row.
 ---
 
 ## D3. USB auto-reconnect on or off (T47)
+
+**Decided 2026-12-18: Dave chose B (turn on).** `USB_AUTO_RECONNECT = true`, plus the T153 flap limit (after 3 auto-reconnects in 10 min, a manual Connect is required). The text below is the snapshot the decision was made from.
 
 **Today**
 - `src/reconnect.rs:14` `USB_AUTO_RECONNECT = false`. After an unplug, write timeout or read-back fault the engine blacks out and waits for the operator to reconnect.

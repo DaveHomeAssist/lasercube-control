@@ -121,7 +121,7 @@ pub struct AppState {
     /// T143: when the feeder last read the pause sources while live.
     pause_polled_at: Mutex<Option<Instant>>,
     /// T47: retry USB after a fault (always DISARMED). Starts at
-    /// `reconnect::USB_AUTO_RECONNECT` (false = manual reconnect only).
+    /// `reconnect::USB_AUTO_RECONNECT` (true since Dave's T47 call).
     pub usb_auto_reconnect: AtomicBool,
     pub reconnect: Mutex<ReconnectPolicy>,
     /// How a reconnect attempt opens the cube (tests swap in a mock).
@@ -1278,18 +1278,24 @@ impl AppState {
         if let Some(reason) = disconnect_reason {
             self.usb.lock().unwrap().disconnect();
             self.blackout_by(EventSource::Engine, Some(&reason));
-            if self.usb_auto_reconnect.load(Ordering::SeqCst) {
-                let mut policy = self.reconnect.lock().unwrap();
-                policy.on_fault(crate::live::now_ms());
-                self.log_event(
-                    EventSource::Engine,
-                    "usb",
-                    format!("USB auto-reconnect in {} ms (stays DISARMED)", policy.delay_ms()),
-                );
+            if self.usb_auto_reconnect.load(Ordering::SeqCst) && self.allow_usb {
+                let msg = {
+                    let mut policy = self.reconnect.lock().unwrap();
+                    if policy.on_fault(crate::live::now_ms()) {
+                        format!("USB auto-reconnect in {} ms (stays DISARMED)", policy.delay_ms())
+                    } else {
+                        format!(
+                            "USB dropped {} times in {} min: auto-reconnect stopped, click Connect",
+                            crate::reconnect::FLAP_MAX_RECONNECTS + 1,
+                            crate::reconnect::FLAP_WINDOW_MS / 60_000
+                        )
+                    }
+                };
+                self.log_event(EventSource::Engine, "usb", msg);
             }
         }
 
-        // 2b. T47 auto-reconnect (off by default): retry with backoff, never arm.
+        // 2b. T47 auto-reconnect (on by default): retry with backoff, never arm.
         self.try_auto_reconnect();
 
         // 3. Burn framing / pass / cooldown progression.
@@ -1688,6 +1694,8 @@ struct StateResponse {
     frame_build_us: FrameBuildTiming,
     usb_auto_reconnect: bool,
     usb_reconnect_pending: bool,
+    /// T47 flap limit: auto-reconnect stopped until a manual Connect.
+    usb_reconnect_flap_tripped: bool,
     /// T64: the green byte the Burn framing outline sends at the current dimmer.
     framing_green_byte: u8,
     /// T22: Burn speed limits and the rate a job at the current speed runs at.
@@ -2747,6 +2755,12 @@ fn build_state_response(state: &AppState) -> StateResponse {
 
     let point_count = raw.len().max(1);
     let est_fps = frame_rate_hz(pps, point_count);
+    // One short lock: a guard taken inside the struct literal below would live
+    // to the end of it, and a second lock there would deadlock.
+    let (reconnect_pending, reconnect_flap_tripped) = {
+        let policy = state.reconnect.lock().unwrap();
+        (policy.pending(), policy.flap_tripped())
+    };
     // Planned Burn pass time for the job estimate (T99). Taken before `inner`
     // is locked below, because `burn_job()` locks it too.
     let burn_has_path = {
@@ -2821,7 +2835,8 @@ fn build_state_response(state: &AppState) -> StateResponse {
             }
         },
         usb_auto_reconnect: state.usb_auto_reconnect.load(Ordering::SeqCst),
-        usb_reconnect_pending: state.reconnect.lock().unwrap().pending(),
+        usb_reconnect_pending: reconnect_pending,
+        usb_reconnect_flap_tripped: reconnect_flap_tripped,
         frame_build_us: FrameBuildTiming {
             last: state.frame_build_us_last.load(Ordering::Relaxed),
             max: state.frame_build_us_max.load(Ordering::Relaxed),
