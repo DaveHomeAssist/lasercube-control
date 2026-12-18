@@ -95,7 +95,7 @@ async function goLive(page) {
       const unit = await page.evaluate(() => [
         document.getElementById('unitLine1').textContent, document.getElementById('unitLine2').textContent,
       ].join(' / '));
-      check('Header says SIMULATOR, not the unit serial/firmware', /SIMULATOR/.test(unit) && !/LC207200086|FW 3\.7/.test(unit), unit);
+      check('Header says SIMULATOR, not the unit serial/firmware', /simulator/i.test(unit) && !/LC207200086|FW 3\.7/.test(unit), unit);
 
       const badgeHidden = () => page.evaluate(() => document.getElementById('floorBadge').hidden);
       check('Colour-floor badge hidden at default balance', await badgeHidden());
@@ -138,12 +138,12 @@ async function goLive(page) {
         await sleep(700);
         const p2 = await browser.newPage({ viewport: { width: 1440, height: 900 } });
         await p2.goto(`http://127.0.0.1:${P2}`);
-        await p2.waitForFunction(() => /BIND FAIL/.test(document.getElementById('oscStat').textContent), null, { timeout: 3000 }).catch(() => {});
+        await p2.waitForFunction(() => /bind fail/i.test(document.getElementById('oscStat').textContent), null, { timeout: 3000 }).catch(() => {});
         const o = await p2.evaluate(() => {
           const b = document.getElementById('oscStat');
           return { text: b.textContent, warn: b.parentElement.classList.contains('warn'), title: b.parentElement.parentElement.title };
         });
-        check('OSC bind failure shows in the telemetry strip', /BIND FAIL/.test(o.text) && o.warn && /failed to bind/.test(o.title), `${o.text} · ${o.title}`);
+        check('OSC bind failure shows in the telemetry strip', /bind fail/i.test(o.text) && o.warn && /failed to bind/.test(o.title), `${o.text} · ${o.title}`);
         await p2.close();
       } finally {
         srv2.kill('SIGINT');
@@ -159,6 +159,7 @@ async function goLive(page) {
       let s = await waitFor(page, s => s.active_cue === 11 && s.pattern === 'ilda_test');
       check('ILDA Test cue selects ilda_test', s.active_cue === 11 && s.pattern === 'ilda_test', `pattern=${s.pattern} cue=${s.active_cue}`);
       s = await goLive(page);
+      s = await waitFor(page, s => s.output_state === 'laser_on' && s.preview.some(p => p.lit), 2000);
       const lit = s.preview.filter(p => p.lit);
       const maxAbs = Math.max(...lit.map(p => Math.max(Math.abs(p.x), Math.abs(p.y))));
       check('ILDA Test frame is lit, within budget and inside +/-0.45', lit.length > 150 && s.point_count <= 500 && maxAbs <= 0.4501,
@@ -211,6 +212,7 @@ async function goLive(page) {
       check('Numbered .svg sequence loads as 3 frames', !!s.clip && s.clip.frames === 3,
         s.clip ? `${s.clip.name}, ${s.clip.max_points} pts max` : String(s.last_event));
       // T51: the button follows the UI's next state poll, so wait for that render.
+      await page.click('#tabClips');
       await page.waitForFunction(() => !document.getElementById('btnClipPlay').disabled, null, { timeout: 3000 }).catch(() => {});
       check('Play Clip enabled once loaded', !(await page.isDisabled('#btnClipPlay')));
       await page.click('#btnClipPlay');
@@ -223,9 +225,9 @@ async function goLive(page) {
       while (Date.now() - t0 < 1500) { seen.add((await state(page)).clip_frame); await sleep(40); }
       check('Sequence advances through all frames at 5 fps', seen.size === 3, `frames seen ${[...seen].sort().join(',')}`);
       await goLive(page);
-      s = await state(page);
+      s = await waitFor(page, s => s.output_state === 'laser_on' && s.preview.some(p => p.lit), 2000);
       check('Clip frames reach the post-filter preview while LASER ON', s.preview.some(p => p.lit) && s.point_count > 50,
-        `${s.preview.filter(p => p.lit).length} lit of ${s.point_count}`);
+        `${s.preview.filter(p => p.lit).length} lit of ${s.point_count} state=${s.output_state}`);
       await api(page, 'POST', '/api/blackout');
 
       // ILDA: a 2-frame Format 5 file.
@@ -316,10 +318,15 @@ async function goLive(page) {
       await patchJson(page, '**/api/live', body => {
         if (cam) body.cam = cam; else delete body.cam;
       });
+      await page.evaluate(() => { const d = document.getElementById('diagDrawer'); if (d && d.hidden) document.getElementById('btnDiag').click(); });
       const tile = () => page.evaluate(() => {
         const t = document.getElementById('camTile');
+        const body = document.getElementById('diagBody');
+        if (body) { body.scrollTop = 0; t.scrollIntoView({ block: 'center', inline: 'nearest' }); }
+        document.documentElement.scrollTop = 0; document.body.scrollTop = 0;
+        const r = t.getBoundingClientRect();
         return { text: document.getElementById('camStat').textContent, color: getComputedStyle(t.querySelector('.v')).color,
-          bg: getComputedStyle(t).backgroundColor, visible: t.offsetParent !== null && t.getBoundingClientRect().height > 0 };
+          bg: getComputedStyle(t).backgroundColor, visible: t.offsetParent !== null && r.height > 0 && r.top >= 0 && r.bottom <= innerHeight && r.right <= innerWidth };
       });
       const fresh = v => ({ verdict: v, detail: '', peak: v === 'DARK' ? 3 : 180, ts: new Date().toISOString(), age_s: 0.4, stale: false });
       const settle = () => sleep(700);
@@ -327,22 +334,29 @@ async function goLive(page) {
       await api(page, 'POST', '/api/blackout');
       await settle();
       let u = await tile();
-      check('CAM tile reads NO CAM without --camwatch-log', u.text === 'NO CAM' && u.visible, u.text);
+      check('CAM tile reads NO CAM without --camwatch-log', u.text === 'No cam' && u.visible, u.text);
       cam = fresh('LIGHT'); await settle(); u = await tile();
-      check('CAM tile reads LIGHT', u.text === 'LIGHT', u.text);
+      check('CAM tile reads LIGHT', u.text === 'Light', u.text);
       cam = fresh('DARK'); await goLive(page); await settle(); u = await tile();
-      check('CAM tile reads DARK with output ON, and is not red', u.text === 'DARK' && !isRed(u.color) && !isRed(u.bg), `${u.text} ${u.color}`);
+      check('CAM tile reads DARK with output ON, and is not red', u.text === 'Dark' && !isRed(u.color) && !isRed(u.bg), `${u.text} ${u.color}`);
       cam = { ...fresh('DARK'), stale: true, age_s: 9.2 }; await settle(); u = await tile();
-      check('Stale camera reads NO CAM', u.text === 'NO CAM', u.text);
+      check('Stale camera reads NO CAM', u.text === 'No cam', u.text);
       cam = fresh('NO SIGNAL'); await settle(); u = await tile();
-      check('Camera NO SIGNAL reads NO CAM', u.text === 'NO CAM', u.text);
+      check('Camera NO SIGNAL reads NO CAM', u.text === 'No cam', u.text);
       for (const [w, h] of [[1440, 900], [375, 812], [2560, 720]]) {
         await page.setViewportSize({ width: w, height: h });
         await sleep(200);
         const m = await page.evaluate(() => {
-          const d = document.documentElement, r = document.getElementById('camTile').getBoundingClientRect();
+          const d = document.documentElement;
+          const t = document.getElementById('camTile');
+          const sc = document.getElementById('diagBody');
+          if (sc && t) {
+            const delta = t.getBoundingClientRect().top - sc.getBoundingClientRect().top;
+            sc.scrollTop += delta - 12;
+          }
+          const r = t.getBoundingClientRect();
           return { scroll: d.scrollHeight > d.clientHeight || d.scrollWidth > d.clientWidth,
-            inView: r.width > 0 && r.top >= 0 && r.bottom <= innerHeight && r.right <= innerWidth };
+            inView: r.width > 0 && r.top >= 0 && r.bottom <= innerHeight && r.right <= innerWidth && r.left >= 0 };
         });
         check(`CAM tile visible with no page scroll at ${w}x${h}`, !m.scroll && m.inView, JSON.stringify(m));
         if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/cam-tile-${w}x${h}.png` });
@@ -350,6 +364,7 @@ async function goLive(page) {
       await page.setViewportSize({ width: 1440, height: 900 });
       await api(page, 'POST', '/api/blackout');
       cam = null;
+      await page.evaluate(() => { const d = document.getElementById('diagDrawer'); if (d && !d.hidden) document.getElementById('btnDiag').click(); });
       await page.unrouteAll({ behavior: 'ignoreErrors' });
     }
 
@@ -480,6 +495,7 @@ async function goLive(page) {
           const el = t.parentElement; if (seen.has(el)) continue; seen.add(el);
           const cs = getComputedStyle(el); const r = el.getBoundingClientRect();
           if (!r.width || cs.visibility === 'hidden' || +cs.opacity === 0 || r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth) continue;
+          if (el.closest('[aria-hidden="true"], .visually-hidden, [hidden]')) continue;
           let op = 1; for (let a = el; a; a = a.parentElement) op *= +getComputedStyle(a).opacity;
           if (el.closest('[disabled]') || el.closest('[aria-disabled="true"]')) continue; // disabled controls are exempt
           const bg = bgOf(el); let fg = parse(cs.color); fg = over([fg[0], fg[1], fg[2], fg[3] * op], bg);
@@ -499,18 +515,26 @@ async function goLive(page) {
           bad.length ? `${bad.length}: ` + bad.slice(0, 4).map(x => `${x.el} "${x.text}" ${x.ratio}<${x.need}`).join('; ') : 'none below AA');
       }
       // ---- T61: light theme toggle ----
-      const theme = () => page.evaluate(() => ({ t: document.documentElement.dataset.theme || 'dark',
-        pressed: document.getElementById('btnTheme').getAttribute('aria-pressed'),
-        bg: getComputedStyle(document.querySelector('header.status')).backgroundImage,
-        frame: getComputedStyle(document.querySelector('.frame')).getPropertyValue('--ink').trim(),
-        red: getComputedStyle(document.getElementById('btnBlackout')).backgroundImage }));
+      const theme = () => page.evaluate(() => {
+        const parse = c => { const m = String(c).match(/rgba?\(([^)]+)\)/); if (!m) return null; return m[1].split(/[ ,/]+/).filter(Boolean).map(Number); };
+        const bo = getComputedStyle(document.getElementById('btnBlackout')).backgroundColor;
+        const rgb = parse(bo);
+        return {
+          t: document.documentElement.dataset.avTheme || 'dark',
+          pressed: document.getElementById('btnTheme').getAttribute('aria-pressed'),
+          header: getComputedStyle(document.querySelector('header.status')).backgroundColor,
+          stage: getComputedStyle(document.querySelector('.frame')).backgroundColor,
+          blackout: bo,
+          danger: !!(rgb && rgb[0] > rgb[1] + 20 && rgb[0] > rgb[2] + 20),
+        };
+      });
       const t0 = await theme();
       check('Console starts in the dark theme', t0.t === 'dark' && t0.pressed === 'false', JSON.stringify(t0.t));
       await page.click('#btnTheme');
       await sleep(200);
       const t1 = await theme();
       check('Theme button switches to light; preview stays dark; BLACKOUT stays red',
-        t1.t === 'light' && t1.pressed === 'true' && t1.bg !== t0.bg && t1.frame === '#e3e9f2' && t1.red === t0.red, `${t1.t} frame ink ${t1.frame}`);
+        t1.t === 'light' && t1.pressed === 'true' && t1.header !== t0.header && t1.stage === t0.stage && t0.danger && t1.danger, `${t1.t} stage ${t1.stage} blackout ${t1.blackout}`);
       await page.reload();
       await page.waitForSelector('#btnTheme');
       await sleep(600);
@@ -722,12 +746,106 @@ async function goLive(page) {
       await page.evaluate(() => { const el = document.getElementById('burnSpd'); el.value = '5'; el.dispatchEvent(new Event('input')); });
       await waitFor(page, s => Math.abs(s.burn.config.speed_units_per_sec - 0.05) < 1e-6);
     }
+    // Layout and blackout reachability on a separate simulator so this
+    // page's burn job is left alone for the watchdog check below.
+    {
+      const VPORT = PORT + 3;
+      const srvV = spawn(BIN, ['serve', '--port', String(VPORT), '--osc-port', String(OSC_PORT + 3)], {
+        stdio: 'ignore', env: { ...process.env, RUST_LOG: 'warn' },
+      });
+      await sleep(600);
+      const vp = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      await vp.goto(`http://127.0.0.1:${VPORT}`);
+      await vp.waitForFunction(() => document.getElementById('statePill').textContent.length > 0);
+      const auditType = () => vp.evaluate(() => {
+        const tiny = [];
+        const caps = [];
+        const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        while (w.nextNode()) {
+          const t = w.currentNode;
+          const raw = t.textContent.replace(/\s+/g, ' ').trim();
+          if (!raw) continue;
+          const el = t.parentElement;
+          if (!el || el.closest('[hidden], .visually-hidden, [aria-hidden="true"]')) continue;
+          const cs = getComputedStyle(el);
+          const r = el.getBoundingClientRect();
+          if (!r.width || !r.height || cs.display === 'none' || cs.visibility === 'hidden' || +cs.opacity === 0) continue;
+          if (r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth) continue;
+          const size = parseFloat(cs.fontSize);
+          if (size < 10.5) tiny.push({ size, text: raw.slice(0, 40) });
+          const letters = raw.replace(/[^A-Za-z]/g, '');
+          const upper = letters.length >= 8 && letters === letters.toUpperCase() && /\s/.test(raw);
+          const meta = cs.textTransform === 'uppercase' && raw.length <= 24 && raw.split(' ').length <= 4;
+          if (upper && !meta && !el.closest('.label, h3')) caps.push(raw.slice(0, 60));
+        }
+        return { tiny, caps };
+      });
+      const center = () => vp.evaluate(() => {
+        const stage = document.querySelector('.stage').getBoundingClientRect();
+        const x0 = stage.left + stage.width / 3, x1 = stage.left + 2 * stage.width / 3;
+        const y0 = stage.top + stage.height / 3, y1 = stage.top + 2 * stage.height / 3;
+        const hits = [];
+        for (const el of document.querySelectorAll('.stage *')) {
+          if (el.id === 'scope' || el.closest('canvas') || el.closest('.watermark') || el.classList.contains('frame')) continue;
+          if (el.closest('[hidden]')) continue;
+          const r = el.getBoundingClientRect();
+          if (r.width < 8 || r.height < 8) continue;
+          const cs = getComputedStyle(el);
+          if (cs.display === 'none' || cs.visibility === 'hidden' || +cs.opacity === 0) continue;
+          const ix = Math.min(r.right, x1) - Math.max(r.left, x0);
+          const iy = Math.min(r.bottom, y1) - Math.max(r.top, y0);
+          if (ix > 8 && iy > 8) hits.push((el.id || el.className || el.tagName).toString().slice(0, 40));
+        }
+        return hits.slice(0, 8);
+      });
+      for (const [w, h] of [[1440, 900], [1920, 1080]]) {
+        await vp.setViewportSize({ width: w, height: h });
+        await sleep(200);
+        const type = await auditType();
+        check(`No text under 11 px at ${w}x${h}`, type.tiny.length === 0, JSON.stringify(type.tiny.slice(0, 4)));
+        check(`No all-caps sentences at ${w}x${h}`, type.caps.length === 0, type.caps.join(' | '));
+        const hits = await center();
+        check(`Nothing covers the stage center third at ${w}x${h}`, hits.length === 0, hits.join(' | '));
+      }
+      await vp.setViewportSize({ width: 1440, height: 900 });
+      const blackoutFrom = async (label, how) => {
+        await api(vp, 'POST', '/api/arm_step');
+        await api(vp, 'POST', '/api/laser_on');
+        const s0 = await waitFor(vp, s => s.output_state === 'laser_on');
+        if (how === 'click') await vp.click('#btnBlackout');
+        else if (how === 'space') { await vp.locator('body').click({ position: { x: 8, y: 8 } }); await vp.keyboard.press('Space'); }
+        else await vp.keyboard.press('Escape');
+        const s1 = await waitFor(vp, s => s.output_state === 'disarmed', 1500);
+        check(`Blackout via ${label}`, s0.output_state === 'laser_on' && s1.output_state === 'disarmed', `${s0.output_state} -> ${s1.output_state}`);
+      };
+      await blackoutFrom('click', 'click');
+      await blackoutFrom('Space', 'space');
+      await blackoutFrom('Esc', 'esc');
+      await api(vp, 'POST', '/api/mode', { op_mode: 'burn' });
+      await blackoutFrom('Esc in Forge', 'esc');
+      await api(vp, 'POST', '/api/mode', { op_mode: 'show' });
+      await api(vp, 'POST', '/api/blind', { action: 'enter' });
+      await blackoutFrom('Esc in Blind', 'esc');
+      await api(vp, 'POST', '/api/blind', { action: 'discard' });
+      await vp.click('#btnDiag');
+      await blackoutFrom('click with Diagnostics open', 'click');
+      const openHits = await center();
+      check('Open Diagnostics stays out of the stage center third', openHits.length === 0, openHits.join(' | '));
+      await vp.close();
+      srvV.kill('SIGINT');
+    }
+
+    if ((await state(page)).output_state !== 'laser_on') {
+      await api(page, 'POST', '/api/arm_step');
+      await api(page, 'POST', '/api/laser_on');
+      await waitFor(page, s => s.output_state === 'laser_on', 2000);
+    }
     await api(page, 'POST', '/api/burn', { action: 'framing' });
     // T51: generous waits (not checks) so a busy machine still gets there.
     s = await waitFor(page, s => s.burn.framing_ready, 10000);
     await api(page, 'POST', '/api/burn', { action: 'start' });
     s = await waitFor(page, s => s.burn.status === 'running', 8000);
-    check('Slow burn running', s.burn.status === 'running' && s.output_state === 'laser_on', `points=${s.point_count}`);
+    check('Slow burn running', s.burn.status === 'running' && s.output_state === 'laser_on', `status=${s.burn.status} out=${s.output_state} points=${s.point_count} event=${s.last_event}`);
     // Kill the page's heartbeats, then read the watchdog's own blackout time
     // from the session log (a /api/state poll during a 385k-point burn is slow,
     // so its response time would overstate the disarm time).

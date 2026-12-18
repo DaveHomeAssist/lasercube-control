@@ -1,896 +1,209 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-av-theme="dark">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<script>try { if (localStorage.getItem('lc-theme') === 'light') document.documentElement.dataset.theme = 'light'; } catch (e) {}</script>
-<title>LaserCube Control v1 · Operator Console</title>
+<script>try { var light = localStorage.getItem('lc-theme') === 'light'; document.documentElement.dataset.avTheme = light ? 'light' : 'dark'; if (light) document.documentElement.dataset.theme = 'light'; } catch (e) {}</script>
+<title>Laser Live</title>
 <link rel="icon" href="data:," />
-<style>
-  :root {
-    --bg: #07080b;
-    --glass: rgba(16, 19, 26, 0.62);
-    --hair: rgba(196, 210, 232, 0.09);
-    --hair-hi: rgba(196, 210, 232, 0.18);
-    --ink: #e3e9f2;
-    --ink-2: #aab4c3;
-    --muted: #7a8494; /* T50: 4.5:1+ on every panel (was #6f7988, 4.41 on the live strip) */
-    --dim: #3c434e;
-    --safe: #8eb3c8;          /* calm steel: Disarmed */
-    --safe-dim: rgba(142, 179, 200, 0.14);
-    --amber: #ffb020;         /* the one accent: Armed (step 1, output still blanked) */
-    --amber-dim: rgba(255, 176, 32, 0.14);
-    --red: #ff1f2d;           /* reserved: LASER ON + blackout only */
-    --red-deep: #c4000f;
-    --cond: "Avenir Next Condensed", "DIN Condensed", "Bahnschrift SemiCondensed", "Bahnschrift", "Roboto Condensed", "Arial Narrow", sans-serif-condensed, system-ui, sans-serif;
-    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-    --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
-    --t: 150ms;
-    --pad: 14px;
-  }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body {
-    height: 100%;
-    overflow: hidden;
-    background: var(--bg);
-    color: var(--ink);
-    font-family: var(--cond);
-    font-size: 13px;
-    -webkit-font-smoothing: antialiased;
-  }
-  body {
-    /* faint scanlines + hairline grid, like a rack display under haze */
-    background:
-      repeating-linear-gradient(0deg, rgba(255,255,255,0.016) 0 1px, transparent 1px 3px),
-      linear-gradient(rgba(150,170,200,0.025) 1px, transparent 1px) 0 0 / 48px 48px,
-      linear-gradient(90deg, rgba(150,170,200,0.025) 1px, transparent 1px) 0 0 / 48px 48px,
-      radial-gradient(120% 80% at 50% 0%, #0d1016 0%, var(--bg) 60%);
-  }
-  .mono { font-family: var(--mono); font-variant-numeric: tabular-nums slashed-zero; }
-  .label {
-    font-family: var(--cond); font-weight: 600; font-size: 11px;
-    text-transform: uppercase; letter-spacing: 0.16em; color: var(--muted);
-  }
-
-  .shell { height: 100dvh; display: grid; grid-template-rows: auto auto minmax(0, 1fr); }
-  /* One column the width of the window: a long header or live-strip value must
-     never widen the page and push BLACKOUT off the right edge. */
-  .shell { grid-template-columns: minmax(0, 1fr); }
-  .shell > header.status, .shell > .live { min-width: 0; overflow: hidden; }
-
-  /* ---------- Live monitor: what the cube is doing right now ---------- */
-  .live {
-    display: flex; align-items: stretch; min-width: 0;
-    border-bottom: 1px solid var(--hair);
-    background: rgba(12, 14, 19, 0.82);
-  }
-  .live-verdict {
-    flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 10px;
-    padding: 6px 16px; border-right: 1px solid var(--hair);
-  }
-  .live-verdict b {
-    font-size: 17px; font-weight: 700; letter-spacing: 0.02em; line-height: 1.2; color: var(--ink);
-    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
-  }
-  .live.fault .live-verdict b { color: var(--red); }
-  .live.latched .live-verdict b { color: var(--amber); }
-  /* Hardware lock (T69, T195): amber, never red; the lock line replaces the verdict line. */
-  .live.paused { box-shadow: inset 0 -2px 0 var(--amber), inset 0 2px 0 var(--amber); background: var(--amber-dim); }
-  .live.paused .live-verdict b { color: var(--amber); }
-  @media (max-width: 720px) { .live.paused .live-verdict b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; } }
-  .live.paused .live-verdict .label { color: var(--amber); }
-  .live.relatch .live-verdict b { color: var(--amber); }
-  .live.relatch { box-shadow: inset 0 -2px 0 var(--amber); }
-  #maskList .mask-cell { min-width: 0; width: 100%; }
-  #maskList .mask-del { padding: 2px 0; }
-  /* Manual E-stop check at ARM (USB mode with no fresh camera). */
-  #estopDlg {
-    margin: auto; max-width: min(460px, 92vw); padding: 18px 20px;
-    background: #10131a; color: var(--ink); border: 1px solid var(--amber);
-    border-radius: 6px; box-shadow: 0 24px 60px rgba(0,0,0,0.6);
-  }
-  #estopDlg::backdrop { background: rgba(0,0,0,0.6); }
-  #estopDlg h2 { font-size: 16px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--amber); margin-bottom: 10px; }
-  #estopDlg ol { padding-left: 20px; display: grid; gap: 6px; font-size: 14px; line-height: 1.35; }
-  #estopDlg .why { color: var(--muted); font-size: 12px; margin-top: 10px; }
-  #estopDlg .row { display: flex; gap: 10px; justify-content: flex-end; margin-top: 14px; }
-  #estopDlg button { font: inherit; font-size: 14px; padding: 8px 14px; border-radius: 4px; border: 1px solid var(--hair-hi); background: transparent; color: var(--ink); cursor: pointer; }
-  #estopDlg button.go { border-color: var(--amber); color: var(--amber); }
-  .live .cell { padding: 4px 12px; }
-  .live .cell .v { font-size: 13px; }
-  .live .cell .v.err { color: var(--red); }
-  .live .cell.c-lerr { max-width: 280px; }
-  .live .cell.c-lerr .v { overflow: hidden; text-overflow: ellipsis; }
-  .sw {
-    display: inline-block; width: 10px; height: 10px; border-radius: 2px;
-    border: 1px solid var(--hair-hi); vertical-align: -1px; margin: 0 3px 0 6px;
-  }
-  .sw:first-child { margin-left: 0; }
-  .live .meter { width: 90px; }
-
-
-  /* ---------- Status bar: avionics strip ---------- */
-  header.status {
-    display: flex; align-items: stretch;
-    border-bottom: 1px solid var(--hair);
-    background: linear-gradient(180deg, rgba(20,24,32,0.85), rgba(10,12,16,0.85));
-    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
-    min-height: 60px;
-  }
-  .brand {
-    display: flex; align-items: center; gap: 12px;
-    padding: 0 18px; border-right: 1px solid var(--hair); white-space: nowrap;
-  }
-  .brand-mark {
-    width: 22px; height: 22px; border-radius: 4px; border: 1px solid var(--hair-hi);
-    background:
-      linear-gradient(135deg, transparent 46%, rgba(255,60,40,0.7) 47% 49%, transparent 50%),
-      linear-gradient(45deg, transparent 46%, rgba(40,255,90,0.6) 47% 49%, transparent 50%),
-      linear-gradient(90deg, transparent 47%, rgba(80,60,255,0.8) 48% 52%, transparent 53%);
-  }
-  .brand-name { font-weight: 700; font-size: 15px; letter-spacing: 0.2em; text-transform: uppercase; }
-  .brand-sub { display: block; font-size: 10px; letter-spacing: 0.18em; color: var(--muted); text-transform: uppercase; }
-  .badges { display: flex; align-items: center; gap: 8px; padding: 0 14px; border-right: 1px solid var(--hair); }
-  .pill {
-    display: inline-flex; align-items: center; height: 28px; padding: 0 11px;
-    border-radius: 3px; white-space: nowrap;
-    font-family: var(--cond); font-size: 12px; font-weight: 700;
-    text-transform: uppercase; letter-spacing: 0.18em;
-    border: 1px solid var(--hair-hi);
-    transition: background var(--t) var(--ease), color var(--t) var(--ease), border-color var(--t) var(--ease), box-shadow var(--t) var(--ease);
-  }
-  .pill-sim { color: var(--ink-2); background: rgba(255,255,255,0.03); }
-  .pill-disarmed { color: var(--safe); background: var(--safe-dim); border-color: rgba(142,179,200,0.35); }
-  .pill-armed { color: #1a1204; background: var(--amber); border-color: var(--amber); }
-  .pill-on {
-    color: #fff; background: var(--red); border-color: var(--red);
-    box-shadow: 0 0 0 1px rgba(255,31,45,0.4), 0 0 18px rgba(255,31,45,0.55);
-  }
-
-  .telemetry {
-    flex: 1; display: flex; align-items: stretch; min-width: 0;
-  }
-  .cell {
-    display: flex; flex-direction: column; justify-content: center; gap: 3px;
-    padding: 6px 14px; border-right: 1px solid var(--hair); min-width: 0;
-  }
-  .cell .v {
-    font-family: var(--mono); font-variant-numeric: tabular-nums slashed-zero;
-    font-size: 15px; color: var(--ink); white-space: nowrap;
-  }
-  .cell .v b { font-weight: 400; }
-  .cell .v small { font-size: 10px; color: var(--muted); margin-left: 3px; }
-  .cell.meter-cell { min-width: 160px; }
-  .meter { position: relative; height: 4px; width: 100%; background: rgba(255,255,255,0.06); border-radius: 2px; overflow: hidden; }
-  .meter > i {
-    position: absolute; inset: 0 auto 0 0; width: 0%;
-    background: linear-gradient(90deg, rgba(142,179,200,0.5), var(--ink));
-    transition: width 160ms var(--ease);
-  }
-  .meter.over > i { background: repeating-linear-gradient(135deg, #fff 0 4px, #9aa5b5 4px 8px); }
-  .unit.sim span:first-child { color: var(--amber); }
-  .telemetry .v.warn b { color: var(--amber); }
-  /* Telemetry history sparklines (T49): last 60 s behind the value, read-only, never red. */
-  .cell.has-spark { position: relative; }
-  .spark { position: absolute; left: 6px; width: calc(100% - 12px); bottom: 3px; height: 18px; pointer-events: none; opacity: 0.55; }
-  .spark polyline { fill: none; stroke: var(--safe); stroke-width: 1.2; vector-effect: non-scaling-stroke; }
-  .c-pts .spark { bottom: 10px; height: 12px; }
-  .spark .ceil { stroke: var(--hair-hi); stroke-width: 1; stroke-dasharray: 2 3; vector-effect: non-scaling-stroke; }
-
-  /* Keyboard shortcuts help (T48). Sits over the preview only, never over BLACKOUT. */
-  .frame .corner.tr { right: 150px; }
-  .keys-btn { position: absolute; z-index: 6; top: 4px; right: 6px; height: 28px; min-width: 44px; padding: 0 10px; font-family: var(--cond); font-weight: 700; font-size: 12px; letter-spacing: 0.14em; }
-  #keysHelp {
-    position: absolute; z-index: 5; inset: 44px 12px auto 12px; max-height: calc(100% - 88px); overflow: auto;
-    display: none; padding: 14px 16px; border-radius: 4px;
-    background: rgba(8,10,14,0.96); border: 1px solid var(--hair-hi); box-shadow: 0 14px 40px rgba(0,0,0,0.6);
-  }
-  #keysHelp.show { display: block; }
-  #keysHelp h3 { margin: 0 0 8px; font-family: var(--cond); font-size: 13px; letter-spacing: 0.22em; text-transform: uppercase; color: var(--ink); }
-  #keysHelp dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 0; font-size: 13px; color: var(--ink-2); }
-  #keysHelp dt { white-space: nowrap; }
-  #keysHelp dd { margin: 0; }
-  #keysHelp .kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; margin-right: 3px; border: 1px solid var(--hair-hi); border-radius: 3px; font-family: var(--mono); font-size: 11px; color: var(--ink); text-align: center; }
-
-  /* CAM tile: what the room camera sees. Never red: red is the live beam and blackout only. */
-  .c-cam .v { display: flex; align-items: center; gap: 7px; }
-  .camdot { width: 8px; height: 8px; border-radius: 50%; flex: none; border: 1px solid var(--muted); background: transparent; }
-  .c-cam[data-cam="light"] .camdot { background: var(--ink); border-color: var(--ink); box-shadow: 0 0 8px rgba(227,233,242,0.7); }
-  .c-cam[data-cam="dark"] .camdot { background: #000; border-color: var(--ink-2); }
-  .c-cam[data-cam="nocam"] .v { color: var(--muted); }
-  body[data-state="laser_on"] .c-cam[data-cam="dark"] { box-shadow: inset 0 -2px 0 var(--amber); }
-  body[data-state="laser_on"] .c-cam[data-cam="dark"] .v { color: var(--amber); }
-  .c-osc.warn { box-shadow: inset 0 -2px 0 var(--amber); }
-  .floor-badge {
-    margin: 4px 0 2px; padding: 4px 8px; border: 1px solid var(--hair-hi); border-radius: 3px;
-    color: var(--muted);
-    font-family: var(--cond); font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
-  }
-  .floor-badge[hidden], .pill-flicker[hidden] { display: none; }
-  .pill-flicker { color: var(--amber); border-color: var(--amber); background: var(--amber-dim); }
-  .unit {
-    margin-left: auto;
-    display: flex; flex-direction: column; justify-content: center; align-items: flex-end;
-    padding: 0 18px; gap: 3px; white-space: nowrap;
-    font-family: var(--mono); font-size: 11px; color: var(--muted);
-  }
-  .hb {
-    display: inline-block; width: 8px; height: 8px; border-radius: 50%;
-    background: var(--safe); box-shadow: 0 0 8px rgba(142,179,200,0.7);
-    margin-right: 6px; vertical-align: 1px;
-    animation: breathe 2.4s ease-in-out infinite;
-  }
-  .hb.tripped { background: transparent; border: 1.5px solid #fff; box-shadow: none; animation: none; }
-  @keyframes breathe {
-    0%, 100% { opacity: 0.35; transform: scale(0.85); }
-    50% { opacity: 1; transform: scale(1); }
-  }
-  #wdStat.tripped { color: #fff; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
-
-  /* ---------- Main ---------- */
-  main { display: grid; grid-template-columns: minmax(0, 1fr) 380px; min-height: 0; min-width: 0; }
-
-  .stage {
-    position: relative; min-height: 0; min-width: 0; padding: 18px;
-    container-type: size; display: grid; place-items: center;
-  }
-  .frame {
-    position: relative;
-    width: min(100cqw - 36px, 100cqh - 36px);
-    aspect-ratio: 1;
-    border-radius: 6px;
-    border: 1px solid var(--hair-hi);
-    background: #020306;
-    box-shadow: 0 0 0 1px rgba(0,0,0,0.6), 0 24px 60px rgba(0,0,0,0.55);
-    transition: box-shadow 180ms var(--ease), border-color 180ms var(--ease);
-  }
-  canvas#scope { display: block; width: 100%; height: 100%; border-radius: 6px; }
-  .frame::after {
-    content: ""; position: absolute; inset: 0; border-radius: 6px; pointer-events: none;
-    background:
-      radial-gradient(120% 120% at 50% 50%, transparent 55%, rgba(0,0,0,0.55) 100%),
-      linear-gradient(160deg, rgba(255,255,255,0.035), transparent 35%);
-  }
-  .corner {
-    position: absolute; z-index: 2; pointer-events: none;
-    font-family: var(--cond); font-size: 10px; font-weight: 600;
-    letter-spacing: 0.18em; text-transform: uppercase; color: var(--muted);
-  }
-  .corner.tl { top: 10px; left: 12px; }
-  .corner.tr { top: 10px; right: 12px; }
-  .corner.bl { bottom: 10px; left: 12px; }
-  .corner.br { bottom: 10px; right: 12px; font-family: var(--mono); letter-spacing: 0.04em; text-transform: none; }
-  #eventMsg {
-    position: absolute; z-index: 2; left: 12px; right: 12px; bottom: 30px;
-    font-family: var(--mono); font-size: 11px; color: var(--ink);
-    text-align: center; pointer-events: none; text-shadow: 0 1px 2px #000;
-  }
-  .stage-msg {
-    position: absolute; z-index: 2; left: 50%; top: 50%;
-    transform: translate(-50%, -50%); pointer-events: none; text-align: center; white-space: nowrap;
-    font-family: var(--cond); font-weight: 600;
-    text-transform: uppercase; letter-spacing: 0.28em; font-size: 12px; color: var(--muted);
-    padding: 8px 14px; border: 1px solid var(--hair); border-radius: 3px; background: rgba(5,6,9,0.6);
-    transition: opacity 180ms var(--ease);
-  }
-  .stage-msg b { display: block; font-size: 15px; color: var(--safe); letter-spacing: 0.3em; margin-bottom: 3px; }
-  .live-tag {
-    position: absolute; z-index: 3; top: 10px; left: 50%; transform: translateX(-50%);
-    display: none; padding: 4px 12px; border-radius: 2px;
-    background: var(--red); color: #fff;
-    font-family: var(--cond); font-weight: 800; font-size: 12px; letter-spacing: 0.3em; white-space: nowrap;
-  }
-
-  /* state skins: the frame rim tells the story */
-  body[data-state="armed"] .frame { border-color: rgba(255,176,32,0.55); box-shadow: 0 0 0 1px rgba(255,176,32,0.25), 0 0 26px rgba(255,176,32,0.12), 0 24px 60px rgba(0,0,0,0.55); }
-  body[data-state="armed"] .stage-msg b { color: var(--amber); }
-  body[data-state="laser_on"] .frame {
-    border-color: var(--red);
-    box-shadow: 0 0 0 2px rgba(255,31,45,0.85), 0 0 34px 4px rgba(255,31,45,0.45), 0 0 90px 10px rgba(255,31,45,0.18);
-    animation: rim 1.6s ease-in-out infinite;
-  }
-  body[data-state="laser_on"] .stage-msg { opacity: 0; }
-  body[data-state="laser_on"] .live-tag { display: block; }
-  @keyframes rim {
-    0%, 100% { box-shadow: 0 0 0 2px rgba(255,31,45,0.85), 0 0 30px 3px rgba(255,31,45,0.40), 0 0 80px 8px rgba(255,31,45,0.14); }
-    50%      { box-shadow: 0 0 0 2px rgba(255,31,45,1),    0 0 42px 6px rgba(255,31,45,0.55), 0 0 110px 14px rgba(255,31,45,0.22); }
-  }
-
-  /* ---------- Side console ---------- */
-  aside {
-    border-left: 1px solid var(--hair);
-    background: linear-gradient(180deg, rgba(14,17,23,0.75), rgba(9,11,15,0.75));
-    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
-    display: grid; grid-template-rows: minmax(0, 1fr) auto;
-    min-height: 0; min-width: 0;
-  }
-  .controls {
-    min-height: 0; overflow-y: auto; overscroll-behavior-y: contain;
-    scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: var(--dim) transparent;
-    padding: var(--pad);
-    display: flex; flex-direction: column; gap: 12px;
-  }
-  .section {
-    border: 1px solid var(--hair); border-radius: 4px; background: var(--glass);
-    padding: 10px 12px 8px; display: flex; flex-direction: column; gap: 2px;
-  }
-  .section h2 {
-    font-family: var(--cond); font-size: 11px; font-weight: 700;
-    text-transform: uppercase; letter-spacing: 0.2em; color: var(--ink-2);
-    padding-bottom: 6px; margin-bottom: 4px; border-bottom: 1px solid var(--hair);
-    display: flex; justify-content: space-between; align-items: baseline; gap: 8px;
-  }
-  .section h2 .hint { color: var(--muted); font-weight: 600; letter-spacing: 0.12em; font-size: 10px; text-align: right; }
-  .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 22px; }
-  .field { display: flex; flex-direction: column; }
-  .field .row { margin-top: 6px; }
-  label { color: var(--ink-2); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.14em; }
-  .row > .mono { font-size: 13px; color: var(--ink); }
-
-  /* mode tabs */
-  .tabs { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--hair-hi); border-radius: 3px; overflow: hidden; flex: none; }
-  .tab { border: 0; border-radius: 0; color: var(--muted); background: rgba(255,255,255,0.02); }
-  .tab + .tab { border-left: 1px solid var(--hair-hi); }
-  .tab.active { color: var(--ink); background: rgba(196,210,232,0.12); box-shadow: inset 0 -2px 0 var(--ink); }
-  .tab.burn.active { color: #0a0b0e; background: var(--ink); box-shadow: none; }
-
-  /* cue pads */
-  .cues { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-  .cue {
-    min-height: 52px; padding: 6px; text-align: left;
-    display: flex; align-items: flex-end;
-    font-size: 11px; letter-spacing: 0.1em; line-height: 1.2;
-    color: var(--ink-2); background: rgba(0,0,0,0.3);
-  }
-  .cue.clip-pad { grid-column: 1 / -1; min-height: 40px; }
-  .cue.active {
-    color: var(--ink); border-color: rgba(220,232,250,0.75);
-    background: linear-gradient(180deg, rgba(196,210,232,0.16), rgba(196,210,232,0.04));
-    box-shadow: inset 0 0 0 1px rgba(220,232,250,0.25), 0 0 14px rgba(196,210,232,0.12);
-  }
-
-  /* range: 44px hit area, hairline track */
-  input[type="range"] { -webkit-appearance: none; appearance: none; width: 100%; height: 44px; background: transparent; cursor: pointer; }
-  input[type="range"]::-webkit-slider-runnable-track { height: 2px; border-radius: 1px; background: linear-gradient(90deg, rgba(196,210,232,0.55), rgba(196,210,232,0.12)); }
-  input[type="range"]::-moz-range-track { height: 2px; background: rgba(196,210,232,0.25); }
-  input[type="range"]::-webkit-slider-thumb {
-    -webkit-appearance: none; appearance: none;
-    width: 14px; height: 22px; margin-top: -10px; border-radius: 2px;
-    background: linear-gradient(180deg, #f1f4f9, #9ea8b8);
-    border: 1px solid rgba(0,0,0,0.6);
-    box-shadow: 0 0 0 1px rgba(255,255,255,0.08), 0 2px 6px rgba(0,0,0,0.6);
-    transition: transform 120ms var(--ease);
-  }
-  input[type="range"]::-moz-range-thumb { width: 14px; height: 22px; border-radius: 2px; background: linear-gradient(180deg, #f1f4f9, #9ea8b8); border: 1px solid #000; }
-  input[type="range"]:active::-webkit-slider-thumb { transform: scaleY(1.08); }
-
-  select {
-    -webkit-appearance: none; appearance: none;
-    min-height: 44px; min-width: 0; flex: 1; max-width: 230px;
-    padding: 0 34px 0 12px;
-    background:
-      linear-gradient(45deg, transparent 50%, var(--ink-2) 50%) right 16px center / 5px 5px no-repeat,
-      linear-gradient(-45deg, transparent 50%, var(--ink-2) 50%) right 11px center / 5px 5px no-repeat,
-      rgba(0,0,0,0.35);
-    color: var(--ink); border: 1px solid var(--hair-hi); border-radius: 3px;
-    font-family: var(--cond); font-size: 13px; font-weight: 600; letter-spacing: 0.06em; cursor: pointer;
-  }
-  select option { background: #0d1016; color: var(--ink); }
-  textarea {
-    width: 100%; height: 58px; resize: none;
-    padding: 8px 10px; margin-top: 6px;
-    background: rgba(0,0,0,0.4); color: var(--ink);
-    border: 1px solid var(--hair-hi); border-radius: 3px;
-    font-family: var(--mono); font-size: 11px;
-  }
-  textarea::placeholder { color: var(--muted); }
-
-  /* checkboxes as 44px rows with a hardware toggle */
-  .toggles { display: grid; grid-template-columns: 1fr 1fr; column-gap: 10px; }
-  .toggle { min-height: 44px; display: flex; align-items: center; }
-  .toggle label { display: flex; align-items: center; gap: 10px; cursor: pointer; width: 100%; min-height: 44px; }
-  .toggle input[type="checkbox"] {
-    -webkit-appearance: none; appearance: none; flex: none;
-    width: 34px; height: 18px; border-radius: 9px;
-    background: rgba(255,255,255,0.06); border: 1px solid var(--hair-hi);
-    position: relative; cursor: pointer;
-    transition: background var(--t) var(--ease), border-color var(--t) var(--ease);
-  }
-  .toggle input[type="checkbox"]::after {
-    content: ""; position: absolute; top: 2px; left: 2px;
-    width: 12px; height: 12px; border-radius: 50%; background: var(--muted);
-    transition: transform var(--t) var(--ease), background var(--t) var(--ease);
-  }
-  .toggle input[type="checkbox"]:checked { background: rgba(142,179,200,0.25); border-color: rgba(142,179,200,0.6); }
-  .toggle input[type="checkbox"]:checked::after { transform: translateX(16px); background: var(--ink); }
-
-  button {
-    min-height: 44px; padding: 0 12px;
-    background: rgba(255,255,255,0.03); color: var(--ink);
-    border: 1px solid var(--hair-hi); border-radius: 3px;
-    font-family: var(--cond); font-size: 13px; font-weight: 700;
-    letter-spacing: 0.14em; text-transform: uppercase; cursor: pointer;
-    transition: background var(--t) var(--ease), color var(--t) var(--ease), border-color var(--t) var(--ease), transform 120ms var(--ease), box-shadow var(--t) var(--ease);
-  }
-  button:hover:not(:disabled) { background: rgba(255,255,255,0.07); }
-  button:active:not(:disabled) { transform: translateY(1px); }
-  button:disabled { opacity: 0.38; cursor: not-allowed; }
-  .btn-row { display: flex; gap: 6px; margin-top: 6px; }
-  .btn-row > button { flex: 1; padding: 0 8px; font-size: 12px; letter-spacing: 0.1em; }
-  /* Start Burn: hazard stripes in neutral tones (red stays reserved) */
-  .btn-burn:not(:disabled) {
-    color: #0a0b0e; border-color: #e9eef6;
-    background: repeating-linear-gradient(135deg, #e9eef6 0 8px, #b9c3d2 8px 16px);
-  }
-  .burn-status { font-family: var(--mono); font-size: 11px; color: var(--ink-2); }
-
-  :focus { outline: none; }
-  :focus-visible { outline: 2px solid #f4f7fb; outline-offset: 2px; }
-  input[type="range"]:focus-visible { outline-offset: -2px; border-radius: 3px; }
-
-  /* ---------- Arming + blackout dock (never scrolls away) ---------- */
-  .dock {
-    padding: 12px var(--pad) max(var(--pad), env(safe-area-inset-bottom));
-    border-top: 1px solid var(--hair); background: rgba(7,8,11,0.85);
-    display: flex; flex-direction: column; gap: 10px;
-  }
-  .arming { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  .arming-head { display: flex; justify-content: space-between; align-items: baseline; }
-  .btn-arm { color: var(--ink-2); }
-  body[data-state="armed"] .btn-arm,
-  body[data-state="laser_on"] .btn-arm { color: var(--amber); border-color: rgba(255,176,32,0.6); background: var(--amber-dim); }
-  .btn-on { color: var(--ink-2); }
-  body[data-state="armed"] .btn-on:not(:disabled) {
-    color: #1a1204; background: var(--amber); border-color: var(--amber);
-    box-shadow: 0 0 18px rgba(255,176,32,0.35);
-  }
-  body[data-state="laser_on"] .btn-on:disabled { opacity: 1; color: #fff; background: var(--red-deep); border-color: var(--red); }
-
-  .btn-blackout {
-    position: relative; min-height: 72px; width: 100%;
-    background: linear-gradient(180deg, #ff2b38, #c9000f);
-    border: 1px solid #ff5a63; color: #fff;
-    font-size: 19px; font-weight: 800; letter-spacing: 0.26em; border-radius: 4px;
-    box-shadow: inset 0 1px 0 rgba(255,255,255,0.3), inset 0 -2px 0 rgba(0,0,0,0.25), 0 6px 22px rgba(255,31,45,0.28);
-    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
-  }
-  .btn-blackout:hover:not(:disabled) { background: linear-gradient(180deg, #ff3e4a, #d30012); }
-  .btn-blackout small { font-size: 10px; font-weight: 700; letter-spacing: 0.24em; opacity: 0.9; }
-  .btn-blackout:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
-  .kbd { font-family: var(--mono); font-size: 10px; padding: 1px 5px; border: 1px solid rgba(255,255,255,0.5); border-radius: 2px; letter-spacing: 0.04em; }
-
-  #usbState { font-size: 11px; color: var(--ink-2); }
-  .usb-btns { display: flex; gap: 6px; }
-  /* T157 multi-DAC outputs: one row per DAC, Clear Fault next to a faulted one. */
-  #dacList { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-  #dacList li { display: flex; align-items: center; gap: 8px; min-height: 30px; font-size: 11px; }
-  #dacList .dac-id { flex: 1; font-family: var(--mono); color: var(--ink); }
-  #dacList .dac-state { font-family: var(--mono); color: var(--ink-2); }
-  #dacList li.faulted .dac-state { color: var(--amber); font-weight: 700; }
-  #dacList button { min-height: 30px; padding: 0 8px; font-size: 11px; }
-
-  /* session event log: newest first, scrolls inside its own frame */
-  #logSection { flex: none; }
-  .log {
-    list-style: none; margin: 0; padding: 0;
-    height: 148px; min-height: 88px; overflow-y: auto; overscroll-behavior-y: contain;
-    scrollbar-width: thin; scrollbar-color: var(--dim) transparent;
-    border: 1px solid var(--hair); border-radius: 3px; background: rgba(0,0,0,0.35);
-    font-family: var(--mono); font-size: 11px; line-height: 1.35;
-  }
-  .log li {
-    display: grid; grid-template-columns: 64px 34px minmax(0, 1fr); gap: 8px;
-    padding: 4px 8px; border-bottom: 1px solid rgba(196,210,232,0.05);
-    color: var(--ink-2);
-  }
-  .log li.fresh { animation: logIn 160ms var(--ease); }
-  @keyframes logIn { from { opacity: 0; transform: translateY(-2px); } to { opacity: 1; transform: none; } }
-  .log time { color: var(--muted); font-variant-numeric: tabular-nums slashed-zero; }
-  .log .src {
-    font-family: var(--cond); font-size: 9px; font-weight: 700; letter-spacing: 0.14em;
-    color: var(--muted); align-self: center;
-  }
-  .log .msg { overflow-wrap: anywhere; }
-  .log li.k-blackout .msg, .log li.k-state .msg, .log li.k-security .msg { color: var(--ink); font-weight: 600; }
-  .log li.s-watchdog .src { color: var(--ink); }
-  .log .count { color: var(--muted); margin-left: 6px; }
-  .log-empty { color: var(--muted); padding: 10px 8px; display: block; }
-  .log:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-
-  /* ---------- Ultrawide 32:9 : real columns, not stretch ---------- */
-  @media (min-aspect-ratio: 21/9) and (min-width: 1800px) {
-    main { grid-template-columns: minmax(0, 1fr) 1120px; }
-    aside { grid-template-columns: minmax(0, 1fr) 360px; grid-template-rows: minmax(0, 1fr); }
-    .controls {
-      display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: auto auto minmax(0, 1fr);
-      align-content: stretch; padding: 18px; gap: 14px;
-    }
-    .controls > .tabs { grid-column: 1; grid-row: 1; }
-    .controls > #panelShow, .controls > #panelBurn { grid-column: 1; grid-row: 2 / span 2; }
-    .controls > .safety { grid-column: 2; grid-row: 1 / span 2; }
-    .controls > #usbSection, .controls > #dacSection { grid-column: 1; }
-    .controls > #logSection { grid-column: 2; grid-row: 3; min-height: 0; }
-    #logSection .log { height: auto; flex: 1; }
-    .dock { border-top: 0; border-left: 1px solid var(--hair); justify-content: flex-start; padding: 18px; }
-    .dock .btn-blackout { margin-top: auto; min-height: 120px; }
-  }
-
-  @media (max-height: 820px) and (min-width: 721px) {
-    .controls { gap: 8px; padding: 10px; }
-    .section { padding: 8px 10px 4px; }
-    .cue { min-height: 44px; }
-  }
-
-  @media (max-width: 1180px) and (min-width: 721px) {
-    .unit { display: none; }
-    .cell { padding: 6px 10px; }
-    .cell.meter-cell { min-width: 120px; }
-    .c-mask { display: none; }
-  }
-  @media (max-width: 1180px) {
-    .live .c-lrate, .live .c-lerr { display: none; }
-  }
-  @media (max-width: 720px) {
-    :root { --pad: 10px; }
-    .live { flex-wrap: wrap; }
-    .live-verdict { flex-basis: 100%; border-right: 0; padding: 5px 10px; }
-    .live-verdict b { font-size: 13px; white-space: normal; }
-    .live .cell { padding: 3px 8px; }
-    .live .c-lsps, .live .c-lring { display: none; }
-    header.status { flex-wrap: wrap; min-height: 0; }
-    .brand { padding: 8px 10px; border-right: 0; flex: 1; }
-    .brand-sub { display: none; }
-    .brand-name { font-size: 13px; letter-spacing: 0.16em; }
-    .badges { border-right: 0; padding: 0 10px; gap: 6px; }
-    .pill { height: 26px; padding: 0 8px; font-size: 11px; letter-spacing: 0.14em; }
-    .unit { display: none; }
-    .telemetry {
-      flex-basis: 100%; display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 1px; background: var(--hair); border-top: 1px solid var(--hair);
-    }
-    .cell { padding: 5px 8px; gap: 2px; border-right: 0; background: #0b0d12; }
-    .cell .v { font-size: 12px; }
-    .cell .label { font-size: 9px; letter-spacing: 0.12em; }
-    .cell.meter-cell { min-width: 0; }
-    .c-osc { order: 1; }
-    .c-pts { order: 2; grid-column: span 2; }
-    .c-wd, .c-cam { order: 2; }
-    .c-ring { display: none; }
-    .c-mask, .c-zone { display: none; }
-    .corner.tl, .corner.tr, .corner.bl { display: none; }
-    .stage-msg { font-size: 10px; letter-spacing: 0.18em; padding: 6px 10px; }
-    .stage-msg b { font-size: 13px; }
-
-    main { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; }
-    aside { display: contents; }
-    .stage { height: min(100vw, 36dvh); padding: 8px; }
-    .frame { width: min(100cqw - 16px, 100cqh - 16px); }
-    #eventMsg { top: 10px; bottom: auto; font-size: 10px; }
-    .controls { border-top: 1px solid var(--hair); background: rgba(9,11,15,0.6); gap: 8px; }
-    .section { padding: 8px 10px 4px; }
-    .cue { min-height: 44px; }
-    .dock { gap: 8px; padding-top: 8px; }
-    .arming-head { display: none; }
-    .btn-blackout { min-height: 64px; font-size: 17px; }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after { transition-duration: 0ms !important; animation: none !important; }
-    .hb { opacity: 1; }
-  }
-
-  /* ---------- T61: light theme (user toggle; dark stays the booth default) ----------
-     The beam preview keeps the dark tokens: a laser is judged on black. Red stays
-     reserved for LASER ON and BLACKOUT; amber text darkens so it reads on white. */
-  html[data-theme="light"] {
-    color-scheme: light;
-    --bg: #e9edf2;
-    --glass: rgba(255, 255, 255, 0.8);
-    --hair: rgba(22, 32, 48, 0.12);
-    --hair-hi: rgba(22, 32, 48, 0.26);
-    --ink: #10161f;
-    --ink-2: #333e4e;
-    --muted: #556070;
-    --dim: #9aa3b0;
-    --safe: #2c5f78;
-    --safe-dim: rgba(44, 95, 120, 0.12);
-    --amber: #8a5000;
-    --amber-dim: rgba(255, 176, 32, 0.2);
-  }
-  html[data-theme="light"] .frame {
-    color-scheme: dark;
-    --bg: #07080b; --glass: rgba(16, 19, 26, 0.62);
-    --hair: rgba(196, 210, 232, 0.09); --hair-hi: rgba(196, 210, 232, 0.18);
-    --ink: #e3e9f2; --ink-2: #aab4c3; --muted: #7a8494; --dim: #3c434e;
-    --safe: #8eb3c8; --safe-dim: rgba(142, 179, 200, 0.14);
-    --amber: #ffb020; --amber-dim: rgba(255, 176, 32, 0.14);
-    color: var(--ink);
-  }
-  html[data-theme="light"] body {
-    background:
-      linear-gradient(rgba(40,60,90,0.04) 1px, transparent 1px) 0 0 / 48px 48px,
-      linear-gradient(90deg, rgba(40,60,90,0.04) 1px, transparent 1px) 0 0 / 48px 48px,
-      var(--bg);
-  }
-  html[data-theme="light"] header.status { background: linear-gradient(180deg, #f8fafc, #eef1f5); }
-  html[data-theme="light"] .live { background: #f4f6f9; }
-  html[data-theme="light"] aside { background: linear-gradient(180deg, rgba(250,251,253,0.92), rgba(240,243,247,0.92)); }
-  html[data-theme="light"] .dock { background: rgba(236,240,245,0.95); }
-  html[data-theme="light"] .controls { background: rgba(240,243,247,0.9); }
-  html[data-theme="light"] button { background: #ffffff; }
-  html[data-theme="light"] button:hover:not(:disabled) { background: #f0f3f7; }
-  html[data-theme="light"] .btn-blackout { background: linear-gradient(180deg, #ff2b38, #c9000f); }
-  html[data-theme="light"] .btn-blackout:hover:not(:disabled) { background: linear-gradient(180deg, #ff3e4a, #d30012); }
-  html[data-theme="light"] .cue { background: #ffffff; }
-  html[data-theme="light"] .cue.active { border-color: var(--ink); background: #dfe6ef; box-shadow: inset 0 0 0 1px var(--ink); }
-  html[data-theme="light"] .tab { background: #f4f6f9; }
-  html[data-theme="light"] .tab.active { background: #dfe6ef; }
-  html[data-theme="light"] select, html[data-theme="light"] textarea, html[data-theme="light"] .log { background-color: #ffffff; }
-  html[data-theme="light"] select option { background: #ffffff; color: var(--ink); }
-  html[data-theme="light"] .meter { background: rgba(22,32,48,0.1); }
-  html[data-theme="light"] .meter i { background: linear-gradient(90deg, rgba(44,95,120,0.5), var(--ink)); }
-  html[data-theme="light"] input[type="range"]::-webkit-slider-runnable-track { background: linear-gradient(90deg, rgba(22,32,48,0.6), rgba(22,32,48,0.18)); }
-  html[data-theme="light"] input[type="range"]::-moz-range-track { background: rgba(22,32,48,0.3); }
-  html[data-theme="light"] .toggle input[type="checkbox"] { background: rgba(22,32,48,0.1); }
-  html[data-theme="light"] .toggle input[type="checkbox"]:checked { background: rgba(44,95,120,0.3); border-color: var(--safe); }
-  html[data-theme="light"] .pill-sim { background: #ffffff; }
-  html[data-theme="light"] .pill-armed, html[data-theme="light"] body[data-state="armed"] .btn-arm { color: #1a1204; background: #ffb020; border-color: #c98400; }
-  html[data-theme="light"] #estopDlg { background: #ffffff; }
-  html[data-theme="light"] .log li { border-bottom-color: rgba(22,32,48,0.07); }
-  html[data-theme="light"] .frame button { background: rgba(8,10,14,0.7); }
-  html[data-theme="light"] .frame button:hover:not(:disabled) { background: rgba(255,255,255,0.07); }
-  @media (max-width: 720px) { html[data-theme="light"] .cell { background: #f8fafc; } }
-  /* T61 audit: the white key hints sat at 4.2-4.4:1 on the lower red; a faint dark backing lifts them past 4.5 without changing the red. */
-  .btn-blackout small { background: rgba(0,0,0,0.22); border-radius: 2px; padding: 1px 4px; }
-  .ch-r { color: #ff6b6b; } .ch-g { color: #51cf66; } .ch-b { color: #4dabf7; }
-  html[data-theme="light"] .ch-r { color: #b3262b; }
-  html[data-theme="light"] .ch-g { color: #237a35; }
-  html[data-theme="light"] .ch-b { color: #1a5f9e; }
-  .theme-btn { position: absolute; z-index: 6; top: 4px; right: 74px; height: 28px; min-width: 44px; padding: 0 10px; font-family: var(--cond); font-weight: 700; font-size: 12px; letter-spacing: 0.14em; }
-
-  /* ---------- Mode colours: Laser Live, Laser Forge, Blind ----------
-     The frame rim tells the laser state (amber ARMED, red LASER ON). The mode
-     colour tells which console you are in: teal Live, violet Forge (the 445 nm
-     burn diode), striped orchid Blind. Every mode is also named in text, so
-     colour is never the only cue. Red stays reserved for LASER ON + BLACKOUT. */
-  :root { --live: #2dd4bf; --forge: #a78bfa; --blind: #f0abfc; --mode: var(--live); --mode-ink: #03201c; }
-  body[data-op="forge"] { --mode: var(--forge); --mode-ink: #150a33; }
-  body[data-blind="on"] { --mode: var(--blind); --mode-ink: #2a0a2e; }
-  html[data-theme="light"] { --live: #0f766e; --forge: #6d28d9; --blind: #a21caf; }
-  html[data-theme="light"] body[data-op] { --mode-ink: #ffffff; }
-  header.status { box-shadow: inset 0 -3px 0 var(--mode); }
-  .brand-name { color: var(--mode); }
-  .modesw { display: flex; align-items: center; gap: 6px; padding: 0 14px; border-right: 1px solid var(--hair); }
-  .msw {
-    height: 38px; min-width: 76px; padding: 0 14px; border-radius: 3px; cursor: pointer;
-    border: 1px solid var(--hair-hi); background: transparent; color: var(--ink-2);
-    font-family: var(--cond); font-weight: 800; font-size: 14px; letter-spacing: 0.2em; text-transform: uppercase;
-  }
-  .msw small { display: block; font-size: 9px; font-weight: 600; letter-spacing: 0.14em; opacity: 0.85; }
-  .msw-live[aria-pressed="true"] { background: var(--live); border-color: var(--live); color: var(--mode-ink); }
-  .msw-forge[aria-pressed="true"] { background: var(--forge); border-color: var(--forge); color: var(--mode-ink); }
-  .msw-blind { border-style: dashed; border-color: var(--blind); color: var(--blind); }
-  .msw-blind[aria-pressed="true"] {
-    border-style: solid; color: var(--mode-ink);
-    background: repeating-linear-gradient(135deg, var(--blind) 0 9px, color-mix(in srgb, var(--blind) 82%, #000) 9px 18px);
-  }
-  html[data-theme="light"] .msw-live[aria-pressed="true"] { background: var(--live); }
-  html[data-theme="light"] .msw-forge[aria-pressed="true"] { background: var(--forge); }
-  html[data-theme="light"] .msw-blind[aria-pressed="true"] { background: repeating-linear-gradient(135deg, var(--blind) 0 9px, color-mix(in srgb, var(--blind) 82%, #000) 9px 18px); }
-  .tab.active { box-shadow: inset 0 -3px 0 var(--mode); }
-  .corner.tl.view-label { color: var(--mode); font-weight: 800; font-size: 11px; }
-  /* Blind: a dashed orchid inner rim, inside the state rim, on the editing view. */
-  body[data-blind="on"] .frame::before {
-    content: ""; position: absolute; inset: 5px; z-index: 1; pointer-events: none;
-    border: 2px dashed var(--blind); border-radius: 4px;
-  }
-  /* In Blind the inset carries the LASER ON tag, so it can't cover the Blind label. */
-  body[data-blind="on"][data-state="laser_on"] .live-tag { display: none; }
-  body[data-blind="on"] .stage-msg { top: 64px; transform: translateX(-50%); }
-  .live-mini {
-    position: absolute; z-index: 4; right: 12px; bottom: 48px; width: 30%; aspect-ratio: 1;
-    border: 2px solid var(--live); border-radius: 4px; background: #020306; overflow: hidden;
-    box-shadow: 0 10px 30px rgba(0,0,0,0.6);
-  }
-  .live-mini[hidden] { display: none; }
-  .live-mini canvas { display: block; width: 100%; height: 100%; }
-  .live-mini .lm-label, .live-mini .lm-state {
-    position: absolute; left: 6px; font-family: var(--cond); font-weight: 800; font-size: 10px;
-    letter-spacing: 0.16em; text-transform: uppercase; padding: 2px 6px; border-radius: 2px;
-  }
-  .live-mini .lm-label { top: 6px; background: var(--live); color: #03201c; }
-  .live-mini .lm-state { bottom: 6px; background: rgba(5,6,9,0.85); color: #e3e9f2; }
-  body[data-op="forge"] .live-mini { border-color: var(--forge); }
-  body[data-op="forge"] .live-mini .lm-label { background: var(--forge); color: #150a33; }
-  body[data-state="armed"] .live-mini .lm-state { background: #ffb020; color: #1a1204; }
-  body[data-state="laser_on"] .live-mini { border-color: var(--red); box-shadow: 0 0 0 2px rgba(255,31,45,0.6), 0 0 24px rgba(255,31,45,0.45); }
-  body[data-state="laser_on"] .live-mini .lm-state { background: var(--red); color: #fff; }
-  .blind-bar {
-    display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; margin: 0 0 4px;
-    border: 2px dashed var(--blind); border-radius: 4px;
-    background: color-mix(in srgb, var(--blind) 10%, transparent);
-  }
-  .blind-bar[hidden] { display: none; }
-  .blind-bar b { color: var(--blind); font-size: 15px; letter-spacing: 0.24em; }
-  .blind-bar small { display: block; margin-top: 3px; color: var(--ink-2); font-size: 12px; line-height: 1.35; }
-  .blind-bar .btn-row button.apply { border-color: var(--blind); color: var(--blind); font-weight: 800; }
-  .blind-bar.flash { animation: blindflash 0.9s ease-in-out 2; }
-  /* The mode switch takes header room: on mid-width screens make it compact and
-     drop the least urgent telemetry (ring fill is not reported yet) so cells
-     never overlap. Cells clip rather than draw over each other. */
-  .telemetry .cell { overflow: hidden; }
-  .modesw, .brand, .badges { flex: none; }
-  @media (max-width: 1760px) and (min-width: 721px) {
-    .msw { min-width: 0; height: 34px; padding: 0 11px; font-size: 13px; letter-spacing: 0.16em; }
-    .msw small { display: none; }
-    .modesw { padding: 0 10px; gap: 5px; }
-    .brand { padding: 0 12px; }
-    .brand-sub { display: none; }
-    .c-ring { display: none; }
-    .cell { padding: 6px 10px; }
-    .cell.meter-cell { min-width: 120px; }
-  }
-  @media (max-width: 1500px) and (min-width: 721px) {
-    .c-mask { display: none; }
-  }
-  @media (max-width: 720px) {
-    .modesw { order: 3; flex-basis: 100%; padding: 6px 10px; border-right: 0; border-top: 1px solid var(--hair); }
-    .msw { flex: 1; height: 34px; min-width: 0; }
-    .live-mini { width: 38%; }
-  }
-  @keyframes blindflash { 50% { background: color-mix(in srgb, var(--blind) 30%, transparent); } }
-</style>
+<link rel="stylesheet" href="/av/css/av-theme.css" />
+<link rel="stylesheet" href="/av/css/console.css" />
 </head>
 <body data-state="disarmed" data-op="live" data-blind="off">
 <div class="shell">
   <header class="status" aria-label="Status">
     <div class="brand">
       <span class="brand-mark" aria-hidden="true"></span>
-      <div>
-        <span class="brand-name" id="brandName">Laser Live</span>
-        <span class="brand-sub" id="brandSub">Operator Console</span>
-      </div>
+      <span class="brand-name" id="brandName">Laser Live</span>
+      <span class="visually-hidden" id="brandSub">Operator console</span>
     </div>
     <div class="modesw" role="group" aria-label="Console mode">
-      <button id="modeLive" class="msw msw-live" type="button" aria-pressed="true" title="Laser Live: shows and cues. Switching modes always disarms the laser.">Live<small>Shows</small></button>
-      <button id="modeForge" class="msw msw-forge" type="button" aria-pressed="false" title="Laser Forge: burn and engrave. Switching modes always disarms the laser.">Forge<small>Burn</small></button>
-      <button id="btnBlind" class="msw msw-blind" type="button" aria-pressed="false" title="Blind: edit cues and looks without touching the live output, like the Eos Blind key. Never arms.">Blind<small>Edit</small></button>
+      <button id="modeLive" class="msw msw-live" type="button" aria-pressed="true" title="Laser Live: shows and cues. Switching modes always disarms the laser.">Live</button>
+      <button id="modeForge" class="msw msw-forge" type="button" aria-pressed="false" title="Laser Forge: burn and engrave. Switching modes always disarms the laser.">Forge</button>
+      <button id="btnBlind" class="msw msw-blind" type="button" aria-pressed="false" title="Blind: edit cues and looks without touching the live output. Never arms.">Blind</button>
     </div>
     <div class="badges">
-      <span id="modePill" class="pill pill-sim">SIMULATOR</span>
-      <span id="flickerPill" class="pill pill-flicker" title="Frame rate below 20 Hz: the frame will visibly flicker. Use fewer points or a higher pps." hidden>FLICKER</span>
-      <span id="statePill" class="pill pill-disarmed" role="status" aria-live="polite">DISARMED</span>
+      <span id="statePill" class="pill pill-disarmed" role="status" aria-live="polite">Disarmed</span>
+      <span id="modePill" class="pill pill-sim">
+        <span id="unitBox" class="unit">
+          <span id="unitLine1">Simulator</span>
+          <span id="unitLine2" class="visually-hidden">No hardware</span>
+        </span>
+      </span>
     </div>
-    <div class="telemetry">
-      <div class="cell"><span class="label">Link</span><span class="v" id="tLink">SIM</span></div>
-      <div class="cell"><span class="label">PPS</span><span class="v"><b id="hudPps">25000</b></span></div>
-      <div class="cell has-spark" title="Frames per second, last 60 s"><span class="label">FPS</span><span class="v"><b id="hudFps">0</b></span>
-        <svg class="spark" id="sparkFps" viewBox="0 0 120 20" preserveAspectRatio="none" aria-hidden="true"><polyline points="" /></svg></div>
-      <div class="cell meter-cell c-pts has-spark" title="Points per frame against the budget for 30 fps at the current PPS; the faint line is the last 60 s, the dashed line the budget">
-        <span class="label">Pts / Frame</span>
-        <span class="v"><b id="hudPts">0</b><small>/ <span id="tBudget">833</span></small></span>
-        <span class="meter" id="ptsMeter" aria-hidden="true"><i></i></span>
-        <svg class="spark" id="sparkPts" viewBox="0 0 120 20" preserveAspectRatio="none" aria-hidden="true"><line class="ceil" x1="0" x2="120" y1="2" y2="2" /><polyline points="" /></svg>
+    <div class="telemetry" aria-label="Header telemetry">
+      <div class="cell" id="outCell"><span class="label">Output</span><span class="v"><b id="hudPps">25000</b><small>pps</small></span></div>
+      <div class="cell has-spark" id="fpsCell" title="Frames per second, last 60 s">
+        <span class="label">Frame rate</span>
+        <span class="v"><b id="hudFps">0</b><span id="flickerPill" class="pill pill-flicker" title="Frame rate below 20 Hz: the frame will visibly flicker. Use fewer points or a higher pps." hidden>Flicker</span></span>
+        <svg class="spark" id="sparkFps" viewBox="0 0 120 20" preserveAspectRatio="none" aria-hidden="true"><polyline points="" /></svg>
       </div>
-      <div class="cell meter-cell c-ring" title="Ring buffer fill (768 sample device buffer). The engine does not report fill yet.">
-        <span class="label">Ring Buffer</span>
-        <span class="v">N/A<small>/ 768</small></span>
-        <span class="meter" aria-hidden="true"><i></i></span>
-      </div>
-      <div class="cell c-wd"><span class="label">Watchdog</span><span class="v"><span class="hb" id="hbDot" aria-hidden="true"></span><b id="wdStat">OK</b></span></div>
-      <div class="cell c-cam" id="camTile" data-cam="nocam" title="Room camera (camwatch). LIGHT = beam seen, DARK = nothing seen, NO CAM = no fresh camera reading.">
-        <span class="label">Cam</span><span class="v"><span class="camdot" aria-hidden="true"></span><b id="camStat">NO CAM</b></span>
-      </div>
-      <div class="cell c-osc"><span class="label">OSC</span><span class="v"><b id="oscStat">9000</b></span></div>
-      <div class="cell c-zone"><span class="label">Zone / Dwell</span><span class="v"><b id="hudClip">0</b><small>/</small> <b id="hudDwell">0</b></span></div>
-      <div class="cell c-mask"><span class="label">Mask Blk</span><span class="v"><b id="hudMask">0</b></span></div>
+      <div class="cell c-wd" id="wdCell"><span class="label">Watchdog</span><span class="v"><span class="hb" id="hbDot" aria-hidden="true"></span><b id="wdStat">OK</b></span></div>
+      <div class="cell" id="linkCell"><span class="label">Link</span><span class="v" id="tLink">Sim</span></div>
     </div>
-    <div class="unit" id="unitBox" title="What the console is driving: the simulator, or the USB cube the engine actually connected to">
-      <span id="unitLine1">SIMULATOR</span>
-      <span id="unitLine2">NO HARDWARE</span>
+    <div class="header-end">
+      <button id="btnDiag" class="diag-btn" type="button" aria-expanded="false" aria-controls="diagDrawer">Diagnostics<span id="diagDot" class="fault-dot" hidden></span></button>
+      <time id="clock" class="mono">00:00:00</time>
     </div>
   </header>
 
-  <section class="live" id="live" aria-label="Live monitor">
-    <div class="live-verdict" title="Plain-English read of what the cube is doing. Key switch, E-stop and interlock are hardware-only and cannot be read over USB.">
-      <span class="label">Live</span>
-      <b id="lvVerdict" role="status" aria-live="polite">Waiting for telemetry</b>
-    </div>
-    <div class="cell"><span class="label">USB</span><span class="v" id="lvUsb">-</span></div>
-    <div class="cell" title="CMD_GET_OUTPUT (0x81) read back from the cube"><span class="label">Cube output</span><span class="v" id="lvOut">-</span></div>
-    <div class="cell" title="Highest R / G / B byte sent over the last second (0-255)"><span class="label">Peak RGB</span>
-      <span class="v"><span class="sw" id="lvSwR"></span><b id="lvR">0</b><span class="sw" id="lvSwG"></span><b id="lvG">0</b><span class="sw" id="lvSwB"></span><b id="lvB">0</b></span></div>
-    <div class="cell" title="Share of samples with any colour in the last USB write"><span class="label">Lit</span><span class="v" id="lvLit">-</span></div>
-    <div class="cell c-lring" title="Cube ring buffer: used samples / capacity, and whether the cube is consuming them">
-      <span class="label">Cube buffer</span>
-      <span class="v" id="lvRing">-</span>
-      <span class="meter" id="lvRingMeter" aria-hidden="true"><i></i></span>
-    </div>
-    <div class="cell c-lsps"><span class="label">Samples/s</span><span class="v" id="lvSps">-</span></div>
-    <div class="cell c-lrate"><span class="label">DAC rate</span><span class="v" id="lvRate">-</span></div>
-    <div class="cell c-lcam" id="lvCamCell" style="display:none" title="Camera verdict from --camwatch-log"><span class="label">Cam</span><span class="v" id="lvCam">-</span></div>
-    <div class="cell c-lerr"><span class="label">Last USB error</span><span class="v" id="lvErr">none</span></div>
-  </section>
-
-  <main>
-    <section class="stage" aria-label="Post-filter beam preview">
-      <div class="frame">
-        <canvas id="scope" width="1024" height="1024" aria-label="Post-filter preview of the laser output"></canvas>
-        <span class="corner tl view-label" id="viewLabel">Live view · post-filter</span>
-        <span class="corner tr">635 · 520 · 445 nm</span>
-        <button id="btnTheme" class="theme-btn" type="button" aria-pressed="false" title="Switch between the dark booth theme and a light theme">Light</button>
-        <button id="btnKeys" class="keys-btn" type="button" aria-controls="keysHelp" aria-expanded="false" aria-keyshortcuts="?" title="Keyboard shortcuts (?)">? Keys</button>
-        <span class="corner bl">Keep-in zone</span>
-        <span class="corner br" id="zoneRead">±0.50</span>
-        <div id="eventMsg" role="status" aria-live="polite"></div>
-        <div class="stage-msg"><b id="stageMsgHead">Disarmed</b><span id="stageMsgSub">Output blanked</span></div>
-        <div class="live-tag" aria-hidden="true">LASER ON</div>
-        <div id="liveMini" class="live-mini" hidden aria-label="Live output view">
-          <canvas id="liveMiniCv" width="360" height="360"></canvas>
-          <span class="lm-label" id="lmLabel">Live output</span>
-          <span class="lm-state" id="lmState">Dark</span>
-        </div>
-        <div id="keysHelp" role="dialog" aria-label="Keyboard shortcuts">
-          <h3>Keyboard</h3>
-          <dl>
-            <dt><span class="kbd">Space</span><span class="kbd">Esc</span></dt><dd><b>BLACKOUT</b>, all output off. Esc works everywhere; Space types normally inside a text field.</dd>
-            <dt><span class="kbd">Tab</span><span class="kbd">⇧ Tab</span></dt><dd>Move between controls. The focused control has a ring.</dd>
-            <dt><span class="kbd">Enter</span></dt><dd>Press the focused button, or flip the focused toggle.</dd>
-            <dt><span class="kbd">←</span><span class="kbd">→</span></dt><dd>Adjust the focused slider.</dd>
-            <dt><span class="kbd">?</span></dt><dd>Show or hide this list.</dd>
-          </dl>
+  <section class="stage" aria-label="Post-filter beam preview">
+    <div class="frame">
+      <canvas id="scope" width="1024" height="1024" aria-label="Post-filter preview of the laser output"></canvas>
+      <span class="corner tl" id="viewLabel">Live view</span>
+      <div class="corner tr">
+        <span class="wave">635 · 520 · 445 nm</span>
+        <div class="overlay-tools" role="group" aria-label="View tools">
+          <button id="btnTheme" class="theme-btn" type="button" aria-pressed="false" title="Switch between Stage Slate and Warm Paper">Light</button>
+          <button id="btnKeys" class="keys-btn" type="button" aria-controls="keysHelp" aria-expanded="false" aria-keyshortcuts="?" title="Keyboard shortcuts (?)">Keys</button>
         </div>
       </div>
-    </section>
+      <span class="corner bl mono" id="zoneRead">±0.50</span>
+      <div class="corner br" id="eventMsg" role="status" aria-live="polite"></div>
+      <div class="watermark" id="stageMsg" aria-hidden="true">
+        <b id="stageMsgHead">Disarmed</b>
+        <span id="stageMsgSub">Output blanked</span>
+      </div>
+      <div id="liveMini" class="live-mini" hidden aria-label="Live output view">
+        <canvas id="liveMiniCv" width="360" height="360"></canvas>
+        <span class="lm-label" id="lmLabel">Live output</span>
+        <span class="lm-state" id="lmState">Dark</span>
+      </div>
+      <div id="keysHelp" role="dialog" aria-label="Keyboard shortcuts">
+        <h3>Keyboard</h3>
+        <dl>
+          <dt><span class="kbd">Space</span><span class="kbd">Esc</span></dt><dd>Blackout. All output off. Esc works everywhere. Space types normally inside a text field.</dd>
+          <dt><span class="kbd">Tab</span><span class="kbd">Shift Tab</span></dt><dd>Move between controls. The focused control has a ring.</dd>
+          <dt><span class="kbd">Enter</span></dt><dd>Press the focused button, or flip the focused toggle.</dd>
+          <dt><span class="kbd">Left</span><span class="kbd">Right</span></dt><dd>Adjust the focused slider.</dd>
+          <dt><span class="kbd">?</span></dt><dd>Show or hide this list.</dd>
+        </dl>
+      </div>
+    </div>
 
-    <aside aria-label="Controls">
-      <div class="controls" tabindex="0" aria-label="Mode, cue and safety controls">
-        <div id="blindBar" class="blind-bar" hidden role="region" aria-label="Blind mode">
-          <div><b>BLIND</b> <span id="blindEdits">0 staged edits</span>
-            <small>Edits here are staged and never sent to the laser. The live show keeps running. Dimmer, zones and BLACKOUT still act live. Leaving Blind never arms.</small></div>
-          <div class="btn-row">
-            <button id="btnBlindApply" class="apply" type="button">Apply to Live</button>
-            <button id="btnBlindDiscard" type="button">Discard</button>
+    <aside id="diagDrawer" class="drawer" hidden aria-label="Diagnostics">
+      <div class="drawer-head">
+        <h2>Diagnostics</h2>
+        <button id="btnDiagClose" type="button">Close</button>
+      </div>
+      <div class="drawer-body" id="diagBody">
+        <h3>Engine</h3>
+        <section class="live" id="live" aria-label="Live monitor">
+          <div class="live-verdict" title="Plain-English read of what the cube is doing. Key switch, E-stop and interlock are hardware-only and cannot be read over USB.">
+            <span class="label">Live</span>
+            <b id="lvVerdict" role="status" aria-live="polite">Waiting for telemetry</b>
+          </div>
+        </section>
+        <div class="grid-read">
+          <div class="cell meter-cell c-pts has-spark" title="Points per frame against the budget for 30 fps at the current pps">
+            <span class="label">Points / frame</span>
+            <span class="v"><b id="hudPts">0</b><small>/ <span id="tBudget">833</span></small></span>
+            <span class="meter" id="ptsMeter" aria-hidden="true"><i></i></span>
+            <svg class="spark" id="sparkPts" viewBox="0 0 120 20" preserveAspectRatio="none" aria-hidden="true"><line class="ceil" x1="0" x2="120" y1="2" y2="2" /><polyline points="" /></svg>
+          </div>
+          <div class="cell c-zone"><span class="label">Zone / dwell</span><span class="v"><b id="hudClip">0</b><small>/</small> <b id="hudDwell">0</b></span></div>
+          <div class="cell c-mask"><span class="label">Mask blanked</span><span class="v"><b id="hudMask">0</b></span></div>
+        </div>
+
+        <h3>Output</h3>
+        <div class="grid-read">
+          <div class="cell" title="CMD_GET_OUTPUT (0x81) read back from the cube"><span class="label">Cube output</span><span class="v" id="lvOut">-</span></div>
+          <div class="cell" title="Highest R / G / B byte sent over the last second (0-255)"><span class="label">Peak RGB</span>
+            <span class="v"><span class="sw" id="lvSwR"></span><b id="lvR">0</b><span class="sw" id="lvSwG"></span><b id="lvG">0</b><span class="sw" id="lvSwB"></span><b id="lvB">0</b></span></div>
+          <div class="cell" title="Share of samples with any colour in the last USB write"><span class="label">Lit points</span><span class="v" id="lvLit">-</span></div>
+        </div>
+
+        <h3>USB and DAC</h3>
+        <div class="grid-read">
+          <div class="cell"><span class="label">USB</span><span class="v" id="lvUsb">-</span></div>
+          <div class="cell c-lring" title="Cube ring buffer: used samples / capacity, and whether the cube is consuming them">
+            <span class="label">Cube buffer</span>
+            <span class="v" id="lvRing">-</span>
+            <span class="meter" id="lvRingMeter" aria-hidden="true"><i></i></span>
+          </div>
+          <div class="cell c-lsps"><span class="label">Samples / s</span><span class="v" id="lvSps">-</span></div>
+          <div class="cell c-lrate"><span class="label">DAC rate</span><span class="v" id="lvRate">-</span></div>
+          <div class="cell c-lerr"><span class="label">Last USB error</span><span class="v" id="lvErr">none</span></div>
+          <div class="cell c-lcam" id="lvCamCell" style="display:none" title="Camera verdict from --camwatch-log"><span class="label">Cam log</span><span class="v" id="lvCam">-</span></div>
+        </div>
+        <div id="usbSection" class="section" style="display:none">
+          <div class="row">
+            <span class="mono" id="usbState">Disconnected</span>
+            <div class="usb-btns">
+              <button id="btnUsbConn" type="button">Connect</button>
+              <button id="btnUsbDisc" type="button">Disconnect</button>
+            </div>
+          </div>
+          <label class="row hint" title="Auto-reconnect USB after a drop (always disarmed; flap limit 3 in 10 min)">
+            <input type="checkbox" id="usbAutoReconn">
+            <span>Auto-reconnect (disarmed)</span>
+          </label>
+        </div>
+        <div id="dacSection" class="section" style="display:none">
+          <ul id="dacList" aria-label="Multi-DAC outputs"></ul>
+          <div class="hint mono" id="dacNote" role="status" aria-live="polite"></div>
+        </div>
+
+        <h3>Inputs</h3>
+        <div class="grid-read">
+          <div class="cell c-osc" id="oscCell"><span class="label">OSC</span><span class="v"><b id="oscStat">9000</b></span></div>
+          <div class="cell c-cam" id="camTile" data-cam="nocam" title="Room camera (camwatch). Light = beam seen, Dark = nothing seen, No cam = no fresh camera reading.">
+            <span class="label">Camera</span><span class="v"><span class="camdot" aria-hidden="true"></span><b id="camStat">No cam</b></span>
           </div>
         </div>
-        <div class="tabs">
-          <button id="tabShow" class="tab active">Live · Show</button>
-          <button id="tabBurn" class="tab burn">Forge · Burn / Engrave</button>
-        </div>
+      </div>
+    </aside>
+  </section>
 
-        <!-- SHOW MODE PANEL -->
-        <div id="panelShow" class="section">
-          <h2>Cue Pad Grid <span class="hint">OSC /lasercube/cue/1..11</span></h2>
-          <div id="cueGrid" class="cues"></div>
-          <h2 style="margin-top:10px">Clip Player <span class="hint">.ild / .svg · stills + numbered sequences</span></h2>
-          <input id="clipFiles" type="file" accept=".ild,.svg" multiple aria-label="Choose .ild or .svg files" style="display:none" />
-          <div class="btn-row">
-            <button id="btnClipChoose">Load Files…</button>
-            <button id="btnClipPlay" disabled>Play Clip</button>
-          </div>
-          <div class="field">
-            <div class="row"><label for="clipFps">Clip Rate (fps)</label><span class="mono" id="clipFpsVal">25</span></div>
+  <aside class="rack" aria-label="Controls">
+    <div class="tabs" role="tablist" aria-label="Rack">
+      <button id="tabShow" class="tab active" type="button">Cues</button>
+      <button id="tabClips" class="tab" type="button">Clips</button>
+      <button id="tabBurn" class="tab burn" type="button">Forge</button>
+    </div>
+    <div class="rack-pane">
+      <div id="panelShow" class="section">
+        <h2 class="pane-title">Cues</h2>
+        <div id="cueGrid" class="cues"></div>
+      </div>
+
+      <div id="panelClips" class="section" style="display:none">
+        <h2 class="pane-title">Clips</h2>
+        <input id="clipFiles" type="file" accept=".ild,.svg" multiple aria-label="Choose .ild or .svg files" style="display:none" />
+        <div class="btn-row">
+          <button id="btnClipChoose" type="button">Load files</button>
+          <button id="btnClipPlay" type="button" disabled>Play</button>
+          <button id="btnClipStop" type="button">Stop</button>
+        </div>
+        <p class="formats">.ild and .svg, stills and numbered sequences</p>
+        <ul id="clipList" class="clip-list" aria-label="Loaded files"></ul>
+        <div class="field">
+          <div class="row"><label for="clipFps">Clip rate</label><span class="mono" id="clipFpsVal">25</span></div>
+          <div class="num-row">
             <input id="clipFps" type="range" min="1" max="60" value="25" disabled />
+            <input id="clipFpsNum" type="number" min="1" max="60" value="25" disabled aria-label="Clip rate frames per second" />
           </div>
-          <div class="row"><span class="label">Clip</span><span class="burn-status" id="clipInfo">none loaded</span></div>
         </div>
+        <label class="toggle"><input id="clipLoop" type="checkbox" checked disabled /> Loop <span class="hint">Sequences repeat until Stop</span></label>
+        <div class="row"><span class="label">Clip</span><span class="burn-status" id="clipInfo">none loaded</span></div>
+      </div>
 
-        <!-- BURN MODE PANEL -->
-        <div id="panelBurn" class="section" style="display:none">
-          <h2>Burn / Engraving <span class="hint">Separately gated</span></h2>
+      <div id="panelBurn" class="section" style="display:none">
+        <h2 class="pane-title">Forge</h2>
+        <p id="forgeBlindNote" class="forge-note" hidden>Forge is blocked while Blind is on. Apply or discard staged edits before a burn.</p>
+        <div class="forge-body">
           <div class="row toggle">
-            <label><input id="burnGate" type="checkbox" /> Confirm Class 4 Burn Safety &amp; Enclosure</label>
+            <label><input id="burnGate" type="checkbox" /> Confirm Class 4 burn safety and enclosure</label>
           </div>
-          <div class="row" style="min-height:44px">
+          <div class="row">
             <label for="burnSpec">Spectrum</label>
             <select id="burnSpec">
-              <option value="blue_only445nm">Blue 445nm (~700mW)</option>
-              <option value="full_rgb">Full RGB (1.2W)</option>
+              <option value="blue_only445nm">Blue 445 nm (~700 mW)</option>
+              <option value="full_rgb">Full RGB (1.2 W)</option>
             </select>
           </div>
           <div class="field">
-            <div class="row"><label for="burnSpd">Vector Speed (units/s)</label><span class="mono" id="burnSpdVal">0.15</span></div>
+            <div class="row"><label for="burnSpd">Vector speed (units/s)</label><span class="mono" id="burnSpdVal">0.15</span></div>
             <input id="burnSpd" type="range" min="2" max="100" value="15" />
           </div>
           <div class="field">
@@ -902,181 +215,160 @@
             <input id="burnCool" type="range" min="1" max="120" value="6" />
           </div>
           <div class="field">
-            <div class="row"><label for="burnMaxJob">Job Watchdog (s)</label><span class="mono" id="burnMaxJobVal">60</span></div>
+            <div class="row"><label for="burnMaxJob">Job watchdog (s)</label><span class="mono" id="burnMaxJobVal">60</span></div>
             <input id="burnMaxJob" type="range" min="5" max="300" step="5" value="60" />
           </div>
           <div class="btn-row">
-            <button id="btnFramePrev" disabled>Framing (12%)</button>
-            <button id="btnBurnStart" class="btn-burn" disabled>Start Burn</button>
-            <button id="btnBurnStop">Stop</button>
+            <button id="btnFramePrev" type="button" disabled>Framing (12%)</button>
+            <button id="btnBurnStart" class="btn-burn" type="button" disabled>Start burn</button>
+            <button id="btnBurnStop" type="button">Stop</button>
           </div>
           <textarea id="burnSvg" placeholder="Paste SVG vector paths..." aria-label="SVG vector paths"></textarea>
           <div class="btn-row">
-            <button id="btnLoadSvg">Load SVG Path</button>
+            <button id="btnLoadSvg" type="button">Load SVG path</button>
           </div>
-          <div class="row" style="margin-top:6px"><span class="label">Framing</span><span class="burn-status" id="burnFraming">required before Start</span></div>
+          <div class="row"><span class="label">Framing</span><span class="burn-status" id="burnFraming">required before Start</span></div>
           <div class="row"><span class="label">Framing level</span><span class="mono" id="burnFramingByte" title="Green byte the outline sends at the current dimmer (outline never exceeds the dimmer)">--</span></div>
           <div class="row"><span class="label">Job</span><span class="burn-status" id="burnStatus">idle</span></div>
           <div class="meter" id="burnMeter" aria-label="Pass progress"><i style="width:0%"></i></div>
         </div>
+      </div>
+    </div>
 
-        <!-- SAFETY & GEOMETRY -->
-        <div class="section safety">
-          <h2>Output &amp; Safety Filter <span class="hint">Post-filter preview</span></h2>
-          <div class="field">
-            <div class="row"><label for="dimmer">Master Dimmer</label><span class="mono" id="dimVal">10%</span></div>
-            <div class="floor-badge" id="floorBadge" role="status" aria-live="polite" hidden></div>
-            <input id="dimmer" type="range" min="0" max="100" value="10" />
-          </div>
-          <div class="field">
-            <div class="row"><label for="pps">Scan Rate · max 25 kpps</label><span class="mono" id="ppsVal">25000</span></div>
-            <input id="pps" type="range" min="1000" max="25000" step="500" value="25000" />
-          </div>
-          <div class="field">
-            <div class="row"><label for="ymin">Keep-In Horizon · Y min</label><span class="mono" id="yminVal">-0.50</span></div>
-            <input id="ymin" type="range" min="-100" max="80" step="5" value="-50" />
-          </div>
-          <div class="toggles">
-            <div class="toggle"><label><input id="flipX" type="checkbox" /> Flip X</label></div>
-            <div class="toggle"><label><input id="flipY" type="checkbox" /> Flip Y</label></div>
-            <div class="toggle"><label><input id="camMask" type="checkbox" /> Camera Keep-Out</label></div>
-            <div class="toggle"><label><input id="dwellGuard" type="checkbox" checked /> Dwell Guard</label></div>
-            <div class="toggle"><label><input id="showBlank" type="checkbox" /> Blanked Jumps</label></div>
-          </div>
-          <details id="cbDetails" style="margin-top:8px">
-            <summary style="cursor:pointer;font-size:11px;letter-spacing:0.06em;text-transform:uppercase;color:var(--muted)">Color Balance (R / G / B min, max, gamma)</summary>
-            <div class="cb-preset" style="display:flex;gap:6px;align-items:center;margin-top:6px;font-size:11px">
-              <label for="cbPreset" class="hint" style="flex:none">Preset</label>
-              <select id="cbPreset" aria-describedby="cbPresetNote" style="flex:1;min-width:0">
-                <option value="">Custom</option>
-              </select>
-            </div>
-            <div id="cbPresetNote" class="hint" style="font-size:10px;margin-top:3px;min-height:1.2em"></div>
-            <div style="display:grid;grid-template-columns:22px 1fr 1fr 1fr;gap:4px 6px;align-items:center;margin-top:6px;font-size:11px">
-              <span></span><span class="hint">Min (0-20%)</span><span class="hint">Max (0-100%)</span><span class="hint">Gamma</span>
-              <span class="mono ch-r">R</span>
-              <input id="cbRMin" type="number" min="0" max="20" step="1" value="0" aria-label="Red min percent" />
-              <input id="cbRMax" type="number" min="0" max="100" step="1" value="100" aria-label="Red max percent" />
-              <input id="cbRGamma" type="number" min="0.2" max="4.0" step="0.1" value="1.0" aria-label="Red gamma" />
-              <span class="mono ch-g">G</span>
-              <input id="cbGMin" type="number" min="0" max="20" step="1" value="0" aria-label="Green min percent" />
-              <input id="cbGMax" type="number" min="0" max="100" step="1" value="100" aria-label="Green max percent" />
-              <input id="cbGGamma" type="number" min="0.2" max="4.0" step="0.1" value="1.0" aria-label="Green gamma" />
-              <span class="mono ch-b">B</span>
-              <input id="cbBMin" type="number" min="0" max="20" step="1" value="0" aria-label="Blue min percent" />
-              <input id="cbBMax" type="number" min="0" max="100" step="1" value="100" aria-label="Blue max percent" />
-              <input id="cbBGamma" type="number" min="0.2" max="4.0" step="0.1" value="1.0" aria-label="Blue gamma" />
-            </div>
-            <div class="btn-row" style="margin-top:6px">
-              <button id="btnCbReset" type="button">Reset Color Balance</button>
-            </div>
-          </details>
-          <details id="geoDetails" style="margin-top:8px">
-            <summary style="cursor:pointer;font-size:11px;letter-spacing:0.06em;text-transform:uppercase;color:var(--muted)">Geometry (scale / offset)</summary>
-            <div style="display:grid;grid-template-columns:22px 1fr 1fr;gap:4px 6px;align-items:center;margin-top:6px;font-size:11px">
-              <span></span><span class="hint">Scale (10-150%)</span><span class="hint">Offset (-0.80..0.80)</span>
-              <span class="mono">X</span>
-              <input id="geoScaleX" type="number" min="10" max="150" step="5" value="100" aria-label="Scale X percent" />
-              <input id="geoOffX" type="number" min="-0.8" max="0.8" step="0.05" value="0" aria-label="Offset X" />
-              <span class="mono">Y</span>
-              <input id="geoScaleY" type="number" min="10" max="150" step="5" value="100" aria-label="Scale Y percent" />
-              <input id="geoOffY" type="number" min="-0.8" max="0.8" step="0.05" value="0" aria-label="Offset Y" />
-            </div>
-            <div class="btn-row" style="margin-top:6px">
-              <button id="btnGeoReset" type="button">Reset Geometry</button>
-            </div>
-            <div class="toggles" style="margin-top:8px">
-              <div class="toggle"><label><input id="ksEdit" type="checkbox" /> Keystone: drag corners on preview</label></div>
-            </div>
-            <div class="hint mono" id="ksRead" role="status">off</div>
-            <div class="btn-row" style="margin-top:4px">
-              <button id="btnKsReset" type="button">Reset Keystone</button>
-            </div>
-          </details>
-          <details id="maskDetails" style="margin-top:8px">
-            <summary style="cursor:pointer;font-size:11px;letter-spacing:0.06em;text-transform:uppercase;color:var(--muted)">Keep-Out Masks (<span id="maskCount">0</span>/8)</summary>
-            <div id="maskList" style="display:grid;grid-template-columns:1.4fr repeat(4,1fr) 26px;gap:4px 4px;align-items:center;margin-top:6px;font-size:11px">
-              <span class="hint">Label</span><span class="hint">X min</span><span class="hint">X max</span><span class="hint">Y min</span><span class="hint">Y max</span><span></span>
-            </div>
-            <div class="btn-row" style="margin-top:6px">
-              <button id="btnMaskAdd" type="button">Add Mask</button>
-            </div>
-          </details>
+    <div class="safety-dock">
+      <h2 class="pane-title">Output filter</h2>
+      <div class="field">
+        <div class="row"><label for="dimmer">Master dimmer</label><span class="mono" id="dimVal">10%</span></div>
+        <div class="floor-badge" id="floorBadge" role="status" aria-live="polite" hidden></div>
+        <input id="dimmer" type="range" min="0" max="100" value="10" />
+      </div>
+      <div class="field">
+        <div class="row"><label for="pps">Scan rate</label><span class="mono" id="ppsVal">25000</span></div>
+        <input id="pps" type="range" min="1000" max="25000" step="500" value="25000" />
+      </div>
+      <div class="field">
+        <div class="row"><label for="ymin">Keep-in horizon</label><span class="mono" id="yminVal">-0.50</span></div>
+        <input id="ymin" type="range" min="-100" max="80" step="5" value="-50" />
+      </div>
+      <div class="toggles">
+        <div class="toggle"><label><input id="flipX" type="checkbox" /> Flip X</label></div>
+        <div class="toggle"><label><input id="flipY" type="checkbox" /> Flip Y</label></div>
+        <div class="toggle"><label><input id="camMask" type="checkbox" /> Camera keep-out</label></div>
+        <div class="toggle"><label><input id="dwellGuard" type="checkbox" checked /> Dwell guard</label></div>
+        <div class="toggle"><label><input id="showBlank" type="checkbox" /> Blanked jumps</label></div>
+      </div>
+      <details id="cbDetails">
+        <summary>Color balance</summary>
+        <div class="cb-preset row">
+          <label for="cbPreset" class="hint">Preset</label>
+          <select id="cbPreset" aria-describedby="cbPresetNote">
+            <option value="">Custom</option>
+          </select>
         </div>
-
-        <!-- SHOW FILE (.lcc): cues, scan rate, brightness, colour balance, zones, masks, calibration -->
-        <div id="showSection" class="section">
-          <h2>Show File <span class="hint">.lcc</span></h2>
-          <input id="showFileInput" type="file" accept=".lcc,application/json" aria-label="Choose a .lcc show file" style="display:none" />
-          <div class="btn-row">
-            <button id="btnShowSave" type="button">Save Show…</button>
-            <button id="btnShowLoad" type="button">Load Show…</button>
-          </div>
-          <form id="showSaveForm" class="btn-row" style="display:none">
-            <input id="showName" type="text" maxlength="80" value="LaserCube show" aria-label="Show name" />
-            <button id="btnShowSaveGo" type="submit">Save</button>
-            <button id="btnShowSaveCancel" type="button">Cancel</button>
-          </form>
-          <div class="hint mono" id="showStatus" role="status">Loading a show blacks out; re-arm on purpose.</div>
+        <div id="cbPresetNote" class="hint"></div>
+        <div class="cb-grid">
+          <span></span><span class="hint">Min %</span><span class="hint">Max %</span><span class="hint">Gamma</span>
+          <span class="mono ch-r">R</span>
+          <input id="cbRMin" type="number" min="0" max="20" step="1" value="0" aria-label="Red min percent" />
+          <input id="cbRMax" type="number" min="0" max="100" step="1" value="100" aria-label="Red max percent" />
+          <input id="cbRGamma" type="number" min="0.2" max="4.0" step="0.1" value="1.0" aria-label="Red gamma" />
+          <span class="mono ch-g">G</span>
+          <input id="cbGMin" type="number" min="0" max="20" step="1" value="0" aria-label="Green min percent" />
+          <input id="cbGMax" type="number" min="0" max="100" step="1" value="100" aria-label="Green max percent" />
+          <input id="cbGGamma" type="number" min="0.2" max="4.0" step="0.1" value="1.0" aria-label="Green gamma" />
+          <span class="mono ch-b">B</span>
+          <input id="cbBMin" type="number" min="0" max="20" step="1" value="0" aria-label="Blue min percent" />
+          <input id="cbBMax" type="number" min="0" max="100" step="1" value="100" aria-label="Blue max percent" />
+          <input id="cbBGamma" type="number" min="0.2" max="4.0" step="0.1" value="1.0" aria-label="Blue gamma" />
         </div>
-
-        <div id="usbSection" class="section" style="display:none">
-          <h2>Hardware USB <span class="hint">--allow-usb</span></h2>
-          <div class="row" style="min-height:44px">
-            <span class="mono" id="usbState">Disconnected</span>
-            <div class="usb-btns">
-              <button id="btnUsbConn">Connect</button>
-              <button id="btnUsbDisc">Disconnect</button>
-            </div>
-          </div>
-          <label class="row hint" style="justify-content:flex-start;gap:6px;cursor:pointer" title="Auto-reconnect USB after a drop (always DISARMED; flap limit 3 in 10 min)">
-            <input type="checkbox" id="usbAutoReconn">
-            <span>Auto-reconnect (DISARMED)</span>
-          </label>
+        <div class="btn-row">
+          <button id="btnCbReset" type="button">Reset color balance</button>
         </div>
-
-        <!-- T157: multi-DAC outputs (shown with --multi-dac only) -->
-        <div id="dacSection" class="section" style="display:none">
-          <h2>DAC Outputs <span class="hint">--multi-dac</span></h2>
-          <ul id="dacList" aria-label="Multi-DAC outputs"></ul>
-          <div class="hint mono" id="dacNote" role="status" aria-live="polite"></div>
+      </details>
+      <details id="geoDetails">
+        <summary>Geometry</summary>
+        <div class="geo-grid">
+          <span></span><span class="hint">Scale %</span><span class="hint">Offset</span>
+          <span class="mono">X</span>
+          <input id="geoScaleX" type="number" min="10" max="150" step="5" value="100" aria-label="Scale X percent" />
+          <input id="geoOffX" type="number" min="-0.8" max="0.8" step="0.05" value="0" aria-label="Offset X" />
+          <span class="mono">Y</span>
+          <input id="geoScaleY" type="number" min="10" max="150" step="5" value="100" aria-label="Scale Y percent" />
+          <input id="geoOffY" type="number" min="-0.8" max="0.8" step="0.05" value="0" aria-label="Offset Y" />
         </div>
-
-        <!-- SESSION EVENT LOG -->
-        <div id="logSection" class="section">
-          <h2>Session Log <span class="hint" id="logCount">0 events</span></h2>
-          <ol id="logList" class="log" tabindex="0" aria-label="Session event log, newest first">
-            <li class="log-empty" id="logEmpty">No events yet</li>
-          </ol>
-          <div class="btn-row">
-            <button id="btnLogExport">Export Log</button>
-          </div>
+        <div class="btn-row">
+          <button id="btnGeoReset" type="button">Reset geometry</button>
+        </div>
+        <div class="toggles">
+          <div class="toggle"><label><input id="ksEdit" type="checkbox" /> Keystone: drag corners on the preview</label></div>
+        </div>
+        <div class="hint mono" id="ksRead" role="status">off</div>
+        <div class="btn-row">
+          <button id="btnKsReset" type="button">Reset keystone</button>
+        </div>
+      </details>
+      <details id="maskDetails">
+        <summary>Keep-out masks (<span id="maskCount">0</span>/8)</summary>
+        <div id="maskList" class="mask-grid">
+          <span class="hint">Label</span><span class="hint">X min</span><span class="hint">X max</span><span class="hint">Y min</span><span class="hint">Y max</span><span></span>
+        </div>
+        <div class="btn-row">
+          <button id="btnMaskAdd" type="button">Add mask</button>
+        </div>
+      </details>
+      <div id="showSection" class="section">
+        <h2 class="pane-title">Show file</h2>
+        <input id="showFileInput" type="file" accept=".lcc,application/json" aria-label="Choose a .lcc show file" style="display:none" />
+        <div class="btn-row">
+          <button id="btnShowSave" type="button">Save show</button>
+          <button id="btnShowLoad" type="button">Load show</button>
+        </div>
+        <form id="showSaveForm" class="btn-row" style="display:none">
+          <input id="showName" type="text" maxlength="80" value="LaserCube show" aria-label="Show name" />
+          <button id="btnShowSaveGo" type="submit">Save</button>
+          <button id="btnShowSaveCancel" type="button">Cancel</button>
+        </form>
+        <div class="hint mono" id="showStatus" role="status">Loading a show blacks out. Re-arm on purpose.</div>
+      </div>
+      <div id="logSection" class="section">
+        <h2 class="pane-title">Session log <span class="hint" id="logCount">0 events</span></h2>
+        <ol id="logList" class="log" tabindex="0" aria-label="Session event log, newest first">
+          <li class="log-empty" id="logEmpty">No events yet</li>
+        </ol>
+        <div class="btn-row">
+          <button id="btnLogExport" type="button">Export log</button>
         </div>
       </div>
+    </div>
 
-      <div class="dock">
-        <div class="arming-head"><span class="label">Two-Step Output</span><span class="label">Arm, then Laser On</span></div>
-        <div class="arming">
-          <button id="btnArm" class="btn-arm">1. ARM</button>
-          <button id="btnLaserOn" class="btn-on" disabled>2. LASER ON</button>
+    <div class="dock">
+      <div id="blindBar" class="blind-bar" hidden role="region" aria-label="Blind staged edits">
+        <p><span id="blindEdits">0 staged edits</span>. Staged edits stay off the laser until you apply them.</p>
+        <div class="btn-row">
+          <button id="btnBlindApply" class="apply" type="button">Apply to live</button>
+          <button id="btnBlindDiscard" type="button">Discard</button>
         </div>
-        <button id="btnBlackout" class="btn-blackout" aria-keyshortcuts="Space Escape">BLACKOUT<small><span class="kbd">SPACE</span> / <span class="kbd">ESC</span> · ALL OUTPUT OFF</small></button>
       </div>
-    </aside>
-  </main>
+      <div class="arming">
+        <button id="btnArm" class="btn-arm" type="button">Arm</button>
+        <button id="btnLaserOn" class="btn-on" type="button" disabled>Laser on</button>
+      </div>
+      <button id="btnBlackout" class="btn-blackout" type="button" aria-keyshortcuts="Space Escape">Blackout<small><kbd>Space</kbd><kbd>Esc</kbd></small></button>
+    </div>
+  </aside>
 </div>
 
 <dialog id="estopDlg" aria-labelledby="estopDlgTitle">
-  <h2 id="estopDlgTitle">E-stop check before ARM</h2>
+  <h2 id="estopDlgTitle">E-stop check before arm</h2>
   <ol>
-    <li>Both keys ON, red STOP button pulled OUT.</li>
-    <li>If the cube or E-stop lost power, or STOP was pressed: wait for the E-stop's white light to flash twice, then press the green RESET button <b>once</b> (single press and release).</li>
+    <li>Both keys on, red stop button pulled out.</li>
+    <li>If the cube or E-stop lost power, or stop was pressed: wait for the E-stop's white light to flash twice, then press the green RESET button <b>once</b> (single press and release).</li>
     <li>The E-stop's white light is solid.</li>
   </ol>
-  <p class="why">No camera is watching the cube, so the console cannot tell if the E-stop is latched. A latched cube reads output ON over USB but stays dark.</p>
+  <p class="why">No camera is watching the cube, so the console cannot tell if the E-stop is latched. A latched cube reads output on over USB but stays dark.</p>
   <div class="row">
     <button type="button" id="estopCancel">Cancel</button>
-    <button type="button" id="estopOk" class="go">Done, ARM</button>
+    <button type="button" id="estopOk" class="go">Done, arm</button>
   </div>
 </dialog>
 
@@ -1406,6 +698,7 @@ function isTextEntry(el) {
 // T61: theme toggle. Dark is the default; the choice is remembered in this browser only.
 function applyTheme(t) {
   const light = t === 'light';
+  document.documentElement.dataset.avTheme = light ? 'light' : 'dark';
   if (light) document.documentElement.dataset.theme = 'light'; else delete document.documentElement.dataset.theme;
   const b = document.getElementById('btnTheme');
   b.setAttribute('aria-pressed', String(light));
@@ -1446,10 +739,12 @@ async function setOpMode(m) {
   if (state.output_state === 'laser_on' && !confirm(`Switch to ${name}? The laser is ON: switching blacks out and disarms it.`)) return;
   state = await post('/api/mode', { op_mode: m }); render();
 }
-document.getElementById('tabShow').onclick = () => setOpMode('show');
-document.getElementById('tabBurn').onclick = () => setOpMode('burn');
-document.getElementById('modeLive').onclick = () => setOpMode('show');
-document.getElementById('modeForge').onclick = () => setOpMode('burn');
+let rackTab = 'cues';
+document.getElementById('tabShow').onclick = () => { rackTab = 'cues'; if (state && state.op_mode === 'burn') setOpMode('show'); else render(); };
+document.getElementById('tabClips').onclick = () => { rackTab = 'clips'; if (state && state.op_mode === 'burn') setOpMode('show'); else render(); };
+document.getElementById('tabBurn').onclick = () => { rackTab = 'forge'; setOpMode('burn'); };
+document.getElementById('modeLive').onclick = () => { rackTab = 'cues'; if (state && state.op_mode === 'burn') setOpMode('show'); else render(); };
+document.getElementById('modeForge').onclick = () => { rackTab = 'forge'; setOpMode('burn'); };
 // Blind (Eos-style): enter stages edits; leaving is an explicit Apply or Discard.
 // None of these ever arms: the output state is the engine's alone.
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -1525,6 +820,17 @@ document.getElementById('btnLoadSvg').onclick = async () => {
 };
 // ---------- Clip player (.ild / .svg) ----------
 let clipNote = 'none loaded'; // shown while no clip is loaded
+let clipNames = [];
+function renderClipList() {
+  const ul = document.getElementById('clipList');
+  if (!ul) return;
+  ul.replaceChildren();
+  clipNames.forEach(n => {
+    const li = document.createElement('li');
+    li.textContent = n;
+    ul.appendChild(li);
+  });
+}
 function fileToBase64(file) {
   return new Promise((resolve, reject) => {
     const r = new FileReader();
@@ -1537,6 +843,8 @@ document.getElementById('btnClipChoose').onclick = () => document.getElementById
 document.getElementById('clipFiles').onchange = async (e) => {
   const list = Array.from(e.target.files || []);
   if (!list.length) return;
+  clipNames = list.map(f => f.name);
+  renderClipList();
   clipNote = `reading ${list.length} file(s)…`;
   document.getElementById('clipInfo').textContent = clipNote;
   const files = await Promise.all(list.map(async f => ({ name: f.name, data: await fileToBase64(f) })));
@@ -1546,13 +854,29 @@ document.getElementById('clipFiles').onchange = async (e) => {
   render();
 };
 document.getElementById('btnClipPlay').onclick = async () => { state = await post('/api/clip', { action: 'play' }); render(); };
+document.getElementById('btnClipStop').onclick = async () => {
+  if (!state) return;
+  const pads = (state.blind ? state.blind.cues : state.cues) || [];
+  const blank = pads.find(c => c.pattern === 'blank') || pads.find(c => c.id === 9);
+  if (!blank) return;
+  state = await post('/api/cue', { id: blank.id });
+  render();
+};
 document.getElementById('clipFps').addEventListener('input', async () => {
   const mySeq = ++editSeq;
   const fps = Number(document.getElementById('clipFps').value);
   document.getElementById('clipFpsVal').textContent = fps;
+  const num = document.getElementById('clipFpsNum');
+  if (num && document.activeElement !== num) num.value = String(fps);
   const next = await post('/api/clip', { action: 'fps', fps });
   if (mySeq !== editSeq) return;
   state = next; render();
+});
+document.getElementById('clipFpsNum').addEventListener('change', () => {
+  const el = document.getElementById('clipFps');
+  el.disabled = false;
+  el.value = document.getElementById('clipFpsNum').value;
+  el.dispatchEvent(new Event('input'));
 });
 
 document.getElementById('btnUsbConn').onclick = async () => { state = await post('/api/usb/connect'); render(); };
@@ -1582,7 +906,7 @@ function renderDacs(s) {
     id.className = 'dac-id'; id.textContent = d.id;
     const st = document.createElement('span');
     st.className = 'dac-state';
-    st.textContent = d.faulted ? 'FAULTED' : !d.connected ? 'OFFLINE' : d.armed ? 'ARMED' : 'DISARMED';
+    st.textContent = d.faulted ? 'Faulted' : !d.connected ? 'Offline' : d.armed ? 'Armed' : 'Disarmed';
     if (d.last_error) st.title = d.last_error;
     li.append(id, st);
     if (d.faulted) {
@@ -1661,17 +985,10 @@ const beamLayer = document.createElement('canvas');
 beamLayer.width = canvas.width;
 beamLayer.height = canvas.height;
 const bctx = beamLayer.getContext('2d');
-const CANVAS_FONT = '600 20px "Avenir Next Condensed", "DIN Condensed", "Arial Narrow", sans-serif';
-
-function hatch(x, y, w, h, fill, line) {
-  ctx.save();
-  ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
-  ctx.fillStyle = fill; ctx.fillRect(x, y, w, h);
-  ctx.strokeStyle = line; ctx.lineWidth = 1;
-  ctx.beginPath();
-  for (let i = x - h; i < x + w + h; i += 16) { ctx.moveTo(i, y + h); ctx.lineTo(i + h, y); }
-  ctx.stroke();
-  ctx.restore();
+const CANVAS_FONT = '500 15px "DM Sans", sans-serif';
+function stagePaint(name) {
+  const v = getComputedStyle(document.querySelector('.frame')).getPropertyValue(name).trim();
+  return v || 'black';
 }
 
 function drawScope(s) {
@@ -1722,7 +1039,7 @@ function drawScope(s) {
   // 3. Base: deep black, graticule.
   ctx.globalCompositeOperation = 'source-over';
   ctx.globalAlpha = 1;
-  ctx.fillStyle = '#020306';
+  ctx.fillStyle = stagePaint('--av-stage-bg');
   ctx.fillRect(0, 0, W, H);
   ctx.lineWidth = 1;
   ctx.strokeStyle = 'rgba(150,170,200,0.055)';
@@ -1740,47 +1057,32 @@ function drawScope(s) {
   ctx.stroke();
   ctx.font = CANVAS_FONT;
 
-  // 4. Below the horizon floor: neutral hatch (red stays reserved for LASER ON).
+  // 4. Horizon floor: one thin line. No hatch.
   const [, hy] = toPx(0, s.safety.y_min);
   if (hy < H) {
-    hatch(0, hy, W, H - hy, 'rgba(120,132,150,0.07)', 'rgba(150,162,180,0.10)');
-    ctx.strokeStyle = 'rgba(200,212,232,0.35)';
-    ctx.setLineDash([2, 6]);
-    ctx.beginPath(); ctx.moveTo(0, hy + 0.5); ctx.lineTo(W, hy + 0.5); ctx.stroke();
+    ctx.strokeStyle = stagePaint('--av-stage-line');
+    ctx.lineWidth = 1;
     ctx.setLineDash([]);
-    ctx.fillStyle = 'rgba(200,212,232,0.45)';
-    ctx.fillText('HORIZON FLOOR', 18, Math.min(H - 12, hy + 28));
+    ctx.beginPath(); ctx.moveTo(0, hy + 0.5); ctx.lineTo(W, hy + 0.5); ctx.stroke();
   }
 
-  // 5. Keep-in zone: hairline with corner brackets.
+  // 5. Keep-in zone: a thin rectangle.
   const [x0, y0] = toPx(s.safety.x_min, s.safety.y_max);
   const [x1, y1] = toPx(s.safety.x_max, s.safety.y_min);
-  ctx.strokeStyle = 'rgba(196,214,240,0.22)';
-  ctx.setLineDash([4, 6]);
-  ctx.strokeRect(x0 + 0.5, y0 + 0.5, x1 - x0, y1 - y0);
-  ctx.setLineDash([]);
-  ctx.strokeStyle = 'rgba(220,232,250,0.7)';
-  ctx.lineWidth = 2;
-  const c = Math.min(22, (x1 - x0) / 4, (y1 - y0) / 4);
-  ctx.beginPath();
-  ctx.moveTo(x0, y0 + c); ctx.lineTo(x0, y0); ctx.lineTo(x0 + c, y0);
-  ctx.moveTo(x1 - c, y0); ctx.lineTo(x1, y0); ctx.lineTo(x1, y0 + c);
-  ctx.moveTo(x1, y1 - c); ctx.lineTo(x1, y1); ctx.lineTo(x1 - c, y1);
-  ctx.moveTo(x0 + c, y1); ctx.lineTo(x0, y1); ctx.lineTo(x0, y1 - c);
-  ctx.stroke();
+  ctx.strokeStyle = stagePaint('--av-stage-muted');
   ctx.lineWidth = 1;
+  ctx.setLineDash([]);
+  ctx.strokeRect(x0 + 0.5, y0 + 0.5, x1 - x0, y1 - y0);
 
-  // 6. Keep-out masks: dense neutral hatch with a solid outline.
+  // 6. Keep-out masks: thin outline, no hatch.
   (s.safety.keep_out_masks || []).forEach(m => {
     const [mx0, my0] = toPx(m.x_min, m.y_max);
     const [mx1, my1] = toPx(m.x_max, m.y_min);
-    hatch(mx0, my0, mx1 - mx0, my1 - my0, 'rgba(160,172,190,0.10)', 'rgba(220,230,245,0.28)');
-    ctx.strokeStyle = 'rgba(230,238,250,0.8)';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(mx0, my0, mx1 - mx0, my1 - my0);
+    ctx.strokeStyle = stagePaint('--av-stage-ink');
     ctx.lineWidth = 1;
-    ctx.fillStyle = 'rgba(230,238,250,0.75)';
-    ctx.fillText(('KEEP-OUT ' + (m.label || '')).toUpperCase().trim(), mx0, my0 - 8);
+    ctx.strokeRect(mx0, my0, mx1 - mx0, my1 - my0);
+    ctx.fillStyle = stagePaint('--av-stage-muted');
+    ctx.fillText(m.label ? 'Keep out ' + m.label : 'Keep out', mx0 + 6, my0 + 18);
   });
 
   // 7. Optional blanked jumps.
@@ -1900,7 +1202,15 @@ function decorate(s) {
   else { head.textContent = 'Disarmed'; sub.textContent = 'Output blanked'; }
   syncPauseArm();
 
-  document.getElementById('tLink').textContent = s.allow_usb ? (s.usb.connected ? 'USB UP' : 'USB DOWN') : 'SIM';
+  const linkEl = document.getElementById('tLink');
+  const linkCell = document.getElementById('linkCell');
+  if (!s.allow_usb) { linkEl.textContent = 'Sim'; linkCell.className = 'cell sim'; }
+  else if (s.usb && s.usb.connected) { linkEl.textContent = 'USB'; linkCell.className = 'cell ok'; }
+  else { linkEl.textContent = 'None'; linkCell.className = 'cell fault'; }
+  const wdCell = document.getElementById('wdCell');
+  if (wdCell) wdCell.classList.toggle('fault', !s.watchdog_ok);
+  const fpsCell = document.getElementById('fpsCell');
+  if (fpsCell) fpsCell.classList.toggle('warn', !!s.flicker_warn);
 
   const budget = Math.max(1, Math.round(s.pps / 30));
   document.getElementById('tBudget').textContent = budget;
@@ -1908,6 +1218,8 @@ function decorate(s) {
   const meter = document.getElementById('ptsMeter');
   meter.firstElementChild.style.width = Math.min(100, frac * 100).toFixed(1) + '%';
   meter.classList.toggle('over', frac > 1);
+  const ptsCell = meter.closest('.cell');
+  if (ptsCell) ptsCell.classList.toggle('warn', frac > 1);
 
   document.getElementById('hbDot').classList.toggle('tripped', !s.watchdog_ok);
   document.getElementById('wdStat').classList.toggle('tripped', !s.watchdog_ok);
@@ -1959,7 +1271,7 @@ function drawLiveMini(s) {
   const W = cv.width, H = cv.height;
   c.globalCompositeOperation = 'source-over';
   c.globalAlpha = 1;
-  c.fillStyle = '#020306';
+  c.fillStyle = stagePaint('--av-stage-bg');
   c.fillRect(0, 0, W, H);
   c.strokeStyle = 'rgba(150,170,200,0.08)';
   c.beginPath(); c.moveTo(W / 2, 0); c.lineTo(W / 2, H); c.moveTo(0, H / 2); c.lineTo(W, H / 2); c.stroke();
@@ -1986,22 +1298,23 @@ function renderModes(s) {
   const body = document.body;
   if (body.dataset.op !== (forge ? 'forge' : 'live')) body.dataset.op = forge ? 'forge' : 'live';
   if (body.dataset.blind !== (blind ? 'on' : 'off')) body.dataset.blind = blind ? 'on' : 'off';
-  const st = s.output_state === 'laser_on' ? 'LASER ON' : s.output_state === 'armed' ? 'ARMED' : 'DISARMED';
+  const st = s.output_state === 'laser_on' ? 'Laser on' : s.output_state === 'armed' ? 'Armed' : 'Disarmed';
   document.getElementById('brandName').textContent = forge ? 'Laser Forge' : 'Laser Live';
-  document.getElementById('brandSub').textContent = blind ? 'Blind · editing offline' : (forge ? 'Burn / Engrave' : 'Operator Console');
+  document.getElementById('brandSub').textContent = blind ? 'Blind, editing offline' : (forge ? 'Burn and engrave' : 'Operator console');
   document.getElementById('modeLive').setAttribute('aria-pressed', String(!forge));
   document.getElementById('modeForge').setAttribute('aria-pressed', String(forge));
   document.getElementById('btnBlind').setAttribute('aria-pressed', String(blind));
-  document.getElementById('viewLabel').textContent = blind
-    ? `Blind preview · ${forge ? 'Forge' : 'Live'} · not sent to laser`
-    : `${forge ? 'Forge' : 'Live'} view · post-filter · ${st}`;
-  document.getElementById('blindBar').hidden = !blind;
+  document.getElementById('viewLabel').textContent = blind ? 'Blind preview' : (forge ? 'Forge view' : 'Live view');
+  const edits = blind ? s.blind.edits : 0;
+  document.getElementById('blindBar').hidden = !blind || edits === 0;
+  const note = document.getElementById('forgeBlindNote');
+  if (note) note.hidden = !blind;
   document.getElementById('liveMini').hidden = !blind;
   if (blind) {
     document.getElementById('blindEdits').textContent = plural(s.blind.edits, 'staged edit');
     document.getElementById('btnBlindApply').disabled = s.blind.edits === 0;
-    document.getElementById('lmLabel').textContent = forge ? 'Forge output' : 'Live output';
-    document.getElementById('lmState').textContent = st === 'LASER ON' ? 'Emitting · LASER ON' : `${st} · dark`;
+    document.getElementById('lmLabel').textContent = 'Live output';
+    document.getElementById('lmState').textContent = st === 'Laser on' ? 'Laser on' : (st === 'Armed' ? 'Armed' : 'Dark');
     drawLiveMini(s);
   }
 }
@@ -2018,38 +1331,56 @@ function render() {
     cuesBuiltKey = cueKey;
     const grid = document.getElementById('cueGrid');
     grid.innerHTML = '';
-    e.cues.forEach(c => {
+    const byId = new Map(e.cues.map(c => [c.id, c]));
+    for (let id = 1; id <= 12; id++) {
+      const c = byId.get(id);
       const b = document.createElement('button');
-      b.className = 'cue' + (c.pattern === 'clip' ? ' clip-pad' : ''); b.id = 'cue-' + c.id;
-      b.textContent = `${c.id}. ${c.label}`;
-      // T131: a pad with effect layers says so (set via POST /api/cue_effects or a .lcc show).
-      const fx = c.effects || [];
-      if (fx.length) {
-        b.textContent += ' · FX';
-        b.title = 'Effect layers: ' + fx.map(e => e.kind + (e.axis ? ' ' + e.axis : '')).join(', ');
+      b.type = 'button';
+      if (!c || c.pattern === 'clip') {
+        b.className = 'cue empty';
+        b.disabled = true;
+        b.tabIndex = -1;
+        b.textContent = '+';
+        b.setAttribute('aria-label', 'Empty cue ' + id);
+      } else {
+        b.className = 'cue';
+        b.id = 'cue-' + c.id;
+        const num = document.createElement('span');
+        num.className = 'cue-num';
+        num.textContent = String(c.id);
+        const name = document.createElement('span');
+        name.className = 'cue-name';
+        name.textContent = c.label;
+        b.append(num, name);
+        const fx = c.effects || [];
+        if (fx.length) {
+          name.textContent += ' · FX';
+          b.title = 'Effect layers: ' + fx.map(ef => ef.kind + (ef.axis ? ' ' + ef.axis : '')).join(', ');
+        }
+        b.onclick = async () => { state = await post('/api/cue', { id: c.id }); render(); };
       }
-      b.onclick = async () => { state = await post('/api/cue', { id: c.id }); render(); };
       grid.appendChild(b);
-    });
+    }
     cuesBuilt = true;
   }
   e.cues.forEach(c => {
     const el = document.getElementById('cue-' + c.id);
-    if (el) el.className = 'cue' + (c.pattern === 'clip' ? ' clip-pad' : '') + (e.active_cue === c.id ? ' active' : '');
+    if (!el || c.pattern === 'clip') return;
+    el.className = 'cue' + (e.active_cue === c.id ? ' active' : '');
   });
 
-  document.getElementById('modePill').textContent = s.mode.toUpperCase();
   const sp = document.getElementById('statePill');
-  sp.textContent = s.output_state.replace('_', ' ').toUpperCase();
+  sp.textContent = s.output_state === 'laser_on' ? 'Laser on' : s.output_state === 'armed' ? 'Armed' : 'Disarmed';
   sp.className = 'pill ' + (s.output_state === 'laser_on' ? 'pill-on' : s.output_state === 'armed' ? 'pill-armed' : 'pill-disarmed');
   document.getElementById('btnLaserOn').disabled = s.output_state !== 'armed';
-  document.getElementById('wdStat').textContent = s.watchdog_ok ? 'OK' : 'TRIP';
+  document.getElementById('wdStat').textContent = s.watchdog_ok ? 'OK' : 'Fault';
   const oscEl = document.getElementById('oscStat');
   const fb = s.osc_feedback || [];
   const oscFailed = !s.osc_listening && !!s.osc_error;
-  oscEl.textContent = (s.osc_listening ? s.osc_port : oscFailed ? 'BIND FAIL' : 'OFF') + (fb.length ? ' ⇄' : '');
+  oscEl.textContent = (s.osc_listening ? s.osc_port : oscFailed ? 'Bind fail' : 'Off') + (fb.length ? ' ⇄' : '');
   oscEl.parentElement.classList.toggle('warn', oscFailed);
   oscEl.parentElement.parentElement.classList.toggle('warn', oscFailed);
+  oscEl.parentElement.parentElement.classList.toggle('fault', oscFailed);
   oscEl.parentElement.parentElement.title = oscFailed
     ? `${s.osc_error} · OSC cues, blackout, dimmer and mode are NOT being received`
     : fb.length
@@ -2061,14 +1392,12 @@ function render() {
   const isSim = s.mode === 'simulator';
   unitBox.classList.toggle('sim', isSim);
   if (isSim) {
-    document.getElementById('unitLine1').textContent = 'SIMULATOR';
-    document.getElementById('unitLine2').textContent = 'NO HARDWARE';
+    document.getElementById('unitLine1').textContent = 'Simulator';
+    document.getElementById('unitLine2').textContent = 'No hardware';
   } else {
-    const lv = s.live || {};
-    document.getElementById('unitLine1').textContent =
-      s.usb && s.usb.connected ? (s.usb.device_name || 'LASERCUBE USB') : 'USB · NOT CONNECTED';
+    document.getElementById('unitLine1').textContent = 'Cube';
     document.getElementById('unitLine2').textContent =
-      `FW ${lv.firmware || '-'} · RING ${lv.ring_capacity || '-'}`;
+      s.usb && s.usb.connected ? (s.usb.device_name || 'Connected') : 'Not connected';
   }
 
   // Colour-balance floor: a min above 0 lifts dim lit channels, but the engine
@@ -2088,18 +1417,27 @@ function render() {
   document.getElementById('eventMsg').textContent = s.last_event || '';
 
   const isBurn = s.op_mode === 'burn';
-  document.getElementById('tabShow').className = 'tab' + (!isBurn ? ' active' : '');
-  document.getElementById('tabBurn').className = 'tab burn' + (isBurn ? ' active' : '');
-  document.getElementById('panelShow').style.display = isBurn ? 'none' : 'flex';
-  document.getElementById('panelBurn').style.display = isBurn ? 'flex' : 'none';
+  if (isBurn) rackTab = 'forge';
+  else if (rackTab === 'forge') rackTab = 'cues';
+  document.getElementById('tabShow').className = 'tab' + (rackTab === 'cues' ? ' active' : '');
+  document.getElementById('tabClips').className = 'tab' + (rackTab === 'clips' ? ' active' : '');
+  document.getElementById('tabBurn').className = 'tab burn' + (rackTab === 'forge' ? ' active' : '');
+  document.getElementById('panelShow').style.display = rackTab === 'cues' ? 'flex' : 'none';
+  document.getElementById('panelClips').style.display = rackTab === 'clips' ? 'flex' : 'none';
+  document.getElementById('panelBurn').style.display = rackTab === 'forge' ? 'flex' : 'none';
   document.getElementById('burnGate').checked = s.burn.gate_confirmed;
   document.getElementById('btnFramePrev').disabled = !s.burn.gate_confirmed;
   document.getElementById('btnBurnStart').disabled = !s.burn.framing_ready;
   const clip = e.clip;
   document.getElementById('btnClipPlay').disabled = !clip;
   document.getElementById('clipFps').disabled = !clip;
+  document.getElementById('clipFpsNum').disabled = !clip;
+  document.getElementById('btnClipStop').disabled = !clip || e.pattern !== 'clip';
   if (clip) {
-    if (dragging !== 'clipFps') document.getElementById('clipFps').value = String(Math.round(clip.fps));
+    if (dragging !== 'clipFps' && document.activeElement !== document.getElementById('clipFpsNum')) {
+      document.getElementById('clipFps').value = String(Math.round(clip.fps));
+      document.getElementById('clipFpsNum').value = String(Math.round(clip.fps));
+    }
     document.getElementById('clipFpsVal').textContent = Math.round(clip.fps);
     const playing = e.pattern === 'clip';
     const warnings = clip.warnings || []; // T182: big frames, stray colours
@@ -2130,6 +1468,7 @@ function render() {
 
   decorate(s);
   drawScope(s);
+  syncDiagDot();
 }
 
 // ---------- Session event log ----------
@@ -2277,7 +1616,7 @@ function renderCamTile(t) {
   const v = !c || c.stale ? 'nocam' : /^LIGHT/.test(c.verdict) ? 'light' : c.verdict === 'DARK' ? 'dark' : 'nocam';
   const tile = document.getElementById('camTile');
   if (tile.dataset.cam !== v) tile.dataset.cam = v;
-  document.getElementById('camStat').textContent = v === 'light' ? 'LIGHT' : v === 'dark' ? 'DARK' : 'NO CAM';
+  document.getElementById('camStat').textContent = v === 'light' ? 'Light' : v === 'dark' ? 'Dark' : 'No cam';
   tile.title = c
     ? `Room camera: ${c.verdict}${c.detail ? ' (' + c.detail + ')' : ''}${c.stale ? ', stale ' + c.age_s.toFixed(1) + ' s' : ''}`
     : 'Room camera: not configured (start the engine with --camwatch-log)';
@@ -2300,7 +1639,7 @@ function renderLive(t) {
   if (rl) { el('lvVerdict').textContent = 'Check: ' + rl; el('lvVerdict').title = rl; }
   else if (th) { el('lvVerdict').textContent = 'Thermal: ' + th; el('lvVerdict').title = th; }
   if (wasPaused !== pausedReason && state) render(); else syncPauseArm();
-  el('lvUsb').textContent = !t.usb_allowed ? 'SIM' : t.usb_connected ? 'Connected' : 'Not connected';
+  el('lvUsb').textContent = !t.usb_allowed ? 'Sim' : t.usb_connected ? 'Connected' : 'Not connected';
   el('lvOut').textContent = t.cube_output_enabled == null ? '-' : t.cube_output_enabled ? 'ON' : 'OFF';
   for (const [k, sw, rgb] of [['r', 'lvSwR', c => `rgb(${c},0,0)`], ['g', 'lvSwG', c => `rgb(0,${c},0)`], ['b', 'lvSwB', c => `rgb(0,0,${c})`]]) {
     const v = t['peak_' + k];
@@ -2343,7 +1682,24 @@ function renderLive(t) {
     err.title = '';
     err.classList.remove('err');
   }
+  syncDiagDot();
 }
+function syncDiagDot() {
+  const live = document.getElementById('live');
+  const oscFault = document.getElementById('oscCell') && document.getElementById('oscCell').classList.contains('fault');
+  const usbErr = document.getElementById('lvErr') && document.getElementById('lvErr').classList.contains('err');
+  const stuck = (document.getElementById('lvRing').textContent || '').includes('STUCK');
+  const fault = !!(live && live.classList.contains('fault')) || !!oscFault || !!usbErr || stuck;
+  const dot = document.getElementById('diagDot');
+  if (dot) dot.hidden = !fault;
+}
+function setDiag(open) {
+  const d = document.getElementById('diagDrawer');
+  d.hidden = !open;
+  document.getElementById('btnDiag').setAttribute('aria-expanded', String(!!open));
+}
+document.getElementById('btnDiag').onclick = () => setDiag(document.getElementById('diagDrawer').hidden);
+document.getElementById('btnDiagClose').onclick = () => setDiag(false);
 // T49: 60 s of Pts/Frame and FPS, sampled every 500 ms from the state we already poll.
 const SPARK_N = 120;
 const sparkHist = { pts: [], fps: [] };
@@ -2378,6 +1734,7 @@ async function pollLive() {
   } catch (_) {
     document.getElementById('lvVerdict').textContent = 'Console server not responding';
     document.getElementById('live').classList.add('fault');
+    syncDiagDot();
   } finally {
     liveBusy = false;
   }
@@ -2388,6 +1745,12 @@ setInterval(() => { post('/api/heartbeat').catch(() => {}); }, 250);
 setInterval(poll, 50);
 poll();
 pollEvents();
+function paintClock() {
+  const el = document.getElementById('clock');
+  if (el) el.textContent = clock(Date.now());
+}
+paintClock();
+setInterval(paintClock, 1000);
 </script>
 </body>
 </html>
