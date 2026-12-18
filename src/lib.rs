@@ -10,6 +10,7 @@ pub mod dac_router;
 pub mod dmx;
 pub mod effects;
 pub mod events;
+pub mod gcode;
 pub mod helios;
 pub mod ilda;
 pub mod live;

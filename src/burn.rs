@@ -123,8 +123,11 @@ pub struct BurnSnapshot {
     /// Seconds the framing outline has been shown with LASER ON.
     pub framing_secs: f32,
     pub framing_required_secs: f32,
-    /// True once Start Burn will be accepted.
+    /// True once Start Burn will be accepted. Also true when a paused job
+    /// has finished its re-frame and Resume will be accepted.
     pub framing_ready: bool,
+    /// True while a paused job is showing its low-power re-frame.
+    pub reframing: bool,
     /// Progress through the current pass (`0.0..=1.0`).
     pub pass_progress: f32,
     pub cooldown_left_secs: f32,
@@ -425,9 +428,10 @@ impl BurnController {
             config: self.config.clone(),
             current_pass: self.current_pass,
             elapsed_secs: self.started_at.map(|t| t.elapsed().as_secs_f32()).unwrap_or(0.0),
-            framing_secs: self.framing_lit_secs,
+            framing_secs: if self.reframing { self.reframe_lit_secs } else { self.framing_lit_secs },
             framing_required_secs: MIN_FRAMING_SECS,
-            framing_ready: self.framing_ready(),
+            framing_ready: self.framing_ready() || self.reframe_ready(),
+            reframing: self.reframing,
             pass_progress: match self.status {
                 BurnStatus::Running if self.pass_secs > 0.0 => {
                     (self.pass_lit_secs / self.pass_secs).clamp(0.0, 1.0)

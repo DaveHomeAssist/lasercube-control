@@ -228,6 +228,38 @@
           <div class="btn-row">
             <button id="btnLoadSvg" type="button">Load SVG path</button>
           </div>
+          <h2 class="pane-title">G-code</h2>
+          <p class="hint">Dialect is required. X 0, Y 0 is the lower left of the field. Powered moves must sit inside the keep-in. Loading never arms. F sets the speed; the vector speed slider is for SVG paths.</p>
+          <div class="row">
+            <label for="gcodeDialect">Dialect</label>
+            <select id="gcodeDialect">
+              <option value="grbl11">GRBL 1.1 (LightBurn)</option>
+              <option value="marlin_inline">Marlin inline</option>
+            </select>
+          </div>
+          <div class="gcode-grid">
+            <div class="field">
+              <label for="gcodeSmax">S max</label>
+              <input id="gcodeSmax" type="number" min="1" step="1" value="1000" />
+            </div>
+            <div class="field">
+              <label for="gcodeW">Field width mm</label>
+              <input id="gcodeW" type="number" min="1" step="1" value="100" />
+            </div>
+            <div class="field">
+              <label for="gcodeH">Field height mm</label>
+              <input id="gcodeH" type="number" min="1" step="1" value="100" />
+            </div>
+          </div>
+          <label class="toggle"><input id="gcodeClip" type="checkbox" /> Clip powered moves that leave the keep-in</label>
+          <input id="gcodeFile" type="file" accept=".gcode,.nc,.gc,.gco,.ngc,.txt,text/plain" aria-label="Choose a G-code file" style="display:none" />
+          <textarea id="gcodeSrc" placeholder="Paste G-code, or choose a .gcode / .nc / .gc file..." aria-label="G-code source"></textarea>
+          <div class="btn-row">
+            <button id="btnGcodeFile" type="button">Choose file</button>
+            <button id="btnLoadGcode" type="button">Load G-code</button>
+            <button id="btnClearGcode" type="button">Use SVG path</button>
+          </div>
+          <pre id="gcodeReport" class="gcode-report">No G-code loaded. Framing and Start use the SVG path.</pre>
           <div class="row"><span class="label">Framing</span><span class="burn-status" id="burnFraming">required before Start</span></div>
           <div class="row"><span class="label">Framing level</span><span class="mono" id="burnFramingByte" title="Green byte the outline sends at the current dimmer (outline never exceeds the dimmer)">--</span></div>
           <div class="row"><span class="label">Job</span><span class="burn-status" id="burnStatus">idle</span></div>
@@ -845,6 +877,51 @@ document.getElementById('btnLoadSvg').onclick = async () => {
   const svg = document.getElementById('burnSvg').value;
   if (svg.trim()) { state = await post('/api/burn', { svg }); render(); }
 };
+let gcodeName = '';
+document.getElementById('gcodeDialect').addEventListener('change', () => {
+  const d = document.getElementById('gcodeDialect').value;
+  const s = document.getElementById('gcodeSmax');
+  if (s.value === '1000' || s.value === '255') s.value = d === 'marlin_inline' ? '255' : '1000';
+});
+document.getElementById('btnGcodeFile').onclick = () => document.getElementById('gcodeFile').click();
+document.getElementById('gcodeFile').onchange = async (e) => {
+  const f = e.target.files && e.target.files[0];
+  if (!f) return;
+  gcodeName = f.name;
+  document.getElementById('gcodeSrc').value = await f.text();
+  e.target.value = '';
+};
+document.getElementById('btnLoadGcode').onclick = async () => {
+  const source = document.getElementById('gcodeSrc').value;
+  if (!source.trim()) return;
+  state = await post('/api/burn', {
+    gcode: {
+      source,
+      name: gcodeName,
+      dialect: document.getElementById('gcodeDialect').value,
+      s_max: Number(document.getElementById('gcodeSmax').value),
+      field_width_mm: Number(document.getElementById('gcodeW').value),
+      field_height_mm: Number(document.getElementById('gcodeH').value),
+      clip_to_bounds: document.getElementById('gcodeClip').checked
+    }
+  });
+  render();
+};
+document.getElementById('btnClearGcode').onclick = async () => {
+  state = await post('/api/burn', { action: 'clear_gcode' });
+  render();
+};
+function renderGcode(s) {
+  const el = document.getElementById('gcodeReport');
+  if (!el) return;
+  if (!s.gcode) {
+    el.textContent = 'No G-code loaded. Framing and Start use the SVG path.';
+    el.classList.remove('bad');
+    return;
+  }
+  el.textContent = s.gcode.summary || '';
+  el.classList.toggle('bad', !(s.gcode.preflight && s.gcode.preflight.ok));
+}
 // ---------- Clip player (.ild / .svg) ----------
 let clipNote = 'none loaded'; // shown while no clip is loaded
 let clipNames = [];
@@ -1286,15 +1363,18 @@ function decorate(s) {
     document.getElementById('burnStatus').textContent = txt;
     const lvl = Math.round((b.config.framing_power_cap || 0) * 100);
     const fb = document.getElementById('btnFramePrev');
-    if (fb.textContent !== `Framing (${lvl}%)`) fb.textContent = `Framing (${lvl}%)`;
     const gb = s.framing_green_byte;
     document.getElementById('burnFramingByte').textContent = typeof gb === 'number'
       ? `${lvl}% · G ${gb}/255${gb === 0 ? ' · dimmer is 0' : ''}` : '--';
+    const fbLabel = b.status === 'paused' ? 'Re-frame' : `Framing (${lvl}%)`;
+    if (fb.textContent !== fbLabel) fb.textContent = fbLabel;
     document.getElementById('burnFraming').textContent = b.framing_ready
-      ? 'done · Start Burn enabled'
-      : b.status === 'framing_preview'
+      ? (b.status === 'paused' ? 're-frame done · Start resumes' : 'done · Start Burn enabled')
+      : (b.status === 'framing_preview' || (b.status === 'paused' && b.reframing))
         ? `${b.framing_secs.toFixed(1)} / ${b.framing_required_secs.toFixed(0)} s with LASER ON`
-        : 'required before Start';
+        : b.status === 'paused'
+          ? 'paused · re-frame, then Start'
+          : 'required before Start';
     const prog = b.status === 'running' || b.status === 'cooldown' || b.status === 'completed'
       ? ((b.current_pass - 1) + b.pass_progress) / Math.max(1, total) : 0;
     document.getElementById('burnMeter').firstElementChild.style.width = (Math.min(1, prog) * 100).toFixed(1) + '%';
@@ -1520,6 +1600,7 @@ function render() {
   renderDacs(s);
 
   decorate(s);
+  renderGcode(s);
   drawScope(s);
   syncDiagDot();
 }
