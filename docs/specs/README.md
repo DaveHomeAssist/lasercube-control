@@ -8,14 +8,16 @@ changes.
 
 ## Laser Live UI spec
 
-Source: Claude Doc "Laser Live UI spec v2",
+Source: Claude Doc "Laser Live UI spec v3",
 <https://claude.ai/artifact/RGVF5apPyBdizvfNhTu5KL> (doc id
 `c484e3bc-ad30-4274-8ec9-f863f74e72b7`). The files below are verbatim copies of
-the doc's revisions; the doc stays the working copy.
+the doc's revisions up to v2; v3 was written in the repo first and the doc
+was updated to match. The doc stays the working copy.
 
 | Version | Date | Status | File | Doc revision | Summary |
 |---|---|---|---|---|---|
-| v2 | 2026-12-18 | current | [laser-live-ui-spec-v2.md](laser-live-ui-spec-v2.md) | 6 | Rebuilt on the AV by Dave design system (Gaffer dark theme tokens), suite fonts, colors, spacing and control sizes; Live green, Forge blue, Blind violet. |
+| v3 | 2026-12-18 | current | [laser-live-ui-spec-v3.md](laser-live-ui-spec-v3.md) | 7 | Gaffer dropped. Describes the console as built: AV Stage Slate with Warm Paper light, DM Sans and IBM Plex Mono. Places the Output filter, Show file and Session log in a settings dock under the rack tabs; keeps the Lock readout; Laser On stays magenta, apart from Blackout red; Blind violet; 56 px Arm, Laser On and pads. |
+| v2 | 2026-12-18 | superseded by v3 | [laser-live-ui-spec-v2.md](laser-live-ui-spec-v2.md) | 6 | Rebuilt on the AV by Dave design system (Gaffer dark theme tokens), suite fonts, colors, spacing and control sizes; Live green, Forge blue, Blind violet. |
 | v1 | 2026-12-18 | superseded by v2 | [laser-live-ui-spec-v1.md](laser-live-ui-spec-v1.md) | 1 | First draft: pro show-control look with its own palette and the teal, violet and orchid mode colors. |
 
 How the doc got here (from the doc's revision history, 2026-12-18):
@@ -28,11 +30,11 @@ How the doc got here (from the doc's revision history, 2026-12-18):
 - Revision 5: title renamed to v2.
 - Revision 6: "Version 2" line and the Change log section added.
 
-Known leftovers in v2, recorded here rather than edited into the copy: the
-Stage section still says the Blind staged edit has an "orchid" inset border,
-while the Color section moves Blind to `--state-automated` violet. The code on
-main uses the AV by Dave "Stage Slate" theme name (`904bca1`); see
-[DECISIONS.md](../DECISIONS.md) note 1.
+Known leftovers in v2, settled in v3: the Stage section said "orchid" for
+the Blind frame while the Color section said violet (v3: violet); v2 asked for
+52 px buttons in one place and 56 px in two others (v3: 56 px); v2 had no place
+for the Output filter, Show file or Session log, and no Lock readout. The code
+never used Gaffer; see [DECISIONS.md](../DECISIONS.md) L22 and note 1.
 
-A read-only review of the code against v2 is running separately; its gap list
-is not part of this folder.
+The read-only review of the code against v2 (gap list v1, 2026-12-18) is
+kept outside the repo.

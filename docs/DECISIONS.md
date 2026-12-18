@@ -12,6 +12,10 @@ How to add a decision: see [README.md, Versioning and history](../README.md#vers
 
 | # | Date | Decision | Why | Recorded in |
 |---|---|---|---|---|
+| L25 | 2026-12-18 | Slider and field edits go to the engine one at a time, in edit order, per setting group (Output filter, Forge job, clip rate), and state polls do not repaint controls while one is on its way. The walkthrough runner retries a heartbeat that gets no answer within 300 ms (3 tries) instead of waiting up to 3 s. The T195 "every control path" test counts lit samples from the moment the lock blackout reached the cube (SET_OUTPUT(0)). | CI on `main` was red. UI acceptance: three quick Forge slider moves went out as parallel POSTs; the oldest (passes 2, job limit 60 s) could land last and undo the newer ones, so the slow burn was refused. macOS: one walkthrough dry run had the engine watchdog trip mid-sweep (a heartbeat gap over 1.23 s; not reproduced on Linux even under load), and one T195 run counted a chunk the USB worker had filled before the disarm. Arm, blackout, Blind gating, the watchdog timeout and the hardware lock are unchanged. | Dave: "fix anything that matters to the functionality of the app" (channel 21:11:06); this commit |
+| L24 | 2026-12-18 | UI spec v3 places the panels v2 left out: Output filter (master dimmer included), Show file and Session log stay in a settings dock under the rack tabs, and the Lock readout stays as a fifth header cell. | That is where the build has them. The master dimmer is a safety control and must stay one move away; whether the cube can light at all must be visible without opening a drawer. | [UI spec v3](specs/laser-live-ui-spec-v3.md); this commit |
+| L23 | 2026-12-18 | Laser On stays magenta (`--emit`), never Blackout red; Blind is violet (`--av-purple`) everywhere, no orchid; Arm, Laser On and cue pads are 56 px. | v2 put Laser On and Blackout on one red; the build split them on purpose (`3045fb1`) so "light is going out" never reads as "the stop button", and the spec review recommended keeping that. v2 contradicted itself on orchid vs violet and 52 vs 56 px; v3 follows the code. | [UI spec v3](specs/laser-live-ui-spec-v3.md); review gap list v1 (2026-12-18, outside the repo) |
+| L22 | 2026-12-18 | No Gaffer. Laser Live is drawn in AV Stage Slate (Warm Paper for light) only; the unused Gaffer and Call Sheet blocks (`data-av-tool="av-suite"`) are removed from `src/ui/vendor/av-theme.css`. Supersedes the Gaffer part of L19. | Dave: "I dont want gaffer, get rid of that." The Gaffer tokens were vendored but never switched on, so nothing visible changes. | Channel 21:11:06; [UI spec v3](specs/laser-live-ui-spec-v3.md); this commit |
 | L21 | 2026-12-18 | The project keeps a proper history in the repo: [CHANGELOG.md](../CHANGELOG.md), this decision log, and every spec version as its own file under [docs/specs/](specs/README.md). | Dave: "I feel like we need proper history at this point." | Channel 20:47:57; this commit |
 | L20 | 2026-12-18 | Every revision of a spec, doc or plan bumps the version in its title and adds a dated change-log row, newest first. Never rewrite in place under the old version. | The AV by Dave rewrite of the UI spec went into the same doc and kept the "v1" title. Dave: "please make sure versioning is happening, change logs, etc." | Channel 20:46:38; [Laser Live UI spec v2](specs/laser-live-ui-spec-v2.md) change log |
 | L19 | 2026-12-18 | Laser Live UI follows the AV by Dave design system (Gaffer dark theme tokens from the avbydave repo) instead of its own palette; mode colours move to the suite's tokens (Live green, Forge blue, Blind violet). | Dave: "make it part of the AV by Dave ecosystem instead of inventing your own world." | Channel 11:18:51; [UI spec v2](specs/laser-live-ui-spec-v2.md). See note 1 below on the theme name in code |
@@ -36,12 +40,9 @@ How to add a decision: see [README.md, Versioning and history](../README.md#vers
 
 ## Notes
 
-1. **Theme name in code vs spec.** The restyle that landed on main (`904bca1`,
-   PR 4) says it uses the AV by Dave **Stage Slate** and Warm Paper tokens.
-   UI spec v2 names the **Gaffer** dark theme and Call Sheet light theme from
-   the avbydave repo. Nothing in the repo or the channel says whether these are
-   the same tokens under two names or two different themes; settle it when the
-   spec review lands.
+1. **Theme name in code vs spec.** Settled by L22: the code always used AV
+   Stage Slate and Warm Paper; Gaffer and Call Sheet were vendored but never
+   switched on, and are now removed. UI spec v3 describes Stage Slate.
 2. **Hardware lock.** On 2026-12-18 09:48 UTC Dave said in the channel that the
    cube can be unpaused ("that whole pause thing was way overblown"). As of
    this commit `PAUSE.json` on main still reads `paused: true` (set by MICKEY

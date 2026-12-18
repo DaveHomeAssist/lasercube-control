@@ -30,7 +30,32 @@ On `main` after `v0.9.0-test.2`.
   ([docs/DECISIONS.md](docs/DECISIONS.md)), versioned UI spec files
   ([docs/specs/](docs/specs/README.md)) and the versioning rules in the README.
 
+### Changed
+- Laser Live UI spec v3 ([docs/specs/laser-live-ui-spec-v3.md](docs/specs/laser-live-ui-spec-v3.md)):
+  Gaffer dropped; describes the console as built in AV Stage Slate; places
+  the Output filter, Show file, Session log and Lock readout; keeps Laser On
+  magenta, apart from Blackout red. v2 is marked superseded. The Claude Doc is
+  renamed "Laser Live UI spec v3" with a v3 change-log row (decisions L22 to L24).
+
+### Removed
+- The unused Gaffer and Call Sheet theme blocks (`data-av-tool="av-suite"`)
+  from `src/ui/vendor/av-theme.css`. Stage Slate is the one theme; nothing
+  visible changes (decisions L22).
+
 ### Fixed
+- Forge job settings and the clip rate could snap back: quick slider moves
+  went out as parallel requests and the oldest could reach the engine last
+  (a job limit raised to 120 s fell back to 60 s and the burn was refused).
+  These edits now go out one at a time in edit order, like the Output filter,
+  and the controls are not repainted while one is on its way. This is what
+  turned UI acceptance red after `d84c787` (decision L25).
+- Walkthrough runner: a heartbeat with no answer within 300 ms is sent again
+  (up to 3 tries) instead of blocking for up to 3 s, so one stuck connection
+  on a loaded machine no longer trips the engine watchdog mid-session. The
+  watchdog itself is unchanged (decision L25).
+- T195 "every control path leaves a locked cube dark" test counts from the
+  moment the lock blackout reached the cube, not from the engine state flip
+  (test only; decision L25).
 - USB recovery test waits for the router snapshot after a slow cube replug
   instead of reading it once (`7f0fb18`, PR #5; test only).
 

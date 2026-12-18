@@ -2,15 +2,13 @@
 title: Laser Live UI spec
 version: 2
 date: 2026-12-18
-status: current
+status: superseded by v3
 source: Claude Doc https://claude.ai/artifact/RGVF5apPyBdizvfNhTu5KL, revision 6 (doc id c484e3bc-ad30-4274-8ec9-f863f74e72b7)
 ---
 
-> **Current version.** Copied verbatim from revision 6 of the Claude Doc;
-> only the formatting is Markdown. The previous version is
-> [Laser Live UI spec v1](laser-live-ui-spec-v1.md). A change to this spec is
-> a new file (`laser-live-ui-spec-v3.md`) plus a change-log row, never an edit
-> to this one.
+> **Superseded.** Kept for the record; Gaffer was dropped in v3. The current
+> version is [Laser Live UI spec v3](laser-live-ui-spec-v3.md). Text copied
+> verbatim from revision 6 of the Claude Doc; only the formatting is Markdown.
 
 # Laser Live UI spec v2
 
