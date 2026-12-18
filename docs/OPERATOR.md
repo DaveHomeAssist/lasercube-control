@@ -209,7 +209,22 @@ What it does not cover: a frozen or crashed computer (blue screen, kernel hang),
 
 Bench check (research note test plan items 4 to 6, needs the camera and a hand on the E-stop): with a lit square on target, suspend the server (`kill -STOP <server pid>` on macOS; Sysinternals `pssuspend <server pid>` on Windows) or `taskkill /F` it, and confirm the camera goes dark and the supervisor log shows `GET_OUTPUT (0x81) reads 0`. The server pid is in the supervisor's first log line.
 
-## 10. Multi-DAC (`serve --multi-dac`, v2.0 groundwork)
+## 10. Forge G-code
+
+Forge can load a strict subset of laser G-code (`.gcode`, `.nc`, `.gc`) as a burn job. The file is compiled to points before the existing safety filter. Nothing in the file can arm the laser, raise the master dimmer, or skip keep-in, keep-out, the stall guard, or blackout.
+
+Pick the dialect yourself. The file is not sniffed.
+
+- **GRBL 1.1** (LightBurn / LaserGRBL): S max defaults to 1000. `S` stays set across a `G0`, and the next cut uses it. `G0` itself is always blank.
+- **Marlin inline**: S max defaults to 255. A `G0` clears the stored power, so the next cut needs its own `S`.
+
+`S` above the declared S max is a load error. `G4` dwells are blank (`G4 forced blank`). A powered move outside the field or the keep-in is a load error unless **Clip powered moves** is on, in which case the outside part is blanked and the report says how much was clipped.
+
+Field width and height are millimetres across the full scan field. `X 0, Y 0` is the lower left. `F` is millimetres per minute and becomes the burn speed, clamped to the same 0.02 to 2.0 units/s range as SVG burns. The vector speed slider does not rescale a G-code file.
+
+Framing and Start use the loaded file. Loading leaves the output disarmed. Blackout or a USB drop pauses a running G-code job and disarms; re-frame, then Start, to continue. Stop clears the run and leaves the file loaded. **Use SVG path** goes back to the SVG artwork.
+
+## 11. Multi-DAC (`serve --multi-dac`, v2.0 groundwork)
 
 Off by default. With `--multi-dac` the engine drives the USB cube (with `--allow-usb`) plus two simulator DACs (`sim-1`, `sim-2`) through one router. One BLACKOUT trips every DAC at once, and a stalled or dropped DAC never stalls, dims or unblanks another (T147). The console shows a **DAC Outputs** panel with one row per DAC: `ARMED`, `DISARMED`, `OFFLINE` or `FAULTED`; hover a state for its last error.
 

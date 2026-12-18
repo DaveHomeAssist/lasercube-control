@@ -18,6 +18,7 @@ use crate::patterns::{generate_pattern, PatternKind};
 use crate::safety::{
     is_lit, OutputState, SafetyConfig, SafetyFilter, SafetyTelemetrySnapshot, SharedSafety,
 };
+use crate::gcode::{self, GcodeDialect, GcodePreflight, GcodeResult, KeepIn};
 use crate::svg_path::{
     build_framing_preview, burn_paths, burn_pps, compute_bounds, parse_svg_polylines, planned_speed,
     resample_constant_velocity,
@@ -212,6 +213,8 @@ pub struct EngineInner {
     /// Cached constant-velocity burn path (can be hundreds of thousands of
     /// points), built outside the lock and shared by reference.
     pub burn_job: Option<(BurnJobKey, Arc<Vec<LaserPoint>>)>,
+    /// Loaded G-code burn source. When set, it replaces the SVG path.
+    pub(crate) gcode: Option<GcodeProgram>,
     pub start_time: Instant,
     /// When the feeder last advanced the burn timers.
     pub burn_tick_at: Instant,
@@ -258,9 +261,42 @@ impl EngineInner {
         if self.op_mode == OperatorMode::Burn
             && matches!(self.burn.status, BurnStatus::Running | BurnStatus::Cooldown)
         {
-            burn_pps(self.burn.config.speed_units_per_sec, self.pps)
+            if let Some(g) = self.gcode.as_ref().filter(|g| g.result.preflight.runnable) {
+                g.result.sample_pps
+            } else {
+                burn_pps(self.burn.config.speed_units_per_sec, self.pps)
+            }
         } else {
             self.pps
+        }
+    }
+
+    /// Paths the framing outline is drawn from. A runnable G-code job uses its
+    /// own bounds; otherwise the SVG artwork.
+    fn framing_paths(&self) -> Vec<Polyline> {
+        if let Some(g) = self.gcode.as_ref().filter(|g| g.result.preflight.runnable) {
+            if let Some(b) = g.result.bounds {
+                return vec![Polyline {
+                    points: vec![
+                        (b.x_min, b.y_min),
+                        (b.x_max, b.y_min),
+                        (b.x_max, b.y_max),
+                        (b.x_min, b.y_max),
+                        (b.x_min, b.y_min),
+                    ],
+                    color: (0, 65535, 0),
+                }];
+            }
+        }
+        self.burn_polylines.clone()
+    }
+
+    fn burn_vector_speed(&self) -> f32 {
+        if let Some(g) = self.gcode.as_ref().filter(|g| g.result.preflight.runnable) {
+            g.result.planned_speed
+        } else {
+            let speed = self.burn.config.speed_units_per_sec;
+            planned_speed(speed, burn_pps(speed, self.pps))
         }
     }
 
@@ -318,6 +354,7 @@ impl AppState {
                 burn_polylines,
                 svg_generation: 0,
                 burn_job: None,
+                gcode: None,
                 start_time: now,
                 burn_tick_at: now,
                 last_event: None,
@@ -702,7 +739,13 @@ impl AppState {
             usb.disarm();
         }
         let mut inner = self.inner.lock().unwrap();
-        if matches!(
+        let pause_gcode = inner.gcode.as_ref().is_some_and(|g| g.result.preflight.runnable)
+            && matches!(inner.burn.status, BurnStatus::Running | BurnStatus::Cooldown);
+        if pause_gcode {
+            // The file stays loaded. Resume is an explicit re-frame, and the
+            // output is already disarmed above.
+            let _ = inner.burn.pause();
+        } else if matches!(
             inner.burn.status,
             BurnStatus::Running | BurnStatus::FramingPreview | BurnStatus::Cooldown | BurnStatus::Paused
         ) {
@@ -1180,9 +1223,43 @@ impl AppState {
 
     /// The planned burn path for the current SVG, speed, PPS and spectrum.
     /// Planning runs outside the `inner` lock; the result is cached.
+    /// Recompile a loaded G-code file when the field, spectrum, or scan rate
+    /// changed. A running job keeps the points it started with.
+    fn refresh_gcode(&self) {
+        let cfg = self.safety.config();
+        let pending = {
+            let inner = self.inner.lock().unwrap();
+            if inner.burn.has_job() {
+                return;
+            }
+            let Some(g) = &inner.gcode else { return };
+            let blue = inner.burn.config.spectrum == BeamSpectrum::BlueOnly445nm;
+            if !gcode_stale(g, inner.pps, blue, &cfg) {
+                return;
+            }
+            Some((g.generation, upload_from(g)))
+        };
+        let Some((generation, up)) = pending else { return };
+        let program = {
+            let inner = self.inner.lock().unwrap();
+            compile_program(&up, &self.safety, &inner, generation)
+        };
+        let mut inner = self.inner.lock().unwrap();
+        if inner.burn.has_job() {
+            return;
+        }
+        if inner.gcode.as_ref().is_some_and(|g| g.generation == generation) {
+            inner.gcode = Some(program);
+        }
+    }
+
     fn burn_job(&self) -> Arc<Vec<LaserPoint>> {
+        self.refresh_gcode();
         let (key, polylines, speed) = {
             let inner = self.inner.lock().unwrap();
+            if let Some(g) = &inner.gcode {
+                return g.result.points.clone();
+            }
             let key = BurnJobKey {
                 svg_generation: inner.svg_generation,
                 speed_bits: inner.burn.config.speed_units_per_sec.to_bits(),
@@ -1263,26 +1340,20 @@ impl AppState {
                     }
                 },
                 OperatorMode::Burn => match inner.burn.status {
-                    BurnStatus::FramingPreview => Src::Framing(
-                        inner.burn_polylines.clone(),
-                        inner.burn.config.framing_power_cap,
-                    ),
+                    BurnStatus::FramingPreview => {
+                        Src::Framing(inner.framing_paths(), inner.burn.config.framing_power_cap)
+                    }
                     BurnStatus::Running => Src::BurnJob,
                     // T100: a paused job is blank, except its low-power re-frame.
-                    BurnStatus::Paused if inner.burn.reframing => Src::Framing(
-                        inner.burn_polylines.clone(),
-                        inner.burn.config.framing_power_cap,
-                    ),
+                    BurnStatus::Paused if inner.burn.reframing => {
+                        Src::Framing(inner.framing_paths(), inner.burn.config.framing_power_cap)
+                    }
                     _ => Src::Blank,
                 },
             };
             // The dwell guard becomes the Burn stall guard only while this
             // frame is a running burn job; everything else keeps the Show limit.
-            let motion = matches!(src, Src::BurnJob)
-                .then(|| {
-                    let cfg_speed = inner.burn.config.speed_units_per_sec;
-                    planned_speed(cfg_speed, burn_pps(cfg_speed, inner.pps))
-                });
+            let motion = matches!(src, Src::BurnJob).then(|| inner.burn_vector_speed());
             self.safety.set_burn_motion(motion);
             (src, inner.output_pps())
         };
@@ -1533,6 +1604,10 @@ impl AppState {
                 Err(e) => format!("Blind: SVG rejected: {e}"),
             });
         }
+        if req.gcode.is_some() {
+            req.gcode = None;
+            notes.push("Blind: G-code load refused. Apply or Discard Blind first".into());
+        }
         if let Some(act) = req.action.as_deref() {
             if matches!(act, "framing" | "start" | "reframe" | "resume") {
                 notes.push(format!("Blind: {act} refused. Apply or Discard Blind first"));
@@ -1562,10 +1637,7 @@ impl AppState {
     pub fn tick_burn(&self) {
         let (running, pps) = {
             let inner = self.inner.lock().unwrap();
-            (
-                inner.burn.status == BurnStatus::Running,
-                burn_pps(inner.burn.config.speed_units_per_sec, inner.pps),
-            )
+            (inner.burn.status == BurnStatus::Running, inner.output_pps())
         };
         // One pass = one full traverse of the planned path at the current PPS.
         let pass_secs = if running {
@@ -2103,6 +2175,8 @@ struct StateResponse {
     safety: SafetyConfig,
     telemetry: SafetyTelemetrySnapshot,
     burn: BurnSnapshot,
+    /// Loaded Forge G-code program, when one is the burn source.
+    gcode: Option<GcodeStatus>,
     /// T107 tap-tempo clock (timing only).
     tempo: TempoSnapshot,
     /// T112 unified DMX / MIDI / audio input telemetry block.
@@ -2196,6 +2270,116 @@ struct BurnUpdate {
     action: Option<String>,
     config: Option<BurnConfig>,
     svg: Option<String>,
+    #[serde(default)]
+    gcode: Option<GcodeUpload>,
+}
+
+#[derive(Deserialize)]
+struct GcodeUpload {
+    source: String,
+    dialect: GcodeDialect,
+    #[serde(default)]
+    s_max: Option<f32>,
+    field_width_mm: f32,
+    field_height_mm: f32,
+    #[serde(default)]
+    clip_to_bounds: bool,
+    #[serde(default)]
+    name: String,
+}
+
+/// One loaded G-code program and the compile it was checked against.
+pub(crate) struct GcodeProgram {
+    name: String,
+    source: String,
+    dialect: GcodeDialect,
+    s_max: f32,
+    field_width_mm: f32,
+    field_height_mm: f32,
+    clip_to_bounds: bool,
+    generation: u64,
+    result: GcodeResult,
+    show_pps: u32,
+    blue_only: bool,
+    keep_in: KeepIn,
+    keep_out_fp: u64,
+}
+
+#[derive(Serialize)]
+struct GcodeStatus {
+    name: String,
+    summary: String,
+    preflight: GcodePreflight,
+}
+
+fn keep_out_fp(masks: &[crate::safety::ZoneRect]) -> u64 {
+    let mut h = masks.len() as u64;
+    for m in masks {
+        for v in [m.x_min, m.x_max, m.y_min, m.y_max] {
+            h = h.wrapping_mul(0x9E37_79B9_7F4A_7C15).wrapping_add(v.to_bits() as u64);
+        }
+    }
+    h
+}
+
+fn keep_in_of(cfg: &crate::safety::SafetyConfig) -> KeepIn {
+    KeepIn { x_min: cfg.x_min, x_max: cfg.x_max, y_min: cfg.y_min, y_max: cfg.y_max }
+}
+
+fn gcode_stale(g: &GcodeProgram, pps: u32, blue_only: bool, cfg: &crate::safety::SafetyConfig) -> bool {
+    g.show_pps != pps
+        || g.blue_only != blue_only
+        || g.keep_in.x_min.to_bits() != cfg.x_min.to_bits()
+        || g.keep_in.x_max.to_bits() != cfg.x_max.to_bits()
+        || g.keep_in.y_min.to_bits() != cfg.y_min.to_bits()
+        || g.keep_in.y_max.to_bits() != cfg.y_max.to_bits()
+        || g.keep_out_fp != keep_out_fp(&cfg.keep_out_masks)
+}
+
+fn compile_program(up: &GcodeUpload, safety: &SharedSafety, inner: &EngineInner, generation: u64) -> GcodeProgram {
+    let cfg = safety.config();
+    let s_max = up.s_max.filter(|v| v.is_finite() && *v > 0.0).unwrap_or_else(|| up.dialect.default_s_max());
+    let blue_only = inner.burn.config.spectrum == BeamSpectrum::BlueOnly445nm;
+    let result = gcode::compile(&gcode::CompileInput {
+        source: &up.source,
+        dialect: up.dialect,
+        s_max,
+        field_width_mm: up.field_width_mm,
+        field_height_mm: up.field_height_mm,
+        clip_to_bounds: up.clip_to_bounds,
+        keep_in: keep_in_of(&cfg),
+        keep_out: &cfg.keep_out_masks,
+        show_pps: inner.pps,
+        blue_only,
+        dimmer: safety.brightness_cap(),
+    });
+    GcodeProgram {
+        name: if up.name.is_empty() { "gcode".into() } else { up.name.clone() },
+        source: up.source.clone(),
+        dialect: up.dialect,
+        s_max,
+        field_width_mm: up.field_width_mm,
+        field_height_mm: up.field_height_mm,
+        clip_to_bounds: up.clip_to_bounds,
+        generation,
+        result,
+        show_pps: inner.pps,
+        blue_only,
+        keep_in: keep_in_of(&cfg),
+        keep_out_fp: keep_out_fp(&cfg.keep_out_masks),
+    }
+}
+
+fn upload_from(g: &GcodeProgram) -> GcodeUpload {
+    GcodeUpload {
+        source: g.source.clone(),
+        dialect: g.dialect,
+        s_max: Some(g.s_max),
+        field_width_mm: g.field_width_mm,
+        field_height_mm: g.field_height_mm,
+        clip_to_bounds: g.clip_to_bounds,
+        name: g.name.clone(),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2914,6 +3098,7 @@ pub(crate) fn handle_connection(
                         Ok(pls) => {
                             notes.push(format!("SVG loaded: {} paths", pls.len()));
                             inner.burn_polylines = pls;
+                            inner.gcode = None;
                             inner.svg_generation += 1;
                             // New artwork: earlier framing no longer applies,
                             // and a job in progress must not switch paths.
@@ -2931,8 +3116,72 @@ pub(crate) fn handle_connection(
                         }
                     }
                 }
+                if let Some(up) = req.gcode {
+                    let generation = inner.gcode.as_ref().map(|g| g.generation).unwrap_or(0).saturating_add(1);
+                    let program = compile_program(&up, &state.safety, &inner, generation);
+                    let ok = program.result.preflight.ok;
+                    let detail = if ok {
+                        format!(
+                            "G-code loaded: {:.2} s, power ceiling {:.0}%",
+                            program.result.preflight.duration_secs,
+                            program.result.preflight.power_ceiling * 100.0
+                        )
+                    } else {
+                        let why = program
+                            .result
+                            .preflight
+                            .errors
+                            .first()
+                            .map(|e| format!("line {}: {}", e.line, e.message))
+                            .unwrap_or_else(|| "rejected".into());
+                        format!("G-code rejected: {why}")
+                    };
+                    notes.push(detail.clone());
+                    inner.last_event = Some(detail);
+                    inner.gcode = Some(program);
+                    inner.burn.invalidate_framing();
+                    if inner.burn.has_job() {
+                        inner.burn.reset_idle();
+                        notes.push("G-code changed: burn job stopped".into());
+                    }
+                } else {
+                    let blue = inner.burn.config.spectrum == BeamSpectrum::BlueOnly445nm;
+                    let cfg = state.safety.config();
+                    let refreshed = inner.gcode.as_ref().filter(|g| gcode_stale(g, inner.pps, blue, &cfg)).map(|g| {
+                        (g.generation, upload_from(g))
+                    });
+                    if let Some((generation, up)) = refreshed {
+                        inner.gcode = Some(compile_program(&up, &state.safety, &inner, generation));
+                    }
+                }
                 if let Some(act) = req.action {
                     match act.as_str() {
+                        "clear_gcode" => {
+                            inner.gcode = None;
+                            inner.burn.invalidate_framing();
+                            if inner.burn.has_job() {
+                                inner.burn.reset_idle();
+                            }
+                            notes.push("G-code cleared: SVG path is the burn source".into());
+                        }
+                        "framing" if inner.gcode.as_ref().is_some_and(|g| !g.result.preflight.runnable) => {
+                            let why = inner
+                                .gcode
+                                .as_ref()
+                                .and_then(|g| g.result.preflight.errors.first())
+                                .map(|e| format!("line {}: {}", e.line, e.message))
+                                .unwrap_or_else(|| "G-code is not runnable".into());
+                            let msg = format!("Framing refused: {why}");
+                            notes.push(msg.clone());
+                            inner.last_event = Some(msg);
+                        }
+                        "framing" if inner.burn.status == BurnStatus::Paused => match inner.burn.start_reframe() {
+                            Ok(()) => notes.push("Burn re-frame started (low-power outline)".into()),
+                            Err(e) => {
+                                notes.push(e.clone());
+                                inner.last_event = Some(e);
+                            }
+                        },
                         "framing" => match inner.burn.start_framing() {
                             Ok(()) => notes.push("Burn framing preview started".into()),
                             Err(e) => {
@@ -2940,6 +3189,38 @@ pub(crate) fn handle_connection(
                                 inner.last_event = Some(e);
                             }
                         },
+                        "start" if inner.burn.status == BurnStatus::Paused => match inner.burn.resume() {
+                            Ok(()) => notes.push(format!("Burn job resumed (pass {})", inner.burn.current_pass)),
+                            Err(e) => {
+                                notes.push(e.clone());
+                                inner.last_event = Some(e);
+                            }
+                        },
+                        "start" if inner.gcode.as_ref().is_some_and(|g| !g.result.preflight.runnable) => {
+                            let why = inner
+                                .gcode
+                                .as_ref()
+                                .and_then(|g| g.result.preflight.errors.first())
+                                .map(|e| format!("line {}: {}", e.line, e.message))
+                                .unwrap_or_else(|| "G-code is not runnable".into());
+                            let msg = format!("Start refused: {why}");
+                            notes.push(msg.clone());
+                            inner.last_event = Some(msg);
+                        }
+                        "start" if inner.gcode.as_ref().is_some_and(|g| g.result.preflight.runnable) => {
+                            let pass_secs = inner
+                                .gcode
+                                .as_ref()
+                                .map(|g| g.result.points.len() as f32 / g.result.sample_pps.max(1) as f32)
+                                .unwrap_or(0.0);
+                            match inner.burn.start_burn_planned(pass_secs) {
+                                Ok(()) => notes.push("Burn job started (pass 1)".into()),
+                                Err(e) => {
+                                    notes.push(e.clone());
+                                    inner.last_event = Some(e);
+                                }
+                            }
+                        }
                         "start" => {
                             // T108: plan the pass here (`burn_job()` would re-lock
                             // `inner`) so an over-limit job is refused up front.
@@ -3289,11 +3570,23 @@ fn build_state_response(state: &AppState) -> StateResponse {
     };
     // Planned Burn pass time for the job estimate (T99). Taken before `inner`
     // is locked below, because `burn_job()` locks it too.
-    let burn_has_path = {
+    let gcode_pass = {
+        let inner = state.inner.lock().unwrap();
+        if inner.op_mode == OperatorMode::Burn {
+            inner.gcode.as_ref().filter(|g| g.result.preflight.runnable).map(|g| {
+                g.result.points.len() as f32 / g.result.sample_pps.max(1) as f32
+            })
+        } else {
+            None
+        }
+    };
+    let burn_has_path = gcode_pass.is_none() && {
         let inner = state.inner.lock().unwrap();
         inner.op_mode == OperatorMode::Burn && !inner.burn_polylines.is_empty()
     };
-    let burn_pass_secs = if burn_has_path {
+    let burn_pass_secs = if let Some(secs) = gcode_pass {
+        secs
+    } else if burn_has_path {
         state.burn_job().len() as f32 / pps.max(1) as f32
     } else {
         0.0
@@ -3365,6 +3658,11 @@ fn build_state_response(state: &AppState) -> StateResponse {
         safety: state.safety.config(),
         telemetry: state.safety.telemetry(),
         burn: inner.burn.snapshot_with(burn_pass_secs),
+        gcode: inner.gcode.as_ref().map(|g| {
+            let preflight = g.result.preflight.with_dimmer(state.safety.brightness_cap());
+            let summary = preflight.summary();
+            GcodeStatus { name: g.name.clone(), summary, preflight }
+        }),
         tempo: inner.tempo.snapshot(crate::live::now_ms()),
         inputs: state.inputs_snapshot(),
         cue_advance_every_beats: state.modulation.lock().unwrap().cue_advance_every_beats(),
@@ -4256,6 +4554,68 @@ mod tests {
         assert!(err.to_string().contains("simulator-only test hook"), "{err}");
     }
 
+    /// G-code is another burn source. Loading it does not arm, and a blackout
+    /// pauses the job instead of dropping the file.
+    #[test]
+    fn gcode_load_stays_disarmed_and_blackout_pauses() {
+        let state = AppState::new(false, 0);
+        let up = GcodeUpload {
+            source: "G21\nG90\nG0 X40 Y50\nM3 S400\nG1 X60 Y50 F600\n".into(),
+            dialect: crate::gcode::GcodeDialect::Grbl11,
+            s_max: Some(1000.0),
+            field_width_mm: 100.0,
+            field_height_mm: 100.0,
+            clip_to_bounds: false,
+            name: "cut.nc".into(),
+        };
+        let program = {
+            let inner = state.inner.lock().unwrap();
+            compile_program(&up, &state.safety, &inner, 1)
+        };
+        assert!(program.result.preflight.runnable, "{}", program.result.preflight.summary());
+        assert!(program.result.preflight.lit_count > 0);
+        {
+            let mut inner = state.inner.lock().unwrap();
+            inner.gcode = Some(program);
+            inner.op_mode = OperatorMode::Burn;
+            inner.burn.gate_confirmed = true;
+            inner.burn.status = BurnStatus::Running;
+            inner.burn.current_pass = 1;
+            inner.burn.started_at = Some(Instant::now());
+        }
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed, "loading must not arm");
+        state.safety.set_output_state(OutputState::LaserOn);
+        state.blackout_by(EventSource::Ui, None);
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+        let inner = state.inner.lock().unwrap();
+        assert_eq!(inner.burn.status, BurnStatus::Paused);
+        assert!(inner.gcode.as_ref().is_some_and(|g| g.result.preflight.runnable));
+        drop(inner);
+
+        // An SVG job still aborts on blackout. The pause is only for G-code.
+        let state = AppState::new(false, 0);
+        {
+            let mut inner = state.inner.lock().unwrap();
+            inner.op_mode = OperatorMode::Burn;
+            inner.burn.status = BurnStatus::Running;
+            inner.burn.started_at = Some(Instant::now());
+        }
+        state.safety.set_output_state(OutputState::LaserOn);
+        state.blackout_by(EventSource::Ui, None);
+        assert_eq!(state.inner.lock().unwrap().burn.status, BurnStatus::Aborted);
+    }
+
+    #[test]
+    fn gcode_upload_json_uses_the_dialect_names() {
+        let body = r#"{"gcode":{"source":"G21\n","dialect":"marlin_inline","s_max":255,"field_width_mm":120,"field_height_mm":80,"clip_to_bounds":true,"name":"a.nc"}}"#;
+        let req: BurnUpdate = serde_json::from_str(body).unwrap();
+        let g = req.gcode.expect("gcode payload");
+        assert_eq!(g.dialect, crate::gcode::GcodeDialect::MarlinInline);
+        assert_eq!(g.s_max, Some(255.0));
+        assert!(g.clip_to_bounds);
+        assert!((g.field_width_mm - 120.0).abs() < 1e-3);
+    }
+
     // ---------- Blind mode, Live view (Laser Live console) ----------
 
     fn lit_count(pts: &[LaserPoint]) -> usize {
@@ -4299,6 +4659,7 @@ mod tests {
             action: Some("start".into()),
             config: None,
             svg: Some(r##"<svg><rect x="0" y="0" width="5" height="5" stroke="#0000ff"/></svg>"##.into()),
+            gcode: None,
         };
         state.stage_burn_by(EventSource::Ui, &mut burn);
         assert!(burn.svg.is_none() && burn.action.is_none(), "artwork staged, start refused in Blind");

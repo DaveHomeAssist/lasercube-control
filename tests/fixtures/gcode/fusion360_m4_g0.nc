@@ -1,0 +1,10 @@
+; Fusion 360 GRBL post, M4 with G0 travel between cuts
+G90 G94 G17 G21
+M4
+S800
+G0 X30 Y40
+G1 X50 Y40 F400
+G0 X50 Y50
+G1 X30 Y50
+M5
+M30

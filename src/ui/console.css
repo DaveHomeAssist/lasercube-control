@@ -651,6 +651,22 @@ textarea { min-height: 88px; resize: vertical; font-family: var(--av-font-mono);
   font-size: 13px;
 }
 body[data-blind="on"] .forge-body { opacity: 0.4; pointer-events: none; }
+.gcode-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s2); }
+.gcode-report {
+  margin: 0;
+  max-height: 9.5rem;
+  overflow: auto;
+  padding: var(--s2);
+  border: 1px solid var(--av-line);
+  border-radius: var(--av-radius-control);
+  background: var(--av-surface-2);
+  color: var(--av-text-2);
+  font-family: var(--av-font-mono);
+  font-size: 12px;
+  line-height: 1.35;
+  white-space: pre-wrap;
+}
+.gcode-report.bad { border-color: var(--av-danger); color: var(--av-text); }
 .safety-dock {
   flex: 0 1 40%;
   min-height: 0;

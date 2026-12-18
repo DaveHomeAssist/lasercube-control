@@ -1,0 +1,11 @@
+; LaserGRBL raster shorthand
+G90
+M4 S0
+F800
+G0 X30 Y40 S0
+G1 X40 Y45 S200
+G1Y50F200
+X45
+S0
+M5
+M30
