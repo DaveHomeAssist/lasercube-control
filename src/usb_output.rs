@@ -2587,8 +2587,15 @@ mod tests {
         state.enable_multi_dac();
         live_on(&state);
         assert!(feed_until(&state, Duration::from_secs(5), || lit_samples(&mock) > 0));
+        mock.lock().unwrap().ops.clear();
         crate::pause::cli(&dir, "set", Some("DAVE"), Some("test"), false).unwrap();
         assert!(feed_until(&state, crate::server::LOCK_BLACKOUT_SPEC, || state.safety.output_state() == OutputState::Disarmed));
+        // Count from the moment the lock blackout reached the cube (the USB
+        // worker closed the shutter), not from the engine state flip: under a
+        // loaded CI runner the worker could still write one chunk it had
+        // filled before the disarm, and that chunk is not a control path.
+        // How fast the lock blacks out is t195_lock_detection_latency_*'s job.
+        wait_for_set_output_zero(&mock);
         feed_for(&state, Duration::from_millis(60));
         mock.lock().unwrap().samples.clear();
 

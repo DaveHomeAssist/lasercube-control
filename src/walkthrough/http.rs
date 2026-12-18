@@ -10,6 +10,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+/// How long one heartbeat may take before it is sent again (connect, write
+/// and read each). A heartbeat answers in about a millisecond on loopback.
+const HEARTBEAT_TRY: Duration = Duration::from_millis(300);
+/// Heartbeat attempts per beat; together they stay under the 1.23 s watchdog.
+const HEARTBEAT_TRIES: usize = 3;
+
 #[derive(Clone)]
 pub struct Api {
     port: u16,
@@ -32,10 +38,14 @@ impl Api {
     }
 
     fn request(&self, method: &str, path: &str, body: Option<&Value>) -> Result<(u16, String), String> {
+        self.request_within(method, path, body, Duration::from_secs(3))
+    }
+
+    fn request_within(&self, method: &str, path: &str, body: Option<&Value>, limit: Duration) -> Result<(u16, String), String> {
         let addr = SocketAddr::from(([127, 0, 0, 1], self.port));
-        let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(3)).map_err(|e| format!("{method} {path}: {e}"))?;
-        s.set_read_timeout(Some(Duration::from_secs(3))).ok();
-        s.set_write_timeout(Some(Duration::from_secs(3))).ok();
+        let mut s = TcpStream::connect_timeout(&addr, limit).map_err(|e| format!("{method} {path}: {e}"))?;
+        s.set_read_timeout(Some(limit)).ok();
+        s.set_write_timeout(Some(limit)).ok();
         let host = format!("127.0.0.1:{}", self.port);
         let payload = body.map(|b| b.to_string()).unwrap_or_default();
         let mut req = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n");
@@ -86,9 +96,28 @@ impl Api {
         serde_json::from_str(&text).map_err(|e| format!("GET {path}: {e}"))
     }
 
+    /// One UI heartbeat. A heartbeat that does not get through within
+    /// [`HEARTBEAT_TRY`] is sent again at once, on a new connection, up to
+    /// [`HEARTBEAT_TRIES`] times. With the old 3 s limit one stuck connection
+    /// on a loaded machine held the runner past the engine's 1.23 s watchdog
+    /// while the runner itself was fine (macOS CI, 2026-12-18), and the run
+    /// stopped. This changes nothing about the watchdog: the runner's own
+    /// thread still has to be alive to send, and a runner that stops sending
+    /// still disarms the engine on time.
     pub fn heartbeat(&self) {
-        self.last_heartbeat_ms.store(unix_ms(), Ordering::SeqCst);
-        let _ = self.request("POST", "/api/heartbeat", Some(&Value::Object(Default::default())));
+        // `last_heartbeat_ms` is when the try that got an answer was sent; if
+        // none did, it stays at the first try, as it always has. The watchdog
+        // test measures its trip from this value.
+        let body = Value::Object(Default::default());
+        let first = unix_ms();
+        self.last_heartbeat_ms.store(first, Ordering::SeqCst);
+        for attempt in 0..HEARTBEAT_TRIES {
+            let sent = if attempt == 0 { first } else { unix_ms() };
+            if matches!(self.request_within("POST", "/api/heartbeat", Some(&body), HEARTBEAT_TRY), Ok((200, _))) {
+                self.last_heartbeat_ms.store(sent, Ordering::SeqCst);
+                return;
+            }
+        }
     }
 
     /// Blackout never needs headers (the server exempts it) and never fails loudly.

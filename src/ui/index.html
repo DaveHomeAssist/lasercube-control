@@ -430,19 +430,28 @@ async function post(url, body) {
 // T51: config POSTs go out one at a time, in edit order, so a stale edit (e.g.
 // a field's change-on-blur when Reset Geometry is clicked) can never land at the
 // engine after a newer one. A queued body that a newer edit replaced is skipped.
-let configChain = Promise.resolve();
-let configTicket = 0;
-let configPending = 0; // config POSTs queued or in flight; state polls wait for them
+// Each route that takes slider edits gets its own queue (safety config, Forge
+// job settings, clip rate): three quick slider moves used to go out as three
+// parallel POSTs, and when the oldest reached the engine last it undid the
+// newer ones (a Forge job limit raised to 120 s snapped back to 60 s).
+let configPending = 0; // edit POSTs queued or in flight; state polls wait for them
 let configDone = 0;    // bumps when one finishes, so a poll that overlapped it is dropped
-function postConfigInOrder(body) {
-  const ticket = ++configTicket;
-  configPending++;
-  const run = configChain
-    .then(() => (ticket === configTicket ? post('/api/config', body) : null))
-    .finally(() => { configPending--; configDone++; });
-  configChain = run.catch(() => {});
-  return run;
+function orderedPoster(url) {
+  let chain = Promise.resolve();
+  let ticket = 0;
+  return (body) => {
+    const mine = ++ticket;
+    configPending++;
+    const run = chain
+      .then(() => (mine === ticket ? post(url, body) : null))
+      .finally(() => { configPending--; configDone++; });
+    chain = run.catch(() => {});
+    return run;
+  };
 }
+const postConfigInOrder = orderedPoster('/api/config');
+const postBurnConfigInOrder = orderedPoster('/api/burn');
+const postClipRateInOrder = orderedPoster('/api/clip');
 
 async function pushSafety() {
   if (!state) return;
@@ -862,8 +871,8 @@ async function pushBurnConfig() {
   document.getElementById('burnPassesVal').textContent = cfg.passes;
   document.getElementById('burnCoolVal').textContent = cfg.cooldown_secs.toFixed(1);
   document.getElementById('burnMaxJobVal').textContent = cfg.max_job_secs;
-  const next = await post('/api/burn', { config: cfg });
-  if (mySeq !== editSeq) return;
+  const next = await postBurnConfigInOrder({ config: cfg });
+  if (!next || mySeq !== editSeq) return;
   state = next; render();
 }
 ['burnSpd', 'burnPasses', 'burnCool', 'burnMaxJob'].forEach(id => {
@@ -972,8 +981,8 @@ document.getElementById('clipFps').addEventListener('input', async () => {
   document.getElementById('clipFpsVal').textContent = fps;
   const num = document.getElementById('clipFpsNum');
   if (num && document.activeElement !== num) num.value = String(fps);
-  const next = await post('/api/clip', { action: 'fps', fps });
-  if (mySeq !== editSeq) return;
+  const next = await postClipRateInOrder({ action: 'fps', fps });
+  if (!next || mySeq !== editSeq) return;
   state = next; render();
 });
 document.getElementById('clipFpsNum').addEventListener('change', () => {
