@@ -1,4 +1,5 @@
 pub mod audio;
+pub mod blind;
 pub mod burn;
 pub mod cam;
 pub mod clip;

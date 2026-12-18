@@ -1,5 +1,6 @@
 //! Local HTTP operator API, UDP OSC receiver, safety watchdog, and 60 Hz frame feeder (v1).
 
+use crate::blind::{BlindSnapshot, BlindStage};
 use crate::burn::{BeamSpectrum, BurnConfig, BurnController, BurnSnapshot, BurnStatus};
 use crate::clip::{load_clip, sanitize_fps, Clip, ClipFile, ClipSnapshot};
 use crate::cues::{default_cue_pads, CuePad};
@@ -72,6 +73,10 @@ pub const LOCK_BLACKOUT_SPEC: Duration = Duration::from_millis(500);
 pub const ORIGIN_LOCK_POLL: Duration = Duration::from_secs(20);
 /// The UI only needs a picture of the stream, not every point of a long burn job.
 const MAX_PREVIEW_POINTS: usize = 8_000;
+/// The Live view is drawn from the frame the feeder last sent. Older than this
+/// (no feeder running yet, as in unit tests), the view builds one itself the
+/// same way the feeder does.
+const OUTPUT_VIEW_STALE: Duration = Duration::from_millis(100);
 const DEFAULT_BURN_SVG: &str =
     r##"<svg><rect x="10" y="10" width="80" height="80" stroke="#0000ff"/><path d="M 20 50 L 80 50 M 50 20 L 50 80" stroke="#0000ff"/></svg>"##;
 
@@ -152,6 +157,8 @@ pub struct AppState {
     /// The feeder stops beating if it is stale, so a dead watchdog thread
     /// also hands the cube to the supervisor.
     watchdog_pass_ms: AtomicU64,
+    /// The frame the output path last sent (Live view source).
+    pub last_output: Mutex<Option<RecordedOutput>>,
 }
 
 struct ConfigTrail {
@@ -204,6 +211,21 @@ pub struct EngineInner {
     /// T22: the single USB DAC was moved to a Burn rate and must be put back
     /// to the Show rate once the job stops.
     pub burn_rate_applied: bool,
+    /// Blind mode: console edits staged off the live show (`None` = Blind off).
+    /// Nothing in it ever reaches the output path (see `blind.rs`).
+    pub blind: Option<BlindStage>,
+}
+
+/// The frame the output path last sent, for the Live view.
+#[derive(Clone)]
+pub struct RecordedOutput {
+    pub at: Instant,
+    pub pps: u32,
+    /// Points in the content frame (before the LASER ON gate), for telemetry.
+    pub content_len: usize,
+    /// What was handed to the DAC: empty when not LASER ON. Kept whole up to
+    /// `MAX_PREVIEW_POINTS`, sampled evenly above that (long Burn jobs).
+    pub points: Vec<LaserPoint>,
 }
 
 impl EngineInner {
@@ -283,7 +305,9 @@ impl AppState {
                 clip_started_at: now,
                 tempo: TapTempo::default(),
                 crossfade: None,
+                blind: None,
             }),
+            last_output: Mutex::new(None),
             events: Mutex::new(EventLog::new()),
             config_trail: Mutex::new(None),
             osc_feedback: Mutex::new(Vec::new()),
@@ -1265,6 +1289,229 @@ impl AppState {
         (pts, pps)
     }
 
+    /// Keep a copy of the frame the output path is sending, for the Live view.
+    pub fn record_output(&self, sent: &[LaserPoint], pps: u32, content_len: usize) {
+        let stride = sent.len().div_ceil(MAX_PREVIEW_POINTS).max(1);
+        let points: Vec<LaserPoint> = sent.iter().step_by(stride).copied().collect();
+        *self.last_output.lock().unwrap() = Some(RecordedOutput {
+            at: Instant::now(),
+            pps,
+            content_len,
+            points,
+        });
+    }
+
+    /// The frame the output path last sent, if it is recent.
+    pub fn recent_output(&self) -> Option<RecordedOutput> {
+        self.last_output
+            .lock()
+            .unwrap()
+            .as_ref()
+            .filter(|r| r.at.elapsed() <= OUTPUT_VIEW_STALE)
+            .cloned()
+    }
+
+    /// True while Blind mode is on.
+    pub fn blind_on(&self) -> bool {
+        self.inner.lock().unwrap().blind.is_some()
+    }
+
+    /// Enter Blind: copy the live show content into a staging area. The live
+    /// show and the output state are not touched.
+    pub fn blind_enter_by(&self, source: EventSource) {
+        let entered = {
+            let mut inner = self.inner.lock().unwrap();
+            if inner.blind.is_some() {
+                false
+            } else {
+                let stage = BlindStage::new(
+                    inner.cues.clone(),
+                    inner.active_cue,
+                    inner.pattern,
+                    inner.pps,
+                    inner.clip.clone(),
+                    inner.burn.config.clone(),
+                    inner.burn_polylines.clone(),
+                );
+                inner.blind = Some(stage);
+                true
+            }
+        };
+        if entered {
+            self.log_event(
+                source,
+                "blind",
+                format!(
+                    "Blind on: edits are staged, live output unchanged ({})",
+                    state_label(self.safety.output_state())
+                ),
+            );
+        }
+    }
+
+    /// Run one staged edit. `Err` when Blind is off or the edit is refused.
+    fn blind_edit<T>(&self, f: impl FnOnce(&mut BlindStage) -> Result<T, String>) -> Result<T, String> {
+        let mut inner = self.inner.lock().unwrap();
+        let stage = inner.blind.as_mut().ok_or_else(|| "Blind is off".to_string())?;
+        f(stage)
+    }
+
+    /// Leave Blind and drop every staged edit. The output state is unchanged.
+    pub fn blind_discard_by(&self, source: EventSource) {
+        let dropped = self.inner.lock().unwrap().blind.take();
+        if let Some(stage) = dropped {
+            self.log_event(
+                source,
+                "blind",
+                format!(
+                    "Blind off: {} staged edit{} discarded · output stays {}",
+                    stage.edits,
+                    if stage.edits == 1 { "" } else { "s" },
+                    state_label(self.safety.output_state())
+                ),
+            );
+        }
+    }
+
+    /// Leave Blind and make the staged content the live show.
+    ///
+    /// Never arms: the output state is not touched, so a DISARMED or ARMED
+    /// cube stays dark and LASER ON still needs the two-step arm. New Forge
+    /// artwork stops a job in progress, as a live artwork change does.
+    pub fn blind_apply_by(&self, source: EventSource) {
+        let mut notes: Vec<String> = Vec::new();
+        let applied = {
+            let mut inner = self.inner.lock().unwrap();
+            let Some(stage) = inner.blind.take() else {
+                return;
+            };
+            let crate::blind::BlindStage {
+                cues,
+                active_cue,
+                pattern,
+                pps,
+                clip,
+                burn_config,
+                burn_polylines,
+                burn_config_staged,
+                svg_staged,
+                clip_staged,
+                edits,
+            } = stage;
+            inner.cues = cues;
+            inner.crossfade = None;
+            let restart_clip = clip_staged || (pattern == PatternKind::Clip && inner.pattern != PatternKind::Clip);
+            if clip_staged {
+                inner.clip = clip;
+            }
+            inner.active_cue = active_cue;
+            inner.pattern = pattern;
+            if restart_clip {
+                inner.clip_started_at = Instant::now();
+            }
+            if burn_config_staged {
+                inner.burn.config = burn_config;
+            }
+            if svg_staged {
+                inner.burn_polylines = burn_polylines;
+                inner.svg_generation += 1;
+                inner.burn.invalidate_framing();
+                if inner.burn.has_job() {
+                    inner.burn.reset_idle();
+                    notes.push("SVG changed: burn job stopped".to_string());
+                }
+            }
+            if pps != inner.pps {
+                inner.pps = self.usb.lock().unwrap().set_pps(pps);
+            }
+            edits
+        };
+        self.log_event(
+            source,
+            "blind",
+            format!(
+                "Blind applied: {} staged edit{} now live · output stays {}",
+                applied,
+                if applied == 1 { "" } else { "s" },
+                state_label(self.safety.output_state())
+            ),
+        );
+        for n in notes {
+            self.inner.lock().unwrap().last_event = Some(n.clone());
+            self.log_event(source, "burn", n);
+        }
+    }
+
+    /// Blind: move the pattern and scan rate out of a config update into the
+    /// staging area. The safety part of the update is left to act live.
+    fn stage_config_by(&self, source: EventSource, update: &mut ConfigUpdate) {
+        let (pattern, pps) = (update.pattern, update.pps);
+        let changed = self
+            .blind_edit(|b| {
+                let mut changed = Vec::new();
+                if let Some(p) = pattern.filter(|&p| p != b.pattern) {
+                    b.set_pattern(p);
+                    changed.push(format!("pattern {p:?}"));
+                }
+                if let Some(pps) = pps.filter(|&n| n != b.pps) {
+                    b.set_pps(pps);
+                    changed.push(format!("{pps} pps"));
+                }
+                Ok(changed)
+            });
+        let Ok(changed) = changed else { return };
+        update.pattern = None;
+        update.pps = None;
+        if !changed.is_empty() {
+            self.log_event(source, "blind", format!("Blind: {} staged (not live)", changed.join(", ")));
+        }
+    }
+
+    /// Blind: move Forge artwork and settings out of a burn update into the
+    /// staging area, and refuse the actions that would light a job.
+    fn stage_burn_by(&self, source: EventSource, req: &mut BurnUpdate) {
+        if !self.blind_on() {
+            return;
+        }
+        let mut notes = Vec::new();
+        if let Some(cfg) = req.config.take() {
+            let _ = self.blind_edit(|b| {
+                b.set_burn_config(cfg);
+                Ok(())
+            });
+            notes.push("Blind: Forge settings staged (not live)".to_string());
+        }
+        if let Some(svg) = req.svg.take() {
+            notes.push(match self.blind_edit(|b| b.set_svg(&svg)) {
+                Ok(n) => format!("Blind: SVG staged, {n} paths (not live)"),
+                Err(e) => format!("Blind: SVG rejected: {e}"),
+            });
+        }
+        if let Some(act) = req.action.as_deref() {
+            if matches!(act, "framing" | "start" | "reframe" | "resume") {
+                notes.push(format!("Blind: {act} refused. Apply or Discard Blind first"));
+                req.action = None;
+            }
+        }
+        for n in notes {
+            self.log_event(source, "blind", n);
+        }
+    }
+
+    /// The Blind preview: the staged look, never output.
+    fn blind_preview_frame(&self) -> Option<Vec<LaserPoint>> {
+        let inner = self.inner.lock().unwrap();
+        let stage = inner.blind.as_ref()?;
+        let phase = (inner.start_time.elapsed().as_secs_f32() * 0.25) % 1.0;
+        let fx_t = inner.start_time.elapsed().as_secs_f64();
+        Some(stage.preview_frame(
+            inner.op_mode == OperatorMode::Burn,
+            phase,
+            fx_t,
+            inner.clip_started_at.elapsed().as_secs_f32(),
+        ))
+    }
+
     /// Advance the burn controller by the wall time since the last tick.
     pub fn tick_burn(&self) {
         let (running, pps) = {
@@ -1384,14 +1631,12 @@ impl AppState {
             let t0 = Instant::now();
             let (pts, pps) = self.current_raw_frame();
             self.record_frame_build(t0.elapsed());
+            let content_len = pts.len();
+            let frame = if self.safety.is_laser_on() { pts } else { Vec::new() };
+            self.record_output(&frame, pps, content_len);
             if let Some(router) = self.multi_dac.lock().unwrap().as_ref() {
                 router.set_pps_all(pps);
-                let frame = if self.safety.is_laser_on() {
-                    Arc::new(pts)
-                } else {
-                    Arc::new(Vec::new())
-                };
-                router.send_frame_all(frame);
+                router.send_frame_all(Arc::new(frame));
             }
         } else if self.allow_usb {
             // Single-DAC path: completely untouched when --multi-dac is off.
@@ -1399,14 +1644,24 @@ impl AppState {
             let (pts, pps) = self.current_raw_frame();
             self.record_frame_build(t0.elapsed());
             self.apply_output_pps(pps);
+            let content_len = pts.len();
             let usb = self.usb.lock().unwrap();
             if usb.status().connected {
-                if self.safety.is_laser_on() {
-                    usb.send_frame(pts);
-                } else {
-                    usb.send_frame(vec![]);
-                }
+                let frame = if self.safety.is_laser_on() { pts } else { Vec::new() };
+                self.record_output(&frame, pps, content_len);
+                usb.send_frame(frame);
+            } else {
+                self.record_output(&[], pps, content_len);
             }
+        } else {
+            // Simulator: no DAC, but the Live view still shows what a DAC
+            // would be sent, built by the same steps as the USB path.
+            let t0 = Instant::now();
+            let (pts, pps) = self.current_raw_frame();
+            self.record_frame_build(t0.elapsed());
+            let content_len = pts.len();
+            let frame = if self.safety.is_laser_on() { pts } else { Vec::new() };
+            self.record_output(&frame, pps, content_len);
         }
 
         // 6. T165: heartbeat to the `serve --supervised` parent, last, so it
@@ -1790,7 +2045,13 @@ struct StateResponse {
     est_fps: f32,
     /// `est_fps` below [`FLICKER_WARN_HZ`]: the frame visibly flickers (T82).
     flicker_warn: bool,
+    /// Live view: what the output path sends to the DAC, post-filter. Blank
+    /// when DISARMED, ARMED or blacked out.
     preview: Vec<PreviewPoint>,
+    /// Blind mode: the staged edits (`None` when Blind is off).
+    blind: Option<BlindSnapshot>,
+    /// Blind preview: the staged look, never output (empty when Blind is off).
+    blind_preview: Vec<PreviewPoint>,
 }
 
 #[derive(Serialize)]
@@ -1806,6 +2067,20 @@ struct ConfigUpdate {
     pps: Option<u32>,
     safety: Option<SafetyConfig>,
     cue_advance_every_beats: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum BlindAction {
+    Enter,
+    Apply,
+    Discard,
+}
+
+/// `POST /api/blind`: `{"action": "enter" | "apply" | "discard"}`.
+#[derive(Deserialize)]
+struct BlindRequest {
+    action: BlindAction,
 }
 
 #[derive(Deserialize)]
@@ -2362,8 +2637,29 @@ pub(crate) fn handle_connection(
             send_json(&mut stream, &body)
         }
         ("POST", "/api/config") => {
-            if let Ok(update) = serde_json::from_slice::<ConfigUpdate>(&body) {
+            if let Ok(mut update) = serde_json::from_slice::<ConfigUpdate>(&body) {
+                // Blind: the look (pattern, scan rate) is staged; the safety
+                // settings still act on the live output.
+                state.stage_config_by(EventSource::Ui, &mut update);
                 state.apply_config_update(EventSource::Ui, update);
+            }
+            send_json(&mut stream, &build_state_response(state))
+        }
+        ("POST", "/api/show") if state.blind_on() => {
+            let e = "Show files load live: Apply or Discard Blind first";
+            state.log_event(EventSource::Ui, "show", format!("Show not loaded: {e}"));
+            let msg = serde_json::to_vec(&serde_json::json!({ "error": e })).unwrap_or_default();
+            send_response(&mut stream, "409 Conflict", "application/json", &msg)
+        }
+        ("POST", "/api/blind") => {
+            match serde_json::from_slice::<BlindRequest>(&body).map(|r| r.action) {
+                Ok(BlindAction::Enter) => state.blind_enter_by(EventSource::Ui),
+                Ok(BlindAction::Apply) => state.blind_apply_by(EventSource::Ui),
+                Ok(BlindAction::Discard) => state.blind_discard_by(EventSource::Ui),
+                Err(e) => {
+                    let msg = serde_json::to_vec(&serde_json::json!({ "error": format!("blind: {e}") })).unwrap_or_default();
+                    return send_response(&mut stream, "400 Bad Request", "application/json", &msg);
+                }
             }
             send_json(&mut stream, &build_state_response(state))
         }
@@ -2383,14 +2679,36 @@ pub(crate) fn handle_connection(
         }
         ("POST", "/api/cue") => {
             if let Ok(req) = serde_json::from_slice::<CueTrigger>(&body) {
-                state.trigger_cue_with_fade(EventSource::Ui, req.id, req.fade_ms);
+                if state.blind_on() {
+                    let msg = match state.blind_edit(|b| b.trigger_cue(req.id)) {
+                        Ok(label) => format!("Blind: Cue {}: {label} staged (not live)", req.id),
+                        Err(e) => format!("Blind: Cue {} not staged: {e}", req.id),
+                    };
+                    state.log_event(EventSource::Ui, "blind", msg);
+                } else {
+                    state.trigger_cue_with_fade(EventSource::Ui, req.id, req.fade_ms);
+                }
             }
             send_json(&mut stream, &build_state_response(state))
         }
         ("POST", "/api/cue_effects") => {
             let result = serde_json::from_slice::<CueEffectsUpdate>(&body)
                 .map_err(|e| format!("cue effects: {e}"))
-                .and_then(|req| state.set_cue_effects(EventSource::Ui, req.id, req.effects));
+                .and_then(|req| {
+                    if state.blind_on() {
+                        let effects = crate::effects::sanitize_stack(req.effects)?;
+                        let summary = crate::effects::summary(&effects);
+                        let label = state.blind_edit(|b| b.set_cue_effects(req.id, effects))?;
+                        state.log_event(
+                            EventSource::Ui,
+                            "blind",
+                            format!("Blind: Cue {}: {label} effects {summary} staged (not live)", req.id),
+                        );
+                        Ok(())
+                    } else {
+                        state.set_cue_effects(EventSource::Ui, req.id, req.effects)
+                    }
+                });
             match result {
                 Ok(()) => send_json(&mut stream, &build_state_response(state)),
                 Err(e) => {
@@ -2402,7 +2720,15 @@ pub(crate) fn handle_connection(
         }
         ("POST", "/api/clip") => {
             if let Ok(req) = serde_json::from_slice::<ClipRequest>(&body) {
-                state.clip_request(EventSource::Ui, req);
+                if state.blind_on() {
+                    let msg = match state.blind_edit(|b| b.clip_action(&req.action, req.files, req.fps)) {
+                        Ok(m) => format!("Blind: {m} (not live)"),
+                        Err(e) => format!("Blind: clip not staged: {e}"),
+                    };
+                    state.log_event(EventSource::Ui, "blind", msg);
+                } else {
+                    state.clip_request(EventSource::Ui, req);
+                }
             }
             send_json(&mut stream, &build_state_response(state))
         }
@@ -2465,7 +2791,10 @@ pub(crate) fn handle_connection(
             send_json(&mut stream, &build_state_response(state))
         }
         ("POST", "/api/burn") => {
-            if let Ok(req) = serde_json::from_slice::<BurnUpdate>(&body) {
+            if let Ok(mut req) = serde_json::from_slice::<BurnUpdate>(&body) {
+                // Blind: artwork and settings are staged; a job cannot start
+                // from Blind. Stop, pause and the gate still act live.
+                state.stage_burn_by(EventSource::Ui, &mut req);
                 let mut notes: Vec<String> = Vec::new();
                 let mut inner = state.inner.lock().unwrap();
                 if let Some(g) = req.gate_confirmed {
@@ -2847,16 +3176,31 @@ pub fn frame_rate_hz(pps: u32, points: usize) -> f32 {
 }
 
 fn build_state_response(state: &AppState) -> StateResponse {
-    let t0 = Instant::now();
-    let (mut raw, pps) = state.current_raw_frame();
+    // Live view: the frame the output path last sent to the DAC (empty when
+    // not LASER ON), through the same SafetyFilter the DAC session applies.
+    // With no recent feeder frame, build one by the same steps and record it.
+    let (mut raw, pps, content_len) = match state.recent_output() {
+        Some(r) => (r.points, r.pps, r.content_len),
+        None => {
+            let t0 = Instant::now();
+            let (pts, pps) = state.current_raw_frame();
+            if !state.allow_usb {
+                state.record_frame_build(t0.elapsed());
+            }
+            let content_len = pts.len();
+            let sent = if state.safety.is_laser_on() { pts } else { Vec::new() };
+            state.record_output(&sent, pps, content_len);
+            (sent, pps, content_len)
+        }
+    };
     let mut filter = SafetyFilter::new(state.safety.clone());
     filter.apply(&mut raw, pps);
-    // The simulator has no feeder output step, so time the preview build there.
-    if !state.allow_usb {
-        state.record_frame_build(t0.elapsed());
+    // A blackout since that frame was sent: the Live view goes dark at once.
+    if !state.safety.is_laser_on() {
+        raw.clear();
     }
 
-    let point_count = raw.len().max(1);
+    let point_count = content_len.max(1);
     let est_fps = frame_rate_hz(pps, point_count);
     // One short lock: a guard taken inside the struct literal below would live
     // to the end of it, and a second lock there would deadlock.
@@ -2876,25 +3220,8 @@ fn build_state_response(state: &AppState) -> StateResponse {
         0.0
     };
 
-    let stride = raw.len().div_ceil(MAX_PREVIEW_POINTS).max(1);
-    let preview = raw
-        .iter()
-        .step_by(stride)
-        .map(|p| {
-            let lit = is_lit(p);
-            let dim = |c: u16| -> u8 {
-                (((c as u32 * p.intensity as u32) / 65535) * 255 / 65535) as u8
-            };
-            PreviewPoint {
-                x: p.x,
-                y: p.y,
-                r: if lit { dim(p.r) } else { 0 },
-                g: if lit { dim(p.g) } else { 0 },
-                b: if lit { dim(p.b) } else { 0 },
-                lit,
-            }
-        })
-        .collect();
+    let preview = preview_points(&raw);
+    let blind_preview = state.blind_preview_frame().map(|f| preview_points(&f)).unwrap_or_default();
 
     let usb = state.usb.lock().unwrap().status();
     let osc_feedback = state.osc_feedback.lock().unwrap().clone();
@@ -2903,6 +3230,8 @@ fn build_state_response(state: &AppState) -> StateResponse {
     let out_state = state.safety.output_state();
 
     StateResponse {
+        blind: inner.blind.as_ref().map(|b| b.snapshot()),
+        blind_preview,
         mode: if state.allow_usb && usb.connected {
             "usb-live"
         } else if state.allow_usb {
@@ -2976,6 +3305,27 @@ fn build_state_response(state: &AppState) -> StateResponse {
         flicker_warn: est_fps < FLICKER_WARN_HZ,
         preview,
     }
+}
+
+/// Display points for a preview, at most `MAX_PREVIEW_POINTS`.
+fn preview_points(frame: &[LaserPoint]) -> Vec<PreviewPoint> {
+    let stride = frame.len().div_ceil(MAX_PREVIEW_POINTS).max(1);
+    frame
+        .iter()
+        .step_by(stride)
+        .map(|p| {
+            let lit = is_lit(p);
+            let dim = |c: u16| -> u8 { (((c as u32 * p.intensity as u32) / 65535) * 255 / 65535) as u8 };
+            PreviewPoint {
+                x: p.x,
+                y: p.y,
+                r: if lit { dim(p.r) } else { 0 },
+                g: if lit { dim(p.g) } else { 0 },
+                b: if lit { dim(p.b) } else { 0 },
+                lit,
+            }
+        })
+        .collect()
 }
 
 fn send_json<T: Serialize>(stream: &mut TcpStream, value: &T) -> std::io::Result<()> {
@@ -3823,5 +4173,188 @@ mod tests {
         let err = run_server(0, 0, true, &[], &[], None, None, None, None, false, None, true, false, None, None, child, None)
             .unwrap_err();
         assert!(err.to_string().contains("simulator-only test hook"), "{err}");
+    }
+
+    // ---------- Blind mode, Live view (Laser Live console) ----------
+
+    fn lit_count(pts: &[LaserPoint]) -> usize {
+        pts.iter().filter(|p| is_lit(p)).count()
+    }
+
+    /// A simulator engine at LASER ON with the live look set to Blank / Park,
+    /// so any lit point in the output can only come from a staged edit.
+    fn live_blank_laser_on() -> Arc<AppState> {
+        let state = AppState::new(false, 0);
+        state.trigger_cue_by(EventSource::Ui, 9); // Blank / Park
+        state.touch_heartbeat();
+        state.safety.set_output_state(OutputState::LaserOn);
+        state
+    }
+
+    #[test]
+    fn blind_edits_never_reach_the_output_frame() {
+        let state = live_blank_laser_on();
+        state.feeder_tick();
+        assert_eq!(lit_count(&state.recent_output().unwrap().points), 0, "live look is Blank");
+
+        state.blind_enter_by(EventSource::Ui);
+        // Stage a lit cue, a lit pattern, effects, a scan rate and Forge artwork.
+        state.blind_edit(|b| b.trigger_cue(1)).unwrap();
+        let mut update = ConfigUpdate {
+            pattern: Some(PatternKind::Circle),
+            pps: Some(30_000),
+            safety: None,
+            cue_advance_every_beats: None,
+        };
+        state.stage_config_by(EventSource::Ui, &mut update);
+        assert!(update.pattern.is_none() && update.pps.is_none(), "look edits leave the live update");
+        state.apply_config_update(EventSource::Ui, update);
+        state
+            .blind_edit(|b| b.set_cue_effects(2, vec![EffectLayer::Rotate { speed: 0.5 }]))
+            .unwrap();
+        let svg_gen = state.inner.lock().unwrap().svg_generation;
+        let mut burn = BurnUpdate {
+            gate_confirmed: None,
+            action: Some("start".into()),
+            config: None,
+            svg: Some(r##"<svg><rect x="0" y="0" width="5" height="5" stroke="#0000ff"/></svg>"##.into()),
+        };
+        state.stage_burn_by(EventSource::Ui, &mut burn);
+        assert!(burn.svg.is_none() && burn.action.is_none(), "artwork staged, start refused in Blind");
+
+        // The live engine is untouched...
+        {
+            let inner = state.inner.lock().unwrap();
+            assert_eq!(inner.pattern, PatternKind::Blank);
+            assert_eq!(inner.active_cue, 9);
+            assert_eq!(inner.pps, 25_000);
+            assert_eq!(inner.svg_generation, svg_gen);
+            assert!(inner.cues.iter().find(|c| c.id == 2).unwrap().effects.is_empty());
+            assert_eq!(inner.blind.as_ref().unwrap().edits, 5);
+        }
+        // ...so every frame the output path sends stays dark, in every mode.
+        for _ in 0..5 {
+            state.feeder_tick();
+            assert_eq!(lit_count(&state.recent_output().unwrap().points), 0, "a staged edit reached the DAC");
+            assert_eq!(lit_count(&state.current_raw_frame().0), 0);
+        }
+        let st = build_state_response(&state);
+        assert!(st.preview.iter().all(|p| !p.lit), "Live view shows the live (Blank) look");
+        assert!(st.blind_preview.iter().any(|p| p.lit), "Blind preview shows the staged cue");
+        assert_eq!(st.blind.as_ref().unwrap().active_cue, 1);
+
+        // Forge: staged artwork draws in the Blind preview, never in the output.
+        state.inner.lock().unwrap().op_mode = OperatorMode::Burn;
+        state.feeder_tick();
+        assert_eq!(lit_count(&state.recent_output().unwrap().points), 0);
+        assert!(build_state_response(&state).blind_preview.iter().any(|p| p.lit));
+
+        // Discard drops it all: the live look never changed.
+        state.blind_discard_by(EventSource::Ui);
+        assert!(!state.blind_on());
+        assert_eq!(state.inner.lock().unwrap().pattern, PatternKind::Blank);
+    }
+
+    #[test]
+    fn leaving_blind_never_arms_the_laser() {
+        for prior in [OutputState::Disarmed, OutputState::Armed, OutputState::LaserOn] {
+            for apply in [true, false] {
+                let state = AppState::new(false, 0);
+                state.touch_heartbeat();
+                state.safety.set_output_state(prior);
+                state.blind_enter_by(EventSource::Ui);
+                assert_eq!(state.safety.output_state(), prior, "entering Blind changed the output");
+                state.blind_edit(|b| b.trigger_cue(4)).unwrap();
+                if apply {
+                    state.blind_apply_by(EventSource::Ui);
+                    assert_eq!(state.inner.lock().unwrap().pattern, PatternKind::Tunnel, "Apply makes it live");
+                } else {
+                    state.blind_discard_by(EventSource::Ui);
+                }
+                assert!(!state.blind_on());
+                assert_eq!(state.safety.output_state(), prior, "leaving Blind (apply={apply}) moved {prior:?}");
+                state.feeder_tick();
+                if prior != OutputState::LaserOn {
+                    assert_eq!(lit_count(&state.recent_output().unwrap().points), 0, "dark stays dark");
+                }
+            }
+        }
+        // A Live/Forge switch while in Blind still disarms, and keeps the stage.
+        let state = live_blank_laser_on();
+        state.blind_enter_by(EventSource::Ui);
+        state.set_operator_mode_by(EventSource::Ui, OperatorMode::Burn);
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+        assert!(state.blind_on());
+        state.blind_apply_by(EventSource::Ui);
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+    }
+
+    #[test]
+    fn live_view_is_the_frame_the_output_path_sent() {
+        let state = AppState::new(false, 0);
+        state.trigger_cue_by(EventSource::Ui, 1); // Test Grid
+        state.touch_heartbeat();
+        state.safety.set_output_state(OutputState::LaserOn);
+        state.feeder_tick();
+        let sent = state.recent_output().expect("feeder recorded its frame");
+        assert!(lit_count(&sent.points) > 0);
+        assert!(sent.points.len() <= MAX_PREVIEW_POINTS, "a show frame is kept whole");
+
+        // The view is that frame through the DAC's SafetyFilter, point for point.
+        let mut expected = sent.points.clone();
+        SafetyFilter::new(state.safety.clone()).apply(&mut expected, sent.pps);
+        let view = build_state_response(&state).preview;
+        assert_eq!(view.len(), expected.len());
+        for (v, e) in view.iter().zip(&expected) {
+            assert_eq!((v.x, v.y, v.lit), (e.x, e.y, is_lit(e)));
+        }
+
+        // Disarmed or blacked out: the output path sends nothing, the view is blank.
+        state.blackout(None);
+        assert!(build_state_response(&state).preview.is_empty(), "blank at once after blackout");
+        state.feeder_tick();
+        assert!(state.recent_output().unwrap().points.is_empty());
+        state.safety.set_output_state(OutputState::Armed);
+        state.feeder_tick();
+        assert!(state.recent_output().unwrap().points.is_empty(), "ARMED sends blanked output");
+        assert!(build_state_response(&state).preview.is_empty());
+    }
+
+    #[test]
+    fn blind_api_enters_stages_and_applies_over_http() {
+        let state = AppState::new(false, 0);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let srv_state = state.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten().take(6) {
+                let _ = handle_connection(stream, &srv_state, port, &[]);
+            }
+        });
+        let req = |path: &str, body: &str| -> (String, serde_json::Value) {
+            let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            let raw = format!(
+                "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            s.write_all(raw.as_bytes()).unwrap();
+            let mut out = String::new();
+            std::io::Read::read_to_string(&mut s, &mut out).unwrap();
+            let (head, json) = out.split_once("\r\n\r\n").unwrap();
+            (head.lines().next().unwrap_or("").to_string(), serde_json::from_str(json).unwrap())
+        };
+        let (_, st) = req("/api/blind", r#"{"action":"enter"}"#);
+        assert_eq!(st["blind"]["edits"], 0);
+        let (_, st) = req("/api/cue", r#"{"id":3}"#);
+        assert_eq!(st["active_cue"], 1, "live cue unchanged");
+        assert_eq!(st["blind"]["active_cue"], 3, "staged cue");
+        let (status, _) = req("/api/show", "{}");
+        assert!(status.contains("409"), "{status}");
+        let (status, _) = req("/api/blind", r#"{"action":"bogus"}"#);
+        assert!(status.contains("400"), "{status}");
+        let (_, st) = req("/api/blind", r#"{"action":"apply"}"#);
+        assert!(st["blind"].is_null());
+        assert_eq!(st["active_cue"], 3);
+        assert_eq!(st["output_state"], "disarmed", "Apply never arms");
     }
 }
