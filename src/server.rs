@@ -1398,70 +1398,91 @@ impl AppState {
         }
     }
 
-    /// Leave Blind and make the staged content the live show.
+    /// Leave Blind and merge the staged edits onto the live show.
     ///
-    /// Never arms: the output state is not touched, so a DISARMED or ARMED
-    /// cube stays dark and LASER ON still needs the two-step arm. New Forge
-    /// artwork stops a job in progress, as a live artwork change does.
+    /// Cue pads Blind edited are copied onto those live pads. The active cue,
+    /// pattern and scan rate are written only when Blind changed them and the
+    /// live value is still the snapshot from enter. If OSC, MIDI, DMX,
+    /// timecode or audio moved the live cue, that cue stays and the log says
+    /// so: Apply never puts the enter-time cue back over a live show that has
+    /// moved on. Never arms: the output state is not touched, so a DISARMED
+    /// or ARMED cube stays dark and LASER ON still needs the two-step arm.
+    /// New Forge artwork stops a job in progress, as a live artwork change does.
     pub fn blind_apply_by(&self, source: EventSource) {
-        let mut notes: Vec<String> = Vec::new();
+        let mut burn_notes: Vec<String> = Vec::new();
+        let mut kept_notes: Vec<String> = Vec::new();
         let applied = {
             let mut inner = self.inner.lock().unwrap();
             let Some(stage) = inner.blind.take() else {
                 return;
             };
-            let crate::blind::BlindStage {
-                cues,
-                active_cue,
-                pattern,
-                pps,
-                clip,
-                burn_config,
-                burn_polylines,
-                burn_config_staged,
-                svg_staged,
-                clip_staged,
-                edits,
-            } = stage;
-            inner.cues = cues;
-            inner.crossfade = None;
-            let restart_clip = clip_staged || (pattern == PatternKind::Clip && inner.pattern != PatternKind::Clip);
-            if clip_staged {
-                inner.clip = clip;
+            let look = stage.staged_look_for_live(inner.active_cue, inner.pattern);
+            let look_blocked = stage.live_look_blocked_staged(inner.active_cue, inner.pattern);
+            let pps_write = stage.staged_pps_for_live(inner.pps);
+            let pps_blocked = stage.live_pps_blocked_staged(inner.pps);
+            let kept_cue = inner.active_cue;
+            let kept_pps = inner.pps;
+            kept_notes.extend(stage.merge_edited_cues(&mut inner.cues));
+            if look_blocked {
+                kept_notes.push(format!(
+                    "Live cue {kept_cue} kept: it moved while Blind was on (staged cue {} not applied)",
+                    stage.active_cue
+                ));
             }
-            inner.active_cue = active_cue;
-            inner.pattern = pattern;
+            if pps_blocked {
+                kept_notes.push(format!(
+                    "Live scan rate {kept_pps} pps kept: it changed while Blind was on (staged {} pps not applied)",
+                    stage.pps
+                ));
+            }
+            // Only a look Blind edited, and that the live show has not since
+            // replaced, may cut the live cue. An in-progress external fade stays.
+            let mut restart_clip = stage.clip_staged;
+            if let Some((active_cue, pattern)) = look {
+                let switching_to_clip = pattern == PatternKind::Clip && inner.pattern != PatternKind::Clip;
+                inner.active_cue = active_cue;
+                inner.pattern = pattern;
+                inner.crossfade = None;
+                restart_clip = stage.clip_staged || switching_to_clip;
+            }
+            if stage.clip_staged {
+                inner.clip = stage.clip;
+            }
             if restart_clip {
                 inner.clip_started_at = Instant::now();
             }
-            if burn_config_staged {
-                inner.burn.config = burn_config;
+            if stage.burn_config_staged {
+                inner.burn.config = stage.burn_config;
             }
-            if svg_staged {
-                inner.burn_polylines = burn_polylines;
+            if stage.svg_staged {
+                inner.burn_polylines = stage.burn_polylines;
                 inner.svg_generation += 1;
                 inner.burn.invalidate_framing();
                 if inner.burn.has_job() {
                     inner.burn.reset_idle();
-                    notes.push("SVG changed: burn job stopped".to_string());
+                    burn_notes.push("SVG changed: burn job stopped".to_string());
                 }
             }
-            if pps != inner.pps {
+            if let Some(pps) = pps_write {
                 inner.pps = self.usb.lock().unwrap().set_pps(pps);
             }
-            edits
+            stage.edits
+        };
+        let detail = if kept_notes.is_empty() {
+            " now live".to_string()
+        } else {
+            format!(" · {}", kept_notes.join(" · "))
         };
         self.log_event(
             source,
             "blind",
             format!(
-                "Blind applied: {} staged edit{} now live · output stays {}",
-                applied,
+                "Blind applied: {applied} staged edit{}{detail} · output stays {}",
                 if applied == 1 { "" } else { "s" },
                 state_label(self.safety.output_state())
             ),
         );
-        for n in notes {
+        for n in burn_notes {
             self.inner.lock().unwrap().last_event = Some(n.clone());
             self.log_event(source, "burn", n);
         }
@@ -4422,5 +4443,141 @@ mod tests {
         assert!(st["blind"].is_null());
         assert_eq!(st["active_cue"], 3);
         assert_eq!(st["output_state"], "disarmed", "Apply never arms");
+    }
+
+    /// BLACKOUT while Blind is up disarms immediately, leaves the draft, and
+    /// never arms. The Live view follows the output state: dark while DISARMED
+    /// or ARMED, including when the feeder's last frame was a lit LASER ON frame.
+    #[test]
+    fn blackout_during_blind_disarms_at_once_and_keeps_the_draft() {
+        let state = AppState::new(false, 0);
+        state.trigger_cue_by(EventSource::Ui, 1);
+        go_live(&state);
+        state.feeder_tick();
+        assert!(build_state_response(&state).preview.iter().any(|p| p.lit), "LASER ON Live view shows the sent frame");
+
+        state.blind_enter_by(EventSource::Ui);
+        state.blind_edit(|b| b.trigger_cue(4)).unwrap();
+        let staged_edits = state.inner.lock().unwrap().blind.as_ref().unwrap().edits;
+
+        state.blackout_by(EventSource::Ui, None);
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+        assert!(state.blind_on(), "BLACKOUT leaves the Blind draft up");
+        {
+            let inner = state.inner.lock().unwrap();
+            let stage = inner.blind.as_ref().unwrap();
+            assert_eq!(stage.edits, staged_edits);
+            assert_eq!(stage.active_cue, 4);
+            assert_eq!(inner.active_cue, 1, "BLACKOUT does not touch the live cue");
+            assert_eq!(inner.pattern, PatternKind::TestGrid);
+        }
+        let view = build_state_response(&state);
+        assert!(view.preview.is_empty(), "Live view goes dark as soon as BLACKOUT lands");
+        assert!(view.blind_preview.iter().any(|p| p.lit), "Blind preview keeps the draft");
+        assert_eq!(view.output_state, OutputState::Disarmed);
+
+        // ARMED, before LASER ON: the Live view stays dark and the read does not arm.
+        state.touch_heartbeat();
+        state.safety.set_output_state(OutputState::Armed);
+        state.feeder_tick();
+        assert_eq!(state.safety.output_state(), OutputState::Armed);
+        assert!(build_state_response(&state).preview.is_empty(), "ARMED Live view stays dark");
+        let recorded = state.recent_output().unwrap();
+        assert!(recorded.points.is_empty() && !recorded.laser_on);
+
+        state.blackout_by(EventSource::Osc, None);
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+        assert_eq!(state.inner.lock().unwrap().blind.as_ref().unwrap().active_cue, 4);
+        state.feeder_tick();
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+        assert!(state.blind_on());
+    }
+
+    /// Apply merges Blind's edits and does not put an older cue back over a
+    /// live cue that OSC, DMX, MIDI, timecode or audio moved.
+    #[test]
+    fn blind_apply_does_not_revert_an_external_live_cue() {
+        // Control: a staged look still becomes live when nothing else moved it.
+        let state = AppState::new(false, 0);
+        state.blind_enter_by(EventSource::Ui);
+        state.blind_edit(|b| b.trigger_cue(4)).unwrap();
+        state.blind_apply_by(EventSource::Ui);
+        assert_eq!(state.inner.lock().unwrap().active_cue, 4);
+        assert_eq!(state.inner.lock().unwrap().pattern, PatternKind::Tunnel);
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+
+        for source in [EventSource::Osc, EventSource::Dmx, EventSource::Midi, EventSource::Timecode] {
+            let state = AppState::new(false, 0);
+            state.trigger_cue_by(EventSource::Ui, 1);
+            state.blind_enter_by(EventSource::Ui);
+            state
+                .blind_edit(|b| b.set_cue_effects(2, vec![EffectLayer::Rotate { speed: 0.5 }]))
+                .unwrap();
+            state.trigger_cue_with_fade(source, 4, 2_000);
+            assert!(state.inner.lock().unwrap().crossfade.is_some(), "{source:?} fade");
+            state.blind_apply_by(EventSource::Ui);
+            assert_eq!(state.safety.output_state(), OutputState::Disarmed, "{source:?} Apply armed");
+            assert!(!state.blind_on());
+            let inner = state.inner.lock().unwrap();
+            assert_eq!(inner.active_cue, 4, "{source:?}");
+            assert_eq!(inner.pattern, PatternKind::Tunnel, "{source:?}");
+            assert!(inner.crossfade.is_some(), "{source:?}: Apply cut a live fade it did not edit");
+            assert_eq!(inner.cues.iter().find(|c| c.id == 2).unwrap().effects.len(), 1, "{source:?}");
+            assert!(
+                inner.cues.iter().find(|c| c.id == 1).unwrap().effects.is_empty(),
+                "{source:?}: an unedited pad was replaced by the Blind snapshot"
+            );
+        }
+
+        // Audio advance writes the live cue on its own path. The staged rate
+        // still applies, because the live rate did not move.
+        let state = AppState::new(false, 0);
+        state.blind_enter_by(EventSource::Ui);
+        state.blind_edit(|b| {
+            b.set_pps(12_000);
+            Ok(())
+        })
+        .unwrap();
+        state.advance_audio_cue_at(5, 1_000);
+        state.blind_apply_by(EventSource::Ui);
+        {
+            let inner = state.inner.lock().unwrap();
+            assert_eq!(inner.active_cue, 5);
+            assert_eq!(inner.pattern, PatternKind::LiquidSheet);
+            assert_eq!(inner.pps, 12_000);
+        }
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+
+        // Both sides wrote the look and the rate: the live values win.
+        let state = AppState::new(false, 0);
+        state.trigger_cue_by(EventSource::Ui, 1);
+        state.blind_enter_by(EventSource::Ui);
+        state.blind_edit(|b| b.trigger_cue(3)).unwrap();
+        state.blind_edit(|b| {
+            b.set_pps(12_000);
+            Ok(())
+        })
+        .unwrap();
+        state.trigger_cue_by(EventSource::Osc, 6);
+        state.inner.lock().unwrap().pps = 18_000;
+        state.blind_apply_by(EventSource::Ui);
+        {
+            let inner = state.inner.lock().unwrap();
+            assert_eq!(inner.active_cue, 6, "external cue kept");
+            assert_eq!(inner.pattern, PatternKind::Polygon);
+            assert_eq!(inner.pps, 18_000, "live rate that moved is kept");
+        }
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+        let log = messages(&state);
+        assert!(
+            log.iter().any(|(_, kind, msg)| {
+                *kind == "blind"
+                    && msg.contains("Live cue 6 kept")
+                    && msg.contains("staged cue 3 not applied")
+                    && msg.contains("Live scan rate 18000 pps kept")
+                    && msg.contains("staged 12000 pps not applied")
+            }),
+            "{log:?}"
+        );
     }
 }
