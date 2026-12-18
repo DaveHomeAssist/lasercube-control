@@ -901,8 +901,18 @@ fn usb_unplug_behind_the_router_never_disturbs_the_sims_and_stays_disarmed_on_re
     cube.lock().unwrap().replug();
     let replug = Instant::now();
     connect_cube(&usb, &cube, Duration::from_millis(300)).expect("verified reconnect");
-    // A disarmed laser-dac session idles without writing (blocking FIFO), so
-    // only the sims are waited on here; the re-arm below proves the session.
+    // The session itself is up as soon as connect returns. The router's
+    // published snapshot is not: the USB worker blocks on the manager lock
+    // for the whole 300 ms open, and the sim chunks counted from `replug`
+    // include that window (about 30 at the 10 ms feeder). A single read of
+    // the snapshot here still shows the pre-reconnect status (disconnected,
+    // last error NoDevice) on a fast machine. A disarmed session also idles
+    // without writing, so the re-arm below is what proves samples flow.
+    let live = usb.lock().unwrap().status();
+    assert!(
+        live.connected && live.last_error.is_none(),
+        "verified reconnect must leave the session connected and clear of the unplug error: {live:?}"
+    );
     assert!(
         wait_until(WAIT, || sims.iter().all(|(_, l)| l.since(replug).len() >= 30)),
         "the sims should keep streaming after the replug"
@@ -914,8 +924,14 @@ fn usb_unplug_behind_the_router_never_disturbs_the_sims_and_stays_disarmed_on_re
         assert_eq!(c.lit_writes_since(replug), 0, "the replugged cube must stay dark until re-armed");
     }
     assert_eq!(usb_safety.output_state(), OutputState::Disarmed);
-    let s = usb_status();
-    assert!(s.connected && !s.armed, "replugged cube must report connected and disarmed: {s:?}");
+    assert!(
+        wait_until(WAIT, || {
+            let s = usb_status();
+            s.connected && !s.armed
+        }),
+        "replugged cube must report connected and disarmed: {:?}",
+        usb_status()
+    );
 
     // Explicit re-arm brings the cube back; the sims never notice any of it.
     let rearm = Instant::now();
