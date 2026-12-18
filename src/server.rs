@@ -310,6 +310,9 @@ impl AppState {
                 self.safety.clone(),
                 plane.clone(),
             )));
+            for helios_dac in crate::helios::discover_helios_outputs(plane.clone()) {
+                router.add_dac_with_safety(Box::new(helios_dac), self.safety.clone());
+            }
         }
         router.add_dac_with_safety(
             Box::new(crate::dac_router::SimulatorDac::new(

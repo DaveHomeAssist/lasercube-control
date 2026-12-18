@@ -16,6 +16,7 @@ use std::time::Duration;
 #[serde(rename_all = "snake_case")]
 pub enum DacOutputKind {
     LaserCubeUsb,
+    HeliosUsb,
     Simulator,
 }
 

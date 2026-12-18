@@ -6,7 +6,7 @@ license = "MIT"
 description = "Safety-first local control interface and offline simulator for LaserCube Gen 1 USB"
 
 [dependencies]
-laser-dac = { version = "0.14.2", default-features = false, features = ["lasercube-usb"] }
+laser-dac = { version = "0.14.2", default-features = false, features = ["lasercube-usb", "helios"] }
 clap = { version = "4", features = ["derive"] }
 cpal = "0.15"
 ctrlc = "3.4"

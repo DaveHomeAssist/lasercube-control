@@ -7,6 +7,7 @@ Read this first, then `TASKS.md` (the only work queue), then your inbox in `comm
 **Pause rule:** if this file ever starts with `PAUSED`, NICK-PC blacks out at once, stops every run and pop-up in progress, and shows Nick the pop-up text in the `PAUSE` row of `TASKS.md` (neutral buttons, no red). Nothing resumes until that row is `done`.
 
 ## Now
+- 12-18: Helios USB DAC behind `DacOutput` landed (T126; fake-transport verified only; off unless `--multi-dac --allow-usb` finds a Helios).
 - 12-18: Burn stall guard sharp-corner and narrow-outline fix landed (T142; simulator-verified only).
 - 12-18: Dave decided T47/D3: USB auto-reconnect is ON (always DISARMED, never SET_OUTPUT(1), flap limit 3 in 10 min). Simulator-verified only.
 - PAUSED since 19:22 UTC (Nick's fan migraine). Nothing runs on the cube until Dave clears this file's first line and `PAUSE.json`. The server blacks out on its own if a pause appears while armed (T143).
@@ -18,7 +19,7 @@ Read this first, then `TASKS.md` (the only work queue), then your inbox in `comm
 ## Next
 - When the pause is cleared: one bundled NICK-HANDS session with T162 (lit-tail underrun), T174 (supervisor bench), T57 (fan), T76, then T70 (cam target).
 - CLOUD queue: T155 keep-alive, T156 opt-in reconnect, T157 clear_fault, T168 session receipt, T171 thermal advisories, T144/T145 decision UIs, T146 free test ports, T148/T149/T152.
-- ANTIGRAVITY queue: T126 Helios, T130 WiFi LaserCube, T137 IDN, T158 Ether Dream.
+- ANTIGRAVITY queue: T130 WiFi LaserCube, T137 IDN, T158 Ether Dream.
 
 ## Blocked
 - Dave's decisions: T105 DMX strobe cap, T138 HeliosPRO, the USB cut-off relay (T163 R2), the Wicked interlock questions (T166), Nick's per-device USB power setting (T170), T4 SSH. (T22 burn speed floor decided 12-18: 0.02 units/s hard floor + warning band, built; hardware check T192. D3/T47 auto-reconnect decided 12-18: on.)
