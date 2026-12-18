@@ -7,6 +7,7 @@ Read this first, then `TASKS.md` (the only work queue), then your inbox in `comm
 **Pause rule:** if this file ever starts with `PAUSED`, NICK-PC blacks out at once, stops every run and pop-up in progress, and shows Nick the pop-up text in the `PAUSE` row of `TASKS.md` (neutral buttons, no red). Nothing resumes until that row is `done`.
 
 ## Now
+- 12-18: Burn stall guard sharp-corner and narrow-outline fix landed (T142; simulator-verified only).
 - 12-18: Dave decided T47/D3: USB auto-reconnect is ON (always DISARMED, never SET_OUTPUT(1), flap limit 3 in 10 min). Simulator-verified only.
 - PAUSED since 19:22 UTC (Nick's fan migraine). Nothing runs on the cube until Dave clears this file's first line and `PAUSE.json`. The server blacks out on its own if a pause appears while armed (T143).
 - First light 14:10 UTC; our software lit the cube down to 10% on cam. Arming: keys ON, E-stop OUT, white light flashes twice, GREEN once (again if it doesn't arm).

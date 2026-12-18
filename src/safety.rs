@@ -63,6 +63,103 @@ pub const HOTSPOT_MIN_CELLS: usize = 4;
 /// hatch fill lit at its planned speed (worst case 0.71 of the window).
 pub const HOTSPOT_BURN_SPAN: f32 = 2.0 * HOTSPOT_MIN_CELLS as f32 * HOTSPOT_CELL_RADIUS;
 
+/// Single-anchor static-beam dwell guard (Show) / path-progress stall guard (Burn, T142).
+///
+/// In Show mode (`show_guard == true`), the guard tracks a single anchor and blanks
+/// any lit run staying within `dwell_radius` for more than `max_dwell_pts` samples,
+/// keeping the anchor across blanked gaps at the same spot (T34).
+///
+/// In Burn mode (`show_guard == false`), planned slow motion around a sharp corner
+/// or narrow U-turn can stay within `dwell_radius` of an anchor for longer than
+/// `BURN_STALL_FACTOR * dwell_radius / v` even while moving at full planned speed.
+/// Burn mode therefore also tracks continuous lit arc-length (`burn_arc`) and the
+/// farthest distance reached from the anchor (`burn_max_r2`): a fresh window opens
+/// once the beam either leaves `dwell_radius` OR covers at least `dwell_radius` of
+/// path length while having moved outside one `HOTSPOT_CELL_RADIUS` cell (so
+/// single-cell jitter never resets the guard, and multi-cell oscillation is caught
+/// by `HotSpotGuard`).
+#[derive(Clone, Copy, Debug, Default)]
+struct DwellGuard {
+    anchor: Option<(f32, f32)>,
+    points: u32,
+    burn_prev_lit: Option<(f32, f32)>,
+    burn_arc: f32,
+    burn_max_r2: f32,
+}
+
+impl DwellGuard {
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    #[inline]
+    fn parked(&self, x: f32, y: f32, r2: f32) -> bool {
+        self.anchor
+            .is_some_and(|(ax, ay)| (x - ax) * (x - ax) + (y - ay) * (y - ay) <= r2)
+    }
+
+    /// Record a non-lit sample (blank, zone-clipped, or keep-out masked).
+    #[inline]
+    fn dark(&mut self, x: f32, y: f32, r2: f32, show_guard: bool) {
+        if !(show_guard && self.parked(x, y, r2)) {
+            self.reset();
+        }
+    }
+
+    /// Track one lit sample. Returns `true` if this sample must be blanked.
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    fn lit(
+        &mut self,
+        x: f32,
+        y: f32,
+        dwell_radius: f32,
+        r2: f32,
+        cell_r2: f32,
+        max_dwell_pts: u32,
+        show_guard: bool,
+    ) -> bool {
+        match self.anchor {
+            Some((ax, ay)) => {
+                let dx = x - ax;
+                let dy = y - ay;
+                let d2 = dx * dx + dy * dy;
+                let moved_on = if show_guard {
+                    d2 > r2
+                } else {
+                    self.burn_max_r2 = self.burn_max_r2.max(d2);
+                    if let Some((lx, ly)) = self.burn_prev_lit {
+                        let sx = x - lx;
+                        let sy = y - ly;
+                        self.burn_arc += (sx * sx + sy * sy).sqrt();
+                    }
+                    self.burn_prev_lit = Some((x, y));
+                    d2 > r2 || (self.burn_arc >= dwell_radius && self.burn_max_r2 > cell_r2)
+                };
+                if moved_on {
+                    self.anchor = Some((x, y));
+                    self.points = 1;
+                    self.burn_prev_lit = Some((x, y));
+                    self.burn_arc = 0.0;
+                    self.burn_max_r2 = 0.0;
+                    false
+                } else {
+                    self.points = self.points.saturating_add(1);
+                    self.points > max_dwell_pts
+                }
+            }
+            None => {
+                self.anchor = Some((x, y));
+                self.points = 1;
+                self.burn_prev_lit = Some((x, y));
+                self.burn_arc = 0.0;
+                self.burn_max_r2 = 0.0;
+                false
+            }
+        }
+    }
+}
+
 /// One dwell cell of the hot-spot guard.
 #[derive(Clone, Copy, Debug, Default)]
 struct HotCell {
@@ -1004,12 +1101,10 @@ pub struct SafetyFilter {
     /// read from `SharedSafety::brightness_cap` on every chunk.
     cfg: SafetyConfig,
     cfg_gen: u64,
-    dwell_anchor: Option<(f32, f32)>,
-    dwell_points: u32,
+    dwell: DwellGuard,
     /// Second dwell pass after path timing: a shift moves colour in time and
     /// can relight parked samples, so the final lit stream is checked again.
-    post_anchor: Option<(f32, f32)>,
-    post_points: u32,
+    post_dwell: DwellGuard,
     /// Multi-point hot-spot guard (T139) on the stage-5 stream, and its
     /// second pass after path timing (mirrors `post_anchor`). Carried across
     /// chunks; cleared with the dwell anchors.
@@ -1033,10 +1128,8 @@ impl SafetyFilter {
             shared,
             cfg,
             cfg_gen,
-            dwell_anchor: None,
-            dwell_points: 0,
-            post_anchor: None,
-            post_points: 0,
+            dwell: DwellGuard::default(),
+            post_dwell: DwellGuard::default(),
             hotspot: HotSpotGuard::default(),
             post_hotspot: HotSpotGuard::default(),
             timing_history: VecDeque::with_capacity(TIMING_HISTORY_CAP),
@@ -1080,10 +1173,8 @@ impl SafetyFilter {
             .fetch_add(points.len() as u64, Ordering::Relaxed);
 
         if !laser_on {
-            self.dwell_anchor = None;
-            self.dwell_points = 0;
-            self.post_anchor = None;
-            self.post_points = 0;
+            self.dwell.reset();
+            self.post_dwell.reset();
             self.hotspot.reset();
             self.post_hotspot.reset();
             self.timing_history.clear();
@@ -1116,6 +1207,8 @@ impl SafetyFilter {
         };
         let max_hot_pts = ((hot_ms / 1000.0) * pps.max(MIN_PPS) as f32).ceil() as u32;
         let r2 = cfg.dwell_radius * cfg.dwell_radius;
+        let cell_r = HOTSPOT_CELL_RADIUS.min(cfg.dwell_radius);
+        let cell_r2 = cell_r * cell_r;
         // Show static-beam guard (T34): in Show, a blanked point only ends a dwell
         // when the beam has actually moved off the spot. Otherwise a stalled frame
         // that flickers lit / blank on one coordinate (or is partly masked there)
@@ -1127,9 +1220,6 @@ impl SafetyFilter {
             self.hotspot.reset();
             self.post_hotspot.reset();
         }
-        let parked = |anchor: Option<(f32, f32)>, x: f32, y: f32| {
-            anchor.is_some_and(|(ax, ay)| (x - ax) * (x - ax) + (y - ay) * (y - ay) <= r2)
-        };
         // Keystone matrix computed once per chunk; `None` skips the warp.
         let warp = cfg.keystone.as_ref().and_then(Keystone::matrix);
         let mut clipped = 0u64;
@@ -1173,10 +1263,7 @@ impl SafetyFilter {
                 if track_blocked {
                     blocked[i] = true;
                 }
-                if !(show_guard && parked(self.dwell_anchor, cx, cy)) {
-                    self.dwell_anchor = None;
-                    self.dwell_points = 0;
-                }
+                self.dwell.dark(cx, cy, r2, show_guard);
                 self.hotspot.dark();
                 continue;
             }
@@ -1202,10 +1289,7 @@ impl SafetyFilter {
                 if track_blocked {
                     blocked[i] = true;
                 }
-                if !(show_guard && parked(self.dwell_anchor, p.x, p.y)) {
-                    self.dwell_anchor = None;
-                    self.dwell_points = 0;
-                }
+                self.dwell.dark(p.x, p.y, r2, show_guard);
                 self.hotspot.dark();
                 continue;
             }
@@ -1246,26 +1330,17 @@ impl SafetyFilter {
                 }
             }
 
-            // 5. Static-beam dwell guard
+            // 5. Static-beam dwell guard (Show) / path-progress stall guard (Burn, T142)
             if cfg.dwell_guard_enabled && is_lit(p) {
-                let mut blank = false;
-                match self.dwell_anchor {
-                    Some((ax, ay)) => {
-                        let dx = p.x - ax;
-                        let dy = p.y - ay;
-                        if dx * dx + dy * dy <= r2 {
-                            self.dwell_points = self.dwell_points.saturating_add(1);
-                            blank = self.dwell_points > max_dwell_pts;
-                        } else {
-                            self.dwell_anchor = Some((p.x, p.y));
-                            self.dwell_points = 1;
-                        }
-                    }
-                    None => {
-                        self.dwell_anchor = Some((p.x, p.y));
-                        self.dwell_points = 1;
-                    }
-                }
+                let mut blank = self.dwell.lit(
+                    p.x,
+                    p.y,
+                    cfg.dwell_radius,
+                    r2,
+                    cell_r2,
+                    max_dwell_pts,
+                    show_guard,
+                );
                 // 5b. Multi-point hot-spot guard (T139): a beam shared between
                 // up to 3 spots. Tracks every lit sample (blanked here or not)
                 // so the hot spot stays dark while the content stays on it.
@@ -1280,10 +1355,8 @@ impl SafetyFilter {
                     dwell_blanked += 1;
                 }
             } else {
-                if !(cfg.dwell_guard_enabled && show_guard && parked(self.dwell_anchor, p.x, p.y)) {
-                    self.dwell_anchor = None;
-                    self.dwell_points = 0;
-                }
+                self.dwell
+                    .dark(p.x, p.y, r2, cfg.dwell_guard_enabled && show_guard);
                 self.hotspot.dark();
             }
 
@@ -1312,10 +1385,8 @@ impl SafetyFilter {
             for p in points.iter_mut() {
                 *p = LaserPoint::blanked(p.x, p.y);
             }
-            self.dwell_anchor = None;
-            self.dwell_points = 0;
-            self.post_anchor = None;
-            self.post_points = 0;
+            self.dwell.reset();
+            self.post_dwell.reset();
             self.hotspot.reset();
             self.post_hotspot.reset();
             self.timing_history.clear();
@@ -1327,14 +1398,15 @@ impl SafetyFilter {
             if cfg.dwell_guard_enabled {
                 for p in points.iter_mut() {
                     if is_lit(p) {
-                        let mut blank = false;
-                        if parked(self.post_anchor, p.x, p.y) {
-                            self.post_points = self.post_points.saturating_add(1);
-                            blank = self.post_points > max_dwell_pts;
-                        } else {
-                            self.post_anchor = Some((p.x, p.y));
-                            self.post_points = 1;
-                        }
+                        let mut blank = self.post_dwell.lit(
+                            p.x,
+                            p.y,
+                            cfg.dwell_radius,
+                            r2,
+                            cell_r2,
+                            max_dwell_pts,
+                            show_guard,
+                        );
                         // A shift can also pull light onto alternating parked
                         // samples, so the hot-spot guard runs here too.
                         if self.post_hotspot.lit(p.x, p.y, max_hot_pts, !show_guard) {
@@ -1345,10 +1417,7 @@ impl SafetyFilter {
                             self.shared.dwell_blanked_points.fetch_add(1, Ordering::Relaxed);
                         }
                     } else {
-                        if !(show_guard && parked(self.post_anchor, p.x, p.y)) {
-                            self.post_anchor = None;
-                            self.post_points = 0;
-                        }
+                        self.post_dwell.dark(p.x, p.y, r2, show_guard);
                         self.post_hotspot.dark();
                     }
                 }
@@ -1356,6 +1425,7 @@ impl SafetyFilter {
         } else {
             self.timing_history.clear();
             // The post-shift pass is idle: start it fresh when timing returns.
+            self.post_dwell.reset();
             self.post_hotspot.reset();
         }
     }
@@ -1363,10 +1433,8 @@ impl SafetyFilter {
 
 impl OutputFilter for SafetyFilter {
     fn reset(&mut self, _reason: OutputResetReason) {
-        self.dwell_anchor = None;
-        self.dwell_points = 0;
-        self.post_anchor = None;
-        self.post_points = 0;
+        self.dwell.reset();
+        self.post_dwell.reset();
         self.hotspot.reset();
         self.post_hotspot.reset();
         self.timing_history.clear();
