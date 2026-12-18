@@ -1796,18 +1796,35 @@ impl AppState {
         if !self.reconnect.lock().unwrap().due(now) {
             return;
         }
-        self.safety.disarm();
         let pps = self.inner.lock().unwrap().pps;
+        // `None`: the cube is already back (reconnected by another path, such
+        // as a direct `connect` that did not cancel this timer). The fault's
+        // blackout already happened and the cube only relights by an explicit
+        // ARM -> LASER ON, so there is nothing to retry and nothing to disarm:
+        // disarming here would black out a show the operator re-armed after
+        // that reconnect. Checked under the USB lock, so no connect can land
+        // between the check and the attempt.
         let result = {
             let connector = self.usb_connector.lock().unwrap();
             let mut usb = self.usb.lock().unwrap();
             if usb.status().connected {
-                Ok(())
+                None
             } else {
-                connector(&mut usb, pps)
+                self.safety.disarm();
+                let r = connector(&mut usb, pps);
+                self.safety.disarm();
+                Some(r)
             }
         };
-        self.safety.disarm();
+        let Some(result) = result else {
+            self.reconnect.lock().unwrap().settle();
+            self.log_event(
+                EventSource::Engine,
+                "usb",
+                "USB already reconnected: auto-reconnect not needed (output unchanged)",
+            );
+            return;
+        };
         let mut policy = self.reconnect.lock().unwrap();
         policy.on_result(result.is_ok(), now);
         let msg = match &result {

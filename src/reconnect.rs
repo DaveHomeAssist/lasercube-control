@@ -81,6 +81,14 @@ impl ReconnectPolicy {
         self.flap_tripped = false;
     }
 
+    /// The session came back without this policy's help: stop the pending
+    /// retry. Unlike `cancel`, the flap history and limit stay as they are,
+    /// and unlike a successful `on_result`, it is not counted as a reconnect.
+    pub fn settle(&mut self) {
+        self.next_at_ms = None;
+        self.failures = 0;
+    }
+
     /// The flap limit stopped automatic retries until a manual Connect.
     pub fn flap_tripped(&self) -> bool {
         self.flap_tripped

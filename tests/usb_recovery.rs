@@ -1087,3 +1087,55 @@ fn p12_t156_runtime_opt_out_cancels_pending_reconnect_and_re_enables_disarmed() 
     assert_eq!(state.safety.output_state(), OutputState::Disarmed);
     assert!(!cube.lock().unwrap().output_enabled);
 }
+
+/// A reconnect timer still pending when the cube comes back by another path
+/// (a direct connect that did not cancel it) must never black out the laser
+/// the operator re-armed afterwards. It found the cube connected: it stops,
+/// sends nothing and leaves LASER ON alone. Found on macOS CI, where the
+/// 1 s base delay ran out after the test's own reconnect and re-arm.
+#[test]
+fn p13_pending_auto_reconnect_after_a_direct_reconnect_never_blacks_out_a_rearmed_laser() {
+    let cube = FakeCubeState::new_fw37_boot();
+    let state = new_test_app(cube.clone());
+    state.usb_auto_reconnect.store(true, Ordering::SeqCst);
+    *state.reconnect.lock().unwrap() = ReconnectPolicy::new(200, 400);
+    let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = attempts.clone();
+    *state.usb_connector.lock().unwrap() = Box::new(move |_usb: &mut UsbOutputManager, _pps: u32| {
+        seen.fetch_add(1, Ordering::SeqCst);
+        Err("connector must not run while the cube is connected".to_string())
+    });
+
+    connect_fake(&state, &cube, 25_000).expect("initial connect");
+    arm_and_laser_on(&state);
+    assert!(tick_until(&state, WAIT, || cube.lock().unwrap().lit_writes >= 1));
+
+    cube.lock().unwrap().simulate_unplug();
+    assert!(tick_until(&state, WAIT, || {
+        !state.usb.lock().unwrap().status().connected && state.reconnect.lock().unwrap().pending()
+    }));
+    assert_eq!(state.safety.output_state(), OutputState::Disarmed, "the unplug blacks out");
+
+    // Replug and reconnect directly (the timer stays pending), then re-arm.
+    cube.lock().unwrap().simulate_replug_fw37();
+    connect_fake(&state, &cube, 25_000).expect("direct reconnect");
+    assert!(state.reconnect.lock().unwrap().pending(), "the timer is still pending");
+    arm_and_laser_on(&state);
+    assert_eq!(state.safety.output_state(), OutputState::LaserOn);
+
+    // Run the feeder well past the timer's due time.
+    let until = Instant::now() + Duration::from_millis(600);
+    while Instant::now() < until {
+        state.touch_heartbeat();
+        state.feeder_tick();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!state.reconnect.lock().unwrap().pending(), "the timer settles once it finds the cube connected");
+    assert_eq!(attempts.load(Ordering::SeqCst), 0, "no reconnect attempt on a connected cube");
+    assert_eq!(
+        state.safety.output_state(),
+        OutputState::LaserOn,
+        "a settled reconnect timer must not black out the re-armed laser"
+    );
+    assert!(state.usb.lock().unwrap().status().connected);
+}
