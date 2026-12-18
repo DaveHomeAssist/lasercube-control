@@ -1,0 +1,38 @@
+[package]
+name = "lasercube-shell"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Laser Live: native Windows/macOS window and tray around the supervised lasercube-control engine"
+publish = false
+
+# Deliberately NOT a workspace member of the engine: the engine's Cargo.toml,
+# lockfile and crate list stay untouched (docs/plans/native-shell-plan.md, 4.2).
+[workspace]
+
+[[bin]]
+name = "lasercube-shell"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "1"
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+tao = "0.38"
+wry = { version = "0.58", default-features = false, features = ["os-webview"] }
+tray-icon = "0.28"
+rfd = { version = "0.18", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+  "Win32_Foundation",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_System_Shutdown",
+  "Win32_System_Console",
+] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

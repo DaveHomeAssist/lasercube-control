@@ -7,3 +7,4 @@ node_modules/
 
 # T195: atomic PAUSE.json writes (temp file, then rename)
 .PAUSE.json.tmp-*
+/shell/target
