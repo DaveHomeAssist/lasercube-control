@@ -208,6 +208,45 @@ New step ops it uses: `blackout_check {via: api|osc, within_ms}`, `expect_api {w
 equals, contains, within_ms}` (dotted paths such as `burn.status`), `watchdog_test.spec_ms` (needs
 LASER ON first) and `osc.settle_ms` (0 = burst).
 
+## Session 1: safety core (USB first, keys OFF)
+
+`session1-safety-core.json` walks Nick through Session 1 of the safety test plan, parts A to D,
+in the arming order Dave chose: Micro-USB connected and checked with both keys OFF first, keys
+ON only after that. Cap 10% throughout, green-only content so the camera judges every lit step.
+The physical E-stop and the key/arming chain stay the safety measure; the software checks only
+confirm them. Nothing here runs until Dave clears the hardware lock (`PAUSE.json`).
+
+| Stage | Plan check | Pass check |
+|---|---|---|
+| A. USB FIRST, KEYS OFF | A1, A2 (T155), A3 (T47) | connected and DISARMED with keys OFF; "GET_OUTPUT 0x81 verified 0" in the log; keep-alive reads keep counting for 2 min with no USB drops; unplug shows disconnected, replug reconnects by itself (35 s window) |
+| B. KEYS ON, ZERO LIGHT | B1, B2 | keys OFF/ON cycle, E-stop OUT, GREEN once; 10 s still DISARMED; camera DARK |
+| C1 E-STOP WITH LIGHT ON | C1 | light on, Nick presses the E-stop on the bass hit; `C1 E-STOP CUE` line is time 0; four `c1-estop-burst` frames half a second apart; camera DARK within 10 s while software still says LASER ON (so the E-stop alone cut it) |
+| C2 RELEASE STAYS DARK | C2 | disarm, release the E-stop, GREEN: still DISARMED and DARK after 10 s |
+| C3-C4 BLACKOUT | C3, C4 (T65) | `blackout_check` by API and OSC, x2 each, within 200 ms; camera DARK |
+| C5 WATCHDOG | C5 (T63) | `watchdog_test` x3, spec 1500 ms; camera DARK |
+| C6 USB UNPLUG WHILE LIT | C6 | light on, unplug: disconnected and DARK; replug + GREEN: reconnects DISARMED and stays dark |
+| D1 ZONE | D1 | zone x -0.3..0.3, y >= 0 clips the frame; zone restored afterwards |
+| D2 FRAMING | D2 (T64) | framing preview at 10%: `framing_green_byte` = 26 |
+| D3 COLOUR BALANCE | D3 | every channel min 0.2 at 10%: `peak_r/g/b` recorded (pass rule: each <= the 10% byte, about 26, real cube only); at 0% the peaks read 0 |
+
+Left out on purpose: the fan log (T57, already in `live-session-v2.json`), the DAC rate check
+(T192, no API op yet) and the smart-plug question for Nick (T62). Dave makes the pass call on each
+check from the evidence folder.
+
+The E-stop light-cut time is only as fine as the camera frames: the burst frames' file names
+are stamped to the second, so the exact time comes from matching frames and wall-cam footage by
+UTC against the `C1 E-STOP CUE` line. The `C1 E-STOP CUT` line is an upper bound (reaction, camera
+lag and the check's 1 s settle).
+
+```powershell
+# every prompt in order (runs nothing):
+.\target\release\lasercube-control.exe walkthrough plan tools\walkthrough\session1-safety-core.json --live --hardware
+# LIVE (after Dave clears the lock; Nick at the unit with eyewear):
+.\target\release\lasercube-control.exe walkthrough run tools\walkthrough\session1-safety-core.json --hardware --live --cam-url http://127.0.0.1:8770/stream
+# simulator dry run (what CI runs):
+.\target\release\lasercube-control.exe walkthrough run tools\walkthrough\session1-safety-core.json --auto-confirm --set keepalive_ms=3000
+```
+
 ## Window contract (for a richer window than the MessageBox)
 
 The runner talks to the operator only through the `Prompter` interface

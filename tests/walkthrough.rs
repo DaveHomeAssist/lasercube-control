@@ -637,6 +637,25 @@ fn live_session_v2_dry_run_rechecks_the_simulator_fixes() {
 }
 
 #[test]
+fn session1_safety_core_dry_run_covers_the_plan_checks() {
+    let (code, tl, res) = dry_run("session1-safety-core.json", "s1", &["--set", "keepalive_ms=1000"]);
+    assert_eq!(code, 0, "{tl}");
+    assert_eq!(res["result"], "passed");
+    let pid = tl.lines().find(|l| l.contains("server PID")).expect("server started");
+    assert!(!pid.contains("--allow-usb"), "{pid}");
+    // C1: the E-stop cue line is time 0 for the light-cut timing.
+    assert!(tl.contains("C1 E-STOP CUE"), "{tl}");
+    // C3/C4 (T65): BLACKOUT twice by API and twice by OSC.
+    assert_eq!(tl.matches("ok: BLACKOUT via api: /api/live off and dark").count(), 2, "{tl}");
+    assert_eq!(tl.matches("ok: BLACKOUT via osc: /api/live off and dark").count(), 2, "{tl}");
+    // C5 (T63): three watchdog trips against the 1.5 s spec.
+    assert_eq!(tl.matches("ok: watchdog trip ").count(), 3, "{tl}");
+    // D2 (T64): framing at 10% gives green byte 26.
+    assert!(tl.contains("record framing_green_byte = 26"), "{tl}");
+    assert!(!tl.contains("Burn job started"), "no burn pass may run: {tl}");
+}
+
+#[test]
 fn live_session_v1_needs_full_power_and_a_camera_when_live() {
     let ev = evidence("lsv1-refuse");
     let run = |extra: &[&str]| {

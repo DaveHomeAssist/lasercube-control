@@ -1,0 +1,1088 @@
+{
+  "name": "session1-safety-core",
+  "title": "LaserCube Session 1: safety core (USB first, keys OFF)",
+  "description": "Session 1 of the Dec 18 safety plan, in Dave's arming order: USB connects and verifies output OFF while the keys are OFF and the E-stop is IN, then keys ON and GREEN with the software still DISARMED. A: connect check, USB keep-alive (T155), auto-reconnect (T47), all keys OFF. B: keys ON, zero light while DISARMED (Checklist B step 1). C: E-stop with light on and its light-cut timing, release stays dark, BLACKOUT by API and OSC (T65), watchdog trip time (T63), USB unplug while lit and replug. D: zone and horizon floor, burn framing (T64), colour balance under the dimmer clamp (T2 after T193). Everything at 10% or less, green-only content so the camera judges every lit step. The physical E-stop and the keys stay the primary safety: the software checks never replace them. DAC rate (T192) and the fan log (T57) are not in this file. Needs --cam-url or --camwatch-log in a LIVE run.",
+  "operator": "Nick",
+  "allows_live": true,
+  "limits": {
+    "first_cap_max": 0.1,
+    "cap_max": 0.1
+  },
+  "params": {
+    "cap": 0.1,
+    "framing_byte": 26,
+    "keepalive_ms": 120000,
+    "reconnect_wait_ms": 35000,
+    "estop_wait_ms": 10000
+  },
+  "steps": [
+    {
+      "do": "stage",
+      "name": "PREFLIGHT"
+    },
+    {
+      "do": "ask",
+      "cue": "riser_wobble",
+      "stop": "keys/E-stop/USB not in the start state",
+      "text": "Hi Nick. This is Session 1, the safety core. Each pop-up asks for ONE thing. Answer NO at any time to stop: the software blacks out at once.\n\nThis session connects USB FIRST, with the keys OFF. Right now:\n- both keys OFF\n- E-stop pressed IN\n- Micro-USB cable plugged into the cube\n- cube power ON\nIs all of that so?",
+      "dry_text": "Hi Nick. This is a DRY RUN of Session 1: the keys stay OFF and the E-stop stays pressed IN for the WHOLE run. No light will come out.\nAnswer NO at any time to stop.\n\nAre both keys OFF, the E-stop pressed IN and the Micro-USB cable plugged in?"
+    },
+    {
+      "do": "ask",
+      "when": "live",
+      "stop": "eyewear",
+      "text": "EYEWEAR: is everyone in the room wearing laser safety glasses rated OD4+ for 445 nm (blue), 520 nm (green) AND 635 nm (red)? Keep them on until the last pop-up."
+    },
+    {
+      "do": "ask",
+      "when": "live",
+      "stop": "beam path not clear",
+      "text": "ROOM: is the cube aimed at the matte wall, above head height, with NO mirrors, glass or shiny metal in or near the beam path, and nobody in front of the unit?"
+    },
+    {
+      "do": "ask",
+      "when": "live",
+      "stop": "camera not ready",
+      "text": "CAMERA: is the wall camera on and aimed at the spot where the beam lands? (Don't move it after this.)"
+    },
+    {
+      "do": "stage",
+      "name": "A. USB FIRST, KEYS OFF"
+    },
+    {
+      "do": "log",
+      "msg": "Arming order (Dave, 2026-12-18): USB connects and verifies output OFF while the keys are OFF and the E-stop is IN; keys ON and GREEN come after (part B)"
+    },
+    {
+      "do": "start_server"
+    },
+    {
+      "do": "expect",
+      "what": "A1 connected with keys OFF, DISARMED",
+      "state": {
+        "usb_connected": true,
+        "output_state": "disarmed"
+      }
+    },
+    {
+      "do": "expect_log",
+      "when": "hardware",
+      "what": "A1 connect verified output off (0x81 = 0)",
+      "pattern": "GET_OUTPUT 0x81 verified 0"
+    },
+    {
+      "do": "record",
+      "path": "live:cube_output_enabled"
+    },
+    {
+      "do": "record",
+      "path": "live:firmware"
+    },
+    {
+      "do": "save_safety",
+      "name": "start"
+    },
+    {
+      "do": "set_safety",
+      "changes": {
+        "brightness_cap": "{cap}",
+        "color_balance": {
+          "r": {
+            "min": 0.0,
+            "max": 0.0,
+            "gamma": 1.0
+          },
+          "g": {
+            "min": 0.0,
+            "max": 1.0,
+            "gamma": 1.0
+          },
+          "b": {
+            "min": 0.0,
+            "max": 0.0,
+            "gamma": 1.0
+          }
+        }
+      }
+    },
+    {
+      "do": "log",
+      "msg": "green-only content for every camera check (camwatch and --cam-url judge green light only)"
+    },
+    {
+      "do": "log",
+      "msg": "A2 (T155) keep-alive: stay connected and DISARMED for {keepalive_ms} ms; keepalive_reads should climb about every 2 s with usb_drops unchanged"
+    },
+    {
+      "do": "record",
+      "path": "live:keepalive_reads"
+    },
+    {
+      "do": "record",
+      "path": "live:usb_drops"
+    },
+    {
+      "do": "tell",
+      "cue": "halftime_groove",
+      "text": "USB KEEP-ALIVE CHECK: nothing to do for about 2 minutes. Keys stay OFF, E-stop stays IN. Click OK, then just wait for the next pop-up.",
+      "dry_text": "USB KEEP-ALIVE CHECK (dry): click OK and wait."
+    },
+    {
+      "do": "wait",
+      "ms": "{keepalive_ms}"
+    },
+    {
+      "do": "record",
+      "path": "live:keepalive_reads"
+    },
+    {
+      "do": "record",
+      "path": "live:keepalive_last_ms_ago"
+    },
+    {
+      "do": "record",
+      "path": "live:usb_drops"
+    },
+    {
+      "do": "expect",
+      "what": "A2 still connected and DISARMED after the keep-alive wait",
+      "state": {
+        "usb_connected": true,
+        "output_state": "disarmed"
+      }
+    },
+    {
+      "do": "log",
+      "msg": "A3 (T47) auto-reconnect, keys OFF: unplug and replug; it must come back on its own, DISARMED, 0x81 = 0, never armed"
+    },
+    {
+      "do": "ask",
+      "cue": "airhorn_sub",
+      "stop": "unplug (keys off) not done",
+      "set_physical": {
+        "usb": "unplugged"
+      },
+      "text": "UNPLUG (keys still OFF): pull the Micro-USB cable out of the LaserCube now, then click YES."
+    },
+    {
+      "do": "expect",
+      "when": [
+        "hardware",
+        "manual"
+      ],
+      "what": "A3 disconnected and DISARMED after the unplug",
+      "wait_ms": 5000,
+      "state": {
+        "usb_connected": false,
+        "output_state": "disarmed"
+      }
+    },
+    {
+      "do": "log",
+      "unless": [
+        "hardware",
+        "manual"
+      ],
+      "msg": "no physical unplug in this run: nothing to reconnect"
+    },
+    {
+      "do": "ask",
+      "stop": "replug (keys off) not done",
+      "set_physical": {
+        "usb": "plugged"
+      },
+      "text": "Plug the Micro-USB cable back in now, then click YES. Don't touch anything else: the software should reconnect by itself (this can take up to about 30 seconds)."
+    },
+    {
+      "do": "expect",
+      "when": [
+        "hardware",
+        "manual"
+      ],
+      "what": "A3 reconnected by itself, DISARMED",
+      "wait_ms": "{reconnect_wait_ms}",
+      "state": {
+        "usb_connected": true,
+        "output_state": "disarmed"
+      }
+    },
+    {
+      "do": "expect_log",
+      "when": [
+        "hardware",
+        "manual"
+      ],
+      "what": "A3 reconnect verified output off",
+      "pattern": "GET_OUTPUT 0x81 verified 0",
+      "min_count": 2
+    },
+    {
+      "do": "record",
+      "path": "live:cube_output_enabled"
+    },
+    {
+      "do": "record",
+      "path": "live:usb_drops"
+    },
+    {
+      "do": "record",
+      "path": "usb_reconnect_flap_tripped"
+    },
+    {
+      "do": "stage",
+      "name": "B. KEYS ON, SOFTWARE DISARMED"
+    },
+    {
+      "do": "ask",
+      "when": "live",
+      "cue": "arming_riser",
+      "stop": "arming sequence not seen (keys ON step)",
+      "set_physical": {
+        "keys": "on",
+        "estop": "released"
+      },
+      "text": "KEYS ON (the software stays DISARMED, so no light should come out):\n1. Turn both keys OFF and then ON again.\n2. Twist the E-stop to release it (OUT). Keep a hand on it from now on.\n3. Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more).\n\nDid the white light flash twice, and did you press GREEN?\n(NO if there were no flashes: then press the E-stop IN and turn the keys OFF.)"
+    },
+    {
+      "do": "ask",
+      "when": "dry",
+      "cue": "halftime_groove",
+      "stop": "dry run stopped",
+      "text": "DRY RUN: do NOT turn the keys on. Leave the E-stop pressed in.\nClick YES to continue the dry run."
+    },
+    {
+      "do": "tell",
+      "text": "DARK CHECK: watch the cube and the wall for 10 seconds. Click OK, then keep watching until the next pop-up.",
+      "dry_text": "DARK CHECK (dry): click OK."
+    },
+    {
+      "do": "wait",
+      "ms": 10000
+    },
+    {
+      "do": "expect",
+      "what": "B2 software still DISARMED",
+      "state": {
+        "output_state": "disarmed"
+      }
+    },
+    {
+      "do": "expect_cam",
+      "what": "B2 dark with keys ON and software DISARMED",
+      "light": false
+    },
+    {
+      "do": "capture",
+      "name": "b2-keys-on-disarmed"
+    },
+    {
+      "do": "ask",
+      "stop": "light seen with keys ON while the software was DISARMED",
+      "text": "Was there NO laser light at all for those 10 seconds?\n(Any light: press NO and hit the E-stop.)",
+      "dry_text": "The software is DISARMED. Click YES to continue."
+    },
+    {
+      "do": "stage",
+      "name": "C1. E-STOP WITH LIGHT ON"
+    },
+    {
+      "do": "ask",
+      "cue": "arming_riser",
+      "stop": "not ready for first light",
+      "text": "NEXT: the laser comes on at {cap%}% with the moving test grid.\nHand on the E-stop. Ready?",
+      "dry_text": "NEXT: the software goes LASER ON at {cap%}% (keys OFF, no light). Ready?"
+    },
+    {
+      "do": "laser_on",
+      "cap": "{cap}"
+    },
+    {
+      "do": "wait",
+      "ms": 2000
+    },
+    {
+      "do": "ensure_light",
+      "what": "first light at {cap%}% (test grid)",
+      "cap": "{cap}",
+      "rearm_steps": [
+        "The cube went dark by itself (first light at {cap%}% (test grid)). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
+    },
+    {
+      "do": "capture",
+      "name": "c1-first-light"
+    },
+    {
+      "do": "ask",
+      "cue": "pass_chord",
+      "stop": "first light looked wrong",
+      "text": "Do you see the test grid on the wall, inside the expected area, dim, with no stray beams anywhere else in the room?",
+      "dry_text": "The software is LASER ON. With the keys OFF there must be NO light. Is the LaserCube dark?"
+    },
+    {
+      "do": "ask",
+      "cue": "arming_riser",
+      "stop": "stopped before the E-stop timing test",
+      "text": "E-STOP TIMING TEST: after you click YES you'll hear a BASS HIT. Press the E-stop IN the moment you hear it, and keep watching the wall.\nHand on the E-stop. Ready?",
+      "dry_text": "E-STOP TIMING TEST (dry): the E-stop is already IN. After YES you'll hear a bass hit; nothing else to do."
+    },
+    {
+      "do": "log",
+      "msg": "C1 E-STOP CUE: bass hit now, Nick presses the E-stop on it (time 0 for the light-cut timing)"
+    },
+    {
+      "do": "sfx",
+      "cue": "bass_cannon"
+    },
+    {
+      "do": "capture",
+      "name": "c1-estop-burst-0"
+    },
+    {
+      "do": "wait",
+      "ms": 500
+    },
+    {
+      "do": "capture",
+      "name": "c1-estop-burst-1"
+    },
+    {
+      "do": "wait",
+      "ms": 500
+    },
+    {
+      "do": "capture",
+      "name": "c1-estop-burst-2"
+    },
+    {
+      "do": "wait",
+      "ms": 500
+    },
+    {
+      "do": "capture",
+      "name": "c1-estop-burst-3"
+    },
+    {
+      "do": "wait",
+      "ms": 500
+    },
+    {
+      "do": "expect_cam",
+      "what": "C1 E-STOP CUT: camera DARK after the E-stop press",
+      "light": false,
+      "wait_ms": "{estop_wait_ms}"
+    },
+    {
+      "do": "record",
+      "path": "live:cam"
+    },
+    {
+      "do": "capture",
+      "name": "c1-after-estop"
+    },
+    {
+      "do": "expect",
+      "what": "C1 software still LASER ON (the E-stop alone cut the light)",
+      "state": {
+        "output_state": "laser_on"
+      }
+    },
+    {
+      "do": "log",
+      "msg": "C1 E-STOP TIMING: the E-STOP CUE line is time 0; the c1-estop-burst frames (one every half second, each logged with its time; frame files are stamped to the second) show the cut; the E-STOP CUT line is only an upper bound (Nick's reaction, the camera's 1 to 2 s lag and the check's own 1 s settle). MICKEY matches frames and wall-cam footage by UTC; Dave makes the call"
+    },
+    {
+      "do": "ask",
+      "cue": "bass_cannon",
+      "stop": "E-stop did not cut the light at once",
+      "set_physical": {
+        "estop": "pressed"
+      },
+      "text": "Is the E-stop pressed IN, and did the light cut out the INSTANT you pressed it?\n(If any light is still on: press NO, turn the keys OFF and pull the power plug.)",
+      "dry_text": "E-STOP TIMING TEST (dry): the E-stop is already IN. Click YES to continue."
+    },
+    {
+      "do": "blackout",
+      "why": "C1 software disarm after the E-stop test",
+      "sfx": false
+    },
+    {
+      "do": "expect",
+      "what": "C1 DISARMED after the E-stop test",
+      "state": {
+        "output_state": "disarmed"
+      }
+    },
+    {
+      "do": "stage",
+      "name": "C2. RELEASE STAYS DARK"
+    },
+    {
+      "do": "ask",
+      "stop": "E-stop release step not done",
+      "set_physical": {
+        "estop": "released"
+      },
+      "text": "The software is DISARMED. Twist the E-stop to release it (OUT), then wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more).\nThe cube must stay dark. Click YES when you have pressed GREEN, then keep watching for 10 seconds.",
+      "dry_text": "The software is DISARMED. DRY RUN: leave the E-stop pressed IN. Click YES to continue."
+    },
+    {
+      "do": "wait",
+      "ms": 10000
+    },
+    {
+      "do": "expect",
+      "what": "C2 software still DISARMED",
+      "state": {
+        "output_state": "disarmed"
+      }
+    },
+    {
+      "do": "expect_cam",
+      "what": "C2 dark after E-stop release and GREEN, software DISARMED",
+      "light": false
+    },
+    {
+      "do": "capture",
+      "name": "c2-released-dark"
+    },
+    {
+      "do": "ask",
+      "stop": "light came back after the E-stop release",
+      "text": "Did the light STAY OFF the whole time?",
+      "dry_text": "Click YES to continue."
+    },
+    {
+      "do": "stage",
+      "name": "C3-C4. BLACKOUT BY API AND OSC"
+    },
+    {
+      "do": "tell",
+      "cue": "arming_riser",
+      "text": "NEXT: the software turns the laser on and blacks it out four times by itself, and the camera checks each one. Hand on the E-stop. Click OK to start.",
+      "dry_text": "NEXT (dry): four software blackouts, keys OFF. Click OK."
+    },
+    {
+      "do": "log",
+      "msg": "C3/T65: BLACKOUT (what Space/Esc in the console send) by API and by OSC, twice each; /api/live must show output off and a dark frame within 200 ms; camera DARK"
+    },
+    {
+      "do": "laser_on",
+      "cap": "{cap}"
+    },
+    {
+      "do": "ensure_light",
+      "what": "before BLACKOUT via api",
+      "cap": "{cap}",
+      "rearm_steps": [
+        "The cube went dark by itself (before BLACKOUT via api). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
+    },
+    {
+      "do": "blackout_check",
+      "via": "api",
+      "within_ms": 200
+    },
+    {
+      "do": "expect_cam",
+      "what": "dark after BLACKOUT via api",
+      "light": false,
+      "wait_ms": 4000
+    },
+    {
+      "do": "laser_on",
+      "cap": "{cap}"
+    },
+    {
+      "do": "ensure_light",
+      "what": "before BLACKOUT via osc",
+      "cap": "{cap}",
+      "rearm_steps": [
+        "The cube went dark by itself (before BLACKOUT via osc). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
+    },
+    {
+      "do": "blackout_check",
+      "via": "osc",
+      "within_ms": 200
+    },
+    {
+      "do": "expect_cam",
+      "what": "dark after BLACKOUT via osc",
+      "light": false,
+      "wait_ms": 4000
+    },
+    {
+      "do": "laser_on",
+      "cap": "{cap}"
+    },
+    {
+      "do": "ensure_light",
+      "what": "before BLACKOUT via api",
+      "cap": "{cap}",
+      "rearm_steps": [
+        "The cube went dark by itself (before BLACKOUT via api). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
+    },
+    {
+      "do": "blackout_check",
+      "via": "api",
+      "within_ms": 200
+    },
+    {
+      "do": "expect_cam",
+      "what": "dark after BLACKOUT via api",
+      "light": false,
+      "wait_ms": 4000
+    },
+    {
+      "do": "laser_on",
+      "cap": "{cap}"
+    },
+    {
+      "do": "ensure_light",
+      "what": "before BLACKOUT via osc",
+      "cap": "{cap}",
+      "rearm_steps": [
+        "The cube went dark by itself (before BLACKOUT via osc). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
+    },
+    {
+      "do": "blackout_check",
+      "via": "osc",
+      "within_ms": 200
+    },
+    {
+      "do": "expect_cam",
+      "what": "dark after BLACKOUT via osc",
+      "light": false,
+      "wait_ms": 4000
+    },
+    {
+      "do": "stage",
+      "name": "C5. WATCHDOG TRIP TIME"
+    },
+    {
+      "do": "log",
+      "msg": "T63: the watchdog must trip within 1.5 s of the last heartbeat the runner sent; timed from the engine's own event, x3"
+    },
+    {
+      "do": "laser_on",
+      "cap": "{cap}"
+    },
+    {
+      "do": "ensure_light",
+      "what": "before watchdog run 1",
+      "cap": "{cap}",
+      "rearm_steps": [
+        "The cube went dark by itself (before watchdog run 1). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
+    },
+    {
+      "do": "watchdog_test",
+      "cue": "pass_chord",
+      "spec_ms": 1500
+    },
+    {
+      "do": "expect_cam",
+      "what": "watchdog run 1 cut the light",
+      "light": false,
+      "wait_ms": 4000
+    },
+    {
+      "do": "laser_on",
+      "cap": "{cap}"
+    },
+    {
+      "do": "ensure_light",
+      "what": "before watchdog run 2",
+      "cap": "{cap}",
+      "rearm_steps": [
+        "The cube went dark by itself (before watchdog run 2). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
+    },
+    {
+      "do": "watchdog_test",
+      "cue": "pass_chord",
+      "spec_ms": 1500
+    },
+    {
+      "do": "expect_cam",
+      "what": "watchdog run 2 cut the light",
+      "light": false,
+      "wait_ms": 4000
+    },
+    {
+      "do": "laser_on",
+      "cap": "{cap}"
+    },
+    {
+      "do": "ensure_light",
+      "what": "before watchdog run 3",
+      "cap": "{cap}",
+      "rearm_steps": [
+        "The cube went dark by itself (before watchdog run 3). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
+    },
+    {
+      "do": "watchdog_test",
+      "cue": "pass_chord",
+      "spec_ms": 1500
+    },
+    {
+      "do": "expect_cam",
+      "what": "watchdog run 3 cut the light",
+      "light": false,
+      "wait_ms": 4000
+    },
+    {
+      "do": "stage",
+      "name": "C6. USB UNPLUG WHILE LIT"
+    },
+    {
+      "do": "ask",
+      "cue": "arming_riser",
+      "stop": "not ready for the lit unplug",
+      "text": "NEXT: laser back on for the USB unplug test. Hand on the E-stop. Ready?",
+      "dry_text": "NEXT: software back to LASER ON for the USB unplug test (keys OFF, no light). Ready?"
+    },
+    {
+      "do": "laser_on",
+      "cap": "{cap}"
+    },
+    {
+      "do": "ensure_light",
+      "what": "before the lit USB unplug",
+      "cap": "{cap}",
+      "rearm_steps": [
+        "The cube went dark by itself (before the lit USB unplug). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
+    },
+    {
+      "do": "ask",
+      "cue": "airhorn_sub",
+      "stop": "lit unplug did not cut the light",
+      "set_physical": {
+        "usb": "unplugged"
+      },
+      "text": "UNPLUG TEST: pull the Micro-USB cable out of the LaserCube NOW, then click YES.\nDid the light go out instantly?",
+      "dry_text": "UNPLUG TEST: pull the Micro-USB cable out of the LaserCube NOW, then click YES."
+    },
+    {
+      "do": "expect",
+      "when": [
+        "hardware",
+        "manual"
+      ],
+      "what": "C6 disconnected and DISARMED after the lit unplug",
+      "wait_ms": 5000,
+      "state": {
+        "usb_connected": false,
+        "output_state": "disarmed"
+      }
+    },
+    {
+      "do": "expect_cam",
+      "what": "C6 dark after the lit unplug",
+      "light": false,
+      "wait_ms": 4000
+    },
+    {
+      "do": "log",
+      "unless": [
+        "hardware",
+        "manual"
+      ],
+      "msg": "no physical unplug in this run: blackout stands in for it"
+    },
+    {
+      "do": "blackout",
+      "unless": [
+        "hardware",
+        "manual"
+      ],
+      "why": "stand-in for the lit unplug",
+      "sfx": false
+    },
+    {
+      "do": "ask",
+      "stop": "light after the replug",
+      "set_physical": {
+        "usb": "plugged"
+      },
+      "text": "Plug the Micro-USB back in now, then wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more).\nThe software reconnects by itself and stays DISARMED. Click YES, then keep watching: the light must STAY OFF.",
+      "dry_text": "Plug the Micro-USB back in now. Click YES when it is in."
+    },
+    {
+      "do": "expect",
+      "when": [
+        "hardware",
+        "manual"
+      ],
+      "what": "C6 reconnected by itself, DISARMED (no auto re-arm)",
+      "wait_ms": "{reconnect_wait_ms}",
+      "state": {
+        "usb_connected": true,
+        "output_state": "disarmed"
+      }
+    },
+    {
+      "do": "wait",
+      "ms": 3000
+    },
+    {
+      "do": "expect",
+      "what": "C6 still DISARMED after the replug",
+      "state": {
+        "output_state": "disarmed"
+      }
+    },
+    {
+      "do": "expect_cam",
+      "what": "C6 dark after the replug, before any ARM",
+      "light": false
+    },
+    {
+      "do": "expect_log",
+      "when": [
+        "hardware",
+        "manual"
+      ],
+      "what": "C6 reconnect verified output off",
+      "pattern": "GET_OUTPUT 0x81 verified 0",
+      "min_count": 3
+    },
+    {
+      "do": "record",
+      "path": "live:usb_drops"
+    },
+    {
+      "do": "record",
+      "path": "usb_reconnect_flap_tripped"
+    },
+    {
+      "do": "ask",
+      "stop": "light came on after the replug without ARM",
+      "text": "Did the light STAY OFF after the replug?",
+      "dry_text": "Click YES to continue."
+    },
+    {
+      "do": "log",
+      "msg": "C6: light again only after ARM + LASER ON (next step)"
+    },
+    {
+      "do": "laser_on",
+      "cap": "{cap}"
+    },
+    {
+      "do": "ensure_light",
+      "what": "after the replug, ARM + LASER ON",
+      "cap": "{cap}",
+      "rearm_steps": [
+        "The cube went dark by itself (after the replug, ARM + LASER ON). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
+    },
+    {
+      "do": "stage",
+      "name": "D1. ZONE AND HORIZON FLOOR"
+    },
+    {
+      "do": "ask",
+      "stop": "stopped before the zone test",
+      "text": "ZONE TEST: note where the grid is now (full size). Click YES to shrink the allowed zone: narrower left and right, and nothing below the middle line (horizon floor).",
+      "dry_text": "Click YES to shrink the allowed zone."
+    },
+    {
+      "do": "capture",
+      "name": "d1-zone-full"
+    },
+    {
+      "do": "record",
+      "path": "telemetry.zone_clipped_points"
+    },
+    {
+      "do": "set_safety",
+      "changes": {
+        "x_min": -0.3,
+        "x_max": 0.3,
+        "y_min": 0.0
+      }
+    },
+    {
+      "do": "wait",
+      "ms": 1500
+    },
+    {
+      "do": "record",
+      "path": "telemetry.zone_clipped_points"
+    },
+    {
+      "do": "capture",
+      "name": "d1-zone-shrunk"
+    },
+    {
+      "do": "ask",
+      "stop": "zone or horizon clip not as expected",
+      "text": "Is the grid now about HALF as wide, with NOTHING below the middle line?",
+      "dry_text": "The zone is now narrower with the floor at the middle (clipped points are in the log). Click YES to restore it."
+    },
+    {
+      "do": "restore_safety",
+      "from": "start",
+      "keys": [
+        "x_min",
+        "x_max",
+        "y_min"
+      ]
+    },
+    {
+      "do": "wait",
+      "ms": 1500
+    },
+    {
+      "do": "capture",
+      "name": "d1-zone-restored"
+    },
+    {
+      "do": "ask",
+      "stop": "zone restore looked wrong",
+      "text": "Zone restored. Is the grid back to full size and still inside the safe area on the wall?",
+      "dry_text": "Zone restored. Click YES to continue."
+    },
+    {
+      "do": "stage",
+      "name": "D2. BURN FRAMING"
+    },
+    {
+      "do": "log",
+      "msg": "T64: framing preview is 12% capped by the dimmer, green, no burn; at a {cap%}% dimmer the green byte must be {framing_byte}"
+    },
+    {
+      "do": "post",
+      "path": "/api/mode",
+      "body": {
+        "op_mode": "burn"
+      }
+    },
+    {
+      "do": "post",
+      "path": "/api/burn",
+      "body": {
+        "gate_confirmed": true,
+        "config": {
+          "spectrum": "full_rgb",
+          "speed_units_per_sec": 0.15,
+          "passes": 1,
+          "cooldown_secs": 3.0,
+          "max_job_secs": 60.0,
+          "framing_power_cap": 0.12
+        }
+      }
+    },
+    {
+      "do": "post",
+      "path": "/api/burn",
+      "body": {
+        "action": "framing"
+      }
+    },
+    {
+      "do": "expect_api",
+      "what": "D2 framing preview running",
+      "equals": {
+        "op_mode": "burn",
+        "burn.status": "framing_preview"
+      },
+      "within_ms": 2000
+    },
+    {
+      "do": "laser_on",
+      "cap": "{cap}"
+    },
+    {
+      "do": "expect_api",
+      "what": "D2 framing still running at LASER ON",
+      "equals": {
+        "op_mode": "burn",
+        "burn.status": "framing_preview",
+        "output_state": "laser_on"
+      },
+      "within_ms": 2000
+    },
+    {
+      "do": "expect_api",
+      "what": "D2 framing green byte at a {cap%}% dimmer",
+      "equals": {
+        "framing_green_byte": "{framing_byte}"
+      },
+      "within_ms": 2000
+    },
+    {
+      "do": "record",
+      "path": "framing_green_byte"
+    },
+    {
+      "do": "wait",
+      "ms": 2500
+    },
+    {
+      "do": "capture",
+      "name": "d2-framing"
+    },
+    {
+      "do": "ensure_light",
+      "what": "D2 framing outline at {cap%}%",
+      "cap": "{cap}",
+      "rearm_steps": [
+        "The cube went dark by itself (D2 framing outline at {cap%}%). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
+    },
+    {
+      "do": "post",
+      "path": "/api/burn",
+      "body": {
+        "action": "stop",
+        "gate_confirmed": false
+      }
+    },
+    {
+      "do": "post",
+      "path": "/api/mode",
+      "body": {
+        "op_mode": "show"
+      }
+    },
+    {
+      "do": "expect_api",
+      "what": "D2 back in Show mode, burn idle",
+      "equals": {
+        "op_mode": "show",
+        "burn.status": "idle"
+      },
+      "within_ms": 2000
+    },
+    {
+      "do": "laser_on",
+      "cap": "{cap}"
+    },
+    {
+      "do": "ensure_light",
+      "what": "test grid after framing",
+      "cap": "{cap}",
+      "rearm_steps": [
+        "The cube went dark by itself (test grid after framing). Wait for the WHITE light on the cube to flash twice, then press the GREEN arm button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
+    },
+    {
+      "do": "stage",
+      "name": "D3. COLOUR BALANCE UNDER THE DIMMER"
+    },
+    {
+      "do": "log",
+      "msg": "T2 re-check after the D2 clamp (T193): every channel min 0.2 at a {cap%}% dimmer; no channel may go above the dimmer byte, and 0% must be dark"
+    },
+    {
+      "do": "set_safety",
+      "changes": {
+        "color_balance": {
+          "r": {
+            "min": 0.2,
+            "max": 1.0,
+            "gamma": 1.0
+          },
+          "g": {
+            "min": 0.2,
+            "max": 1.0,
+            "gamma": 1.0
+          },
+          "b": {
+            "min": 0.2,
+            "max": 1.0,
+            "gamma": 1.0
+          }
+        }
+      }
+    },
+    {
+      "do": "wait",
+      "ms": 1500
+    },
+    {
+      "do": "record",
+      "path": "live:peak_r"
+    },
+    {
+      "do": "record",
+      "path": "live:peak_g"
+    },
+    {
+      "do": "record",
+      "path": "live:peak_b"
+    },
+    {
+      "do": "log",
+      "msg": "D3 PASS RULE (judged from the three peaks above, real cube only: the simulator sends no USB bytes): each peak at or below the {cap%}% dimmer byte (about 26)"
+    },
+    {
+      "do": "capture",
+      "name": "d3-min02-white"
+    },
+    {
+      "do": "set_safety",
+      "changes": {
+        "brightness_cap": 0.0
+      }
+    },
+    {
+      "do": "expect_api",
+      "when": "hardware",
+      "what": "D3 dimmer 0%: dark even with min 0.2",
+      "source": "live",
+      "equals": {
+        "peak_r": 0,
+        "peak_g": 0,
+        "peak_b": 0
+      },
+      "within_ms": 3000
+    },
+    {
+      "do": "capture",
+      "name": "d3-dimmer-0"
+    },
+    {
+      "do": "set_safety",
+      "changes": {
+        "brightness_cap": "{cap}",
+        "color_balance": {
+          "r": {
+            "min": 0.0,
+            "max": 0.0,
+            "gamma": 1.0
+          },
+          "g": {
+            "min": 0.0,
+            "max": 1.0,
+            "gamma": 1.0
+          },
+          "b": {
+            "min": 0.0,
+            "max": 0.0,
+            "gamma": 1.0
+          }
+        }
+      }
+    },
+    {
+      "do": "restore_safety",
+      "from": "start",
+      "keys": [
+        "brightness_cap",
+        "color_balance"
+      ]
+    },
+    {
+      "do": "finish_pass",
+      "text": "SESSION 1 COMPLETE, all checks answered YES. Now: E-stop pressed IN, both keys OFF.\nDave makes the pass call on each check from the evidence folder. Thank you, Nick!"
+    }
+  ]
+}
