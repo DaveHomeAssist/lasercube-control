@@ -20,7 +20,6 @@
 | `probe.rs` | Strictly read-only Interface 0 (`0x01`/`0x81`) control register probe |
 | `server.rs` + `ui/index.html` | Local HTTP API, 60 Hz frame feeder, 1500 ms UI heartbeat watchdog, and viewport-locked operator console |
 
-## Deferred to v1.5
-- Audio-reactive mode
-- Raster / hatch-fill engraving
-- Multi-unit / network (IDN / WiFiCube) routing
+## Beyond v1 (status 2026-12-18)
+- Audio input (`audio.rs`), DMX (`dmx.rs`), MIDI (`midi.rs`), timecode (`timecode.rs`) and the `DacOutput` multi-DAC layer (`dac_router.rs`) are on main behind flags; the v1.5 simulator gate passed at `2f117a3`. See `TASKS.md` for the full module list and status.
+- Still queued: raster / hatch-fill engraving (T148) and extra network/USB DACs (IDN, WiFiCube, Helios, Ether Dream).

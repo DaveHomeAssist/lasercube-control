@@ -42,8 +42,8 @@
 
 ## Open Decisions & Remaining Items
 - **Open decisions (Dave's calls, do not implement without approval):**
-  - **P1 (before shows):** Hard runtime brightness ceiling while the laser is on (OSC can currently reach 100%).
+  - **P1 (decided 2026-12-17, T21):** No runtime brightness ceiling; Dave approved all levels. The master dimmer clamps every channel (D2, T193).
   - **P2 (decided 2026-12-18):** Burn speed floor 0.02 units/s hard, SLOW warning below 0.05, Burn-only point rate so requested speeds are honoured (T22; hardware rate check T192).
   - **P2:** Identify the unknown process probing port `8766` on Nick's PC.
 - **Remaining v1 UI polish:** Editable keep-out mask rectangles + scale/offset UI controls (API/filter support is already wired and tested).
-- **Deferred to v1.5 / v2.0 (see `ROADMAP.md`):** Audio-reactive visualizer mode, raster/hatch-fill engraving, Art-Net/sACN DMX, multi-unit/network DAC routing.
+- **v1.5 / v2.0 (see `ROADMAP.md` and `TASKS.md`):** audio input (`src/audio.rs`), Art-Net/sACN DMX (`src/dmx.rs`), MIDI and timecode are on main behind flags, and the v1.5 simulator gate passed at `2f117a3`. Still open: raster engraving (T148) and the extra v2.0 DACs (Helios T126, WiFi LaserCube T130, IDN T137, Ether Dream T158).

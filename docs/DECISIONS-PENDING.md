@@ -9,7 +9,7 @@ needs. Code facts only. Record the choice in the matching TASKS.md row.
 | D1 | PAUSED while the cube is already live | (new) | Refuses new ARM / LASER ON only | 🟠 B: black out once when a pause appears |
 | D2 | Colour balance floor above the dimmer | T193 | ✅ Decided 2026-12-18: B, clamp (dimmer wins). Done | - |
 | D3 | USB auto-reconnect on or off | T47 | ✅ Decided 2026-12-18: B, on (always DISARMED, flap limit 3 in 10 min). Done | - |
-| D4 | Burn speed floor | T22 | 0.15 u/s request runs at 0.25 | 🟡 A: make the UI honest at 0.25 |
+| D4 | Burn speed floor | T22 | ✅ Decided 2026-12-18: 0.02 u/s hard floor, SLOW warning below 0.05, Burn-only point rate (`48d566d`). Done | - |
 | D5 | Move today's pause into PAUSE.json | (new) | Pause lives in the STATUS.md first line | 🟡 A: set PAUSE.json, keep STATUS line until cleared |
 | D6 | Hatch job time vs the 60 s job limit | (new) | Default hatch job (113 s) is refused at Start | 🟡 B: show the estimate before Start and offer the limit |
 
@@ -77,6 +77,8 @@ needs. Code facts only. Record the choice in the matching TASKS.md row.
 ---
 
 ## D4. Burn speed floor (T22)
+
+**Decided 2026-12-18 by Dave: 0.02 units/s hard floor, SLOW warning band 0.02 to 0.05, and a Burn-only point rate (speed / 1e-5, never above the Show rate) so requested speeds are honoured. Implemented in `48d566d`; hardware rate-change check is T192.** The text below is the snapshot taken before the decision.
 
 **Today**
 - `src/burn.rs:64` default `speed_units_per_sec: 0.15`; `src/burn.rs:77` allows 0.01 to 2.0.

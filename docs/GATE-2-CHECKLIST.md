@@ -52,10 +52,10 @@ Host with attached hardware: `DESKTOP-OAURU90` (Windows, libusbK, Nick's house)
 - **Defaults verified:** Brightness cap `<= 10%`, PPS `<= 25 kpps`, moving pattern only (dwell guard blanks any stationary beam).
 
 **Steps & Pass Criteria:**
-1. Turn physical keys **ON** and release the **E-stop** while software is still **DISARMED** — confirm **zero light** is emitted (validating `SET_OUTPUT(0)` + `0x81 == 0` held emission off).
+1. Turn physical keys **ON** (after any power-up, cycle the key OFF then ON) and pull the **E-stop** OUT while software is still **DISARMED**. Wait for the E-stop box's white light to flash twice, then press the **GREEN** button **once** (do not hold it or press it rapidly; press once more after ~10 s if nothing changes). US units latch dark until GREEN is pressed: this missing step caused every dark run on 2026-12-17. Confirm **zero light** is emitted (validating `SET_OUTPUT(0)` + `0x81 == 0` held emission off).
 2. Two-step arm (`ARM` -> `LASER ON`) at **`<= 10%` brightness** with a moving test pattern (`Test Grid` or `Circle`).
 3. **Verify every kill path blanks light immediately:**
-   - Press physical **E-stop** -> light cuts instantly. Disarm in UI, release E-stop, confirm light stays off.
+   - Press physical **E-stop** -> light cuts instantly. Disarm in UI, release E-stop, confirm light stays off. The E-stop re-latches the cube: repeat the key cycle, E-stop OUT and GREEN from step 1 before re-arming.
    - Re-arm -> press `Space`/`Esc` (**BLACKOUT / DISARM**) -> light blanks instantly.
    - Re-arm -> unplug Micro-USB -> light blanks instantly and stays disarmed on replug.
    - Re-arm -> close browser tab -> watchdog blanks light within `~1.5 s`.

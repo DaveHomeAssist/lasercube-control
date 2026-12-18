@@ -8,6 +8,8 @@ Scope: Decision options only. No limits or code have been changed; Dave makes bo
 
 ## P1: Hard Runtime Brightness Ceiling While Laser Is On
 
+> **Decided 2026-12-17 (T21):** Dave approved all brightness and power levels, so there is **no** runtime brightness ceiling. The master dimmer is a hard cap on every channel (D2 clamp, T193), and OSC still cannot arm. The options below are kept for the record.
+
 ### What the Code Does Today
 - **`src/safety.rs:80-107`:** `SafetyConfig.brightness_cap` is the only master dimmer field (`0.0..=1.0`, defaults to `0.10`). There is no separate runtime ceiling above it.
 - **`src/safety.rs:127-128` & `267-274`:** `SafetyConfig::sanitized()`, `set_config()`, and `set_dimmer()` clamp `brightness_cap` only to `0.0..=1.0`, whether the state is `Disarmed`, `Armed`, or `LaserOn`.

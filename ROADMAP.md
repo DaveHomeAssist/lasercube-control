@@ -37,7 +37,7 @@ Build a **safety-first, cross-platform Class 4 laser show and engraving controll
 - **Recommended tooling:** SSH over Tailscale to Nick's PC (key auth, tunnel keeps the localhost-only USB rule), fixed camera on a beam-path target with `camwatch` verdict in `/api/live`, and a repo `STATUS.md`/`TASKS.md`.
 - Re-run **Checklist A** on latest `main`, switch Nick's PC to the reusable runner, and rebuild the `8765` simulator with `--allow-host`.
 - Resolve open decisions (see `docs/decisions/P1-P2-options.md`):
-  - **P1 (before shows):** Hard runtime brightness ceiling while the laser is on (preventing OSC from jumping to 100%).
+  - **P1 (decided 2026-12-17, T21):** No hard runtime brightness ceiling; Dave approved all levels. The master dimmer is a hard cap on every channel (D2, T193).
   - **P2 (decided 2026-12-18, T22):** Burn speed floor 0.02 units/s hard, SLOW warning below 0.05, Burn-only point rate.
   - **P2:** Identify the unknown process probing port `8766` on Nick's PC.
 - **Gate 3 simulator acceptance re-run:** Passed on `2026-12-17` (92/92 Rust tests, 26/26 UI checks, 14/14 walkthrough window checks, 0 warnings; see `docs/verification/gate3-rerun-12-17/`). Re-run after `fix/black-samples` lands.
@@ -111,6 +111,6 @@ Multi-unit synchronized show rehearsal plus fault-isolation verification proving
 
 ## 6. Non-Negotiable Product Pillars (Every Release)
 
-1. **Immutable Safety Core:** `SET_OUTPUT(0)` + `0x81` read-back on connect and disarm, never auto-rearm, physical keys and E-stop supremacy, hard brightness ceiling, watchdog fail-safe, and strict localhost-only enforcement whenever `--allow-usb` is active.
+1. **Immutable Safety Core:** `SET_OUTPUT(0)` + `0x81` read-back on connect and disarm, never auto-rearm (USB auto-reconnect always returns DISARMED), physical keys and E-stop supremacy, master dimmer as a hard cap on every channel, watchdog fail-safe, and strict localhost-only enforcement whenever `--allow-usb` is active.
 2. **Evidence-Gated Shipping:** Every release is gated by automated unit/integration/browser tests, simulator fault-injection, and versioned hardware verification logs.
 3. **Booth-Ready UX:** Strictly viewport-locked (`100dvh`, zero page scroll), readable from 6 to 10 feet away, unmistakable color and audio state feedback, and zero buried safety controls.
