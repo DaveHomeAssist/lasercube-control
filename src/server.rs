@@ -346,6 +346,21 @@ impl AppState {
         *self.multi_dac.lock().unwrap() = Some(router);
     }
 
+    /// T156: runtime opt-out/opt-in for USB auto-reconnect (always DISARMED).
+    /// Turning it off immediately cancels any pending reconnect timer.
+    pub fn set_usb_auto_reconnect(&self, enabled: bool) {
+        self.usb_auto_reconnect.store(enabled, Ordering::SeqCst);
+        if !enabled {
+            self.reconnect.lock().unwrap().cancel();
+        }
+        let msg = if enabled {
+            "USB auto-reconnect enabled (always DISARMED)"
+        } else {
+            "USB auto-reconnect disabled for this session"
+        };
+        self.log_event(EventSource::Ui, "usb", msg);
+    }
+
     /// Record one entry in the session event log.
     pub fn log_event(&self, source: EventSource, kind: &'static str, message: impl Into<String>) {
         self.events.lock().unwrap().push(source, kind, message);
@@ -1849,6 +1864,7 @@ pub fn run_server(
     midi_port: Option<String>,
     audio_enabled: bool,
     audio_device: Option<String>,
+    usb_auto_reconnect: bool,
     multi_dac: bool,
     timecode_mode: Option<crate::timecode::TimecodeMode>,
     timecode_port: Option<String>,
@@ -1881,6 +1897,9 @@ pub fn run_server(
     *state.pause_dir.lock().unwrap() = Some(lock_root.clone());
     if allow_usb && crate::pause::is_git_checkout(&lock_root) {
         spawn_origin_lock_watcher(state.clone(), lock_root.clone());
+    }
+    if !usb_auto_reconnect {
+        state.set_usb_auto_reconnect(false);
     }
     // T165: link to the supervisor first, so a parent that dies during startup
     // (USB connect included) still gets the blackout.
@@ -2599,6 +2618,22 @@ pub(crate) fn handle_connection(
             state.log_event(EventSource::Ui, "usb", "USB disconnected");
             send_json(&mut stream, &build_state_response(state))
         }
+        ("POST", "/api/usb/auto_reconnect") => {
+            #[derive(Deserialize)]
+            struct AutoReconnectReq {
+                enabled: bool,
+            }
+            match serde_json::from_slice::<AutoReconnectReq>(&body) {
+                Ok(req) => {
+                    state.set_usb_auto_reconnect(req.enabled);
+                    send_json(&mut stream, &build_state_response(state))
+                }
+                Err(e) => {
+                    let msg = format!("Invalid JSON: {e}");
+                    send_response(&mut stream, "400 Bad Request", "text/plain; charset=utf-8", msg.as_bytes())
+                }
+            }
+        }
         ("POST", "/api/heartbeat") => {
             state.touch_heartbeat();
             let json = format!("{{\"armed\":{}}}", state.safety.is_laser_on());
@@ -3292,7 +3327,7 @@ mod tests {
     #[test]
     fn run_server_refuses_allow_host_with_allow_usb_before_binding() {
         // Fails during argument validation: no USB connect, no socket bind.
-        let err = run_server(0, 0, true, &[], &["100.123.118.113:8765".to_string()], None, None, None, None, false, None, false, None, None, Default::default(), None).unwrap_err();
+        let err = run_server(0, 0, true, &[], &["100.123.118.113:8765".to_string()], None, None, None, None, false, None, true, false, None, None, Default::default(), None).unwrap_err();
         assert!(err.to_string().contains("cannot be combined with --allow-usb"), "{err}");
     }
 
@@ -3785,7 +3820,7 @@ mod tests {
             supervised: false,
             hang_safety_loop_after: Some(Duration::from_millis(100)),
         };
-        let err = run_server(0, 0, true, &[], &[], None, None, None, None, false, None, false, None, None, child, None)
+        let err = run_server(0, 0, true, &[], &[], None, None, None, None, false, None, true, false, None, None, child, None)
             .unwrap_err();
         assert!(err.to_string().contains("simulator-only test hook"), "{err}");
     }

@@ -7,6 +7,7 @@ Read this first, then `TASKS.md` (the only work queue), then your inbox in `comm
 **Lock rule (T195):** the hardware lock is `PAUSE.json`, managed only with `lasercube-control pause set|clear|status`. With `--allow-usb` the engine refuses ARM / LASER ON while it is locked (missing or unreadable counts as locked), and blacks out within 500 ms if a lock appears while lit. A lock pushed to main reaches a running engine on its own within about 20 to 35 s. NICK-PC: when `pause status` says HARDWARE LOCKED, stop every run and pop-up and start nothing on the cube. The old `PAUSED` first line and `PAUSED` file no longer do anything.
 
 ## Now
+- 12-18: Live monitor thermal advisories (T171) and USB auto-reconnect opt-out flag/UI toggle (T156) landed (simulator-verified only).
 - 12-18: Helios USB DAC behind `DacOutput` landed (T126; fake-transport verified only; off unless `--multi-dac --allow-usb` finds a Helios).
 - 12-18: Burn stall guard sharp-corner and narrow-outline fix landed (T142; simulator-verified only).
 - 12-18: Dave decided T47/D3: USB auto-reconnect is ON (always DISARMED, never SET_OUTPUT(1), flap limit 3 in 10 min). Simulator-verified only.
@@ -18,7 +19,7 @@ Read this first, then `TASKS.md` (the only work queue), then your inbox in `comm
 
 ## Next
 - When the lock is cleared: one bundled NICK-HANDS session with T162 (lit-tail underrun), T174 (supervisor bench), T57 (fan), T76, then T70 (cam target).
-- CLOUD queue: T155 keep-alive, T156 opt-in reconnect, T157 clear_fault, T168 session receipt, T171 thermal advisories, T144/T145 decision UIs, T146 free test ports, T148/T149/T152.
+- CLOUD queue: T168 session receipt, T144/T145 decision UIs, T148/T149/T152.
 - ANTIGRAVITY queue: T130 WiFi LaserCube, T137 IDN, T158 Ether Dream.
 
 ## Blocked

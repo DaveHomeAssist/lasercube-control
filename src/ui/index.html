@@ -919,6 +919,10 @@
               <button id="btnUsbDisc">Disconnect</button>
             </div>
           </div>
+          <label class="row hint" style="justify-content:flex-start;gap:6px;cursor:pointer" title="Auto-reconnect USB after a drop (always DISARMED; flap limit 3 in 10 min)">
+            <input type="checkbox" id="usbAutoReconn">
+            <span>Auto-reconnect (DISARMED)</span>
+          </label>
         </div>
 
         <!-- T157: multi-DAC outputs (shown with --multi-dac only) -->
@@ -1411,6 +1415,10 @@ document.getElementById('clipFps').addEventListener('input', async () => {
 
 document.getElementById('btnUsbConn').onclick = async () => { state = await post('/api/usb/connect'); render(); };
 document.getElementById('btnUsbDisc').onclick = async () => { state = await post('/api/usb/disconnect'); render(); };
+document.getElementById('usbAutoReconn').onchange = async (e) => {
+  state = await post('/api/usb/auto_reconnect', { enabled: !!e.target.checked });
+  render();
+};
 
 // T157: multi-DAC rows (--multi-dac). A DAC whose hard cut failed in a
 // blackout is FAULTED and refuses ARM. Clear Fault works only while DISARMED
@@ -1906,6 +1914,8 @@ function render() {
   usbSec.style.display = s.allow_usb ? 'flex' : 'none';
   if (s.allow_usb) {
     document.getElementById('usbState').textContent = s.usb.connected ? (s.usb.device_id || 'Connected') : 'Disconnected';
+    const cb = document.getElementById('usbAutoReconn');
+    if (cb) cb.checked = !!s.usb_auto_reconnect;
   }
   renderDacs(s);
 
@@ -2074,9 +2084,12 @@ function renderLive(t) {
   el('lvVerdict').textContent = pausedReason ? pausedReason : t.verdict;
   el('lvVerdict').title = pausedReason || '';
   // T72: relatch note after a hard BLACKOUT on a USB cube (advisory, amber, blocks nothing).
+  // T171: host-side thermal advisory (advisory, amber, blocks nothing).
   const rl = !pausedReason && t.relatch_risk ? t.relatch_risk : '';
-  document.getElementById('live').classList.toggle('relatch', !!rl);
+  const th = !pausedReason && !rl && t.thermal && t.thermal.advisory ? t.thermal.advisory : '';
+  document.getElementById('live').classList.toggle('relatch', !!(rl || th));
   if (rl) { el('lvVerdict').textContent = 'Check: ' + rl; el('lvVerdict').title = rl; }
+  else if (th) { el('lvVerdict').textContent = 'Thermal: ' + th; el('lvVerdict').title = th; }
   if (wasPaused !== pausedReason && state) render(); else syncPauseArm();
   el('lvUsb').textContent = !t.usb_allowed ? 'SIM' : t.usb_connected ? 'Connected' : 'Not connected';
   el('lvOut').textContent = t.cube_output_enabled == null ? '-' : t.cube_output_enabled ? 'ON' : 'OFF';

@@ -62,6 +62,9 @@ enum Command {
         /// Optional audio input device name (or substring) when `--audio` is enabled.
         #[arg(long = "audio-device", value_name = "NAME")]
         audio_device: Option<String>,
+        /// T156: disable USB auto-reconnect for this session (overrides T47 default-on).
+        #[arg(long = "no-usb-auto-reconnect", default_value_t = false)]
+        no_usb_auto_reconnect: bool,
         /// Enable v2.0 multi-DAC routing through DacRouter (off by default).
         #[arg(long = "multi-dac", default_value_t = false)]
         multi_dac: bool,
@@ -146,6 +149,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             midi_port,
             audio,
             audio_device,
+            no_usb_auto_reconnect,
             multi_dac,
             timecode_mode,
             timecode_port,
@@ -191,6 +195,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 midi_port,
                 audio,
                 audio_device,
+                !no_usb_auto_reconnect,
                 multi_dac,
                 timecode_mode,
                 timecode_port,

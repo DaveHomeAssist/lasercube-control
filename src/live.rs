@@ -48,6 +48,79 @@ pub const V_LATCHED: &str =
     "No light on camera: press the green RESET button once (after the white light flashes twice)";
 /// Lit data must flow this long with a dark camera before `latched` is set.
 pub const LATCH_AFTER_MS: u64 = 3_000;
+/// T171 (T169): Wicked recommends no more than 4 hours of continuous use.
+/// Soft notice at 3.5 h, warning at 4.0 h (advisory only, never dims/limits).
+pub const THERMAL_NOTICE_SECS: u64 = 12_600;
+pub const THERMAL_WARN_SECS: u64 = 14_400;
+
+/// Advisory level for host-side Gen 1 thermal proxies (T171).
+#[derive(Copy, Clone, Debug, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ThermalLevel {
+    #[default]
+    Normal,
+    Notice,
+    Warning,
+}
+
+/// Host-side thermal advisories for Gen 1 USB (T171, from T169).
+/// Advisory only: never dims, blanks, or limits output.
+#[derive(Clone, Debug, Default, Serialize, PartialEq)]
+pub struct ThermalAdvisory {
+    /// Continuous emitting duration (seconds) while lit frames are flowing.
+    pub continuous_emission_secs: u64,
+    /// Cumulative brightness-weighted duty load (equivalent full-white seconds).
+    /// Heuristic proxy only — not a temperature estimate.
+    pub duty_load_secs: f64,
+    /// Advisory level (`normal`, `notice` >= 3.5 h, `warning` >= 4 h or 0x81 1->0 flip).
+    pub level: ThermalLevel,
+    /// True if `0x81` (`cube_output_enabled`) flipped 1 -> 0 while streaming lit
+    /// frames without an engine disarm (possible 40 C thermal cutoff; unverified).
+    pub unexpected_output_drop: bool,
+    /// Plain-English advisory text for `/api/live` and the UI (`None` when normal).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub advisory: Option<String>,
+    /// Continuous emission duration recorded at the last mid-show USB drop.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_drop_emission_secs: Option<u64>,
+    /// Brightness-weighted duty load recorded at the last mid-show USB drop.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_drop_duty_load_secs: Option<f64>,
+}
+
+/// Pure helper computing the T171 advisory level and operator text.
+pub fn compute_thermal_advisory(
+    continuous_secs: u64,
+    unexpected_output_drop: bool,
+) -> (ThermalLevel, Option<String>) {
+    if unexpected_output_drop {
+        (
+            ThermalLevel::Warning,
+            Some(
+                "Cube output (0x81) flipped 1->0 while streaming (possible 40 C thermal cutoff; check airflow/heat — advisory only)"
+                    .to_string(),
+            ),
+        )
+    } else if continuous_secs >= THERMAL_WARN_SECS {
+        (
+            ThermalLevel::Warning,
+            Some(
+                "Continuous emission reached 4 h (Wicked continuous-use guidance; schedule a dark cool-down — advisory only)"
+                    .to_string(),
+            ),
+        )
+    } else if continuous_secs >= THERMAL_NOTICE_SECS {
+        (
+            ThermalLevel::Notice,
+            Some(
+                "Continuous emission reached 3.5 h (approaching Wicked 4 h continuous-use guidance — advisory only)"
+                    .to_string(),
+            ),
+        )
+    } else {
+        (ThermalLevel::Normal, None)
+    }
+}
 
 /// Latest camera verdict read from the tail of `camwatch.jsonl`.
 #[derive(Clone, Debug, Default, Serialize, PartialEq)]
@@ -156,6 +229,8 @@ pub struct LiveTelemetry {
     /// keeps ARM disabled. Read-only; Dave sets and clears it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub paused: Option<String>,
+    /// T171: advisory host-side thermal proxies (never dims, blanks, or limits output).
+    pub thermal: ThermalAdvisory,
 }
 
 /// Relatch note shown in `/api/live` after a hard blackout (T59). Reworded
@@ -462,12 +537,19 @@ impl SharedLive {
     /// the since-start drop record.
     pub fn reset_for_connect(&self) {
         self.update(|t| {
+            let last_drop_emission_secs = t.thermal.last_drop_emission_secs;
+            let last_drop_duty_load_secs = t.thermal.last_drop_duty_load_secs;
             *t = LiveTelemetry {
                 usb_allowed: t.usb_allowed,
                 last_usb_error: t.last_usb_error.take(),
                 last_usb_error_at_ms: t.last_usb_error_at_ms,
                 usb_drops: t.usb_drops,
                 idle_ms_before_fault: t.idle_ms_before_fault,
+                thermal: ThermalAdvisory {
+                    last_drop_emission_secs,
+                    last_drop_duty_load_secs,
+                    ..ThermalAdvisory::default()
+                },
                 ..LiveTelemetry::default()
             };
         });
@@ -480,6 +562,9 @@ impl SharedLive {
         self.update(|t| {
             t.usb_drops += 1;
             t.idle_ms_before_fault = idle_ms;
+            t.thermal.last_drop_emission_secs = Some(t.thermal.continuous_emission_secs);
+            t.thermal.last_drop_duty_load_secs =
+                Some((t.thermal.duty_load_secs * 10.0).round() / 10.0);
             drops = t.usb_drops;
         });
         drops
@@ -502,6 +587,11 @@ impl SharedLive {
             t.last_frame_lit = 0;
             t.lit_fraction = 0.0;
             (t.peak_r, t.peak_g, t.peak_b) = (0, 0, 0);
+            t.thermal.continuous_emission_secs = 0;
+            t.thermal.unexpected_output_drop = false;
+            let (level, advisory) = compute_thermal_advisory(0, false);
+            t.thermal.level = level;
+            t.thermal.advisory = advisory;
         });
     }
 
@@ -559,6 +649,16 @@ pub struct LiveRecorder {
     last_status_read: Option<Instant>,
     prev_ring_free: Option<u32>,
     samples_since_read: u64,
+    /// T171: start of the current continuous lit-emission run (None when dark).
+    emission_start: Option<Instant>,
+    /// T171: timestamp of previous write for brightness-weighted duty integration.
+    last_write_instant: Option<Instant>,
+    /// T171: cumulative brightness-weighted duty load (equivalent full-white secs).
+    duty_load_secs: f64,
+    /// T171: previous 0x81 output flag observed while streaming.
+    prev_cube_output_enabled: Option<bool>,
+    /// T171: set if 0x81 flips 1 -> 0 unexpectedly while streaming lit output.
+    unexpected_output_drop: bool,
 }
 
 impl LiveRecorder {
@@ -574,6 +674,11 @@ impl LiveRecorder {
             last_status_read: None,
             prev_ring_free: None,
             samples_since_read: 0,
+            emission_start: None,
+            last_write_instant: None,
+            duty_load_secs: 0.0,
+            prev_cube_output_enabled: None,
+            unexpected_output_drop: false,
         }
     }
 
@@ -591,17 +696,42 @@ impl LiveRecorder {
     /// Record one successful USB data write.
     pub fn record_write(&mut self, samples: &[LaserCubeUsbSample], now: Instant) {
         let mut lit = 0u64;
+        let mut rgb_sum = 0u64;
         let (mut r, mut g, mut b) = (0u8, 0u8, 0u8);
         for s in samples {
             let (sr, sg, sb) = (s.red(), s.green(), s.blue());
             if sr > 0 || sg > 0 || sb > 0 {
                 lit += 1;
+                rgb_sum += u64::from(sr) + u64::from(sg) + u64::from(sb);
             }
             r = r.max(sr);
             g = g.max(sg);
             b = b.max(sb);
         }
         let n = samples.len() as u64;
+        // T171: update continuous-emission timer and brightness-weighted duty load.
+        let continuous_secs = if lit > 0 {
+            let start = *self.emission_start.get_or_insert(now);
+            if let Some(prev) = self.last_write_instant {
+                let dt = now.saturating_duration_since(prev).as_secs_f64().min(5.0);
+                let avg_rgb = if n == 0 {
+                    0.0
+                } else {
+                    rgb_sum as f64 / (n as f64 * 3.0 * 255.0)
+                };
+                self.duty_load_secs += dt * avg_rgb;
+            }
+            now.saturating_duration_since(start).as_secs()
+        } else {
+            self.emission_start = None;
+            0
+        };
+        self.last_write_instant = Some(now);
+        let duty_load_rounded = (self.duty_load_secs * 10.0).round() / 10.0;
+        let (thermal_level, thermal_advisory) =
+            compute_thermal_advisory(continuous_secs, self.unexpected_output_drop);
+        let unexpected_drop = self.unexpected_output_drop;
+
         self.frames += 1;
         self.samples += n;
         self.window_samples += n;
@@ -640,6 +770,11 @@ impl LiveRecorder {
                 t.samples_per_sec = rate;
             }
             t.last_write_at_ms = Some(wall);
+            t.thermal.continuous_emission_secs = continuous_secs;
+            t.thermal.duty_load_secs = duty_load_rounded;
+            t.thermal.level = thermal_level;
+            t.thermal.unexpected_output_drop = unexpected_drop;
+            t.thermal.advisory = thermal_advisory;
         });
         if rolled {
             let line = console_line(&self.live.snapshot());
@@ -665,12 +800,30 @@ impl LiveRecorder {
                 });
                 self.prev_ring_free = Some(st.ring_free);
                 self.samples_since_read = 0;
+                let flipped_off = self.prev_cube_output_enabled == Some(true)
+                    && !st.output_enabled
+                    && self.emission_start.is_some();
+                self.prev_cube_output_enabled = Some(st.output_enabled);
+                let mut raised_drop = false;
                 self.live.update(|t| {
+                    // Only flag an unexpected 0x81 1->0 flip when the engine has
+                    // NOT blanked/disarmed output (`last_frame_lit > 0`).
+                    if flipped_off && t.last_frame_lit > 0 {
+                        t.thermal.unexpected_output_drop = true;
+                        let (level, advisory) =
+                            compute_thermal_advisory(t.thermal.continuous_emission_secs, true);
+                        t.thermal.level = level;
+                        t.thermal.advisory = advisory;
+                        raised_drop = true;
+                    }
                     apply_cube_status(t, st);
                     if draining.is_some() {
                         t.ring_draining = draining;
                     }
                 });
+                if raised_drop {
+                    self.unexpected_output_drop = true;
+                }
             }
             Err(e) => self.live.record_error(&format!("{STATUS_READ_FAILED}: {e}")),
         }
@@ -1038,5 +1191,99 @@ mod tests {
         let missing = CamwatchLog { path: std::env::temp_dir().join("lc-no-such-camwatch.jsonl") };
         let r = missing.read(0).unwrap();
         assert!(r.stale);
+    }
+
+    #[test]
+    fn t171_thermal_timer_notices_at_3_5h_and_warns_at_4h_with_simulated_clock() {
+        let live = SharedLive::new(true);
+        let mut rec = LiveRecorder::new(live.clone());
+        rec.connected();
+
+        let lit_sample = LaserCubeUsbSample::new(2048, 2048, 255, 255, 255);
+        let dark_sample = LaserCubeUsbSample::new(2048, 2048, 0, 0, 0);
+        let lit_frame = vec![lit_sample; 64];
+        let dark_frame = vec![dark_sample; 64];
+        let t0 = Instant::now();
+
+        rec.record_write(&lit_frame, t0);
+        assert_eq!(live.snapshot().thermal.level, ThermalLevel::Normal);
+        assert_eq!(live.snapshot().thermal.advisory, None);
+
+        // Just before 3.5 h -> still Normal
+        rec.record_write(&lit_frame, t0 + Duration::from_secs(THERMAL_NOTICE_SECS - 1));
+        assert_eq!(live.snapshot().thermal.level, ThermalLevel::Normal);
+
+        // At 3.5 h -> Notice
+        rec.record_write(&lit_frame, t0 + Duration::from_secs(THERMAL_NOTICE_SECS));
+        let s = live.snapshot();
+        assert_eq!(s.thermal.level, ThermalLevel::Notice);
+        assert!(s.thermal.advisory.as_deref().unwrap().contains("3.5 h"));
+
+        // At 4.0 h -> Warning
+        rec.record_write(&lit_frame, t0 + Duration::from_secs(THERMAL_WARN_SECS));
+        let s = live.snapshot();
+        assert_eq!(s.thermal.level, ThermalLevel::Warning);
+        assert!(s.thermal.advisory.as_deref().unwrap().contains("4 h"));
+
+        // Output bytes are never modified (record_write is read-only)
+        assert_eq!(lit_frame[0].red(), 255);
+        assert_eq!(lit_frame[0].green(), 255);
+        assert_eq!(lit_frame[0].blue(), 255);
+
+        // Mid-show USB drop records continuous emission duration and duty load,
+        // and both survive reconnect for post-show triage.
+        live.record_drop(Some(500));
+        let dropped = live.snapshot();
+        assert_eq!(dropped.thermal.last_drop_emission_secs, Some(THERMAL_WARN_SECS));
+        assert!(dropped.thermal.last_drop_duty_load_secs.unwrap() > 0.0);
+        live.reset_for_connect();
+        assert_eq!(
+            live.snapshot().thermal.last_drop_emission_secs,
+            Some(THERMAL_WARN_SECS)
+        );
+
+        // Dark frame resets continuous emission timer back to Normal
+        rec.record_write(&dark_frame, t0 + Duration::from_secs(THERMAL_WARN_SECS + 10));
+        assert_eq!(live.snapshot().thermal.continuous_emission_secs, 0);
+        assert_eq!(live.snapshot().thermal.level, ThermalLevel::Normal);
+    }
+
+    #[test]
+    fn t171_mid_stream_0x81_flip_raises_advisory_flag_but_intentional_blank_does_not() {
+        let live = SharedLive::new(true);
+        let mut rec = LiveRecorder::new(live.clone());
+        rec.connected();
+
+        let lit_frame = vec![LaserCubeUsbSample::new(2048, 2048, 0, 255, 0); 64];
+        let t0 = Instant::now();
+        rec.record_write(&lit_frame, t0);
+
+        let st_on = CubeStatus {
+            output_enabled: true,
+            dac_rate: 25_000,
+            ring_free: 500,
+            ring_capacity: 768,
+            min_dac_value: 0,
+            max_dac_value: 4095,
+            firmware: "3.7".into(),
+        };
+        let st_off = CubeStatus { output_enabled: false, ..st_on.clone() };
+
+        rec.record_status(Ok(st_on.clone()), t0 + Duration::from_millis(400));
+        assert!(!live.snapshot().thermal.unexpected_output_drop);
+
+        // Unexpected mid-stream 0x81 1->0 flip while lit frames are flowing
+        rec.record_status(Ok(st_off.clone()), t0 + Duration::from_millis(800));
+        let s = live.snapshot();
+        assert!(s.thermal.unexpected_output_drop);
+        assert_eq!(s.thermal.level, ThermalLevel::Warning);
+        assert!(s.thermal.advisory.as_deref().unwrap().contains("0x81"));
+
+        // Intentional engine blank/disarm clears the flag and does not re-trigger it
+        live.output_blanked();
+        assert!(!live.snapshot().thermal.unexpected_output_drop);
+        rec.record_status(Ok(st_on), t0 + Duration::from_millis(1200));
+        rec.record_status(Ok(st_off), t0 + Duration::from_millis(1600));
+        assert!(!live.snapshot().thermal.unexpected_output_drop);
     }
 }

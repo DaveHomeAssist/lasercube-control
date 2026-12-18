@@ -1038,3 +1038,52 @@ fn p11_flap_limit_requires_manual_connect() {
     assert!(!state.reconnect.lock().unwrap().flap_tripped());
     assert!(!cube.lock().unwrap().output_enabled);
 }
+
+/// T156: runtime opt-out (`set_usb_auto_reconnect(false)`, matching
+/// `--no-usb-auto-reconnect` and the UI switch) cancels any pending reconnect
+/// and keeps the cube disconnected after replug; re-enabling reconnects DISARMED.
+#[test]
+fn p12_t156_runtime_opt_out_cancels_pending_reconnect_and_re_enables_disarmed() {
+    let cube = FakeCubeState::new_fw37_boot();
+    let state = new_test_app(cube.clone());
+    *state.reconnect.lock().unwrap() = ReconnectPolicy::new(200, 500);
+
+    connect_fake(&state, &cube, 25_000).expect("initial connect");
+    arm_and_laser_on(&state);
+    assert!(tick_until(&state, WAIT, || cube.lock().unwrap().lit_writes >= 1));
+
+    // Unplug schedules a pending reconnect (T47 default ON).
+    cube.lock().unwrap().simulate_unplug();
+    assert!(tick_until(&state, WAIT, || {
+        state.safety.output_state() == OutputState::Disarmed && !state.usb.lock().unwrap().status().connected
+    }));
+    cube.lock().unwrap().unplugged = true;
+    assert!(state.reconnect.lock().unwrap().pending());
+
+    // Opt out at runtime: cancels pending reconnect, so replug stays disconnected.
+    state.set_usb_auto_reconnect(false);
+    assert!(!state.usb_auto_reconnect.load(Ordering::SeqCst));
+    assert!(!state.reconnect.lock().unwrap().pending());
+
+    cube.lock().unwrap().simulate_replug_fw37();
+    for _ in 0..25 {
+        state.touch_heartbeat();
+        state.feeder_tick();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!state.usb.lock().unwrap().status().connected, "opted-out session must not auto-reconnect");
+    assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+
+    // Re-enabling works cleanly on the next drop and always returns DISARMED.
+    state.set_usb_auto_reconnect(true);
+    *state.reconnect.lock().unwrap() = ReconnectPolicy::new(10, 50);
+    connect_fake(&state, &cube, 25_000).expect("manual connect");
+    arm_and_laser_on(&state);
+    assert!(tick_until(&state, WAIT, || cube.lock().unwrap().lit_writes >= 1));
+    cube.lock().unwrap().simulate_unplug();
+    assert!(tick_until(&state, WAIT, || !state.usb.lock().unwrap().status().connected));
+    cube.lock().unwrap().simulate_replug_fw37();
+    assert!(tick_until(&state, WAIT, || state.usb.lock().unwrap().status().connected));
+    assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+    assert!(!cube.lock().unwrap().output_enabled);
+}
