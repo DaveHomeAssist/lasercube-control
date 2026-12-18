@@ -545,32 +545,32 @@ async function goLive(page) {
       check('Sparklines are not red', sp.every(x => !/rgb\(255, 31, 45\)/.test(x.stroke)), sp.map(x => x.stroke).join(' '));
     }
 
-    // ---- T69: PAUSED banner keeps ARM disabled ----
+    // ---- T69/T195: hardware lock banner keeps ARM disabled ----
     {
-      const reason = 'PAUSED: Nick asked to shut the cube down (fan noise). Start nothing on the cube until Dave clears this line.';
+      const reason = 'Hardware locked by DAVE at 2026-12-18 09:00:00Z: maintenance window, nothing runs on the cube until it is cleared';
       await api(page, 'POST', '/api/blackout');
       await patchJson(page, '**/api/live', j => { j.paused = reason; return j; });
       await sleep(1200);
       const p1 = await page.evaluate(() => ({ cls: document.getElementById('live').classList.contains('paused'),
         text: document.getElementById('lvVerdict').textContent, arm: document.getElementById('btnArm').disabled,
         head: document.getElementById('stageMsgHead').textContent, color: getComputedStyle(document.getElementById('lvVerdict')).color }));
-      check('PAUSED shows its reason in the live strip, in amber not red', p1.cls && p1.text.startsWith('PAUSED: Nick') && !/255, 31, 45/.test(p1.color), p1.text.slice(0, 40));
-      check('PAUSED keeps ARM disabled and the preview says Paused', p1.arm && /paused/i.test(p1.head), `arm disabled=${p1.arm} head=${p1.head}`);
+      check('Hardware lock shows who/when/why in the live strip, in amber not red', p1.cls && p1.text.startsWith('Hardware locked by DAVE') && !/255, 31, 45/.test(p1.color), p1.text.slice(0, 40));
+      check('Hardware lock keeps ARM disabled and the preview says Hardware locked', p1.arm && /hardware locked/i.test(p1.head), `arm disabled=${p1.arm} head=${p1.head}`);
       await page.evaluate(() => document.getElementById('btnArm').click());
       await sleep(400);
-      check('Clicking ARM while PAUSED does not arm', (await state(page)).output_state === 'disarmed');
+      check('Clicking ARM while locked does not arm', (await state(page)).output_state === 'disarmed');
       for (const [w, h] of [[1440, 900], [375, 812]]) {
         await page.setViewportSize({ width: w, height: h });
         await sleep(300);
         const m = await page.evaluate(() => { const d = document.documentElement, b = document.getElementById('btnBlackout').getBoundingClientRect();
           return { scroll: d.scrollHeight > d.clientHeight || d.scrollWidth > d.clientWidth, blackout: b.bottom <= innerHeight && b.right <= innerWidth }; });
-        check(`PAUSED banner fits with BLACKOUT on screen at ${w}x${h}`, !m.scroll && m.blackout, JSON.stringify(m));
+        check(`Lock banner fits with BLACKOUT on screen at ${w}x${h}`, !m.scroll && m.blackout, JSON.stringify(m));
         if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/paused-${w}x${h}.png` });
       }
       await page.setViewportSize({ width: 1440, height: 900 });
       await page.unroute('**/api/live');
       await sleep(1200);
-      check('Clearing PAUSED re-enables ARM', !(await page.evaluate(() => document.getElementById('btnArm').disabled)));
+      check('Clearing the lock re-enables ARM', !(await page.evaluate(() => document.getElementById('btnArm').disabled)));
     }
 
     // ---- T72: relatch note after a hard BLACKOUT ----

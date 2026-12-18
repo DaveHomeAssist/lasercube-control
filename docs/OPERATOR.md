@@ -124,20 +124,25 @@ The engine listens for OSC over UDP on port `9000` by default (`--osc-port`). Re
 
 See [tools/osc-templates/README.md](../tools/osc-templates/README.md) for Stream Deck XL (Bitfocus Companion), QLab, and Millumin setups.
 
-## 7. PAUSED Flag
+## 7. Hardware Lock
 
-The project-wide `PAUSED` flag stops all hardware output while keeping the simulator usable:
+One switch stops every path to real laser light, whoever drives the engine (console, API, OSC, DMX, MIDI, timecode, walkthroughs, `--supervised`, `--multi-dac`). The simulator stays usable. It is `PAUSE.json` at the repo root, managed only with the `pause` command:
 
-- **How it activates:** Any one of these pauses the cube:
-  - `PAUSE.json` at the repo root says `"paused": true`. This is the structured source (T97). It holds only `paused`, `set_at` (UTC) and `set_by`, with no reason field, and an unreadable file counts as paused.
-  - The first non-empty line of `STATUS.md` starts with `PAUSED`.
-  - A file named `PAUSED` exists in the engine's working directory.
-- **Effect in `--allow-usb` mode:**
-  - `POST /api/arm_step` (from DISARMED) and `POST /api/laser_on` return `423 Locked` and log the refusal.
-  - The console displays the pause reason banner and disables ARM.
-  - `lasercube-control walkthrough run --hardware` refuses to start.
-- **Effect in simulator mode:** None. Simulator runs and dry runs stay available.
-- **Setting and clearing:** Only Dave sets or clears it. Run `lasercube-control pause set --by DAVE` or `pause clear --by DAVE` from the repo root, and `pause status` shows every source. Clearing `PAUSE.json` does not clear an old `STATUS.md` line or `PAUSED` file; `pause clear` says if one is still in force. Keep personal reasons out of all three. The engine itself never writes the flag.
+```bash
+lasercube-control pause set --by DAVE --why "maintenance"   # lock (the reason is optional, one line, public)
+lasercube-control pause status                              # local file + origin/main
+lasercube-control pause clear --by DAVE                     # unlock
+```
+
+Commit and push `PAUSE.json` so the other machines see it. A lock on `origin/main` locks every machine that can reach GitHub, even before it pulls.
+
+- **Fail-safe:** with `--allow-usb`, a locked, unreadable, corrupt or **missing** `PAUSE.json` all count as locked. Deleting the file never unlocks.
+- **While locked:** ARM and LASER ON return `423 Locked`, the console shows `Hardware locked by WHO at WHEN: WHY` in amber and disables ARM, and hardware walkthroughs refuse to start.
+- **If it appears while the cube is lit:** the engine blacks out within 500 ms (measured: at most 245 ms), logs `Blackout: hardware locked (<source>)` once and stays dark. A lock pushed from another machine arrives within about 20 to 35 s. For an immediate stop, press BLACKOUT, the E-stop or turn the keys off.
+- **Reboots:** the lock is a file, so a restarted engine or PC comes back locked.
+- **Where the file is:** `serve` logs the lock file path at start. It uses `--lock-dir`, else `$LASERCUBE_LOCK_DIR`, else the nearest `PAUSE.json` above the working folder or the program. `pause` uses the same rule.
+- **It is not access control.** Anyone who can run the program can clear it; the keys, interlock and E-stop remain the safety controls. The engine never sets or clears the lock by itself.
+- The old `PAUSED` first line in `STATUS.md` and the `PAUSED` file no longer do anything (retired in T195).
 
 ## 8. Troubleshooting
 
@@ -149,7 +154,7 @@ The project-wide `PAUSED` flag stops all hardware output while keeping the simul
 
 ### Fan noise
 - The LaserCube internal cooling fan runs whenever the unit is powered and keys are ON.
-- If fan noise is disruptive (headache, quiet room, between sessions), press **BLACKOUT**, turn both keys OFF, press the red E-stop IN, and power down the cube. Add a `PAUSED:` first line to `STATUS.md` so no remote or scheduled hardware session starts until the room is ready.
+- If fan noise is disruptive (headache, quiet room, between sessions), press **BLACKOUT**, turn both keys OFF, press the red E-stop IN, and power down the cube. Run `lasercube-control pause set --by NAME` (and push `PAUSE.json`) so no remote or scheduled hardware session starts until the room is ready.
 
 ### Camera checks (`--cam-url` and `--camwatch-log`)
 - **Native MJPEG (no Python needed):** Start the server with `--cam-url http://127.0.0.1:8770/stream`. The background decoder checks frames at ~0.5 Hz without touching the output path.
@@ -199,4 +204,4 @@ Off by default. With `--multi-dac` the engine drives the USB cube (with `--allow
   - `200`: cleared (or the DAC was not faulted). `202`: queued behind a DAC busy in a write; its row updates when the clear lands.
   - `409 Conflict` (JSON `error`, `dac`): refused, fault kept. The output is ARMED or LASER ON, the DAC is armed or stuck, or it faulted again after you asked.
   - `404 Not Found`: no DAC with that id, or `--multi-dac` is off.
-  - **While PAUSED** Clear Fault still works (it lights nothing); ARM and LASER ON stay `423 Locked`.
+  - **While hardware locked** Clear Fault still works (it lights nothing); ARM and LASER ON stay `423 Locked`.

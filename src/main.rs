@@ -77,6 +77,11 @@ enum Command {
         /// cube is off it prints PRESS E-STOP and exits 99. Never restarts the server.
         #[arg(long, default_value_t = false)]
         supervised: bool,
+        /// Folder holding the hardware lock file PAUSE.json (default: $LASERCUBE_LOCK_DIR, else the
+        /// nearest PAUSE.json above the working directory or this program, else the repo root).
+        /// With --allow-usb a missing or unreadable PAUSE.json counts as locked.
+        #[arg(long = "lock-dir", value_name = "DIR")]
+        lock_dir: Option<PathBuf>,
         /// Internal: added by --supervised to the server it starts. Not for operators.
         #[arg(long = "supervisor-child", hide = true, default_value_t = false)]
         supervisor_child: bool,
@@ -84,17 +89,25 @@ enum Command {
         #[arg(long = "test-hang-safety-loop-after-ms", hide = true, value_name = "MS")]
         test_hang_safety_loop_after_ms: Option<u64>,
     },
-    /// Set, clear or show the structured PAUSE state (PAUSE.json: paused, set_at, set_by; no reason)
+    /// Hardware lock: set, clear or show PAUSE.json, the one switch that stops every path to
+    /// real laser light (the simulator is never locked). Commit and push PAUSE.json to share it.
     Pause {
-        /// set, clear or status
+        /// set (lock), clear (unlock) or status
         #[arg(value_parser = ["set", "clear", "status"])]
         action: String,
-        /// Who is setting or clearing it (required for set and clear), e.g. DAVE
+        /// Who is locking or unlocking (required for set and clear), e.g. DAVE
         #[arg(long)]
         by: Option<String>,
-        /// Folder holding PAUSE.json (default: current directory, i.e. the repo root)
+        /// Optional one-line reason for set (max 120 chars). PAUSE.json is public: keep it generic
+        #[arg(long)]
+        why: Option<String>,
+        /// Lock folder (default: same resolution as `serve`: $LASERCUBE_LOCK_DIR, else the nearest
+        /// PAUSE.json above the working directory or this program, else the repo root)
         #[arg(long)]
         dir: Option<PathBuf>,
+        /// For status: skip the origin/main check (no git fetch)
+        #[arg(long, default_value_t = false)]
+        local: bool,
     },
     /// Guided operator walkthroughs from step files (DRY RUN unless --live; see tools/walkthrough/)
     Walkthrough {
@@ -137,6 +150,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             timecode_mode,
             timecode_port,
             supervised,
+            lock_dir,
             supervisor_child,
             test_hang_safety_loop_after_ms,
         } => {
@@ -184,6 +198,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     supervised: supervisor_child,
                     hang_safety_loop_after: test_hang_safety_loop_after_ms.map(std::time::Duration::from_millis),
                 },
+                lock_dir,
             )
         }
         Command::Walkthrough { cmd } => std::process::exit(walkthrough::run_cli(cmd)),
@@ -194,9 +209,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             Ok(())
         }
-        Command::Pause { action, by, dir } => {
-            let dir = dir.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
-            match pause::cli(&dir, &action, by.as_deref()) {
+        Command::Pause { action, by, why, dir, local } => {
+            let dir = pause::resolve_dir(dir.as_deref());
+            match pause::cli(&dir, &action, by.as_deref(), why.as_deref(), !local) {
                 Ok(msg) => {
                     println!("{msg}");
                     Ok(())

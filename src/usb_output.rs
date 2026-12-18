@@ -2259,7 +2259,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("lc-audit-paused-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("PAUSED"), "audit\n").unwrap();
+        crate::pause::cli(&dir, "set", Some("AUDIT"), None, false).unwrap();
         let state = AppState::new(true, 0);
         *state.pause_dir.lock().unwrap() = Some(dir.clone());
         let mock = connect_mock(&state);
@@ -2277,8 +2277,8 @@ mod tests {
         assert_eq!(lit, 0, "lit samples reached a PAUSED cube");
         // T143: ARMED under a pause is live, so the feeder's first pause poll blacked it out.
         assert_eq!(state.safety.output_state(), OutputState::Disarmed);
-        // Flag cleared: the same path lights again (ARM first, as the operator would).
-        std::fs::remove_file(dir.join("PAUSED")).unwrap();
+        // Lock cleared: the same path lights again (ARM first, as the operator would).
+        crate::pause::cli(&dir, "clear", Some("AUDIT"), None, false).unwrap();
         state.safety.set_output_state(OutputState::Armed);
         laser_on_must_return(&state);
         assert_eq!(state.safety.output_state(), OutputState::LaserOn);
@@ -2287,16 +2287,17 @@ mod tests {
 
     // --- T143 (D1 option B): a pause appearing while live blacks out ---
 
-    /// A fresh, empty pause root for one test (never the repo's own PAUSE.json).
+    /// A fresh, unlocked lock folder for one test (never the repo's own PAUSE.json).
     fn pause_root(tag: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("lc-t143-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        crate::pause::cli(&dir, "clear", Some("TEST"), None, false).unwrap();
         dir
     }
 
     fn write_pause_json(dir: &std::path::Path) {
-        let st = crate::pause::PauseState { paused: true, set_at: "2026-12-17 20:00:00Z".into(), set_by: "TEST".into() };
+        let st = crate::pause::PauseState { paused: true, set_at: "2026-12-17 20:00:00Z".into(), set_by: "TEST".into(), reason: "private why".into() };
         crate::pause::write_state(dir, &st).unwrap();
     }
 
@@ -2305,7 +2306,7 @@ mod tests {
         let events = state.events.lock().unwrap().since(0);
         events
             .into_iter()
-            .filter(|e| e.kind == "blackout" && e.message.starts_with("Blackout: project PAUSED"))
+            .filter(|e| e.kind == "blackout" && e.message.starts_with("Blackout: hardware locked"))
             .collect()
     }
 
@@ -2380,10 +2381,10 @@ mod tests {
         mock.lock().unwrap().ops.clear();
 
         write_pause_json(&dir);
-        let spec = Duration::from_millis(1500);
+        let spec = crate::server::LOCK_BLACKOUT_SPEC;
         assert!(
             feed_until(&state, spec, || state.safety.output_state() == OutputState::Disarmed),
-            "still {:?} 1.5 s after PAUSE.json appeared",
+            "still {:?} {:?} after PAUSE.json appeared", spec,
             state.safety.output_state()
         );
         // The normal hard blackout reached the cube, and USB stays connected.
@@ -2399,7 +2400,7 @@ mod tests {
         let ev = pause_blackouts(&state);
         assert_eq!(ev.len(), 1, "{ev:?}");
         assert_eq!(ev[0].source, crate::events::EventSource::Engine);
-        assert_eq!(ev[0].message, "Blackout: project PAUSED (PAUSE.json) · was LASER ON");
+        assert_eq!(ev[0].message, "Blackout: hardware locked (PAUSE.json) · was LASER ON");
         assert_eq!(ev[0].count, 1);
         // ARM (real HTTP route) and LASER ON stay refused while paused.
         let status = post_status(&state, "/api/arm_step");
@@ -2425,7 +2426,7 @@ mod tests {
         feed_for(&state, Duration::from_millis(50));
         mock.lock().unwrap().ops.clear();
 
-        std::fs::write(dir.join("STATUS.md"), "PAUSED: private reason\n\n# STATUS.md\n").unwrap();
+        write_pause_json(&dir);
         assert!(
             feed_until(&state, Duration::from_secs(5), || state.safety.output_state() == OutputState::Disarmed),
             "pause never blacked out"
@@ -2442,23 +2443,23 @@ mod tests {
         let ev = pause_blackouts(&state);
         assert_eq!(ev.len(), 1, "repeated pause blackouts: {ev:?}");
         assert_eq!(ev[0].count, 1, "{ev:?}");
-        assert_eq!(ev[0].message, "Blackout: project PAUSED (STATUS.md) · was LASER ON");
-        assert!(!ev[0].message.contains("private reason"));
+        assert_eq!(ev[0].message, "Blackout: hardware locked (PAUSE.json) · was LASER ON");
+        assert!(!ev[0].message.contains("private why"));
         let ops = mock.lock().unwrap().ops.clone();
         assert!(!ops.contains(&MockOp::SetOutput(0)), "SET_OUTPUT(0) repeated while paused and dark: {ops:?}");
         assert!(state.usb.lock().unwrap().status().connected);
 
-        // Cleared, live again, then a new pause source appears: one more blackout.
-        std::fs::write(dir.join("STATUS.md"), "# STATUS.md\n").unwrap();
+        // Cleared, live again, then the file is deleted (fail-safe): one more blackout.
+        crate::pause::cli(&dir, "clear", Some("TEST"), None, false).unwrap();
         live_on(&state);
-        std::fs::write(dir.join("PAUSED"), "").unwrap();
+        std::fs::remove_file(dir.join(crate::pause::PAUSE_FILE)).unwrap();
         assert!(
             feed_until(&state, Duration::from_secs(5), || state.safety.output_state() == OutputState::Disarmed),
             "second pause never blacked out"
         );
         let ev = pause_blackouts(&state);
         assert_eq!(ev.len(), 2, "{ev:?}");
-        assert_eq!(ev[1].message, "Blackout: project PAUSED (PAUSED file) · was LASER ON");
+        assert_eq!(ev[1].message, "Blackout: hardware locked (PAUSE.json missing) · was LASER ON");
         state.usb.lock().unwrap().disconnect();
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2523,6 +2524,191 @@ mod tests {
         assert_eq!(pause_blackouts(&state).len(), 1);
         state.usb.lock().unwrap().disconnect();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // --- T195: the universal hardware lock ---
+
+    /// T195 latency: with the real feeder thread (not hand-driven ticks), a
+    /// lock written while LASER ON blacks out within `LOCK_BLACKOUT_SPEC`
+    /// (PAUSE_POLL 250 ms + one 16 ms feeder tick + the hard blackout).
+    /// Measured over 12 appearances; the worst is printed for the record.
+    #[test]
+    fn t195_lock_detection_latency_is_bounded_with_the_real_feeder() {
+        let dir = pause_root("latency");
+        let state = AppState::new(true, 0);
+        *state.pause_dir.lock().unwrap() = Some(dir.clone());
+        let mock = connect_mock(&state);
+        let _feeder = crate::server::spawn_feeder(state.clone());
+        let beat = {
+            let s = state.clone();
+            std::thread::spawn(move || {
+                for _ in 0..4000 {
+                    s.touch_heartbeat();
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            })
+        };
+        let mut worst = Duration::ZERO;
+        let mut all = Vec::new();
+        for i in 0..12 {
+            crate::pause::cli(&dir, "clear", Some("TEST"), None, false).unwrap();
+            live_on(&state);
+            // Vary the phase against the poll clock.
+            std::thread::sleep(Duration::from_millis(40 + 23 * i));
+            assert_eq!(state.safety.output_state(), OutputState::LaserOn);
+            let t0 = Instant::now();
+            write_pause_json(&dir);
+            while state.safety.output_state() != OutputState::Disarmed {
+                assert!(t0.elapsed() < Duration::from_secs(3), "lock never blacked out (trial {i})");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let took = t0.elapsed();
+            all.push(took.as_millis());
+            worst = worst.max(took);
+        }
+        eprintln!("T195 lock->blackout latency over 12 trials (ms): {all:?}, worst {} ms", worst.as_millis());
+        assert!(worst <= crate::server::LOCK_BLACKOUT_SPEC, "worst {worst:?} > {:?}", crate::server::LOCK_BLACKOUT_SPEC);
+        wait_for_set_output_zero(&mock);
+        drop(beat);
+        state.usb.lock().unwrap().disconnect();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// T195: no control path lights a locked cube. Locked while LASER ON, the
+    /// cube blacks out; then the UI/API, OSC, DMX, MIDI, timecode, mode and
+    /// burn paths are all driven, and nothing arms and no lit sample is written.
+    #[test]
+    fn t195_every_control_path_leaves_a_locked_cube_dark() {
+        use crate::events::EventSource as Src;
+        let dir = pause_root("paths");
+        let state = AppState::new(true, 0);
+        *state.pause_dir.lock().unwrap() = Some(dir.clone());
+        let mock = connect_mock(&state);
+        state.enable_multi_dac();
+        live_on(&state);
+        assert!(feed_until(&state, Duration::from_secs(5), || lit_samples(&mock) > 0));
+        crate::pause::cli(&dir, "set", Some("DAVE"), Some("test"), false).unwrap();
+        assert!(feed_until(&state, crate::server::LOCK_BLACKOUT_SPEC, || state.safety.output_state() == OutputState::Disarmed));
+        feed_for(&state, Duration::from_millis(60));
+        mock.lock().unwrap().samples.clear();
+
+        // HTTP (the console and any script): ARM and LASER ON are 423.
+        for path in ["/api/arm_step", "/api/laser_on"] {
+            assert!(post_status(&state, path).contains("423"), "{path} not refused");
+        }
+        // Direct engine calls from every source.
+        for src in [Src::Ui, Src::Osc, Src::Engine] {
+            state.laser_on_by(src);
+        }
+        // An ARMED state forced underneath (as a bug elsewhere might) still never lights.
+        state.safety.set_output_state(OutputState::Armed);
+        laser_on_must_return(&state);
+        assert_ne!(state.safety.output_state(), OutputState::LaserOn);
+        // OSC, DMX, MIDI and timecode: cues, gain, mode, tempo.
+        state.trigger_cue_by(Src::Osc, 2);
+        crate::dmx::apply_dmx_actions(&state, &[crate::dmx::DmxAction::SetGain(1.0), crate::dmx::DmxAction::SelectCue(3)]);
+        crate::midi::apply_midi_actions(&state, &[crate::midi::MidiAction::SelectCue(1), crate::midi::MidiAction::SetGain(1.0), crate::midi::MidiAction::TempoBpm(128.0)]);
+        crate::timecode::apply_timecode_actions(&state, &[crate::timecode::TimecodeAction::FireCue { cue_id: 2, crossfade_ms: 0, at_tc_ms: 0 }]);
+        state.safety.set_dimmer(1.0);
+        feed_for(&state, Duration::from_millis(600));
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed, "something re-armed a locked cube");
+        assert_eq!(lit_samples(&mock), 0, "lit samples reached a locked cube");
+        assert!(!mock.lock().unwrap().output_enabled, "cube output enabled while locked");
+        let router = state.multi_dac.lock().unwrap();
+        assert!(router.as_ref().unwrap().statuses().iter().all(|s| !s.armed), "a DAC is armed while locked");
+        drop(router);
+        state.usb.lock().unwrap().disconnect();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// T195 reboot: a fresh engine (a restart or a reboot of Nick's PC) on a
+    /// locked folder starts locked: DISARMED, ARM 423. Clearing unlocks without a restart.
+    #[test]
+    fn t195_lock_survives_an_engine_restart() {
+        let dir = pause_root("reboot");
+        crate::pause::cli(&dir, "set", Some("DAVE"), None, false).unwrap();
+        let first = AppState::new(true, 0);
+        *first.pause_dir.lock().unwrap() = Some(dir.clone());
+        assert!(first.paused_reason().is_some());
+        drop(first);
+        let second = AppState::new(true, 0);
+        *second.pause_dir.lock().unwrap() = Some(dir.clone());
+        let _mock = connect_mock(&second);
+        assert_eq!(second.safety.output_state(), OutputState::Disarmed);
+        assert!(post_status(&second, "/api/arm_step").contains("423"));
+        crate::pause::cli(&dir, "clear", Some("DAVE"), None, false).unwrap();
+        assert!(post_status(&second, "/api/arm_step").contains("200"));
+        second.usb.lock().unwrap().disconnect();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// T195: a lock that arrives from origin/main (the background watcher's
+    /// verdict) while live blacks out through the same path, naming the source.
+    #[test]
+    fn t195_origin_main_lock_appearing_while_live_blacks_out() {
+        let dir = pause_root("origin-live");
+        let state = AppState::new(true, 0);
+        *state.pause_dir.lock().unwrap() = Some(dir.clone());
+        let mock = connect_mock(&state);
+        live_on(&state);
+        feed_for(&state, Duration::from_millis(50));
+        *state.origin_lock.lock().unwrap() = crate::pause::OriginLock::Locked(crate::pause::LockSource::OriginSet {
+            set_at: "2026-12-18 09:00:00Z".into(),
+            set_by: "MICKEY".into(),
+            reason: String::new(),
+        });
+        assert!(feed_until(&state, crate::server::LOCK_BLACKOUT_SPEC, || state.safety.output_state() == OutputState::Disarmed));
+        wait_for_set_output_zero(&mock);
+        let ev = pause_blackouts(&state);
+        assert_eq!(ev.len(), 1, "{ev:?}");
+        assert_eq!(ev[0].message, "Blackout: hardware locked (origin/main PAUSE.json) · was LASER ON");
+        state.usb.lock().unwrap().disconnect();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// T195: the background watcher starts Pending (locked), then lands the
+    /// real origin/main verdict from a temp git remote.
+    #[test]
+    fn t195_origin_watcher_lands_its_first_verdict() {
+        use std::process::Command;
+        let d = std::env::temp_dir().join(format!("lc-t195-watch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("up")).unwrap();
+        let git = |dir: &std::path::Path, args: &[&str]| {
+            assert!(Command::new("git")
+                .arg("-C")
+                .arg(dir)
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "init.defaultBranch=main"])
+                .args(args)
+                .output()
+                .unwrap()
+                .status
+                .success());
+        };
+        let up = d.join("up");
+        git(&up, &["init", "-q"]);
+        crate::pause::cli(&up, "set", Some("MICKEY"), None, false).unwrap();
+        git(&up, &["add", "."]);
+        git(&up, &["commit", "-qm", "lock"]);
+        git(&d, &["clone", "-q", "up", "work"]);
+        let work = d.join("work");
+        crate::pause::cli(&work, "clear", Some("NICK-PC"), None, false).unwrap(); // local copy says unlocked
+        let state = AppState::new(true, 0);
+        *state.pause_dir.lock().unwrap() = Some(work.clone());
+        let _w = crate::server::spawn_origin_lock_watcher(state.clone(), work.clone());
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let o = state.origin_lock.lock().unwrap().clone();
+            match o {
+                crate::pause::OriginLock::Pending => {}
+                crate::pause::OriginLock::Locked(_) => break,
+                other => panic!("unexpected origin verdict {other:?}"),
+            }
+            assert!(Instant::now() < deadline, "watcher never answered");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(state.paused_reason().unwrap().starts_with("Hardware locked on origin/main by MICKEY"));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// Safety audit: soft blank never turns anything on. From DISARMED or

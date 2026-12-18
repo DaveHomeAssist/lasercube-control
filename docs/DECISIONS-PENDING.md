@@ -6,16 +6,18 @@ needs. Code facts only. Record the choice in the matching TASKS.md row.
 
 | # | Decision | Row | Today | Recommended |
 |---|---|---|---|---|
-| D1 | PAUSED while the cube is already live | (new) | Refuses new ARM / LASER ON only | 🟠 B: black out once when a pause appears |
+| D1 | Hardware lock while the cube is already live | T143, T195 | ✅ Decided 2026-12-18: B, black out once when a lock appears (Dave asked for the lock to be the deliberate, universal hardware lockout). Done | - |
 | D2 | Colour balance floor above the dimmer | T193 | ✅ Decided 2026-12-18: B, clamp (dimmer wins). Done | - |
 | D3 | USB auto-reconnect on or off | T47 | ✅ Decided 2026-12-18: B, on (always DISARMED, flap limit 3 in 10 min). Done | - |
 | D4 | Burn speed floor | T22 | ✅ Decided 2026-12-18: 0.02 u/s hard floor, SLOW warning below 0.05, Burn-only point rate (`48d566d`). Done | - |
-| D5 | Move today's pause into PAUSE.json | (new) | Pause lives in the STATUS.md first line | 🟡 A: set PAUSE.json, keep STATUS line until cleared |
+| D5 | Move today's pause into PAUSE.json | T195 | ✅ Done 2026-12-18 as C: PAUSE.json is the only source; the STATUS line and PAUSED file are retired | - |
 | D6 | Hatch job time vs the 60 s job limit | (new) | Default hatch job (113 s) is refused at Start | 🟡 B: show the estimate before Start and offer the limit |
 
 ---
 
 ## D1. PAUSED does not black out a cube that is already live
+
+**Decided 2026-12-18: B, made official in T195.** Dave asked (12-18) for the pause to be a deliberate, robust, universal hardware lockout. A lock that appears while ARMED or LASER ON runs the normal hard blackout once (`Blackout: hardware locked (<source>)`), USB stays connected, and ARM / LASER ON stay `423` until `pause clear`. T195 tightened the poll to 250 ms with a 500 ms spec (measured worst 245 ms) and added origin/main locks. C (also disconnect USB) was not taken: the session staying connected keeps `SET_OUTPUT(0)` verifiable and nothing can re-arm while locked anyway. See `docs/SAFETY-AND-WORKFLOW.md` (Hardware lock). The analysis below is the record of what was weighed (line numbers are from 12-17).
 
 **Today**
 - `src/server.rs:882` `paused_reason()` reads the pause sources only when `--allow-usb` is on (the simulator is never paused).
@@ -98,6 +100,8 @@ needs. Code facts only. Record the choice in the matching TASKS.md row.
 ---
 
 ## D5. Move today's pause into PAUSE.json
+
+**Done 2026-12-18 in T195 as C.** `PAUSE.json` (with an optional one-line `reason`) is the only lock source. Retiring the legacy sources while the cube is locked left no unlocked window: `PAUSE.json` was already `paused: true` on main, and an older build reads the new file the same way. The record below is from 12-17.
 
 **Today**
 - `src/pause.rs:78-97` `sources_in()` pauses on any of: `PAUSE.json` with `paused: true` (T97), a STATUS.md first line starting `PAUSED`, or a repo-root `PAUSED` file. The runner also reads origin/main (`src/walkthrough/pause.rs:73-98`).

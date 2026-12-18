@@ -46,11 +46,11 @@ pub struct Receipt {
     /// `/api/live` readings the runner logged (camera verdicts, relatch probes).
     pub live_verdicts: Vec<Stamped>,
     pub blackouts: Vec<Stamped>,
-    /// PAUSED when the receipt was written (local STATUS.md / PAUSED file).
+    /// Hardware locked when the receipt was written (local `PAUSE.json`, T195).
     /// State only: the free-text reason is never copied, since it can hold
     /// personal details that must not land in `docs/verification`.
     pub paused: bool,
-    /// Which sources said PAUSED (file names only, e.g. `local STATUS.md`).
+    /// Which sources said locked (names only, e.g. `local PAUSE.json`).
     pub paused_sources: Vec<String>,
     /// From `PAUSE.json` (T97) when it says paused: when and by whom.
     #[serde(default)]
@@ -176,15 +176,15 @@ pub fn markdown(r: &Receipt) -> String {
     ));
     o.push_str(&format!("| Start (UTC) | {} |\n| End (UTC) | {} |\n", r.start_utc, r.end_utc));
     o.push_str(&format!(
-        "| PAUSED | {} |\n\n",
+        "| Hardware lock | {} |\n\n",
         if r.paused {
             let who = match (&r.paused_set_by, &r.paused_set_at) {
                 (Some(b), Some(a)) => format!("; set by {} at {}", cell(b), cell(a)),
                 _ => String::new(),
             };
-            format!("🔴 yes ({}{who})", cell(&r.paused_sources.join(", ")))
+            format!("🔴 locked ({}{who})", cell(&r.paused_sources.join(", ")))
         } else {
-            "🟢 no".to_string()
+            "🟢 unlocked".to_string()
         }
     ));
     o.push_str("## Checks\n\n| # | Stage | Question | Answer | Asked (UTC) | Took | Status |\n|---|---|---|---|---|---|---|\n");
@@ -236,15 +236,16 @@ pub fn write(dir: &Path, pause: PauseInfo) -> Result<Receipt, String> {
     Ok(r)
 }
 
-/// Local pause state above `start` (no network): source names, plus who and
-/// when from `PAUSE.json`. Never the reason text.
+/// Local hardware lock above `start` (no network): source names, plus who and
+/// when from `PAUSE.json`. Never the reason text, which stays out of
+/// `docs/verification`.
 pub fn local_pause_info(start: &Path) -> PauseInfo {
     let Some(root) = super::pause::find_root(start) else { return PauseInfo::default() };
     let mut info = PauseInfo::default();
-    for src in crate::pause::sources_in(&root) {
-        if let crate::pause::PauseSource::State { set_at, set_by } = &src {
-            info.set_at = Some(set_at.clone());
-            info.set_by = Some(set_by.clone());
+    for src in crate::pause::local_sources(&root) {
+        if let Some((by, at)) = src.who_when() {
+            info.set_at = Some(at.to_string());
+            info.set_by = Some(by.to_string());
         }
         info.sources.push(format!("local {}", src.name()));
     }
@@ -284,9 +285,9 @@ mod tests {
     #[test]
     fn receipt_holds_every_check_blackout_and_verdict_and_round_trips() {
         let d = folder("rt");
-        let r = write(&d, PauseInfo { sources: vec!["local STATUS.md".into()], ..Default::default() }).unwrap();
+        let r = write(&d, PauseInfo { sources: vec!["local PAUSE.json".into()], ..Default::default() }).unwrap();
         assert!(r.paused);
-        assert_eq!(r.paused_sources, vec!["local STATUS.md".to_string()]);
+        assert_eq!(r.paused_sources, vec!["local PAUSE.json".to_string()]);
         assert_eq!(r.title, "LaserCube first light (venue) (venue-first-light)");
         assert_eq!(r.operator, "Operator");
         assert_eq!(r.result, "stopped");
@@ -304,36 +305,33 @@ mod tests {
         assert_eq!(back, r);
         assert_eq!(back.format, FORMAT);
         let md = std::fs::read_to_string(d.join("receipt.md")).unwrap();
-        assert!(md.contains("🔴 STOPPED") && md.contains("| PAUSED | 🔴 yes (local STATUS.md) |") && md.contains("| 2 | STOP TESTS | Did the light go OUT? | No |"), "{md}");
+        assert!(md.contains("🔴 STOPPED") && md.contains("| Hardware lock | 🔴 locked (local PAUSE.json) |") && md.contains("| 2 | STOP TESTS | Did the light go OUT? | No |"), "{md}");
         let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
-    fn receipt_records_pause_state_but_never_the_reason_text() {
+    fn receipt_records_lock_state_but_never_the_reason_text() {
         let root = std::env::temp_dir().join(format!("lc-receipt-pause-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(root.join("STATUS.md"), "PAUSED: private reason SECRET-XYZ\n\n# STATUS.md\n").unwrap();
+        crate::pause::cli(&root, "set", Some("DAVE"), Some("private reason SECRET-XYZ"), false).unwrap();
         let info = local_pause_info(&root);
-        assert!(!info.sources.is_empty(), "PAUSED found");
-        assert!(info.sources.iter().all(|s| !s.contains("SECRET-XYZ")), "{info:?}");
+        assert_eq!(info.sources, vec!["local PAUSE.json".to_string()]);
+        assert_eq!(info.set_by.as_deref(), Some("DAVE"));
         let d = folder("nopriv");
-        write(&d, info).unwrap();
+        let r = write(&d, info).unwrap();
+        assert!(r.paused);
         let json = std::fs::read_to_string(d.join("receipt.json")).unwrap();
         let md = std::fs::read_to_string(d.join("receipt.md")).unwrap();
         assert!(json.contains("\"paused\": true"), "{json}");
         assert!(!json.contains("SECRET-XYZ") && !md.contains("SECRET-XYZ"), "reason text leaked");
-        // Clear: no sources, paused false.
-        std::fs::write(root.join("STATUS.md"), "# STATUS.md\n").unwrap();
+        assert!(md.contains(&format!("| Hardware lock | 🔴 locked (local PAUSE.json; set by DAVE at {}) |", r.paused_set_at.clone().unwrap())), "{md}");
+        // Cleared: no sources.
+        crate::pause::cli(&root, "clear", Some("DAVE"), None, false).unwrap();
         assert!(local_pause_info(&root).sources.is_empty());
-        // Structured PAUSE.json: who and when land in the receipt.
-        crate::pause::write_state(&root, &crate::pause::PauseState { paused: true, set_at: "2026-12-17 16:20:00Z".into(), set_by: "DAVE".into() }).unwrap();
-        let info = local_pause_info(&root);
-        assert_eq!(info.set_by.as_deref(), Some("DAVE"));
-        let r = write(&d, info).unwrap();
-        assert!(r.paused && r.paused_set_at.as_deref() == Some("2026-12-17 16:20:00Z"));
-        let md = std::fs::read_to_string(d.join("receipt.md")).unwrap();
-        assert!(md.contains("| PAUSED | 🔴 yes (local PAUSE.json; set by DAVE at 2026-12-17 16:20:00Z) |"), "{md}");
+        let r = write(&d, local_pause_info(&root)).unwrap();
+        assert!(!r.paused);
+        assert!(std::fs::read_to_string(d.join("receipt.md")).unwrap().contains("| Hardware lock | 🟢 unlocked |"));
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&d);
     }

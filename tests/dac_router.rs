@@ -390,7 +390,7 @@ fn usb_path_sends_exactly_one_set_output_zero_on_blackout() {
     let set_output_ones = Arc::new(AtomicUsize::new(0));
 
     let state = AppState::with_camera(true, 0, Box::new(NoCamera));
-    *state.pause_dir.lock().unwrap() = Some(std::env::temp_dir());
+    *state.pause_dir.lock().unwrap() = Some(lasercube_control::pause::unlocked_test_dir("dac-router"));
     state.inner.lock().unwrap().pattern = PatternKind::TestGrid;
     state.safety.set_dimmer(0.25);
 

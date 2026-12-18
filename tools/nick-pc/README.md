@@ -69,6 +69,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\nickt\Code\lasercub
 | Stop old simulator | `POST /api/blackout`, then stops the `serve` on 8765 (Windows locks the exe while it runs) |
 | Build + test | `cargo build --release`, `cargo test` (logs in `logs\update-build.txt`, `logs\update-tests.txt`) |
 | Restart | `target\release\lasercube-control.exe serve --port 8765 --osc-port 9000 --allow-host 100.123.118.113:8765`, hidden, logs in `logs\serve-8765-*.txt`; confirms `allow_usb=false` and DISARMED, otherwise blacks out and stops it |
-| Summary | Commit, pull result, build, tests, simulator, and every PAUSED line (STATUS.md or a PAUSED file) |
+| Summary | Commit, pull result, build, tests, simulator, and the hardware lock (`lasercube-control pause status`: local `PAUSE.json` and `origin/main`) |
 
 It never arms, never sends anything but `/api/blackout`, and never passes `--allow-usb`. If the build or tests fail, the simulator still comes back (on the old binary if the build failed) and the script exits 1 naming the step. Options: `-SkipTests`, `-NoRestart`, `-Port`, `-OscPort`, `-AllowHost`. It does not change the logon autostart item.

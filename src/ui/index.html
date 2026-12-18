@@ -74,7 +74,7 @@
   }
   .live.fault .live-verdict b { color: var(--red); }
   .live.latched .live-verdict b { color: var(--amber); }
-  /* PAUSED (T69): amber, never red; the reason replaces the verdict line. */
+  /* Hardware lock (T69, T195): amber, never red; the lock line replaces the verdict line. */
   .live.paused { box-shadow: inset 0 -2px 0 var(--amber), inset 0 2px 0 var(--amber); background: var(--amber-dim); }
   .live.paused .live-verdict b { color: var(--amber); }
   @media (max-width: 720px) { .live.paused .live-verdict b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; } }
@@ -1261,15 +1261,16 @@ function estopCheck() {
     document.getElementById('estopCancel').focus();
   });
 }
-// PAUSED (T69): set by Dave in STATUS.md or a PAUSED file, reported by /api/live.
-// While paused the console shows the reason and keeps ARM disabled from DISARMED.
+// Hardware lock (T69, T195): PAUSE.json (`lasercube-control pause set`), reported by
+// /api/live as `paused`. While locked the console shows who/when/why and keeps ARM
+// disabled from DISARMED (the engine refuses it too, 423).
 // BLACKOUT and everything already armed are untouched.
 let pausedReason = null;
 function syncPauseArm() {
   const arm = document.getElementById('btnArm');
   const block = !!pausedReason && (!state || state.output_state === 'disarmed');
   arm.disabled = block;
-  arm.title = block ? 'Paused: ' + pausedReason + ' ARM stays disabled until the PAUSED line is cleared.' : '';
+  arm.title = block ? pausedReason + '. ARM stays disabled until the lock is cleared (lasercube-control pause clear).' : '';
 }
 document.getElementById('btnArm').onclick = async () => {
   if (pausedReason && (!state || state.output_state === 'disarmed')) return;
@@ -1744,7 +1745,7 @@ function decorate(s) {
   const head = document.getElementById('stageMsgHead');
   const sub = document.getElementById('stageMsgSub');
   if (st === 'armed') { head.textContent = 'Armed'; sub.textContent = 'Output blanked · Laser On ready'; }
-  else if (pausedReason) { head.textContent = 'Paused'; sub.textContent = 'ARM disabled'; }
+  else if (pausedReason) { head.textContent = 'Hardware locked'; sub.textContent = 'ARM disabled'; }
   else { head.textContent = 'Disarmed'; sub.textContent = 'Output blanked'; }
   syncPauseArm();
 
@@ -2070,7 +2071,7 @@ function renderLive(t) {
   const wasPaused = pausedReason;
   pausedReason = t.paused || null;
   document.getElementById('live').classList.toggle('paused', !!pausedReason);
-  el('lvVerdict').textContent = pausedReason ? pausedReason.replace(/^PAUSED[:\s-]*/, 'PAUSED: ') : t.verdict;
+  el('lvVerdict').textContent = pausedReason ? pausedReason : t.verdict;
   el('lvVerdict').title = pausedReason || '';
   // T72: relatch note after a hard BLACKOUT on a USB cube (advisory, amber, blocks nothing).
   const rl = !pausedReason && t.relatch_risk ? t.relatch_risk : '';

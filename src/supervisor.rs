@@ -998,6 +998,15 @@ mod tests {
         assert_eq!(got, want);
     }
 
+    /// T195: the supervised server gets the same hardware lock folder.
+    #[test]
+    fn child_args_keep_the_lock_dir() {
+        let args = ["serve", "--supervised", "--allow-usb", "--lock-dir", "/x/repo"].map(OsString::from);
+        let got = child_args(args);
+        let want = ["serve", "--allow-usb", "--lock-dir", "/x/repo", SUPERVISOR_CHILD_FLAG].map(OsString::from);
+        assert_eq!(got, want);
+    }
+
     // --- fakes -------------------------------------------------------------
 
     /// Scripted child: exits when told to, can ignore a kill for a while.

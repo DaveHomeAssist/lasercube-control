@@ -446,7 +446,7 @@ impl Rig {
         let state = AppState::with_camera(cube.is_some(), 0, Box::new(NoCamera));
         // An isolated, never-created dir: the repo's own PAUSE.json must not
         // pause the fake cube.
-        *state.pause_dir.lock().unwrap() = Some(std::env::temp_dir().join("lc-t147-no-pause-flag"));
+        *state.pause_dir.lock().unwrap() = Some(lasercube_control::pause::unlocked_test_dir("t147"));
         {
             let mut inner = state.inner.lock().unwrap();
             inner.pattern = PatternKind::TestGrid;
@@ -1459,7 +1459,7 @@ fn clear_fault_works_while_paused_but_arm_stays_refused() {
     let dir = std::env::temp_dir().join(format!("lc-t157-paused-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    lasercube_control::pause::cli(&dir, "set", Some("T157-TEST")).expect("set the pause");
+    lasercube_control::pause::cli(&dir, "set", Some("T157-TEST"), None, false).expect("set the pause");
 
     // Pauses apply with USB output on; no cube is opened and no feeder runs.
     let state = AppState::with_camera(true, 0, Box::new(NoCamera));

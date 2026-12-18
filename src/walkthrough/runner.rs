@@ -82,6 +82,9 @@ pub struct Settings {
     pub cam_url: Option<String>,
     /// `--no-cam`: LIVE camera checks are skipped (logged) instead of failing the run.
     pub no_cam: bool,
+    /// T195: the lock folder the pre-run check used; passed to `serve --lock-dir`
+    /// so the server enforces the same lock for the whole run.
+    pub lock_dir: Option<PathBuf>,
 }
 
 /// One camera reading from `/api/live`.
@@ -466,6 +469,9 @@ impl Runner {
             .arg(self.s.osc_port.to_string());
         if self.s.mode.hardware {
             cmd.arg("--allow-usb");
+        }
+        if let Some(d) = &self.s.lock_dir {
+            cmd.arg("--lock-dir").arg(d);
         }
         if let Some(u) = &self.s.cam_url {
             cmd.arg("--cam-url").arg(u);
@@ -1197,7 +1203,7 @@ impl Runner {
         }
         // Safety receipt (T92): receipt.json + receipt.md, every run.
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        if let Err(e) = super::receipt::write(&self.s.evidence, super::receipt::local_pause_info(&cwd)) {
+        if let Err(e) = super::receipt::write(&self.s.evidence, super::receipt::local_pause_info(self.s.lock_dir.as_deref().unwrap_or(&cwd))) {
             eprintln!("receipt not written: {e}");
         }
         if passed {

@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
   One-command update for Nick's PC: pull main, build release, run the tests,
-  restart the 8765 simulator, print the commit and the PAUSED state.
+  restart the 8765 simulator, print the commit and the hardware lock state.
 
 .DESCRIPTION
   Simulator only. This script never arms the cube, never passes --allow-usb,
@@ -65,15 +65,16 @@ function Get-State {
 }
 
 function Get-PausedLines {
+  # T195: the one hardware lock is PAUSE.json; ask the program itself (same
+  # rule as the server: missing or unreadable counts as locked, origin/main checked).
   $out = @()
-  $local = Join-Path $Repo 'STATUS.md'
-  if (Test-Path $local) {
-    # Same rule as src/pause.rs: the first non-empty line starts with PAUSED.
-    $first = Get-Content $local | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' } | Select-Object -First 1
-    if ($first -and $first.StartsWith('PAUSED')) { $out += "STATUS.md: $first" }
+  $exe = Join-Path $Repo 'target\release\lasercube-control.exe'
+  if (-not (Test-Path $exe)) { return ,@('no built program to ask: treat the cube as LOCKED') }
+  $lines = & $exe pause status --dir $Repo 2>&1 | ForEach-Object { "$_" }
+  if (-not $lines -or -not ($lines[0] -eq 'hardware unlocked')) {
+    foreach ($l in $lines) { if ($l -ne 'HARDWARE LOCKED') { $out += $l } }
+    if ($out.Count -eq 0) { $out += 'pause status gave no answer: treat the cube as LOCKED' }
   }
-  $flag = Join-Path $Repo 'PAUSED'
-  if (Test-Path $flag) { $out += "PAUSED file: " + ((Get-Content $flag | Select-Object -First 1) -as [string]) }
   return ,$out
 }
 
@@ -82,11 +83,11 @@ function Show-Summary {
   $summary['Commit'] = $head
   $paused = Get-PausedLines
   if ($paused.Count -gt 0) {
-    $summary['PAUSED'] = 'YES. Nothing may run on the cube until Dave clears it.'
+    $summary['LOCKED'] = 'YES. Nothing may run on the cube until the lock is cleared (pause clear).'
     $i = 0
-    foreach ($l in $paused) { $i++; $summary["  pause $i"] = $l }
+    foreach ($l in $paused) { $i++; $summary["  lock $i"] = $l }
   } else {
-    $summary['PAUSED'] = 'no'
+    $summary['LOCKED'] = 'no'
   }
   Write-Host ''
   Write-Host '================ LaserCube update ================'

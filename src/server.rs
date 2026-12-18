@@ -58,9 +58,18 @@ pub const FRAME_BUILD_BUDGET: Duration = Duration::from_millis(4);
 /// clear is then reported as requested and `/api/state` shows when it lands.
 pub const CLEAR_FAULT_WAIT: Duration = Duration::from_millis(250);
 const WATCHDOG_POLL: Duration = Duration::from_millis(10);
-/// T143: while USB output is ARMED or LASER ON, the feeder re-reads the
-/// project pause sources this often (a few small file reads, never per frame).
-pub const PAUSE_POLL: Duration = Duration::from_secs(1);
+/// T143/T195: while USB output is ARMED or LASER ON, the feeder re-reads the
+/// hardware lock (`PAUSE.json`, one small file) this often, never per frame.
+/// Bound: a local lock blacks out within PAUSE_POLL + FEEDER_TICK + the hard
+/// blackout itself (spec `LOCK_BLACKOUT_SPEC`; measured in the T195 tests).
+pub const PAUSE_POLL: Duration = Duration::from_millis(250);
+/// T195: a local lock written while live must black out within this long.
+pub const LOCK_BLACKOUT_SPEC: Duration = Duration::from_millis(500);
+/// T195: how often the server re-fetches `origin/main:PAUSE.json` (background
+/// thread, `--allow-usb` in a git checkout only). A lock pushed from another
+/// machine reaches a running server within this plus one fetch (at most
+/// `pause::FETCH_LIMIT`) plus `PAUSE_POLL`.
+pub const ORIGIN_LOCK_POLL: Duration = Duration::from_secs(20);
 /// The UI only needs a picture of the stream, not every point of a long burn job.
 const MAX_PREVIEW_POINTS: usize = 8_000;
 const DEFAULT_BURN_SVG: &str =
@@ -116,8 +125,11 @@ pub struct AppState {
     /// Unix ms of the last hard blackout that sent SET_OUTPUT(0) to a connected
     /// cube (0 = none since start). Drives `relatch_risk` in `/api/live` (T59).
     pub last_hard_off_ms: AtomicU64,
-    /// Where to look for the PAUSED flag; `None` = the working directory (tests set a temp dir).
+    /// The hardware lock folder (holds `PAUSE.json`). `run_server` resolves it
+    /// once at start (`pause::resolve_dir`); `None` resolves on every read.
     pub pause_dir: Mutex<Option<PathBuf>>,
+    /// T195: the last `origin/main:PAUSE.json` verdict from the background watcher.
+    pub origin_lock: Mutex<crate::pause::OriginLock>,
     /// T143: when the feeder last read the pause sources while live.
     pause_polled_at: Mutex<Option<Instant>>,
     /// T47: retry USB after a fault (always DISARMED). Starts at
@@ -279,13 +291,14 @@ impl AppState {
             frame_build_us_last: AtomicU64::new(0),
             frame_build_us_max: AtomicU64::new(0),
             last_hard_off_ms: AtomicU64::new(0),
-            // Unit tests must not read the repo's own STATUS.md (which is
-            // PAUSED while the cube is): they point at an empty dir unless a
-            // test sets its own.
+            // Unit tests must not read the repo's own PAUSE.json (locked while
+            // the cube is): they point at an unlocked temp folder unless a test
+            // sets its own.
             #[cfg(not(test))]
             pause_dir: Mutex::new(None),
             #[cfg(test)]
-            pause_dir: Mutex::new(Some(std::env::temp_dir().join("lc-test-no-pause-flag"))),
+            pause_dir: Mutex::new(Some(crate::pause::unlocked_test_dir("unit"))),
+            origin_lock: Mutex::new(crate::pause::OriginLock::NotChecked),
             pause_polled_at: Mutex::new(None),
             usb_auto_reconnect: AtomicBool::new(USB_AUTO_RECONNECT),
             reconnect: Mutex::new(ReconnectPolicy::default()),
@@ -674,8 +687,8 @@ impl AppState {
             );
             return;
         }
-        // PAUSED guard here too (audit 2026-12-17), not only in the HTTP
-        // handler, so no caller can light a paused cube. Stays ARMED (blanked).
+        // Hardware-lock guard here too (audit 2026-12-17), not only in the HTTP
+        // handler, so no caller can light a locked cube. Stays ARMED (blanked).
         if self.refuse_if_paused("LASER ON").is_err() {
             return;
         }
@@ -968,39 +981,46 @@ impl AppState {
         snap.fault = fault;
         snap.latched = latched;
         snap.relatch_risk = self.relatch_risk(&snap, now);
-        // PAUSED is about the real cube: the simulator stays usable (same rule as the runner, T68).
+        // The hardware lock is about the real cube: the simulator stays usable (same rule as the runner, T68).
         snap.paused = self.paused_reason();
         snap
     }
 
-    /// Every pause source in force when USB output is on (the simulator is
-    /// never paused). Reads `pause_dir`, or the working directory.
-    fn pause_sources(&self) -> Vec<crate::pause::PauseSource> {
+    /// The lock folder in use: `pause_dir`, else resolved now.
+    pub fn lock_dir(&self) -> PathBuf {
+        let dir = self.pause_dir.lock().unwrap().clone();
+        dir.unwrap_or_else(|| crate::pause::resolve_dir(None))
+    }
+
+    /// Every hardware lock in force when USB output is on (the simulator is
+    /// never locked): the local `PAUSE.json` (missing or unreadable locks) and
+    /// the last `origin/main` verdict.
+    fn pause_sources(&self) -> Vec<crate::pause::LockSource> {
         if !self.allow_usb {
             return Vec::new();
         }
-        let dir = self.pause_dir.lock().unwrap().clone();
-        match dir.or_else(|| std::env::current_dir().ok()) {
-            Some(dir) => crate::pause::sources_in(&dir),
-            None => Vec::new(),
+        let mut out = crate::pause::local_sources(&self.lock_dir());
+        if let Some(o) = self.origin_lock.lock().unwrap().source() {
+            out.push(o);
         }
+        out
     }
 
-    /// The PAUSED reason when USB output is on (the simulator is never paused).
+    /// The hardware-lock line when USB output is on (the simulator is never locked).
     pub fn paused_reason(&self) -> Option<String> {
         self.pause_sources().first().map(crate::pause::describe)
     }
 
-    /// T143 (D1 option B): a project pause that appears while the cube is
-    /// ARMED or LASER ON blacks it out. Called from the feeder; with
-    /// `--allow-usb` only (same rule as `paused_reason`), only while output is
-    /// ARMED or LASER ON, and at most once per `PAUSE_POLL`, so a DISARMED
-    /// engine and the frame path read no files.
+    /// T143/T195 (D1): a hardware lock that appears while the cube is ARMED or
+    /// LASER ON blacks it out. Called from the feeder; with `--allow-usb` only
+    /// (same rule as `paused_reason`), only while output is ARMED or LASER ON,
+    /// and at most once per `PAUSE_POLL`, so a DISARMED engine and the frame
+    /// path read no files.
     ///
     /// The blackout is the normal hard one (`blackout_by`: SET_OUTPUT(0), the
-    /// T133 multi-DAC hard cut), logged as `Blackout: project PAUSED (<source>)`.
+    /// T133 multi-DAC hard cut), logged as `Blackout: hardware locked (<source>)`.
     /// The USB session stays connected. Once dark it stays dark: ARM and LASER
-    /// ON are refused while paused, so later polls find nothing live and do
+    /// ON are refused while locked, so later polls find nothing live and do
     /// nothing. Never arms, never raises brightness. Returns true if it blacked out.
     pub fn check_pause_blackout(&self) -> bool {
         let live = |s: OutputState| matches!(s, OutputState::Armed | OutputState::LaserOn);
@@ -1015,21 +1035,21 @@ impl AppState {
             *polled = Some(Instant::now());
         }
         let sources = self.pause_sources();
-        // Re-check after the file reads: an operator blackout may have landed.
+        // Re-check after the file read: an operator blackout may have landed.
         if sources.is_empty() || !live(self.safety.output_state()) {
             return false;
         }
-        // Source names only, never the free text (a STATUS.md line can carry a reason).
-        let mut names: Vec<&str> = sources.iter().map(crate::pause::PauseSource::name).collect();
+        // Source names only, never the reason text.
+        let mut names: Vec<&str> = sources.iter().map(crate::pause::LockSource::name).collect();
         names.dedup();
-        let reason = format!("project PAUSED ({})", names.join(", "));
+        let reason = format!("hardware locked ({})", names.join(", "));
         log::warn!("{reason} while output is live: auto-blackout");
         self.blackout_by(EventSource::Engine, Some(&reason));
         true
     }
 
-    /// Server-side PAUSED guard: refuse anything that would arm or light a
-    /// paused cube, whoever calls the API. Logged once per refusal.
+    /// Server-side lock guard: refuse anything that would arm or light a
+    /// locked cube, whoever calls the API. Logged once per refusal.
     pub fn refuse_if_paused(&self, action: &str) -> Result<(), String> {
         match self.paused_reason() {
             Some(reason) => {
@@ -1272,8 +1292,8 @@ impl AppState {
         // 1. Heartbeat watchdog: lock-free, always first.
         self.check_heartbeat_watchdog();
 
-        // 1b. T143: a project pause appearing while ARMED or LASER ON blacks
-        // out (USB only; pause sources read at most once per PAUSE_POLL).
+        // 1b. T143/T195: a hardware lock appearing while ARMED or LASER ON
+        // blacks out (USB only; PAUSE.json read at most once per PAUSE_POLL).
         self.check_pause_blackout();
 
         // 2. USB disconnect -> blackout.
@@ -1484,6 +1504,35 @@ impl AppState {
         self.frame_build_us_last.store(us, Ordering::Relaxed);
         self.frame_build_us_max.fetch_max(us, Ordering::Relaxed);
     }
+}
+
+/// T195: re-check `origin/main:PAUSE.json` in the background (fetch with a
+/// time limit, then `git show`), so a lock pushed from another machine reaches
+/// a running server. Starts `Pending` (locked) until the first check lands.
+/// Logs each change of verdict once. Never touches the frame path.
+pub fn spawn_origin_lock_watcher(state: Arc<AppState>, root: PathBuf) -> std::thread::JoinHandle<()> {
+    *state.origin_lock.lock().unwrap() = crate::pause::OriginLock::Pending;
+    std::thread::spawn(move || {
+        let mut last_label = String::new();
+        loop {
+            let (verdict, note) = crate::pause::check_origin(&root, true);
+            let label = match &verdict {
+                crate::pause::OriginLock::Locked(src) => crate::pause::describe(src),
+                crate::pause::OriginLock::Unknown(e) => format!("origin/main lock unknown ({e}); not locking"),
+                crate::pause::OriginLock::Clear => "origin/main: unlocked".to_string(),
+                other => format!("{other:?}"),
+            };
+            if let Some(n) = note {
+                log::debug!("{n}");
+            }
+            *state.origin_lock.lock().unwrap() = verdict;
+            if label != last_label {
+                state.log_event(EventSource::Engine, "lock", label.clone());
+                last_label = label;
+            }
+            std::thread::sleep(ORIGIN_LOCK_POLL);
+        }
+    })
 }
 
 /// Background 60 Hz frame feeder + burn watchdog thread.
@@ -1804,6 +1853,7 @@ pub fn run_server(
     timecode_mode: Option<crate::timecode::TimecodeMode>,
     timecode_port: Option<String>,
     child: crate::supervisor::ChildOptions,
+    lock_dir: Option<PathBuf>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if child.hang_safety_loop_after.is_some() && allow_usb {
         return Err("--test-hang-safety-loop-after-ms is a simulator-only test hook; refused with --allow-usb".into());
@@ -1825,6 +1875,13 @@ pub fn run_server(
         Box::new(NoCamera)
     };
     let state = AppState::with_camera(allow_usb, osc_port, camera);
+    // T195: resolve the hardware lock folder once, so a later working-directory
+    // change can't move it, and start the origin/main watcher (USB only).
+    let lock_root = crate::pause::resolve_dir(lock_dir.as_deref());
+    *state.pause_dir.lock().unwrap() = Some(lock_root.clone());
+    if allow_usb && crate::pause::is_git_checkout(&lock_root) {
+        spawn_origin_lock_watcher(state.clone(), lock_root.clone());
+    }
     // T165: link to the supervisor first, so a parent that dies during startup
     // (USB connect included) still gets the blackout.
     if child.supervised {
@@ -1847,6 +1904,14 @@ pub fn run_server(
             }
         ),
     );
+    if allow_usb {
+        let file = lock_root.join(crate::pause::PAUSE_FILE);
+        let msg = match state.paused_reason() {
+            Some(r) => format!("{r} · lock file {} · ARM refused until `pause clear`", file.display()),
+            None => format!("Hardware unlocked · lock file {}", file.display()),
+        };
+        state.log_event(EventSource::Engine, "lock", msg);
+    }
     if !extra_hosts.is_empty() {
         state.log_event(
             EventSource::Engine,
@@ -2889,7 +2954,7 @@ fn send_json_status<T: Serialize>(stream: &mut TcpStream, status: &str, value: &
 
 /// 423 Locked with a JSON reason: the cube is PAUSED.
 fn send_locked(stream: &mut TcpStream, reason: &str) -> std::io::Result<()> {
-    let body = serde_json::to_vec(&serde_json::json!({ "error": reason, "paused": true })).unwrap_or_default();
+    let body = serde_json::to_vec(&serde_json::json!({ "error": reason, "paused": true, "locked": true })).unwrap_or_default();
     send_response(stream, "423 Locked", "application/json", &body)
 }
 
@@ -3227,7 +3292,7 @@ mod tests {
     #[test]
     fn run_server_refuses_allow_host_with_allow_usb_before_binding() {
         // Fails during argument validation: no USB connect, no socket bind.
-        let err = run_server(0, 0, true, &[], &["100.123.118.113:8765".to_string()], None, None, None, None, false, None, false, None, None, Default::default()).unwrap_err();
+        let err = run_server(0, 0, true, &[], &["100.123.118.113:8765".to_string()], None, None, None, None, false, None, false, None, None, Default::default(), None).unwrap_err();
         assert!(err.to_string().contains("cannot be combined with --allow-usb"), "{err}");
     }
 
@@ -3540,30 +3605,45 @@ mod tests {
         }
     }
     #[test]
-    fn paused_cube_refuses_arm_and_laser_on_but_simulator_does_not() {
+    fn locked_cube_refuses_arm_and_laser_on_but_simulator_does_not() {
         let dir = std::env::temp_dir().join(format!("lc-paused-guard-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("PAUSED"), "fan noise\n").unwrap();
+        crate::pause::cli(&dir, "set", Some("DAVE"), Some("maintenance"), false).unwrap();
         let usb = AppState::new(true, 0);
         *usb.pause_dir.lock().unwrap() = Some(dir.clone());
         let e = usb.refuse_if_paused("ARM").unwrap_err();
-        assert!(e.contains("PAUSED: fan noise"), "{e}");
+        assert!(e.starts_with("ARM refused: Hardware locked by DAVE at ") && e.ends_with(": maintenance"), "{e}");
         assert!(usb.refuse_if_paused("LASER ON").is_err());
-        assert_eq!(usb.live_snapshot().paused.as_deref(), Some("PAUSED: fan noise"));
-        // Simulator: never paused.
+        assert!(usb.live_snapshot().paused.unwrap().starts_with("Hardware locked by DAVE"));
+        // Simulator: never locked, whatever the file says.
         let sim = AppState::new(false, 0);
         *sim.pause_dir.lock().unwrap() = Some(dir.clone());
         assert!(sim.refuse_if_paused("ARM").is_ok());
-        // Cleared flag: allowed again.
-        std::fs::remove_file(dir.join("PAUSED")).unwrap();
+        assert_eq!(sim.live_snapshot().paused, None);
+        // Cleared: allowed again.
+        crate::pause::cli(&dir, "clear", Some("DAVE"), None, false).unwrap();
         assert!(usb.refuse_if_paused("ARM").is_ok());
-        // Structured PAUSE.json (T97) refuses too, and names who/when, not why.
-        crate::pause::cli(&dir, "set", Some("DAVE")).unwrap();
-        let e = usb.refuse_if_paused("LASER ON").unwrap_err();
-        assert!(e.contains("PAUSE.json, set by DAVE at "), "{e}");
-        crate::pause::cli(&dir, "clear", Some("DAVE")).unwrap();
-        assert!(usb.refuse_if_paused("ARM").is_ok());
+        // Fail-safe: deleted or corrupt counts as locked; the simulator still runs.
+        std::fs::remove_file(dir.join(crate::pause::PAUSE_FILE)).unwrap();
+        assert!(usb.refuse_if_paused("ARM").unwrap_err().contains("no lock file"));
+        std::fs::write(dir.join(crate::pause::PAUSE_FILE), "{garbage").unwrap();
+        assert!(usb.refuse_if_paused("ARM").unwrap_err().contains("can't be read"));
+        assert!(sim.refuse_if_paused("ARM").is_ok());
+        // An origin/main lock (from the background watcher) refuses too, and a
+        // pending first check counts as locked.
+        crate::pause::cli(&dir, "clear", Some("DAVE"), None, false).unwrap();
+        *usb.origin_lock.lock().unwrap() = crate::pause::OriginLock::Pending;
+        assert!(usb.refuse_if_paused("ARM").unwrap_err().contains("checking origin/main"));
+        *usb.origin_lock.lock().unwrap() = crate::pause::OriginLock::Unknown("offline".into());
+        assert!(usb.refuse_if_paused("ARM").is_ok(), "an unreachable origin does not lock");
+        *usb.origin_lock.lock().unwrap() = crate::pause::OriginLock::Locked(crate::pause::LockSource::OriginSet {
+            set_at: "2026-12-18 09:00:00Z".into(),
+            set_by: "MICKEY".into(),
+            reason: String::new(),
+        });
+        assert!(usb.refuse_if_paused("LASER ON").unwrap_err().contains("Hardware locked on origin/main by MICKEY"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -3705,7 +3785,7 @@ mod tests {
             supervised: false,
             hang_safety_loop_after: Some(Duration::from_millis(100)),
         };
-        let err = run_server(0, 0, true, &[], &[], None, None, None, None, false, None, false, None, None, child)
+        let err = run_server(0, 0, true, &[], &[], None, None, None, None, false, None, false, None, None, child, None)
             .unwrap_err();
         assert!(err.to_string().contains("simulator-only test hook"), "{err}");
     }

@@ -4,3 +4,6 @@
 *.log
 node_modules/
 /verification/
+
+# T195: atomic PAUSE.json writes (temp file, then rename)
+.PAUSE.json.tmp-*

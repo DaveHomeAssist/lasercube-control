@@ -272,25 +272,24 @@ fn run(a: RunArgs) -> i32 {
         eprintln!("this LIVE walkthrough checks the camera: pass --cam-url <MJPEG stream> or --camwatch-log <camwatch.jsonl> (or --no-cam to log those checks as skipped)");
         return 1;
     }
+    let mut lock_dir: Option<PathBuf> = None;
     if mode.hardware || mode.live {
         let step_path = a.mode.step_path();
         let start = step_path.parent().filter(|p| !p.as_os_str().is_empty()).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
-        let root = pause::find_root(&start).or_else(|| std::env::current_dir().ok().and_then(|d| pause::find_root(&d)));
-        match root {
-            Some(root) => {
-                let c = pause::check(&root, true);
-                println!("pause check: {}", c.checked.join(", "));
-                for n in &c.notes {
-                    println!("pause check note: {n}");
-                }
-                if c.is_paused() {
-                    eprintln!("{}", c.message());
-                    return 1;
-                }
-                println!("pause check: clear");
-            }
-            None => println!("pause check: no STATUS.md or PAUSED file found above {}; nothing to check", start.display()),
+        // The lock folder: nearest PAUSE.json (or git checkout) above the step
+        // file, else the engine's own resolution. Missing counts as locked (T195).
+        let root = pause::find_root(&start).unwrap_or_else(|| crate::pause::resolve_dir(None));
+        let c = pause::check(&root, true);
+        println!("lock check: {}", c.checked.join(", "));
+        for n in &c.notes {
+            println!("lock check note: {n}");
         }
+        if c.is_paused() {
+            eprintln!("{}", c.message());
+            return 1;
+        }
+        println!("lock check: unlocked");
+        lock_dir = Some(root);
     }
     if a.port == 8765 {
         eprintln!("--port 8765 is the everyday engine port; walkthroughs run their own server on a spare port");
@@ -365,6 +364,7 @@ fn run(a: RunArgs) -> i32 {
         camwatch_log: a.camwatch_log.clone(),
         cam_url: a.cam_url.clone(),
         no_cam: a.no_cam,
+        lock_dir,
     };
     let runner = match Runner::new(wt, settings, prompter) {
         Ok(r) => r,

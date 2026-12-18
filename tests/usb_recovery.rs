@@ -296,7 +296,7 @@ fn new_test_app(cube: Arc<Mutex<FakeCubeState>>) -> Arc<AppState> {
     install_fake_connector(&state, &cube);
     // Use an isolated (empty, never created) dir so no PAUSED file or STATUS.md,
     // in the workspace or the shared temp dir, ever interferes.
-    *state.pause_dir.lock().unwrap() = Some(std::env::temp_dir().join("lc-usb-recovery-no-pause-flag"));
+    *state.pause_dir.lock().unwrap() = Some(lasercube_control::pause::unlocked_test_dir("usb-recovery"));
     // Use TestGrid at 25 kpps so frames contain many lit points under load.
     {
         let mut inner = state.inner.lock().unwrap();

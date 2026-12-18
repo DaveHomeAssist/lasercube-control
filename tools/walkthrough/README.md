@@ -117,17 +117,16 @@ A string that is exactly one template keeps its number type.
 SFX cues: `riser_wobble`, `halftime_groove`, `bass_cannon`, `airhorn_sub`, `arming_riser`,
 `pass_chord`, `pass_chime`, `vinyl_brake`, `reactor_down`, `first_light_drop`, `none`.
 
-## PAUSED guard
+## Hardware lock guard
 
-Before any `--hardware` or `--live` run the runner looks for a pause flag and refuses to start (exit 1, nothing started, the cube is not touched) if it finds one:
+Before any `--hardware` or `--live` run the runner checks the hardware lock (`src/pause.rs`, the same rule the server and console use) and refuses to start (exit 1, nothing started, the cube is not touched) if it is locked:
 
-| Source | Paused when |
+| Source | Locked when |
 |---|---|
-| `STATUS.md` in this checkout | its first non-empty line starts with `PAUSED` (the shared rule in `src/pause.rs`, same as the console) |
-| `STATUS.md` on `origin/main` | same rule, after `git fetch origin main` (15 s limit; falls back to the last fetched copy and says so) |
-| `PAUSED` file at the repo root | the file exists (its first line is shown) |
+| `PAUSE.json` in the lock folder | `paused: true`, unreadable or corrupt, or missing |
+| `PAUSE.json` on `origin/main` | `paused: true` or corrupt, after `git fetch origin main` (15 s limit; falls back to the last fetched copy and says so) |
 
-The repo root is found by walking up from the step file (then the current folder) to the first folder holding `STATUS.md`, `.git` or `PAUSED`. The refusal quotes every PAUSED line it found. To run again, Dave clears the line in STATUS.md, pushes it to main, and deletes any local `PAUSED` file. Simulator dry runs (no `--hardware`) are never blocked.
+The lock folder is the nearest folder above the step file holding `PAUSE.json` (else the git checkout, else the engine's own rule). The server the run starts gets the same folder (`--lock-dir`), so a lock set during the run blacks the cube out within 500 ms. The refusal shows who locked it, when and why. To run again: `lasercube-control pause clear --by NAME`, then push `PAUSE.json` if main is locked too. Simulator dry runs (no `--hardware`) are never blocked. The old `STATUS.md` `PAUSED` line and `PAUSED` file are retired (T195).
 
 ## Evidence report
 
@@ -182,7 +181,7 @@ removes the pass check, so use it only if Dave says so.
 
 ## Live session v2 (T76 re-checks on the real cube)
 
-`live-session-v2.json` is Nick's next bundled session, ready for when Dave clears PAUSED.
+`live-session-v2.json` is Nick's next bundled session, ready for when Dave clears the hardware lock.
 One start gate (eyewear, room, camera, keys ON, E-stop OUT, GREEN once after the white light
 flashes twice), then the software re-checks on the real cube the fixes only the simulator has
 seen. Green-only content throughout, so the camera judges every lit step; each stage starts

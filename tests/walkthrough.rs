@@ -711,11 +711,11 @@ fn dark_at_a_stage_change_shows_the_green_gate_at_once() {
 
 #[test]
 fn paused_project_refuses_hardware_runs_but_not_simulator_dry_runs() {
-    // T68: a PAUSED line in STATUS.md (or a PAUSED file) stops any --hardware or
-    // --live run before a server starts. The simulator dry run still works.
+    // T68/T195: a hardware lock (PAUSE.json) stops any --hardware or --live run
+    // before a server starts; so does a missing lock file. Simulator dry runs still work.
     let root = evidence("pause-root");
     std::fs::create_dir_all(root.join("tools/walkthrough")).unwrap();
-    std::fs::write(root.join("STATUS.md"), "PAUSED: cube shut down for the night (test)\n\n# STATUS.md\n").unwrap();
+    lasercube_control::pause::cli(&root, "set", Some("DAVE"), Some("night (test)"), false).unwrap();
     let step = root.join("tools/walkthrough/mini-pause.json");
     std::fs::write(
         &step,
@@ -739,19 +739,19 @@ fn paused_project_refuses_hardware_runs_but_not_simulator_dry_runs() {
     let o = run(&["--hardware", "--auto-confirm"]);
     let err = String::from_utf8_lossy(&o.stderr).to_string();
     assert_eq!(o.status.code(), Some(1), "{err}");
-    assert!(err.contains("REFUSED: the project is PAUSED"), "{err}");
-    assert!(err.contains("local STATUS.md: PAUSED: cube shut down for the night (test)"), "{err}");
+    assert!(err.contains("REFUSED: hardware locked"), "{err}");
+    assert!(err.contains("local PAUSE.json: Hardware locked by DAVE at ") && err.contains(": night (test)"), "{err}");
     assert!(no_server_started(&ev));
     assert!(!ev.join("timeline.txt").exists(), "nothing started");
     let o = run(&["--live", "--hardware", "--prompter", "terminal"]);
     assert_eq!(o.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&o.stderr).contains("PAUSED"));
-    // A local PAUSED file alone also blocks.
-    std::fs::write(root.join("STATUS.md"), "# STATUS.md\nAll clear.\n").unwrap();
-    std::fs::write(root.join("PAUSED"), "fan noise\n").unwrap();
+    assert!(String::from_utf8_lossy(&o.stderr).contains("Hardware locked"));
+    // A corrupt lock file also blocks (fail-safe).
+    std::fs::write(root.join("PAUSE.json"), "{oops").unwrap();
     let o = run(&["--hardware", "--auto-confirm"]);
     assert_eq!(o.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&o.stderr).contains("local PAUSED file: PAUSED: fan noise"));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("local PAUSE.json unreadable"), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(no_server_started(&ev));
     // Simulator dry runs are never blocked.
     let o = run(&["--auto-confirm"]);
     assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
