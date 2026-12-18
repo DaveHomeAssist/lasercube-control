@@ -15,6 +15,10 @@
 //!   Blind can still turn the laser down.
 //! - Entering, applying or discarding Blind never changes the output state
 //!   (DISARMED / ARMED / LASER ON). Leaving Blind never arms the laser.
+//! - Apply merges only what Blind edited. Cue-pad edits land on those pads.
+//!   The active cue, pattern and scan rate are written only when Blind changed
+//!   them and that live value is still the snapshot from enter. If OSC, MIDI,
+//!   DMX, timecode or audio moved the live cue, Apply keeps it and says so.
 
 use crate::burn::BurnConfig;
 use crate::clip::{load_clip, sanitize_fps, Clip, ClipFile, ClipSnapshot};
@@ -44,6 +48,16 @@ pub struct BlindStage {
     pub clip_staged: bool,
     /// How many edits are staged, for the console.
     pub edits: u32,
+    /// Active cue, pattern and scan rate at the moment Blind was entered.
+    pub base_active_cue: usize,
+    pub base_pattern: PatternKind,
+    pub base_pps: u32,
+    /// The operator changed the staged active cue or pattern.
+    pub look_edited: bool,
+    /// The operator changed the staged scan rate.
+    pub pps_edited: bool,
+    /// Cue pads whose content Blind edited, in edit order.
+    pub edited_cues: Vec<usize>,
 }
 
 /// `/api/state.blind`: what the console edits while Blind is on.
@@ -83,6 +97,22 @@ impl BlindStage {
             svg_staged: false,
             clip_staged: false,
             edits: 0,
+            base_active_cue: active_cue,
+            base_pattern: pattern,
+            base_pps: pps,
+            look_edited: false,
+            pps_edited: false,
+            edited_cues: Vec::new(),
+        }
+    }
+
+    fn note_edit(&mut self) {
+        self.edits = self.edits.saturating_add(1);
+    }
+
+    fn note_cue(&mut self, cue_id: usize) {
+        if !self.edited_cues.contains(&cue_id) {
+            self.edited_cues.push(cue_id);
         }
     }
 
@@ -110,40 +140,47 @@ impl BlindStage {
             .ok_or_else(|| format!("no cue pad {cue_id}"))?;
         self.active_cue = cue_id;
         self.pattern = pattern;
-        self.edits += 1;
+        self.look_edited = true;
+        self.note_edit();
         Ok(label)
     }
 
     /// Stage one cue pad's effect stack (already checked by the caller).
     pub fn set_cue_effects(&mut self, cue_id: usize, effects: Vec<EffectLayer>) -> Result<String, String> {
-        let cue = self
-            .cues
-            .iter_mut()
-            .find(|c| c.id == cue_id)
-            .ok_or_else(|| format!("no cue pad {cue_id}"))?;
-        cue.effects = effects;
-        self.edits += 1;
-        Ok(cue.label.clone())
+        let label = {
+            let cue = self
+                .cues
+                .iter_mut()
+                .find(|c| c.id == cue_id)
+                .ok_or_else(|| format!("no cue pad {cue_id}"))?;
+            cue.effects = effects;
+            cue.label.clone()
+        };
+        self.note_cue(cue_id);
+        self.note_edit();
+        Ok(label)
     }
 
     pub fn set_pattern(&mut self, pattern: PatternKind) {
         if self.pattern != pattern {
             self.pattern = pattern;
-            self.edits += 1;
+            self.look_edited = true;
+            self.note_edit();
         }
     }
 
     pub fn set_pps(&mut self, pps: u32) {
         if self.pps != pps {
             self.pps = pps;
-            self.edits += 1;
+            self.pps_edited = true;
+            self.note_edit();
         }
     }
 
     pub fn set_burn_config(&mut self, cfg: BurnConfig) {
         self.burn_config = cfg.sanitized();
         self.burn_config_staged = true;
-        self.edits += 1;
+        self.note_edit();
     }
 
     /// Stage new Forge artwork. Returns how many paths it holds.
@@ -152,20 +189,95 @@ impl BlindStage {
         let n = pls.len();
         self.burn_polylines = pls;
         self.svg_staged = true;
-        self.edits += 1;
+        self.note_edit();
         Ok(n)
     }
 
+    /// Copy cue-pad content Blind actually edited onto the live pads.
+    ///
+    /// Pads Blind did not edit are left as they are live, so a cue change from
+    /// outside Blind is not overwritten by the enter snapshot.
+    pub fn merge_edited_cues(&self, live: &mut [CuePad]) -> Vec<String> {
+        let mut notes = Vec::new();
+        for &id in &self.edited_cues {
+            let Some(staged) = self.cues.iter().find(|c| c.id == id) else {
+                notes.push(format!(
+                    "Cue {id} left the Blind draft; its staged edit was not applied"
+                ));
+                continue;
+            };
+            match live.iter_mut().find(|c| c.id == id) {
+                Some(slot) => slot.effects = staged.effects.clone(),
+                None => notes.push(format!(
+                    "Cue {id} is gone from the live show; its staged edit was not applied"
+                )),
+            }
+        }
+        notes
+    }
+
+    /// The staged cue and pattern, when Apply may write them onto the live look.
+    ///
+    /// `None` when Blind did not edit the look, or when the live cue or pattern
+    /// has moved since enter. The caller keeps the live look in both cases.
+    pub fn staged_look_for_live(
+        &self,
+        live_active_cue: usize,
+        live_pattern: PatternKind,
+    ) -> Option<(usize, PatternKind)> {
+        if self.look_edited
+            && live_active_cue == self.base_active_cue
+            && live_pattern == self.base_pattern
+        {
+            Some((self.active_cue, self.pattern))
+        } else {
+            None
+        }
+    }
+
+    /// Blind edited the look, and the live cue or pattern has since moved.
+    pub fn live_look_blocked_staged(
+        &self,
+        live_active_cue: usize,
+        live_pattern: PatternKind,
+    ) -> bool {
+        self.look_edited
+            && (live_active_cue != self.base_active_cue || live_pattern != self.base_pattern)
+    }
+
+    /// The staged scan rate, when Apply may write it. `None` when Blind did
+    /// not edit it, the live rate moved, or the staged rate already matches.
+    pub fn staged_pps_for_live(&self, live_pps: u32) -> Option<u32> {
+        if self.pps_edited && live_pps == self.base_pps && self.pps != live_pps {
+            Some(self.pps)
+        } else {
+            None
+        }
+    }
+
+    /// Blind edited the scan rate, and the live rate has since moved.
+    pub fn live_pps_blocked_staged(&self, live_pps: u32) -> bool {
+        self.pps_edited && live_pps != self.base_pps
+    }
+
     /// Stage a Clip Player action ("load", "fps", "clear" or "play").
-    pub fn clip_action(&mut self, action: &str, files: Vec<ClipFile>, fps: Option<f32>) -> Result<String, String> {
+    pub fn clip_action(
+        &mut self,
+        action: &str,
+        files: Vec<ClipFile>,
+        fps: Option<f32>,
+    ) -> Result<String, String> {
         match action {
             "load" => {
                 let clip = load_clip(files, fps)?;
                 let snap = clip.snapshot();
                 self.clip = Some(Arc::new(clip));
                 self.clip_staged = true;
-                self.edits += 1;
-                Ok(format!("clip {} staged ({} frames)", snap.name, snap.frames))
+                self.note_edit();
+                Ok(format!(
+                    "clip {} staged ({} frames)",
+                    snap.name, snap.frames
+                ))
             }
             "fps" => {
                 let clip = self.clip.clone().ok_or("no clip staged")?;
@@ -178,13 +290,13 @@ impl BlindStage {
                     warnings: clip.warnings.clone(),
                 }));
                 self.clip_staged = true;
-                self.edits += 1;
+                self.note_edit();
                 Ok(format!("clip rate {fps:.0} fps staged"))
             }
             "clear" => {
                 self.clip = None;
                 self.clip_staged = true;
-                self.edits += 1;
+                self.note_edit();
                 Ok("clip clear staged".to_string())
             }
             "play" => {
@@ -197,7 +309,8 @@ impl BlindStage {
                     .find(|c| c.pattern == PatternKind::Clip)
                     .map(|c| c.id)
                     .ok_or("no Clip Player pad")?;
-                self.trigger_cue(id).map(|l| format!("Cue {id}: {l} staged"))
+                self.trigger_cue(id)
+                    .map(|l| format!("Cue {id}: {l} staged"))
             }
             other => Err(format!("clip action '{other}' ignored")),
         }
@@ -208,7 +321,13 @@ impl BlindStage {
     /// `forge` draws the staged Forge artwork (outline and hatch) instead of
     /// the Show cue. `phase` and `fx_t` follow the live engine clock so a
     /// moving pattern moves in the preview too.
-    pub fn preview_frame(&self, forge: bool, phase: f32, fx_t: f64, clip_secs: f32) -> Vec<LaserPoint> {
+    pub fn preview_frame(
+        &self,
+        forge: bool,
+        phase: f32,
+        fx_t: f64,
+        clip_secs: f32,
+    ) -> Vec<LaserPoint> {
         if forge {
             return forge_preview(&self.burn_polylines, &self.burn_config);
         }
@@ -232,7 +351,9 @@ fn forge_preview(polylines: &[Polyline], cfg: &BurnConfig) -> Vec<LaserPoint> {
     let blue_only = cfg.spectrum == crate::burn::BeamSpectrum::BlueOnly445nm;
     let mut out = Vec::new();
     for pl in burn_paths(polylines, cfg.hatch_spacing, cfg.hatch_angle_deg) {
-        let Some(&(sx, sy)) = pl.points.first() else { continue };
+        let Some(&(sx, sy)) = pl.points.first() else {
+            continue;
+        };
         out.push(LaserPoint::blanked(sx, sy));
         let (r, g, b) = if blue_only { (0, 0, 65535) } else { pl.color };
         for &(x, y) in &pl.points {
@@ -272,7 +393,13 @@ mod tests {
             .find(|c| !matches!(c.pattern, PatternKind::Blank | PatternKind::Clip))
             .unwrap()
             .id;
-        assert_eq!(s.preview_frame(false, 0.0, 0.0, 0.0).iter().filter(|p| is_lit(p)).count(), 0);
+        assert_eq!(
+            s.preview_frame(false, 0.0, 0.0, 0.0)
+                .iter()
+                .filter(|p| is_lit(p))
+                .count(),
+            0
+        );
         s.trigger_cue(lit_cue).unwrap();
         assert_eq!(s.edits, 1);
         assert!(s.preview_frame(false, 0.0, 0.0, 0.0).iter().any(is_lit));
@@ -289,5 +416,37 @@ mod tests {
         assert_eq!(n, 1);
         assert!(s.svg_staged);
         assert!(s.preview_frame(true, 0.0, 0.0, 0.0).iter().any(is_lit));
+    }
+
+    #[test]
+    fn apply_merges_edited_pads_and_leaves_an_untouched_live_look() {
+        let mut staged = stage();
+        let mut live = staged.cues.clone();
+        // A dirty snapshot of an unedited pad must not be written back.
+        staged.cues[0].effects = vec![EffectLayer::Rotate { speed: 1.0 }];
+        staged
+            .set_cue_effects(2, vec![EffectLayer::Rotate { speed: 0.5 }])
+            .unwrap();
+        assert!(!staged.look_edited);
+        assert_eq!(staged.edited_cues, vec![2]);
+        assert!(staged.staged_look_for_live(1, PatternKind::Blank).is_none());
+        assert!(staged.merge_edited_cues(&mut live).is_empty());
+        assert!(live.iter().find(|c| c.id == 1).unwrap().effects.is_empty());
+        assert_eq!(live.iter().find(|c| c.id == 2).unwrap().effects.len(), 1);
+
+        staged.set_pattern(PatternKind::Circle);
+        staged.set_pps(30_000);
+        assert_eq!(
+            staged.staged_look_for_live(1, PatternKind::Blank),
+            Some((1, PatternKind::Circle))
+        );
+        assert_eq!(staged.staged_pps_for_live(25_000), Some(30_000));
+        // The live cue moved after enter: the staged look and rate stay off the output.
+        assert!(staged.live_look_blocked_staged(4, PatternKind::Tunnel));
+        assert!(staged
+            .staged_look_for_live(4, PatternKind::Tunnel)
+            .is_none());
+        assert!(staged.live_pps_blocked_staged(20_000));
+        assert!(staged.staged_pps_for_live(20_000).is_none());
     }
 }
