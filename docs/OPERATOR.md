@@ -68,6 +68,19 @@ cargo run -- walkthrough plan tools/walkthrough/checklist-b-first-light.json | h
 
 Open `http://127.0.0.1:8799`. The console boots **DISARMED** at 10% brightness. Click **1. ARM**, then **2. LASER ON**, pick a cue, and test **BLACKOUT** (`Space` or `Esc`).
 
+### Console modes: Live, Forge and Blind
+
+The header holds a **LIVE / FORGE** switch and a **BLIND** key. Each mode has its own colour on the header band, the brand name and the view label, and is always named in text too. The frame around the view shows the laser state on its own: amber for ARMED, red for LASER ON. Red stays reserved for LASER ON and BLACKOUT.
+
+- **Live (teal), "Laser Live":** shows, cues and clips.
+- **Forge (violet), "Laser Forge":** Burn / Engrave.
+- **Switching Live and Forge always blacks out and disarms.** While the laser is on, the console asks first.
+- **Blind (striped orchid):** like the Eos Blind key. Cue, pattern, PPS, clip and Forge settings you change are staged, and nothing staged reaches the DAC. The live show keeps running, and OSC, MIDI, DMX, timecode and audio still drive it. Dimmer, zones, flips, colour balance, BLACKOUT, disarm and the hardware lock always act live. Forge framing or start, and loading a show file, are refused while Blind is on.
+- **Blind views:** the main view draws the staged look, labelled "Blind preview · not sent to laser". An inset draws the live output from the frame the engine handed the DAC, and stays dark unless LASER ON.
+- **Leaving Blind:** **Apply to Live** (asks first while lit) or **Discard**. Neither one ever arms. Blind stays on across a Live/Forge switch, and BLACKOUT does not leave it.
+
+API: `POST /api/blind` with `{"action":"enter"|"apply"|"discard"}`. `/api/state` carries `blind` (the staged copy and its edit count) and `blind_preview`. `preview` is always the frame that was sent.
+
 ## 3. Hardware Arming Order
 
 Nothing emits light until both the physical interlock and the software two-step are satisfied. Follow this order every time:
