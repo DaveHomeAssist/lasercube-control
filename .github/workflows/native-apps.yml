@@ -1,0 +1,168 @@
+name: Native apps (Windows & macOS)
+
+# Builds the native shell (shell/, tao + wry) around the supervised engine and
+# packages it: macOS .app in a DMG + CLI tarball; Windows portable zip + per-user
+# Inno Setup installer. Unsigned / ad-hoc by default. Engine clippy and tests
+# live in ci.yml; this workflow only builds the engine in release mode.
+#
+# Optional signing secrets (empty = skipped):
+#   macOS:   MACOS_CERT_P12_BASE64, MACOS_CERT_PASSWORD (Developer ID cert,
+#            imported into a temporary keychain), MACOS_SIGN_IDENTITY,
+#            APPLE_NOTARY_APPLE_ID, APPLE_NOTARY_PASSWORD, APPLE_NOTARY_TEAM_ID
+#   Windows: WINDOWS_SIGN_CMD (see scripts/package-windows.ps1)
+
+on:
+  push:
+    branches:
+      - main
+      - 'claude/**'
+    paths-ignore:
+      - '**.md'
+      - 'comms/**'
+      - 'docs/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-apps-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  native:
+    name: Native app (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macOS arm64
+            os: macos-latest
+            artifact: laser-live-macos-arm64
+            engine: target/release/lasercube-control
+            shell_bin: shell/target/release/lasercube-shell
+          - label: Windows x64
+            os: windows-latest
+            artifact: laser-live-windows-x64
+            engine: target/release/lasercube-control.exe
+            shell_bin: shell/target/release/lasercube-shell.exe
+
+    env:
+      MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+      MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+      MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+      APPLE_NOTARY_APPLE_ID: ${{ secrets.APPLE_NOTARY_APPLE_ID }}
+      APPLE_NOTARY_PASSWORD: ${{ secrets.APPLE_NOTARY_PASSWORD }}
+      APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+      WINDOWS_SIGN_CMD: ${{ secrets.WINDOWS_SIGN_CMD }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            shell -> target
+
+      - name: Compute version
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="0.0.0-${GITHUB_SHA::7}"
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "Version: $VERSION"
+
+      - name: Build engine (release)
+        run: cargo build --release
+
+      - name: Shell clippy (-D warnings)
+        run: cargo clippy --manifest-path shell/Cargo.toml --all-targets -- -D warnings
+
+      - name: Shell tests
+        run: cargo test --manifest-path shell/Cargo.toml
+
+      - name: Build shell (release)
+        run: cargo build --release --manifest-path shell/Cargo.toml
+
+      - name: Import macOS signing certificate
+        if: runner.os == 'macOS' && env.MACOS_CERT_P12_BASE64 != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          KEYCHAIN="$RUNNER_TEMP/lasercube-signing.keychain-db"
+          KEYCHAIN_PW="$(uuidgen)"
+          CERT="$RUNNER_TEMP/lasercube-cert.p12"
+          printf '%s' "$MACOS_CERT_P12_BASE64" | base64 --decode > "$CERT"
+          security create-keychain -p "$KEYCHAIN_PW" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PW" "$KEYCHAIN"
+          security import "$CERT" -P "$MACOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PW" "$KEYCHAIN"
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          rm -f "$CERT"
+          security find-identity -v -p codesigning "$KEYCHAIN"
+
+      - name: Package macOS app, DMG, and tarball
+        if: runner.os == 'macOS'
+        shell: bash
+        run: bash scripts/package-macos.sh "$VERSION" "${{ matrix.engine }}" "${{ matrix.shell_bin }}" dist "${{ matrix.artifact }}"
+
+      - name: Package Windows zip and installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/package-windows.ps1 -Version $env:VERSION -EngineBin "${{ matrix.engine }}" -ShellBin "${{ matrix.shell_bin }}" -OutDir dist -Artifact "${{ matrix.artifact }}"
+
+      - name: Smoke test macOS DMG (self-test, crash test, engine)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: bash scripts/smoke-native.sh "dist/${{ matrix.artifact }}.dmg"
+
+      - name: Smoke test Windows zip and installer (self-test, crash test, engine)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/smoke-native.ps1 -Zip "dist/${{ matrix.artifact }}.zip" -Installer "dist/${{ matrix.artifact }}-setup.exe"
+
+      - name: Upload macOS artifacts
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: |
+            dist/${{ matrix.artifact }}.dmg
+            dist/${{ matrix.artifact }}.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Windows artifacts
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: |
+            dist/${{ matrix.artifact }}.zip
+            dist/${{ matrix.artifact }}-setup.exe
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Remove temporary signing keychain
+        if: always() && runner.os == 'macOS' && env.MACOS_CERT_P12_BASE64 != ''
+        shell: bash
+        run: security delete-keychain "$RUNNER_TEMP/lasercube-signing.keychain-db" || true

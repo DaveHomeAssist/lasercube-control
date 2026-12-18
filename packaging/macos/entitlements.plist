@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<!--
+  Hardened-runtime entitlements. Only used when scripts/package-macos.sh signs
+  with a real Developer ID (MACOS_SIGN_IDENTITY set). Ad-hoc builds ignore it.
+  audio-input: optional microphone / audio-interface input for audio-reactive
+  brightness (matches NSMicrophoneUsageDescription in Info.plist). Without it a
+  hardened-runtime build is silently denied microphone access.
+-->
+<dict>
+  <key>com.apple.security.device.audio-input</key>
+  <true/>
+</dict>
+</plist>

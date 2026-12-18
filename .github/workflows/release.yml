@@ -16,18 +16,29 @@ jobs:
   build:
     name: Build Release (${{ matrix.label }})
     runs-on: ${{ matrix.os }}
+    # Optional signing (empty secrets = unsigned / ad-hoc, the default).
+    env:
+      MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+      MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+      MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+      APPLE_NOTARY_APPLE_ID: ${{ secrets.APPLE_NOTARY_APPLE_ID }}
+      APPLE_NOTARY_PASSWORD: ${{ secrets.APPLE_NOTARY_PASSWORD }}
+      APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+      WINDOWS_SIGN_CMD: ${{ secrets.WINDOWS_SIGN_CMD }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - label: macOS arm64
             os: macos-latest
-            artifact: lasercube-control-macos-arm64
+            artifact: laser-live-macos-arm64
             bin: lasercube-control
+            shell_bin: shell/target/release/lasercube-shell
           - label: Windows x64
             os: windows-latest
-            artifact: lasercube-control-windows-x64
+            artifact: laser-live-windows-x64
             bin: lasercube-control.exe
+            shell_bin: shell/target/release/lasercube-shell.exe
 
     steps:
       - name: Checkout
@@ -40,6 +51,10 @@ jobs:
 
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            shell -> target
 
       - name: Check THIRD-PARTY-NOTICES and disallow asio (T132)
         if: runner.os == 'macOS'
@@ -60,8 +75,16 @@ jobs:
       - name: Build release binary
         run: cargo build --release
 
-      - name: Package macOS .app bundle, DMG, and tarball (unsigned)
-        if: runner.os == 'macOS'
+      - name: Shell clippy (-D warnings)
+        run: cargo clippy --manifest-path shell/Cargo.toml --all-targets -- -D warnings
+
+      - name: Shell tests
+        run: cargo test --manifest-path shell/Cargo.toml
+
+      - name: Build shell release binary
+        run: cargo build --release --manifest-path shell/Cargo.toml
+
+      - name: Compute version
         shell: bash
         run: |
           set -euo pipefail
@@ -69,211 +92,47 @@ jobs:
           if [[ "$GITHUB_REF_TYPE" != "tag" ]]; then
             VERSION="0.0.0-${GITHUB_SHA::7}"
           fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "Version: $VERSION"
 
-          # 1. Build unsigned LaserCube Control.app bundle
-          APP="dist/dmg-stage/LaserCube Control.app"
-          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-          cp "target/release/${{ matrix.bin }}" "$APP/Contents/MacOS/lasercube-control"
-          chmod +x "$APP/Contents/MacOS/lasercube-control"
-          cp README.md STATUS.md THIRD-PARTY-NOTICES "$APP/Contents/Resources/"
-          cp -R tools/walkthrough "$APP/Contents/Resources/walkthrough"
-
-          cat > "$APP/Contents/MacOS/launch" <<'EOF'
-          #!/usr/bin/env bash
-          set -euo pipefail
-          DIR="$(cd "$(dirname "$0")" && pwd)"
-          BIN="$DIR/lasercube-control"
-          PORT="${LASERCUBE_PORT:-8765}"
-          URL="http://127.0.0.1:${PORT}"
-          LOG_DIR="$HOME/Library/Logs/LaserCubeControl"
-          mkdir -p "$LOG_DIR"
-
-          # If an instance is already listening on PORT, just open the browser.
-          if ! curl -s -m 1 "${URL}/api/state" >/dev/null 2>&1; then
-            nohup "$BIN" serve --port "$PORT" "$@" >"$LOG_DIR/server.log" 2>&1 </dev/null &
-            for _ in $(seq 1 40); do
-              if curl -s -m 1 "${URL}/api/state" >/dev/null 2>&1; then
-                break
-              fi
-              sleep 0.15
-            done
-          fi
-          open "$URL"
-          EOF
-          chmod +x "$APP/Contents/MacOS/launch"
-
-          cat > "$APP/Contents/Info.plist" <<EOF
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>CFBundleName</key>
-            <string>LaserCube Control</string>
-            <key>CFBundleDisplayName</key>
-            <string>LaserCube Control</string>
-            <key>CFBundleIdentifier</key>
-            <string>com.davehomeassist.lasercube-control</string>
-            <key>CFBundleVersion</key>
-            <string>${VERSION}</string>
-            <key>CFBundleShortVersionString</key>
-            <string>${VERSION}</string>
-            <key>CFBundleExecutable</key>
-            <string>launch</string>
-            <key>CFBundlePackageType</key>
-            <string>APPL</string>
-            <key>LSMinimumSystemVersion</key>
-            <string>13.0</string>
-            <key>NSHighResolutionCapable</key>
-            <true/>
-            <key>NSLocalNetworkUsageDescription</key>
-            <string>LaserCube Control uses the local network to receive optional Art-Net, sACN, and OSC lighting control messages.</string>
-            <key>NSMicrophoneUsageDescription</key>
-            <string>LaserCube Control uses optional microphone or audio interface input for audio-reactive brightness modulation.</string>
-            <key>NSAudioCaptureUsageDescription</key>
-            <string>LaserCube Control uses optional system audio capture for audio-reactive brightness modulation.</string>
-          </dict>
-          </plist>
-          EOF
-
-          # Ad-hoc sign and strictly verify the .app bundle so the signature cannot silently break
-          codesign --force --deep --sign - "$APP"
-          codesign --verify --deep --strict --verbose=2 "$APP"
-
-          # 2. Build unsigned DMG with /Applications shortcut
-          ln -s /Applications "dist/dmg-stage/Applications"
-          hdiutil create \
-            -volname "LaserCube Control" \
-            -srcfolder "dist/dmg-stage" \
-            -ov -format UDZO \
-            "dist/${{ matrix.artifact }}.dmg"
-
-          # 3. Also keep CLI tarball for scripted/headless installs
-          STAGE="dist/${{ matrix.artifact }}"
-          mkdir -p "$STAGE"
-          cp "target/release/${{ matrix.bin }}" "$STAGE/"
-          cp README.md STATUS.md THIRD-PARTY-NOTICES "$STAGE/"
-          cp -R tools/walkthrough "$STAGE/walkthrough"
-          tar -czf "dist/${{ matrix.artifact }}.tar.gz" -C dist "${{ matrix.artifact }}"
-
-      - name: Package Windows portable zip with double-click launcher (unsigned)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $stage = "dist/${{ matrix.artifact }}"
-          New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          Copy-Item "target/release/${{ matrix.bin }}" "$stage/"
-          Copy-Item README.md, STATUS.md, THIRD-PARTY-NOTICES "$stage/"
-          Copy-Item -Recurse tools/walkthrough "$stage/walkthrough"
-          if (Test-Path tools/nick-pc) {
-            Copy-Item -Recurse tools/nick-pc "$stage/nick-pc"
-          }
-
-          $launcher = @'
-          @echo off
-          setlocal
-          set "DIR=%~dp0"
-          set "PORT=8765"
-          if not "%LASERCUBE_PORT%"=="" set "PORT=%LASERCUBE_PORT%"
-          echo Starting LaserCube Control (simulator mode) on http://127.0.0.1:%PORT% ...
-          echo Close this window or press Ctrl+C to stop the server and blackout output.
-          echo (For live USB hardware, run: lasercube-control.exe serve --allow-usb --port 8766)
-          start "" cmd /c "timeout /t 2 /nobreak >nul && start http://127.0.0.1:%PORT%"
-          "%DIR%lasercube-control.exe" serve --port %PORT% %*
-          '@
-          Set-Content -Path "$stage\Launch LaserCube Control.cmd" -Value $launcher -Encoding ASCII
-
-          Compress-Archive -Path $stage -DestinationPath "dist/${{ matrix.artifact }}.zip" -Force
-
-      - name: Smoke test macOS DMG .app bundle (simulator)
-        if: runner.os == 'macOS'
+      - name: Import macOS signing certificate
+        if: runner.os == 'macOS' && env.MACOS_CERT_P12_BASE64 != ''
         shell: bash
         run: |
           set -euo pipefail
-          MNT="$(mktemp -d /tmp/lasercube-dmg-smoke.XXXXXX)"
-          SERVER_PID=""
-          cleanup() {
-            if [[ -n "$SERVER_PID" ]] && kill -0 "$SERVER_PID" 2>/dev/null; then
-              kill "$SERVER_PID" 2>/dev/null || true
-              wait "$SERVER_PID" 2>/dev/null || true
-            fi
-            hdiutil detach "$MNT" -force >/dev/null 2>&1 || true
-            rm -rf "$MNT"
-          }
-          trap cleanup EXIT
+          KEYCHAIN="$RUNNER_TEMP/lasercube-signing.keychain-db"
+          KEYCHAIN_PW="$(uuidgen)"
+          CERT="$RUNNER_TEMP/lasercube-cert.p12"
+          printf '%s' "$MACOS_CERT_P12_BASE64" | base64 --decode > "$CERT"
+          security create-keychain -p "$KEYCHAIN_PW" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PW" "$KEYCHAIN"
+          security import "$CERT" -P "$MACOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PW" "$KEYCHAIN"
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          rm -f "$CERT"
+          security find-identity -v -p codesigning "$KEYCHAIN"
 
-          hdiutil attach -nobrowse -readonly -mountpoint "$MNT" "dist/${{ matrix.artifact }}.dmg"
-          APP="$MNT/LaserCube Control.app"
-          test -x "$APP/Contents/MacOS/lasercube-control"
-          test -x "$APP/Contents/MacOS/launch"
-          test -f "$APP/Contents/Resources/THIRD-PARTY-NOTICES"
-          grep -q "LGPL-2.1" "$APP/Contents/Resources/THIRD-PARTY-NOTICES"
-          grep -q "https://github.com/libusb/libusb" "$APP/Contents/Resources/THIRD-PARTY-NOTICES"
-          codesign --verify --deep --strict "$APP"
+      - name: Package macOS .app (native shell), DMG, and tarball
+        if: runner.os == 'macOS'
+        shell: bash
+        run: bash scripts/package-macos.sh "$VERSION" "target/release/${{ matrix.bin }}" "${{ matrix.shell_bin }}" dist "${{ matrix.artifact }}"
 
-          "$APP/Contents/MacOS/lasercube-control" serve --port 18765 --osc-port 19000 >/tmp/lasercube-smoke.log 2>&1 &
-          SERVER_PID=$!
-
-          BODY=""
-          for _ in $(seq 1 40); do
-            if BODY="$(curl -fsS -m 2 http://127.0.0.1:18765/api/state 2>/dev/null)"; then
-              break
-            fi
-            sleep 0.15
-          done
-          if [[ -z "$BODY" ]]; then
-            echo "ERROR: /api/state did not respond"
-            cat /tmp/lasercube-smoke.log || true
-            exit 1
-          fi
-          echo "$BODY" | grep -q '"output_state":"disarmed"'
-          echo "$BODY" | grep -q '"allow_usb":false'
-          echo "macOS DMG .app smoke test OK (DISARMED simulator)"
-
-      - name: Smoke test Windows portable zip (simulator)
+      - name: Package Windows portable zip and per-user installer
         if: runner.os == 'Windows'
         shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $smokeDir = Join-Path $PWD 'dist/smoke-win'
-          if (Test-Path $smokeDir) { Remove-Item -Recurse -Force $smokeDir }
-          Expand-Archive -Path "dist/${{ matrix.artifact }}.zip" -DestinationPath $smokeDir -Force
+        run: ./scripts/package-windows.ps1 -Version $env:VERSION -EngineBin "target/release/${{ matrix.bin }}" -ShellBin "${{ matrix.shell_bin }}" -OutDir dist -Artifact "${{ matrix.artifact }}"
 
-          $inner = Join-Path $smokeDir "${{ matrix.artifact }}"
-          $exe = Join-Path $inner 'lasercube-control.exe'
-          $cmd = Join-Path $inner 'Launch LaserCube Control.cmd'
-          $notices = Join-Path $inner 'THIRD-PARTY-NOTICES'
-          if (-not (Test-Path $exe)) { throw "Missing $exe in zip" }
-          if (-not (Test-Path $cmd)) { throw "Missing $cmd in zip" }
-          if (-not (Test-Path $notices)) { throw "Missing $notices in zip" }
-          $noticesText = Get-Content -Raw $notices
-          if ($noticesText -notmatch 'LGPL-2\.1') { throw "THIRD-PARTY-NOTICES missing LGPL-2.1" }
-          if ($noticesText -notmatch 'https://github\.com/libusb/libusb') { throw "THIRD-PARTY-NOTICES missing libusb source URL" }
+      - name: Smoke test macOS DMG (self-test, crash test, engine)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: bash scripts/smoke-native.sh "dist/${{ matrix.artifact }}.dmg"
 
-          $proc = Start-Process -FilePath $exe -ArgumentList 'serve','--port','18765','--osc-port','19000' -WorkingDirectory $inner -NoNewWindow -PassThru
-          try {
-            $resp = $null
-            for ($i = 0; $i -lt 40; $i++) {
-              try {
-                $resp = Invoke-WebRequest -Uri 'http://127.0.0.1:18765/api/state' -UseBasicParsing -TimeoutSec 2
-                if ($resp.StatusCode -eq 200) { break }
-              } catch {
-                Start-Sleep -Milliseconds 150
-              }
-            }
-            if (-not $resp -or $resp.StatusCode -ne 200) {
-              throw '/api/state did not respond with HTTP 200'
-            }
-            $state = $resp.Content | ConvertFrom-Json
-            if ($state.output_state -ne 'disarmed') { throw "Expected output_state=disarmed, got $($state.output_state)" }
-            if ($state.allow_usb -ne $false) { throw "Expected allow_usb=false, got $($state.allow_usb)" }
-            Write-Host 'Windows portable zip smoke test OK (DISARMED simulator)'
-          } finally {
-            if ($proc -and -not $proc.HasExited) {
-              Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
-            }
-            Remove-Item -Recurse -Force $smokeDir -ErrorAction SilentlyContinue
-          }
+      - name: Smoke test Windows zip and installer (self-test, crash test, engine)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/smoke-native.ps1 -Zip "dist/${{ matrix.artifact }}.zip" -Installer "dist/${{ matrix.artifact }}-setup.exe"
 
       - name: Upload build archive
         uses: actions/upload-artifact@v4
@@ -283,8 +142,14 @@ jobs:
             dist/${{ matrix.artifact }}.dmg
             dist/${{ matrix.artifact }}.tar.gz
             dist/${{ matrix.artifact }}.zip
+            dist/${{ matrix.artifact }}-setup.exe
           if-no-files-found: error
           retention-days: 7
+
+      - name: Remove temporary signing keychain
+        if: always() && runner.os == 'macOS' && env.MACOS_CERT_P12_BASE64 != ''
+        shell: bash
+        run: security delete-keychain "$RUNNER_TEMP/lasercube-signing.keychain-db" || true
 
   publish:
     name: Publish GitHub Release
@@ -303,7 +168,7 @@ jobs:
         run: |
           set -euo pipefail
           cd release-assets
-          sha256sum lasercube-control-*.dmg lasercube-control-*.tar.gz lasercube-control-*.zip > SHA256SUMS.txt
+          sha256sum lasercube-control-*.dmg lasercube-control-*.tar.gz lasercube-control-*.zip lasercube-control-*-setup.exe > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Create GitHub Release
@@ -317,7 +182,8 @@ jobs:
             --repo "${{ github.repository }}" \
             --title "lasercube-control $TAG" \
             --generate-notes \
-            release-assets/lasercube-control-macos-arm64.dmg \
-            release-assets/lasercube-control-macos-arm64.tar.gz \
-            release-assets/lasercube-control-windows-x64.zip \
+            release-assets/laser-live-macos-arm64.dmg \
+            release-assets/laser-live-macos-arm64.tar.gz \
+            release-assets/laser-live-windows-x64.zip \
+            release-assets/laser-live-windows-x64-setup.exe \
             release-assets/SHA256SUMS.txt
