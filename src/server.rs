@@ -223,6 +223,9 @@ pub struct RecordedOutput {
     pub pps: u32,
     /// Points in the content frame (before the LASER ON gate), for telemetry.
     pub content_len: usize,
+    /// Whether the output path was at LASER ON when it sent this frame. A frame
+    /// sent under another output state never stands in for the Live view.
+    pub laser_on: bool,
     /// What was handed to the DAC: empty when not LASER ON. Kept whole up to
     /// `MAX_PREVIEW_POINTS`, sampled evenly above that (long Burn jobs).
     pub points: Vec<LaserPoint>,
@@ -1292,13 +1295,14 @@ impl AppState {
     }
 
     /// Keep a copy of the frame the output path is sending, for the Live view.
-    pub fn record_output(&self, sent: &[LaserPoint], pps: u32, content_len: usize) {
+    pub fn record_output(&self, sent: &[LaserPoint], pps: u32, content_len: usize, laser_on: bool) {
         let stride = sent.len().div_ceil(MAX_PREVIEW_POINTS).max(1);
         let points: Vec<LaserPoint> = sent.iter().step_by(stride).copied().collect();
         *self.last_output.lock().unwrap() = Some(RecordedOutput {
             at: Instant::now(),
             pps,
             content_len,
+            laser_on,
             points,
         });
     }
@@ -1634,8 +1638,9 @@ impl AppState {
             let (pts, pps) = self.current_raw_frame();
             self.record_frame_build(t0.elapsed());
             let content_len = pts.len();
-            let frame = if self.safety.is_laser_on() { pts } else { Vec::new() };
-            self.record_output(&frame, pps, content_len);
+            let on = self.safety.is_laser_on();
+            let frame = if on { pts } else { Vec::new() };
+            self.record_output(&frame, pps, content_len, on);
             if let Some(router) = self.multi_dac.lock().unwrap().as_ref() {
                 router.set_pps_all(pps);
                 router.send_frame_all(Arc::new(frame));
@@ -1648,12 +1653,14 @@ impl AppState {
             self.apply_output_pps(pps);
             let content_len = pts.len();
             let usb = self.usb.lock().unwrap();
+            let on = self.safety.is_laser_on();
             if usb.status().connected {
-                let frame = if self.safety.is_laser_on() { pts } else { Vec::new() };
-                self.record_output(&frame, pps, content_len);
+                let frame = if on { pts } else { Vec::new() };
+                self.record_output(&frame, pps, content_len, on);
                 usb.send_frame(frame);
             } else {
-                self.record_output(&[], pps, content_len);
+                // Nothing reaches a disconnected cube: the view stays dark.
+                self.record_output(&[], pps, content_len, on);
             }
         } else {
             // Simulator: no DAC, but the Live view still shows what a DAC
@@ -1662,8 +1669,9 @@ impl AppState {
             let (pts, pps) = self.current_raw_frame();
             self.record_frame_build(t0.elapsed());
             let content_len = pts.len();
-            let frame = if self.safety.is_laser_on() { pts } else { Vec::new() };
-            self.record_output(&frame, pps, content_len);
+            let on = self.safety.is_laser_on();
+            let frame = if on { pts } else { Vec::new() };
+            self.record_output(&frame, pps, content_len, on);
         }
 
         // 6. T165: heartbeat to the `serve --supervised` parent, last, so it
@@ -3180,8 +3188,11 @@ pub fn frame_rate_hz(pps: u32, points: usize) -> f32 {
 fn build_state_response(state: &AppState) -> StateResponse {
     // Live view: the frame the output path last sent to the DAC (empty when
     // not LASER ON), through the same SafetyFilter the DAC session applies.
-    // With no recent feeder frame, build one by the same steps and record it.
-    let (mut raw, pps, content_len) = match state.recent_output() {
+    // With no recent feeder frame sent under the current output state (none
+    // yet, or LASER ON landed after the last tick), build the frame the next
+    // tick sends, by the same steps, and record it.
+    let laser_on = state.safety.is_laser_on();
+    let (mut raw, pps, content_len) = match state.recent_output().filter(|r| r.laser_on == laser_on) {
         Some(r) => (r.points, r.pps, r.content_len),
         None => {
             let t0 = Instant::now();
@@ -3190,8 +3201,8 @@ fn build_state_response(state: &AppState) -> StateResponse {
                 state.record_frame_build(t0.elapsed());
             }
             let content_len = pts.len();
-            let sent = if state.safety.is_laser_on() { pts } else { Vec::new() };
-            state.record_output(&sent, pps, content_len);
+            let sent = if laser_on { pts } else { Vec::new() };
+            state.record_output(&sent, pps, content_len, laser_on);
             (sent, pps, content_len)
         }
     };
@@ -4320,6 +4331,29 @@ mod tests {
         state.feeder_tick();
         assert!(state.recent_output().unwrap().points.is_empty(), "ARMED sends blanked output");
         assert!(build_state_response(&state).preview.is_empty());
+    }
+
+    #[test]
+    fn live_view_lights_as_soon_as_laser_on_lands() {
+        // The UI acceptance race: the feeder recorded a dark (ARMED) frame, then
+        // LASER ON landed and /api/state was read before the next feeder tick.
+        // That dark frame belongs to another output state, so it must not stand
+        // in for the Live view; the view is the frame the next tick will send.
+        let state = AppState::new(false, 0);
+        state.trigger_cue_by(EventSource::Ui, 1); // Test Grid
+        state.touch_heartbeat();
+        state.safety.set_output_state(OutputState::Armed);
+        state.feeder_tick();
+        assert!(state.recent_output().unwrap().points.is_empty(), "ARMED sent nothing");
+        state.safety.set_output_state(OutputState::LaserOn);
+        let view = build_state_response(&state).preview;
+        assert!(view.iter().any(|p| p.lit), "lit as soon as the state reads LASER ON");
+        state.feeder_tick();
+        assert_eq!(
+            build_state_response(&state).preview.len(),
+            view.len(),
+            "the next sent frame matches what the view showed"
+        );
     }
 
     #[test]
