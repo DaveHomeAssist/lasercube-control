@@ -35,6 +35,25 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const INDEX_HTML: &str = include_str!("ui/index.html");
+const AV_THEME_CSS: &str = include_str!("ui/vendor/av-theme.css");
+const CONSOLE_CSS: &str = include_str!("ui/console.css");
+const FONT_DM_SANS: &[u8] = include_bytes!("ui/vendor/fonts/dm-sans.woff2");
+const FONT_PLEX_REG: &[u8] = include_bytes!("ui/vendor/fonts/IBMPlexMono-Regular.woff2");
+const FONT_PLEX_MED: &[u8] = include_bytes!("ui/vendor/fonts/IBMPlexMono-Medium.woff2");
+const FONT_PLEX_SEMI: &[u8] = include_bytes!("ui/vendor/fonts/IBMPlexMono-SemiBold.woff2");
+
+/// Theme, console CSS and fonts embedded so the operator UI works offline.
+fn static_asset(path: &str) -> Option<(&'static str, &'static [u8])> {
+    match path {
+        "/av/css/av-theme.css" => Some(("text/css; charset=utf-8", AV_THEME_CSS.as_bytes())),
+        "/av/css/console.css" => Some(("text/css; charset=utf-8", CONSOLE_CSS.as_bytes())),
+        "/av/fonts/dm-sans.woff2" => Some(("font/woff2", FONT_DM_SANS)),
+        "/av/fonts/IBMPlexMono-Regular.woff2" => Some(("font/woff2", FONT_PLEX_REG)),
+        "/av/fonts/IBMPlexMono-Medium.woff2" => Some(("font/woff2", FONT_PLEX_MED)),
+        "/av/fonts/IBMPlexMono-SemiBold.woff2" => Some(("font/woff2", FONT_PLEX_SEMI)),
+        _ => None,
+    }
+}
 /// Spec: the beam goes out within 1.5 s of the last heartbeat the UI sent.
 pub const WATCHDOG_SPEC: Duration = Duration::from_millis(1500);
 /// The UI's heartbeat period (`setInterval(..., 250)` in `ui/index.html`).
@@ -2615,6 +2634,10 @@ pub(crate) fn handle_connection(
 
     match (method, path) {
         ("GET", "/") => send_response(&mut stream, "200 OK", "text/html; charset=utf-8", INDEX_HTML.as_bytes()),
+        ("GET", p) if static_asset(p).is_some() => {
+            let (content_type, body) = static_asset(p).unwrap();
+            send_response(&mut stream, "200 OK", content_type, body)
+        }
         ("GET", "/api/state") => send_json(&mut stream, &build_state_response(state)),
         ("GET", "/api/config") => {
             let (pattern, pps) = {
