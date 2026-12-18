@@ -18,7 +18,7 @@ use crate::safety::{
     is_lit, OutputState, SafetyConfig, SafetyFilter, SafetyTelemetrySnapshot, SharedSafety,
 };
 use crate::svg_path::{
-    build_framing_preview, burn_paths, compute_bounds, parse_svg_polylines, planned_speed,
+    build_framing_preview, burn_paths, burn_pps, compute_bounds, parse_svg_polylines, planned_speed,
     resample_constant_velocity,
     Polyline,
 };
@@ -189,9 +189,25 @@ pub struct EngineInner {
     pub tempo: TapTempo,
     /// T125 active Show-mode cue crossfade (`None` when cut or finished).
     pub crossfade: Option<crate::crossfade::ActiveCrossfade>,
+    /// T22: the single USB DAC was moved to a Burn rate and must be put back
+    /// to the Show rate once the job stops.
+    pub burn_rate_applied: bool,
 }
 
 impl EngineInner {
+    /// T22: the point rate output runs at now. A running Burn job (and its
+    /// cooldowns) streams at `burn_pps`, so slow speeds are honoured without
+    /// more points; everything else, framing included, runs at the Show rate.
+    pub fn output_pps(&self) -> u32 {
+        if self.op_mode == OperatorMode::Burn
+            && matches!(self.burn.status, BurnStatus::Running | BurnStatus::Cooldown)
+        {
+            burn_pps(self.burn.config.speed_units_per_sec, self.pps)
+        } else {
+            self.pps
+        }
+    }
+
     /// T131: the effect layers the current frame is drawn with: the active
     /// cue's stack while its pattern is the one playing. A pattern set
     /// directly (`/api/config`) that differs from the active cue plays bare.
@@ -241,6 +257,7 @@ impl AppState {
                 active_cue: 1,
                 pattern: PatternKind::TestGrid,
                 pps: 25_000,
+                burn_rate_applied: false,
                 burn: BurnController::default(),
                 burn_polylines,
                 svg_generation: 0,
@@ -1083,7 +1100,7 @@ impl AppState {
             let key = BurnJobKey {
                 svg_generation: inner.svg_generation,
                 speed_bits: inner.burn.config.speed_units_per_sec.to_bits(),
-                pps: inner.pps,
+                pps: burn_pps(inner.burn.config.speed_units_per_sec, inner.pps),
                 blue_only: inner.burn.config.spectrum == BeamSpectrum::BlueOnly445nm,
                 hatch_spacing_bits: inner.burn.config.hatch_spacing.to_bits(),
                 hatch_angle_bits: inner.burn.config.hatch_angle_deg.to_bits(),
@@ -1176,9 +1193,12 @@ impl AppState {
             // The dwell guard becomes the Burn stall guard only while this
             // frame is a running burn job; everything else keeps the Show limit.
             let motion = matches!(src, Src::BurnJob)
-                .then(|| planned_speed(inner.burn.config.speed_units_per_sec, inner.pps));
+                .then(|| {
+                    let cfg_speed = inner.burn.config.speed_units_per_sec;
+                    planned_speed(cfg_speed, burn_pps(cfg_speed, inner.pps))
+                });
             self.safety.set_burn_motion(motion);
-            (src, inner.pps)
+            (src, inner.output_pps())
         };
         // Per cue: generate, T131 effect layers, T113 scene geometry. Then the
         // T125 crossfade blend; the SafetyFilter runs on the result later.
@@ -1211,7 +1231,10 @@ impl AppState {
     pub fn tick_burn(&self) {
         let (running, pps) = {
             let inner = self.inner.lock().unwrap();
-            (inner.burn.status == BurnStatus::Running, inner.pps)
+            (
+                inner.burn.status == BurnStatus::Running,
+                burn_pps(inner.burn.config.speed_units_per_sec, inner.pps),
+            )
         };
         // One pass = one full traverse of the planned path at the current PPS.
         let pass_secs = if running {
@@ -1329,8 +1352,9 @@ impl AppState {
         } else if self.allow_usb {
             // Single-DAC path: completely untouched when --multi-dac is off.
             let t0 = Instant::now();
-            let (pts, _) = self.current_raw_frame();
+            let (pts, pps) = self.current_raw_frame();
             self.record_frame_build(t0.elapsed());
+            self.apply_output_pps(pps);
             let usb = self.usb.lock().unwrap();
             if usb.status().connected {
                 if self.safety.is_laser_on() {
@@ -1344,6 +1368,36 @@ impl AppState {
         // 6. T165: heartbeat to the `serve --supervised` parent, last, so it
         // proves a whole pass ran (watchdog check through output).
         self.offer_supervisor_beat();
+    }
+
+    /// T22: while a Burn job runs, keep the single USB DAC at the Burn rate
+    /// this frame was built for; when it stops, put the Show rate back. Show
+    /// output never goes through here, so its rate handling is unchanged.
+    fn apply_output_pps(&self, pps: u32) {
+        let (show_pps, was_applied) = {
+            let inner = self.inner.lock().unwrap();
+            (inner.pps, inner.burn_rate_applied)
+        };
+        let want = if pps != show_pps {
+            Some(pps)
+        } else if was_applied {
+            Some(show_pps)
+        } else {
+            None
+        };
+        let Some(want) = want else { return };
+        let mut usb = self.usb.lock().unwrap();
+        let Some(cur) = usb.requested_pps() else {
+            drop(usb);
+            // Not connected: a reconnect starts at the Show rate.
+            self.inner.lock().unwrap().burn_rate_applied = false;
+            return;
+        };
+        if cur != want {
+            usb.set_pps(want);
+        }
+        drop(usb);
+        self.inner.lock().unwrap().burn_rate_applied = want != show_pps;
     }
 
     /// T165: offer one heartbeat to the supervisor (rate-limited to one per
@@ -1600,6 +1654,22 @@ struct FrameBuildTiming {
     budget: u64,
 }
 
+/// T22: what the Burn speed slider needs to be honest about the engine.
+#[derive(Serialize)]
+struct BurnSpeedInfo {
+    /// Hard floor (units/s); slower requests run at this.
+    min: f32,
+    /// Below this the speed is allowed but flagged slow.
+    warn_below: f32,
+    max: f32,
+    /// Point rate a job at the current speed streams at.
+    job_pps: u32,
+    /// Speed the planner will actually run (units/s).
+    planned: f32,
+    /// True inside the warning band.
+    slow: bool,
+}
+
 #[derive(Serialize)]
 struct StateResponse {
     mode: &'static str,
@@ -1620,6 +1690,8 @@ struct StateResponse {
     usb_reconnect_pending: bool,
     /// T64: the green byte the Burn framing outline sends at the current dimmer.
     framing_green_byte: u8,
+    /// T22: Burn speed limits and the rate a job at the current speed runs at.
+    burn_speed: BurnSpeedInfo,
     events_rev: u64,
     last_event: Option<String>,
     cues: Vec<CuePad>,
@@ -2321,7 +2393,16 @@ pub(crate) fn handle_connection(
                         notes.push(format!("Burn spectrum: {:?}", cfg.spectrum));
                     }
                     if old.speed_units_per_sec != cfg.speed_units_per_sec {
-                        notes.push(format!("Burn speed {:.2} units/s", cfg.speed_units_per_sec));
+                        let slow = if cfg.speed_is_slow() {
+                            " · SLOW: smoulder/flare risk, stay with the job"
+                        } else {
+                            ""
+                        };
+                        notes.push(format!(
+                            "Burn speed {:.2} units/s ({} pps){slow}",
+                            cfg.speed_units_per_sec,
+                            burn_pps(cfg.speed_units_per_sec, inner.pps)
+                        ));
                     }
                     if old.passes != cfg.passes {
                         notes.push(format!("Burn passes {}", cfg.passes));
@@ -2364,14 +2445,15 @@ pub(crate) fn handle_connection(
                             // `inner`) so an over-limit job is refused up front.
                             let cfg = &inner.burn.config;
                             let paths = burn_paths(&inner.burn_polylines, cfg.hatch_spacing, cfg.hatch_angle_deg);
+                            let job_pps = burn_pps(cfg.speed_units_per_sec, inner.pps);
                             let pts = resample_constant_velocity(
                                 &paths,
-                                inner.pps,
+                                job_pps,
                                 cfg.speed_units_per_sec,
                                 cfg.spectrum == BeamSpectrum::BlueOnly445nm,
                             )
                             .len();
-                            let pass_secs = pts as f32 / inner.pps.max(1) as f32;
+                            let pass_secs = pts as f32 / job_pps.max(1) as f32;
                             match inner.burn.start_burn_planned(pass_secs) {
                                 Ok(()) => notes.push("Burn job started (pass 1)".into()),
                                 Err(e) => {
@@ -2726,6 +2808,18 @@ fn build_state_response(state: &AppState) -> StateResponse {
             inner.burn.config.framing_power_cap,
             state.safety.brightness_cap(),
         ),
+        burn_speed: {
+            let speed = inner.burn.config.speed_units_per_sec;
+            let job_pps = burn_pps(speed, inner.pps);
+            BurnSpeedInfo {
+                min: crate::burn::BURN_SPEED_MIN,
+                warn_below: crate::burn::BURN_SPEED_WARN,
+                max: crate::burn::BURN_SPEED_MAX,
+                job_pps,
+                planned: planned_speed(speed, job_pps),
+                slow: inner.burn.config.speed_is_slow(),
+            }
+        },
         usb_auto_reconnect: state.usb_auto_reconnect.load(Ordering::SeqCst),
         usb_reconnect_pending: state.reconnect.lock().unwrap().pending(),
         frame_build_us: FrameBuildTiming {

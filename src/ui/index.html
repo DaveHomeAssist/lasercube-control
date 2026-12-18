@@ -1234,7 +1234,7 @@ function syncControls(s) {
     put('burnCool', Math.round(c.cooldown_secs * 2));
     put('burnMaxJob', Math.round(c.max_job_secs));
     if (document.activeElement !== document.getElementById('burnSpec')) put('burnSpec', c.spectrum);
-    document.getElementById('burnSpdVal').textContent = c.speed_units_per_sec.toFixed(2);
+    showBurnSpeed(c.speed_units_per_sec);
     document.getElementById('burnPassesVal').textContent = c.passes;
     document.getElementById('burnCoolVal').textContent = c.cooldown_secs.toFixed(1);
     document.getElementById('burnMaxJobVal').textContent = Math.round(c.max_job_secs);
@@ -1342,10 +1342,24 @@ function readBurnConfig() {
     framing_power_cap: state && state.burn ? state.burn.config.framing_power_cap : 0.12
   };
 }
+// T22: the engine never runs Burn slower than burn_speed.min (0.02 units/s);
+// below burn_speed.warn_below (0.05) the speed is flagged SLOW in amber.
+function showBurnSpeed(speed) {
+  const info = state && state.burn_speed;
+  const min = info ? info.min : 0.02;
+  const warn = info ? info.warn_below : 0.05;
+  const shown = Math.max(speed, min);
+  const slow = shown < warn - 1e-6;
+  const el = document.getElementById('burnSpdVal');
+  el.textContent = shown.toFixed(2) + (slow ? ' · SLOW' : '');
+  el.style.color = slow ? 'var(--amber)' : '';
+  el.title = (slow ? 'Slow burn: smoulder and flare-up risk. Stay with the job. ' : '')
+    + `Floor ${min.toFixed(2)} units/s` + (info ? ` · job runs at ${info.job_pps} pps` : '');
+}
 async function pushBurnConfig() {
   const mySeq = ++editSeq;
   const cfg = readBurnConfig();
-  document.getElementById('burnSpdVal').textContent = cfg.speed_units_per_sec.toFixed(2);
+  showBurnSpeed(cfg.speed_units_per_sec);
   document.getElementById('burnPassesVal').textContent = cfg.passes;
   document.getElementById('burnCoolVal').textContent = cfg.cooldown_secs.toFixed(1);
   document.getElementById('burnMaxJobVal').textContent = cfg.max_job_secs;

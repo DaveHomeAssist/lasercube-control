@@ -6,6 +6,7 @@
 //! bounding-box Framing Preview generation.
 
 use laser_dac::LaserPoint;
+use crate::burn::{BURN_SPEED_MAX, BURN_SPEED_MIN};
 
 #[derive(Clone, Debug)]
 pub struct Polyline {
@@ -167,14 +168,42 @@ pub fn build_framing_preview(bounds: Bounds, level: f32, dimmer: f32) -> Vec<Las
     pts
 }
 
+/// Smallest distance between planner points (normalized units). It bounds the
+/// point count of a job: below it, slower speeds come from a lower Burn point
+/// rate (`burn_pps`), not from more points.
+pub const PLANNER_STEP_MIN: f32 = 1e-5;
+
+/// Lowest point rate a running Burn job drops the DAC to (T22). With the
+/// `PLANNER_STEP_MIN` step this reaches exactly `BURN_SPEED_MIN` (0.02 units/s).
+pub const BURN_PPS_MIN: u32 = 2_000;
+
 /// Distance between consecutive planner points (normalized units).
 fn planned_step(speed_units_per_sec: f32, pps: u32) -> f32 {
-    (speed_units_per_sec.clamp(0.01, 2.0) / pps.max(1000) as f32).max(1e-5)
+    (clamp_burn_speed(speed_units_per_sec) / pps.max(1000) as f32).max(PLANNER_STEP_MIN)
+}
+
+/// T22: the engine-wide Burn speed range. Never slower than `BURN_SPEED_MIN`,
+/// whatever the UI, API, show file or OSC asked for (NaN = the floor).
+pub fn clamp_burn_speed(speed_units_per_sec: f32) -> f32 {
+    if speed_units_per_sec.is_finite() {
+        speed_units_per_sec.clamp(BURN_SPEED_MIN, BURN_SPEED_MAX)
+    } else {
+        BURN_SPEED_MIN
+    }
+}
+
+/// T22: the point rate a running Burn job streams at, so the requested speed
+/// is honoured without growing the point count: `speed / PLANNER_STEP_MIN`,
+/// never below `BURN_PPS_MIN` and never above the Show rate (`show_pps`).
+pub fn burn_pps(speed_units_per_sec: f32, show_pps: u32) -> u32 {
+    let want = (clamp_burn_speed(speed_units_per_sec) / PLANNER_STEP_MIN).round() as u32;
+    want.clamp(BURN_PPS_MIN.min(show_pps), show_pps.max(1))
 }
 
 /// The beam speed the planner actually emits (units/s) for a requested
-/// speed at `pps`. The 1e-5 step floor makes this higher than the request
-/// at low speeds (for example 0.25 units/s at 25 kpps for any request below that).
+/// speed at `pps`. At the rate `burn_pps` picks, this equals the request
+/// (down to `BURN_SPEED_MIN`); at a faster rate the step floor can make it
+/// higher (for example 0.25 units/s at 25 kpps for any request below that).
 pub fn planned_speed(speed_units_per_sec: f32, pps: u32) -> f32 {
     planned_step(speed_units_per_sec, pps) * pps.max(1000) as f32
 }
@@ -464,6 +493,43 @@ fn parse_path_d(d: &str) -> Vec<Vec<(f32, f32)>> {
 
 #[cfg(test)]
 mod tests {
+
+    /// T22: the 0.02 units/s floor is hard, the Burn rate honours every speed
+    /// from the floor to the Show rate's step floor, and the point count stays
+    /// bounded by `PLANNER_STEP_MIN`.
+    #[test]
+    fn burn_speed_floor_and_burn_rate() {
+        use crate::burn::BURN_SPEED_MIN;
+        assert_eq!(clamp_burn_speed(0.0), BURN_SPEED_MIN);
+        assert_eq!(clamp_burn_speed(0.001), BURN_SPEED_MIN);
+        assert_eq!(clamp_burn_speed(-1.0), BURN_SPEED_MIN);
+        assert_eq!(clamp_burn_speed(f32::NAN), BURN_SPEED_MIN);
+        assert_eq!(clamp_burn_speed(f32::INFINITY), BURN_SPEED_MIN);
+        assert_eq!(clamp_burn_speed(9.0), 2.0);
+
+        assert_eq!(burn_pps(0.02, 25_000), 2_000);
+        assert_eq!(burn_pps(0.001, 25_000), 2_000, "below the floor runs at the floor");
+        assert_eq!(burn_pps(0.15, 25_000), 15_000);
+        assert_eq!(burn_pps(0.25, 25_000), 25_000);
+        assert_eq!(burn_pps(1.0, 25_000), 25_000, "never above the Show rate");
+        assert_eq!(burn_pps(0.15, 10_000), 10_000);
+        assert_eq!(burn_pps(0.02, 1_000), 1_000, "a Show rate under 2 kpps is never raised");
+
+        for speed in [0.02_f32, 0.03, 0.05, 0.1, 0.15, 0.25, 0.5, 1.0, 2.0] {
+            let p = burn_pps(speed, 25_000);
+            let got = planned_speed(speed, p);
+            assert!((got - speed).abs() <= speed * 0.01, "{speed} units/s planned as {got} at {p} pps");
+        }
+        // Anything slower than the floor plans exactly the floor.
+        let p = burn_pps(0.005, 25_000);
+        assert!((planned_speed(0.005, p) - BURN_SPEED_MIN).abs() < 1e-6);
+
+        // Point count: a 1-unit line at the floor stays near 1 / PLANNER_STEP_MIN.
+        let line = vec![Polyline { points: vec![(0.0, 0.0), (1.0, 0.0)], color: (0, 0, 65535) }];
+        let n = resample_constant_velocity(&line, burn_pps(0.02, 25_000), 0.02, true).len();
+        assert!(n <= (1.0 / PLANNER_STEP_MIN) as usize + 20, "{n} points");
+    }
+
     use super::*;
 
     fn square(h: f32) -> Polyline {

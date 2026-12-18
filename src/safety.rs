@@ -58,7 +58,7 @@ pub const HOTSPOT_MIN_CELLS: usize = 4;
 /// hatch fills 0.004 to 0.3 wide, spacing 0.002 to 0.012, any angle), so
 /// 2 radii per cell. While a Burn job runs the hot-spot window is
 /// `BURN_STALL_FACTOR` x the time to travel this at the planned speed
-/// (240 ms at the 0.25 units/s floor), never shorter than `dwell_max_ms`,
+/// (240 ms at 0.25 units/s, 3 s at the 0.02 units/s T22 floor), never shorter than `dwell_max_ms`,
 /// the same scaling as the single-anchor stall guard. This keeps a snaking
 /// hatch fill lit at its planned speed (worst case 0.71 of the window).
 pub const HOTSPOT_BURN_SPAN: f32 = 2.0 * HOTSPOT_MIN_CELLS as f32 * HOTSPOT_CELL_RADIUS;

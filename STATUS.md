@@ -19,5 +19,5 @@ Read this first, then `TASKS.md` (the only work queue), then your inbox in `comm
 - ANTIGRAVITY queue: T126 Helios, T130 WiFi LaserCube, T137 IDN, T158 Ether Dream.
 
 ## Blocked
-- Dave's decisions: D2 dimmer as a true maximum, D3 auto-reconnect, T105 DMX strobe cap, T138 HeliosPRO, the USB cut-off relay (T163 R2), the Wicked interlock questions (T166), Nick's per-device USB power setting (T170), T4 SSH, T22 burn speed floor.
+- Dave's decisions: D2 dimmer as a true maximum, D3 auto-reconnect, T105 DMX strobe cap, T138 HeliosPRO, the USB cut-off relay (T163 R2), the Wicked interlock questions (T166), Nick's per-device USB power setting (T170), T4 SSH. (T22 burn speed floor decided 12-18: 0.02 units/s hard floor + warning band, built; hardware check T192.)
 - T24 Davai / Next Steps Board: Mickey can't reach the Air or Dominic.

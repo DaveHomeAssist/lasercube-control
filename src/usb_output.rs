@@ -1030,6 +1030,8 @@ struct ActiveSession {
     device_id: String,
     device_name: String,
     hardware_max_pps: u32,
+    /// T22: the rate last requested of the DAC (before clamping).
+    requested_pps: u32,
     /// T155: reads the cube's status while DISARMED and the link is otherwise idle.
     keepalive: KeepAlive,
 }
@@ -1269,6 +1271,7 @@ impl UsbOutputManager {
             device_id,
             device_name,
             hardware_max_pps: hw_max,
+            requested_pps: initial_pps,
             keepalive: KeepAlive::spawn(link, self.live.clone(), self.safety.clone()),
         });
         Ok(())
@@ -1323,12 +1326,19 @@ impl UsbOutputManager {
             .safety
             .config()
             .clamp_pps(requested_pps, self.hardware_max_pps());
-        if let Some(active) = &self.session {
+        if let Some(active) = &mut self.session {
             if let Err(e) = active.session.control().set_pps(clamped) {
                 log::warn!("set_pps({clamped}) rejected by DAC: {e}");
             }
+            active.requested_pps = requested_pps;
         }
         clamped
+    }
+
+    /// T22: the rate last requested of the connected DAC, before clamping
+    /// (`None` when not connected).
+    pub fn requested_pps(&self) -> Option<u32> {
+        self.session.as_ref().map(|a| a.requested_pps)
     }
 
     /// Queue a frame for output. An empty `points` is sent as a blanked
@@ -2191,6 +2201,53 @@ mod tests {
             .expect("mock connect");
         assert!(usb.status().connected);
         mock
+    }
+
+    /// T22: a running Burn job drops the USB DAC to the Burn point rate
+    /// (2 kpps at the 0.02 units/s floor), a cooldown keeps it, and the Show
+    /// rate comes back as soon as the job stops. Framing stays at the Show rate.
+    #[test]
+    fn burn_job_streams_at_the_burn_rate_and_restores_the_show_rate() {
+        use crate::burn::BurnStatus;
+        use crate::server::OperatorMode;
+        let state = AppState::new(true, 0);
+        let _mock = connect_mock(&state);
+        let tick = |s: &AppState| {
+            s.touch_heartbeat();
+            s.feeder_tick();
+        };
+        let set = |s: &AppState, status: BurnStatus, speed: f32| {
+            let mut inner = s.inner.lock().unwrap();
+            inner.op_mode = OperatorMode::Burn;
+            inner.burn.gate_confirmed = true;
+            inner.burn.config.speed_units_per_sec = speed;
+            inner.burn.status = status;
+            inner.burn.current_pass = 1;
+        };
+        let pps = |s: &AppState| s.usb.lock().unwrap().requested_pps();
+        tick(&state);
+        assert_eq!(pps(&state), Some(25_000), "Show rate at rest");
+
+        set(&state, BurnStatus::FramingPreview, 0.02);
+        tick(&state);
+        assert_eq!(pps(&state), Some(25_000), "framing runs at the Show rate");
+
+        set(&state, BurnStatus::Running, 0.02);
+        tick(&state);
+        assert_eq!(pps(&state), Some(2_000), "0.02 units/s job at 2 kpps");
+        assert_eq!(state.safety.burn_motion(), Some(0.02), "stall guard sees the real speed");
+
+        set(&state, BurnStatus::Cooldown, 0.02);
+        tick(&state);
+        assert_eq!(pps(&state), Some(2_000), "cooldown keeps the Burn rate");
+
+        set(&state, BurnStatus::Running, 0.15);
+        tick(&state);
+        assert_eq!(pps(&state), Some(15_000), "0.15 units/s honoured at 15 kpps");
+
+        state.inner.lock().unwrap().burn.reset_idle();
+        tick(&state);
+        assert_eq!(pps(&state), Some(25_000), "Show rate restored when the job stops");
     }
 
     /// Safety audit 2026-12-17: the PAUSED guard holds at `laser_on_by`

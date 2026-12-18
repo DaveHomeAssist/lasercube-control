@@ -39,6 +39,17 @@ pub const FRAMING_LEVEL_DEFAULT: f32 = 0.12;
 pub const FRAMING_LEVEL_MIN: f32 = 0.04;
 pub const FRAMING_LEVEL_MAX: f32 = 0.15;
 
+/// T22 (Dave, 2026-12-18): hard Burn speed floor, in field units/s. The engine
+/// never plans or runs a job slower than this, whatever was requested. About
+/// 1.2 mm/s at the estimated 60 mm per unit with the 25 cm burn lens
+/// (unmeasured; restate as about 1 mm/s once mm per unit is measured).
+pub const BURN_SPEED_MIN: f32 = 0.02;
+/// T22: below this (and at or above `BURN_SPEED_MIN`) the speed is allowed
+/// but flagged slow: smoulder and flare-up risk, stay with the job.
+pub const BURN_SPEED_WARN: f32 = 0.05;
+/// Fastest Burn speed, in field units/s.
+pub const BURN_SPEED_MAX: f32 = 2.0;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct BurnConfig {
     pub spectrum: BeamSpectrum,
@@ -73,8 +84,13 @@ impl Default for BurnConfig {
 }
 
 impl BurnConfig {
+    /// T22 warning band: slow enough to smoulder or flare, still allowed.
+    pub fn speed_is_slow(&self) -> bool {
+        crate::svg_path::clamp_burn_speed(self.speed_units_per_sec) < BURN_SPEED_WARN
+    }
+
     pub fn sanitized(mut self) -> Self {
-        self.speed_units_per_sec = self.speed_units_per_sec.clamp(0.01, 2.0);
+        self.speed_units_per_sec = crate::svg_path::clamp_burn_speed(self.speed_units_per_sec);
         self.passes = self.passes.clamp(1, 20);
         self.cooldown_secs = self.cooldown_secs.clamp(0.5, 60.0);
         self.max_job_secs = self.max_job_secs.clamp(5.0, 300.0);
@@ -426,6 +442,22 @@ impl BurnController {
 
 #[cfg(test)]
 mod tests {
+
+    /// T22: configs below 0.02 units/s are raised to the floor, and the
+    /// 0.02 to 0.05 band is flagged slow.
+    #[test]
+    fn burn_speed_floor_is_hard_and_slow_band_is_flagged() {
+        let at = |v: f32| BurnConfig { speed_units_per_sec: v, ..BurnConfig::default() }.sanitized();
+        assert_eq!(at(0.01).speed_units_per_sec, BURN_SPEED_MIN);
+        assert_eq!(at(0.0).speed_units_per_sec, BURN_SPEED_MIN);
+        assert_eq!(at(f32::NAN).speed_units_per_sec, BURN_SPEED_MIN);
+        assert_eq!(at(0.15).speed_units_per_sec, 0.15, "default honoured");
+        assert!(at(0.02).speed_is_slow());
+        assert!(at(0.049).speed_is_slow());
+        assert!(!at(0.05).speed_is_slow());
+        assert!(!BurnConfig::default().speed_is_slow());
+    }
+
     use super::*;
 
     #[test]

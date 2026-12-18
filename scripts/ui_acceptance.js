@@ -702,9 +702,27 @@ async function goLive(page) {
     // ---- Gap 3 (black box): watchdog under a slow, heavy burn ----
     await page.evaluate(() => {
       const set = (id, v) => { const el = document.getElementById(id); el.value = String(v); el.dispatchEvent(new Event('input')); };
-      set('burnSpd', 5); set('burnPasses', 1);
+      // T22: 0.05 units/s now really runs at 0.05 (was 0.25), so the default
+      // SVG takes about 77 s a pass: raise the job limit to fit it.
+      set('burnSpd', 5); set('burnPasses', 1); set('burnMaxJob', 120);
     });
     await waitFor(page, s => Math.abs(s.burn.config.speed_units_per_sec - 0.05) < 1e-6);
+    // ---- T22: 0.02 units/s hard floor, SLOW band below 0.05 ----
+    {
+      let lbl = await page.textContent('#burnSpdVal');
+      check('T22: 0.05 units/s is not flagged slow', lbl.trim() === '0.05', lbl);
+      await page.evaluate(() => { const el = document.getElementById('burnSpd'); el.value = '3'; el.dispatchEvent(new Event('input')); });
+      let st = await waitFor(page, s => Math.abs(s.burn.config.speed_units_per_sec - 0.03) < 1e-6);
+      lbl = await page.textContent('#burnSpdVal');
+      check('T22: 0.03 units/s shows SLOW and runs at 3 kpps', /0\.03 · SLOW/.test(lbl) && st.burn_speed.slow && st.burn_speed.job_pps === 3000,
+        `${lbl} · job_pps=${st.burn_speed.job_pps}`);
+      st = await api(page, 'POST', '/api/burn', { config: { ...st.burn.config, speed_units_per_sec: 0.001 } });
+      check('T22: API request below the floor runs at 0.02 units/s, 2 kpps',
+        Math.abs(st.burn.config.speed_units_per_sec - 0.02) < 1e-6 && st.burn_speed.job_pps === 2000 && Math.abs(st.burn_speed.planned - 0.02) < 1e-4,
+        `speed=${st.burn.config.speed_units_per_sec} planned=${st.burn_speed.planned} pps=${st.burn_speed.job_pps}`);
+      await page.evaluate(() => { const el = document.getElementById('burnSpd'); el.value = '5'; el.dispatchEvent(new Event('input')); });
+      await waitFor(page, s => Math.abs(s.burn.config.speed_units_per_sec - 0.05) < 1e-6);
+    }
     await api(page, 'POST', '/api/burn', { action: 'framing' });
     // T51: generous waits (not checks) so a busy machine still gets there.
     s = await waitFor(page, s => s.burn.framing_ready, 10000);

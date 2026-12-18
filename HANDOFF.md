@@ -43,7 +43,7 @@
 ## Open Decisions & Remaining Items
 - **Open decisions (Dave's calls, do not implement without approval):**
   - **P1 (before shows):** Hard runtime brightness ceiling while the laser is on (OSC can currently reach 100%).
-  - **P2:** Burn speed floor (requests below `0.25` units/s currently run at `0.25`, affecting the `0.15` default).
+  - **P2 (decided 2026-12-18):** Burn speed floor 0.02 units/s hard, SLOW warning below 0.05, Burn-only point rate so requested speeds are honoured (T22; hardware rate check T192).
   - **P2:** Identify the unknown process probing port `8766` on Nick's PC.
 - **Remaining v1 UI polish:** Editable keep-out mask rectangles + scale/offset UI controls (API/filter support is already wired and tested).
 - **Deferred to v1.5 / v2.0 (see `ROADMAP.md`):** Audio-reactive visualizer mode, raster/hatch-fill engraving, Art-Net/sACN DMX, multi-unit/network DAC routing.

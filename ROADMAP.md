@@ -38,7 +38,7 @@ Build a **safety-first, cross-platform Class 4 laser show and engraving controll
 - Re-run **Checklist A** on latest `main`, switch Nick's PC to the reusable runner, and rebuild the `8765` simulator with `--allow-host`.
 - Resolve open decisions (see `docs/decisions/P1-P2-options.md`):
   - **P1 (before shows):** Hard runtime brightness ceiling while the laser is on (preventing OSC from jumping to 100%).
-  - **P2:** Burn speed floor decision (`0.25` units/s clamp vs. honoring the `0.15` default).
+  - **P2 (decided 2026-12-18, T22):** Burn speed floor 0.02 units/s hard, SLOW warning below 0.05, Burn-only point rate.
   - **P2:** Identify the unknown process probing port `8766` on Nick's PC.
 - **Gate 3 simulator acceptance re-run:** Passed on `2026-12-17` (92/92 Rust tests, 26/26 UI checks, 14/14 walkthrough window checks, 0 warnings; see `docs/verification/gate3-rerun-12-17/`). Re-run after `fix/black-samples` lands.
 

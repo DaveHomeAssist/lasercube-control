@@ -72,3 +72,16 @@ Keep `step >= 1e-5` (bounding point count and RAM), and when `speed < 1e-5 * pps
 - **Planner & Config (`src/svg_path.rs`, `src/burn.rs`):** `planned_speed()` matches requested speed (or documented clamp) across `0.05..2.0`; `BurnConfig::default()` and `sanitized()` stay consistent with the UI.
 - **Stall Guard (`src/safety.rs`):** `burn_stall_guard_keeps_planned_motion_lit` and `burn_stall_guard_blanks_a_beam_slower_than_planned` pass at the lowest allowed speed (e.g., `0.15`).
 - **Load & Watchdog (`scripts/ui_acceptance.js:220-248`):** Verify the 1.5 s heartbeat watchdog still disarms on time during a burn at the minimum allowed speed without memory/clone stalls (and for 2C, verify PPS restores cleanly on completion, abort, and blackout).
+
+---
+
+## P2 Decision (2026-12-18)
+
+Dave chose a **0.02 units/s hard floor with a warning band** (project thread, decision card). It is option 2C with a lower floor.
+
+- **Hard floor:** `BURN_SPEED_MIN = 0.02` units/s (about 1.2 mm/s at the estimated 60 mm per unit with the 25 cm burn lens; unmeasured). It is enforced in the engine (`BurnConfig::sanitized`, `svg_path::clamp_burn_speed` inside the planner), so the UI, the API, show files and any future remote control can't go below it. NaN or junk runs at the floor.
+- **Warning band:** 0.02 to 0.05 units/s is allowed but flagged SLOW (smoulder and flare-up risk, stay with the job): `/api/state.burn_speed.slow`, an amber `· SLOW` on the speed label, and in the session log line.
+- **Speed honoured, point count bounded:** the `1e-5` step floor stays. A running job and its cooldowns stream at `burn_pps = speed / 1e-5` (2 kpps at the floor, never above the Show rate). Framing stays at the Show rate, and the Show rate is put back when the job stops, is cancelled or blacks out. `0.15` now really runs at `0.15`.
+- **Stall guards:** they already scale with the planned speed, and they now see the true speed. At the floor the single-anchor guard window is `1.5 x 0.015 / 0.02 = 1.125 s` and the hot-spot window is 3 s.
+- **Why 0.02:** it covers the untested wood (1 to 3 mm/s) and veg-tan leather (2 to 6 mm/s) grids in `docs/research/gen1-burn-material-recipes.md`. It keeps a typo or a stray value from leaving the beam nearly still, and it keeps the stall window around 1 s, compared with 2.25 s at the old 0.01 config minimum.
+- **Follow-ups:** T192 is the hardware check that firmware 3.7 takes the lower DAC rates mid-session. Once mm per unit is measured with the burn lens, restate the floor as about 1 mm/s.
