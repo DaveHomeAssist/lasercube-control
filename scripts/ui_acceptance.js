@@ -105,12 +105,11 @@ async function goLive(page) {
       await api(page, 'POST', '/api/config', { safety: withFloor });
       await page.waitForFunction(() => !document.getElementById('floorBadge').hidden, null, { timeout: 3000 }).catch(() => {});
       const badge = await page.evaluate(() => ({ hidden: document.getElementById('floorBadge').hidden, text: document.getElementById('floorBadge').textContent }));
-      check('Colour-floor badge shows when a min floor is above 0', !badge.hidden && /B 12%/.test(badge.text) && /not a hard cap/i.test(badge.text), badge.text);
-      check('Header FLOOR pill shows when a min floor is above 0', await page.evaluate(() => !document.getElementById('floorPill').hidden));
+      check('Colour-floor badge shows when a min floor is above 0 and says the dimmer caps it', !badge.hidden && /B 12%/.test(badge.text) && /capped by dimmer/i.test(badge.text) && !/not a hard cap/i.test(badge.text), badge.text);
+      check('No amber FLOOR pill in the header (D2: the dimmer is a hard cap)', await page.evaluate(() => !document.getElementById('floorPill')));
       await api(page, 'POST', '/api/config', { safety: cfg0 });
       await page.waitForFunction(() => document.getElementById('floorBadge').hidden, null, { timeout: 3000 }).catch(() => {});
       check('Colour-floor badge clears when the floor returns to 0', await badgeHidden());
-      check('Header FLOOR pill clears when the floor returns to 0', await page.evaluate(() => document.getElementById('floorPill').hidden));
 
       // ---- T83: amber FLICKER pill follows /api/state.flicker_warn ----
       {

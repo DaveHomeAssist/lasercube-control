@@ -202,13 +202,12 @@
   body[data-state="laser_on"] .c-cam[data-cam="dark"] .v { color: var(--amber); }
   .c-osc.warn { box-shadow: inset 0 -2px 0 var(--amber); }
   .floor-badge {
-    margin: 4px 0 2px; padding: 4px 8px; border: 1px solid var(--amber); border-radius: 3px;
-    background: var(--amber-dim); color: var(--amber);
+    margin: 4px 0 2px; padding: 4px 8px; border: 1px solid var(--hair-hi); border-radius: 3px;
+    color: var(--muted);
     font-family: var(--cond); font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
   }
-  .floor-badge[hidden], .pill-floor[hidden], .pill-flicker[hidden] { display: none; }
+  .floor-badge[hidden], .pill-flicker[hidden] { display: none; }
   .pill-flicker { color: var(--amber); border-color: var(--amber); background: var(--amber-dim); }
-  .pill-floor { color: var(--amber); border-color: var(--amber); background: var(--amber-dim); }
   .unit {
     margin-left: auto;
     display: flex; flex-direction: column; justify-content: center; align-items: flex-end;
@@ -663,7 +662,6 @@
     </div>
     <div class="badges">
       <span id="modePill" class="pill pill-sim">SIMULATOR</span>
-      <span id="floorPill" class="pill pill-floor" title="Colour-balance min floor is above 0: lit channels can exceed the master dimmer" hidden>FLOOR</span>
       <span id="flickerPill" class="pill pill-flicker" title="Frame rate below 20 Hz: the frame will visibly flicker. Use fewer points or a higher pps." hidden>FLICKER</span>
       <span id="statePill" class="pill pill-disarmed" role="status" aria-live="polite">DISARMED</span>
     </div>
@@ -1855,18 +1853,18 @@ function render() {
       `FW ${lv.firmware || '-'} · RING ${lv.ring_capacity || '-'}`;
   }
 
-  // Colour-balance floor: a min above 0 lifts every lit channel to at least that
-  // level, so the master dimmer is no longer a hard power cap.
+  // Colour-balance floor: a min above 0 lifts dim lit channels, but the engine
+  // clamps every channel to the master dimmer (D2: the dimmer wins), so this is
+  // a neutral note, not a warning. A floor above the dimmer is flattened to it.
   const cb = s.safety && s.safety.color_balance;
   const floors = cb ? [['R', cb.r.min], ['G', cb.g.min], ['B', cb.b.min]].filter(([, m]) => m > 0) : [];
   const fbEl = document.getElementById('floorBadge');
   fbEl.hidden = floors.length === 0;
-  document.getElementById('floorPill').hidden = floors.length === 0;
   const fp = document.getElementById('flickerPill');
   fp.hidden = !s.flicker_warn;
   if (s.flicker_warn) fp.title = `Frame rate ${Number(s.est_fps).toFixed(1)} Hz (below 20 Hz): the frame will visibly flicker. Use fewer points or a higher pps.`;
   fbEl.textContent = floors.length
-    ? `Colour floor ${floors.map(([c, m]) => `${c} ${Math.round(m * 100)}%`).join(' · ')} · dimmer is not a hard cap`
+    ? `Colour floor ${floors.map(([c, m]) => `${c} ${Math.round(m * 100)}%`).join(' · ')} · capped by dimmer`
     : '';
   if (typeof s.events_rev === 'number' && s.events_rev > logRev) pollEvents();
   document.getElementById('eventMsg').textContent = s.last_event || '';

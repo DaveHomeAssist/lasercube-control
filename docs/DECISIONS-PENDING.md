@@ -7,7 +7,7 @@ needs. Code facts only. Record the choice in the matching TASKS.md row.
 | # | Decision | Row | Today | Recommended |
 |---|---|---|---|---|
 | D1 | PAUSED while the cube is already live | (new) | Refuses new ARM / LASER ON only | 🟠 B: black out once when a pause appears |
-| D2 | Colour balance floor above the dimmer | (new) | Floor can exceed the dimmer | 🟠 A: scale the floor by the dimmer |
+| D2 | Colour balance floor above the dimmer | T193 | ✅ Decided 2026-12-18: B, clamp (dimmer wins). Done | - |
 | D3 | USB auto-reconnect on or off | T47 | Off (manual reconnect) | 🟡 A: keep off for v1 |
 | D4 | Burn speed floor | T22 | 0.15 u/s request runs at 0.25 | 🟡 A: make the UI honest at 0.25 |
 | D5 | Move today's pause into PAUSE.json | (new) | Pause lives in the STATUS.md first line | 🟡 A: set PAUSE.json, keep STATUS line until cleared |
@@ -35,6 +35,8 @@ needs. Code facts only. Record the choice in the matching TASKS.md row.
 ---
 
 ## D2. The colour balance floor sits on top of the master dimmer
+
+**Decided 2026-12-18 by Dave: B, clamp after balance (dimmer wins). Implemented in T193.** `ColorBalance::apply_point` now takes the effective dimmer and clamps every channel to it; the amber FLOOR pill is gone and the badge under the dimmer is a neutral note. The analysis below is kept as the record of what was weighed.
 
 **Today**
 - `src/safety.rs:1204-1213` applies the master dimmer to `intensity` first.

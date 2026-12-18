@@ -13,7 +13,7 @@
 Every presented point slice passes through a deterministic `SafetyFilter` right before hardware transmission (and before the simulator preview renders, so the operator sees the exact filtered beam):
 
 1. **Disarm Gate:** If state != `Armed`, every point is forced to blank (`r=0, g=0, b=0, intensity=0`).
-2. **Master Brightness Cap:** Scales RGB/intensity by `brightness_cap` (`0.0..=1.0`; default `0.10` on startup for safe bench testing).
+2. **Master Brightness Cap:** Scales RGB/intensity by `brightness_cap` (`0.0..=1.0`; default `0.10` on startup for safe bench testing). The dimmer is a hard cap on every channel (D2, Dave 2026-12-18): colour balance runs next, then each channel is clamped to the effective dimmer (`brightness_cap` x DMX x MIDI x audio gain). A colour-balance `min` floor or a gamma below 1 can never lift a channel above the dimmer, and 0% is dark. A floor above the dimmer is flattened to the dimmer.
 3. **Scan-Zone Masking (Horizon & Bounds):**
    - Hard X/Y bounding box (`x_min..=x_max`, `y_min..=y_max`; default `-0.5..=0.5` for initial bench tests).
    - Any point outside the allowed zone (including below the horizon floor `y_min`) is clamped in position and **blanked** (`RGB 0,0,0`).

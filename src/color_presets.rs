@@ -74,7 +74,7 @@ mod tests {
         assert_eq!(p.color_balance, ColorBalance::default());
         let mut a = LaserPoint::new(0.1, -0.2, 65535, 40000, 1234, 65535);
         let b = a;
-        p.color_balance.apply_point(&mut a);
+        p.color_balance.apply_point(&mut a, 1.0);
         assert_eq!((a.r, a.g, a.b), (b.r, b.g, b.b));
     }
 

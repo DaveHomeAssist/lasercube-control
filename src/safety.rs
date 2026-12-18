@@ -379,7 +379,8 @@ impl ChannelBalance {
     }
 }
 
-/// Per-channel R/G/B color balance block applied after the master dimmer.
+/// Per-channel R/G/B color balance block applied after the master dimmer and
+/// clamped to it: the dimmer is a hard cap on every channel (D2).
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct ColorBalance {
     #[serde(default)]
@@ -404,15 +405,23 @@ impl ColorBalance {
         self.r.is_identity() && self.g.is_identity() && self.b.is_identity()
     }
 
+    /// Map a lit point through the balance curves, then clamp every channel
+    /// to `ceiling` (`0.0..=1.0`, the effective master dimmer). D2, Dave's
+    /// call on 2026-12-18: the dimmer wins. A `min` floor or a gamma below 1
+    /// can lift a channel above the dimmer; the clamp flattens it back, so
+    /// no channel ever leaves at more than the dimmer and 0% stays dark.
+    /// Pass `1.0` to apply the curves with no extra cap.
     #[inline]
-    pub fn apply_point(&self, p: &mut LaserPoint) {
+    pub fn apply_point(&self, p: &mut LaserPoint, ceiling: f32) {
         if !is_lit(p) || self.is_identity() {
             return;
         }
+        let ceiling = if ceiling.is_finite() { ceiling.clamp(0.0, 1.0) } else { 0.0 };
+        let cap = (ceiling * 65535.0).floor() as u16;
         let inten = p.intensity as f32 / 65535.0;
-        p.r = self.r.map_channel(p.r, inten);
-        p.g = self.g.map_channel(p.g, inten);
-        p.b = self.b.map_channel(p.b, inten);
+        p.r = self.r.map_channel(p.r, inten).min(cap);
+        p.g = self.g.map_channel(p.g, inten).min(cap);
+        p.b = self.b.map_channel(p.b, inten).min(cap);
         p.intensity = if p.r == 0 && p.g == 0 && p.b == 0 {
             0
         } else {
@@ -1212,9 +1221,10 @@ impl SafetyFilter {
                 }
             }
 
-            // 4b. Per-channel Color Balance (lit points only; blanks stay 0)
+            // 4b. Per-channel Color Balance (lit points only; blanks stay 0),
+            // clamped to the effective dimmer so a floor never exceeds it (D2).
             if is_lit(p) && !cfg.color_balance.is_identity() {
-                cfg.color_balance.apply_point(p);
+                cfg.color_balance.apply_point(p, brightness);
             }
 
             // 4c. Beam attenuation zones (T98): the lowest factor of any zone
@@ -2154,8 +2164,11 @@ mod tests {
         assert_eq!((pts[2].r, pts[2].g, pts[2].b, pts[2].intensity), (0, 0, 0, 0));
     }
 
+    /// D2 (Dave, 2026-12-18): the dimmer wins. A floor above the dimmer is
+    /// clamped to the dimmer, never lifted past it. On hardware this was 71
+    /// bytes at 10% with min 0.2 (T2); now it stops at the 10% byte.
     #[test]
-    fn color_balance_min_floor_lifts_10pct_green_above_byte_38() {
+    fn color_balance_floor_above_the_dimmer_is_clamped_to_the_dimmer() {
         let mut cb = ColorBalance::default();
         cb.g.min = 0.15;
         let cfg = SafetyConfig {
@@ -2171,13 +2184,121 @@ mod tests {
         let mut pts = vec![LaserPoint::new(0.0, 0.0, 0, 65535, 0, 65535)];
         filter.apply(&mut pts, 25_000);
 
-        let g_byte = usb_byte(pts[0].g, pts[0].intensity);
-        assert_eq!(usb_byte(pts[0].r, pts[0].intensity), 0);
-        assert_eq!(usb_byte(pts[0].b, pts[0].intensity), 0);
-        assert!(
-            g_byte >= 38,
-            "10% green with min=0.15 must be at least byte 38, got {g_byte}"
-        );
+        let p = pts[0];
+        assert_eq!(usb_byte(p.r, p.intensity), 0);
+        assert_eq!(usb_byte(p.b, p.intensity), 0);
+        let g_eff = u32::from(p.g) * u32::from(p.intensity) / 65535;
+        assert!(g_eff > 0, "still lit at 10%");
+        assert!(g_eff as f32 <= 0.10 * 65535.0, "green {g_eff} over the 10% dimmer");
+        assert_eq!(usb_byte(p.g, p.intensity), 25, "10% dimmer byte, not the 15% floor (38)");
+    }
+
+    /// Below the dimmer the floor still does its job: a dim green line is
+    /// lifted to the floor, and stays under the dimmer.
+    #[test]
+    fn color_balance_floor_below_the_dimmer_still_lifts_dim_channels() {
+        let mut cb = ColorBalance::default();
+        cb.g.min = 0.15;
+        let shared = SharedSafety::new(SafetyConfig {
+            brightness_cap: 0.50,
+            dwell_guard_enabled: false,
+            color_balance: cb,
+            ..SafetyConfig::default()
+        });
+        shared.set_output_state(OutputState::LaserOn);
+        let mut filter = SafetyFilter::new(shared);
+
+        // 10% green at a 50% dimmer = 5% in; the floor maps it to 19.25%.
+        let mut pts = vec![LaserPoint::new(0.0, 0.0, 0, 6554, 0, 65535)];
+        filter.apply(&mut pts, 25_000);
+        let p = pts[0];
+        let g = u32::from(p.g) * u32::from(p.intensity) / 65535;
+        assert!(g as f32 >= 0.15 * 65535.0, "floor applied: {g}");
+        assert!(g as f32 <= 0.50 * 65535.0, "under the dimmer: {g}");
+    }
+
+    /// Property test for D2: for any sanitized balance (floor up to 20%,
+    /// gamma down to 0.2, any max), any dimmer and any DMX / MIDI / audio
+    /// gain, no channel's emission exceeds the effective dimmer, and a zero
+    /// dimmer or gain is dark.
+    #[test]
+    fn color_balance_never_exceeds_the_effective_dimmer() {
+        let mut seed = 0x2545_F491u32;
+        let mut rnd = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed as f32 / u32::MAX as f32
+        };
+        let mut lit_total = 0usize;
+        for case in 0..400 {
+            let mut ch = |_: ()| ChannelBalance {
+                min: rnd() * COLOR_MIN_LIMIT,
+                max: rnd(),
+                gamma: COLOR_GAMMA_MIN + rnd() * (COLOR_GAMMA_MAX - COLOR_GAMMA_MIN),
+            };
+            let cb = ColorBalance { r: ch(()), g: ch(()), b: ch(()) }.sanitized();
+            let dim = match case % 10 {
+                0 => 0.0,
+                1 => 1.0,
+                _ => rnd(),
+            };
+            let shared = SharedSafety::new(SafetyConfig {
+                brightness_cap: dim,
+                dwell_guard_enabled: false,
+                color_balance: cb,
+                ..SafetyConfig::default()
+            });
+            let (dmx, midi, audio) = if case % 3 == 0 {
+                (rnd(), rnd(), rnd())
+            } else {
+                (1.0, 1.0, 1.0)
+            };
+            shared.set_dmx_gain(dmx);
+            shared.set_midi_gain(midi);
+            shared.set_audio_gain(audio);
+            shared.set_output_state(OutputState::LaserOn);
+            let ceiling = shared.brightness_cap() * shared.dmx_gain() * shared.midi_gain() * shared.audio_gain();
+            let mut filter = SafetyFilter::new(shared);
+            let mut pts: Vec<LaserPoint> = (0..64)
+                .map(|i| {
+                    let mut c = || (rnd() * 65535.0) as u16;
+                    let x = (i as f32 / 32.0) - 1.0;
+                    LaserPoint::new(x, 0.0, c(), c(), c(), c().max(1))
+                })
+                .collect();
+            filter.apply(&mut pts, 25_000);
+            for p in pts.iter().filter(|p| is_lit(p)) {
+                let eff = |c: u16| u32::from(c) * u32::from(p.intensity) / 65535;
+                let peak = eff(p.r).max(eff(p.g)).max(eff(p.b)) as f32;
+                assert!(
+                    peak <= ceiling * 65535.0 + 1.0,
+                    "case {case}: emission {peak} over dimmer {ceiling} ({cb:?})"
+                );
+                lit_total += 1;
+            }
+            if ceiling == 0.0 {
+                assert!(pts.iter().all(|p| !is_lit(p)), "case {case}: lit at a 0 dimmer");
+            }
+        }
+        assert!(lit_total > 5_000, "property test must exercise lit output ({lit_total})");
+    }
+
+    #[test]
+    fn color_balance_apply_point_clamps_to_the_ceiling_it_is_given() {
+        let cb = ColorBalance {
+            r: ChannelBalance { min: 0.20, max: 1.0, gamma: 0.2 },
+            g: ChannelBalance { min: 0.20, max: 1.0, gamma: 1.0 },
+            b: ChannelBalance::default(),
+        };
+        let mut p = LaserPoint::new(0.0, 0.0, 6554, 6554, 6554, 65535);
+        cb.apply_point(&mut p, 0.05);
+        let cap = (0.05f32 * 65535.0).floor() as u16;
+        assert_eq!((p.r, p.g), (cap, cap), "floor and low gamma flattened to the ceiling");
+        assert!(p.b <= cap);
+        let mut q = LaserPoint::new(0.0, 0.0, 6554, 0, 0, 65535);
+        cb.apply_point(&mut q, f32::NAN);
+        assert!(!is_lit(&q), "a NaN ceiling is dark, never full power");
     }
 
     #[test]
