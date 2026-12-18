@@ -273,6 +273,7 @@ async function goLive(page) {
       const p2 = await browser.newPage({ viewport: { width: 1440, height: 900 } });
       await patchJson(p2, '**/api/state', j => {
         j.allow_usb = true;
+        j.usb = { ...j.usb, connected: true };
         j.live = { ...j.live, usb_allowed: true, cam: camFresh ? { verdict: 'DARK', detail: '', peak: 0, ts: '', age_s: 0.5, stale: false } : undefined };
       });
       await patchJson(p2, '**/api/live', j => {
@@ -567,6 +568,55 @@ async function goLive(page) {
       }));
       check('Pts/Frame and FPS sparklines fill from the polled state, inside their cells', sp.every(x => x.n >= 2 && x.inCell), JSON.stringify(sp));
       check('Sparklines are not red', sp.every(x => !/rgb\(255, 31, 45\)/.test(x.stroke)), sp.map(x => x.stroke).join(' '));
+    }
+
+    // ---- Cube mode with no cube: no fake rates, ARM off, lock in the top bar ----
+    {
+      let paused = null;
+      const p3 = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      await patchJson(p3, '**/api/state', j => {
+        j.allow_usb = true;
+        j.usb = { ...j.usb, connected: false };
+        j.live = { ...j.live, usb_allowed: true, usb_connected: false };
+      });
+      await patchJson(p3, '**/api/live', j => { Object.assign(j, { usb_allowed: true, usb_connected: false, paused }); });
+      await p3.goto(BASE);
+      await api(p3, 'POST', '/api/blackout');
+      await sleep(1200);
+      const read = () => p3.evaluate(() => ({
+        pps: document.getElementById('hudPps').textContent, fps: document.getElementById('hudFps').textContent,
+        arm: document.getElementById('btnArm').disabled, armTitle: document.getElementById('btnArm').title,
+        head: document.getElementById('stageMsgHead').textContent,
+        lock: document.getElementById('tLock').textContent, lockTitle: document.getElementById('lockCell').title }));
+      let r = await read();
+      check('No cube linked: Output and Frame rate show a dash, not a rate', r.pps === '—' && r.fps === '—', `${r.pps} / ${r.fps}`);
+      check('No cube linked: ARM is disabled and says why', r.arm && /no cube linked/i.test(r.armTitle) && /no cube linked/i.test(r.head), `${r.arm} ${r.head}`);
+      await p3.evaluate(() => document.getElementById('btnArm').click());
+      await sleep(300);
+      check('No cube linked: clicking ARM does not arm', (await state(p3)).output_state === 'disarmed');
+      check('Top bar shows the hardware lock as Clear in cube mode', r.lock === 'Clear', r.lock);
+      paused = 'Hardware locked by DAVE at 2026-12-18 09:00:00Z: maintenance';
+      await sleep(1200);
+      r = await read();
+      check('Top bar shows Locked with who/why when PAUSE.json is set', r.lock === 'Locked' && r.lockTitle.startsWith('Hardware locked by DAVE'), `${r.lock} · ${r.lockTitle.slice(0, 40)}`);
+      await p3.close();
+    }
+    {
+      check('Simulator: top bar Lock cell reads Sim', (await page.textContent('#tLock')) === 'Sim');
+      const p4 = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      await patchJson(p4, '**/api/state', j => { j.watchdog_ok = false; j.heartbeat_age_ms = 1480; });
+      await p4.goto(BASE);
+      await sleep(1000);
+      const w = await p4.evaluate(() => ({ t: document.getElementById('wdStat').textContent, title: document.getElementById('wdCell').title,
+        cls: document.getElementById('wdCell').className }));
+      check('Watchdog late shows the heartbeat age and a reason', w.t === 'Late 1.5 s' && /No UI heartbeat for 1480 ms \(limit \d+ ms\)/.test(w.title) && /warn/.test(w.cls), `${w.t} · ${w.cls} · ${w.title.slice(0, 50)}`);
+      await p4.close();
+      const c = await page.evaluate(() => {
+        const pill = document.createElement('span'); pill.className = 'pill pill-on'; document.body.appendChild(pill);
+        const on = getComputedStyle(pill).backgroundColor; pill.remove();
+        return { on, off: getComputedStyle(document.getElementById('btnBlackout')).backgroundColor };
+      });
+      check('LASER ON colour is not the BLACKOUT red', c.on !== c.off, `${c.on} vs ${c.off}`);
     }
 
     // ---- T69/T195: hardware lock banner keeps ARM disabled ----

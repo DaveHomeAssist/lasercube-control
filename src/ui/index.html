@@ -40,6 +40,7 @@
       </div>
       <div class="cell c-wd" id="wdCell"><span class="label">Watchdog</span><span class="v"><span class="hb" id="hbDot" aria-hidden="true"></span><b id="wdStat">OK</b></span></div>
       <div class="cell" id="linkCell"><span class="label">Link</span><span class="v" id="tLink">Sim</span></div>
+      <div class="cell" id="lockCell" title="Hardware lock (PAUSE.json). The simulator is never locked."><span class="label">Lock</span><span class="v" id="tLock">Sim</span></div>
     </div>
     <div class="header-end">
       <button id="btnDiag" class="diag-btn" type="button" aria-expanded="false" aria-controls="diagDrawer">Diagnostics<span id="diagDot" class="fault-dot" hidden></span></button>
@@ -672,14 +673,40 @@ function estopCheck() {
 // disabled from DISARMED (the engine refuses it too, 423).
 // BLACKOUT and everything already armed are untouched.
 let pausedReason = null;
+// Cube mode with no cube on USB: nothing can light, so ARM is not offered.
+// Simulator mode always has a link.
+function noCubeLink(s) { return !!(s && s.allow_usb && !(s.usb && s.usb.connected)); }
+function armBlockReason() {
+  if (state && state.output_state !== 'disarmed') return '';
+  if (pausedReason) return pausedReason + '. ARM stays disabled until the lock is cleared (lasercube-control pause clear).';
+  if (noCubeLink(state)) return 'No cube linked over USB. ARM stays disabled until the cube connects.';
+  return '';
+}
 function syncPauseArm() {
   const arm = document.getElementById('btnArm');
-  const block = !!pausedReason && (!state || state.output_state === 'disarmed');
-  arm.disabled = block;
-  arm.title = block ? pausedReason + '. ARM stays disabled until the lock is cleared (lasercube-control pause clear).' : '';
+  const why = armBlockReason();
+  arm.disabled = !!why;
+  arm.title = why;
+  syncLockCell();
+}
+// Hardware lock in the top bar: always visible, whatever the mode.
+function syncLockCell() {
+  const cell = document.getElementById('lockCell');
+  const v = document.getElementById('tLock');
+  if (!cell || !v) return;
+  if (!state || !state.allow_usb) {
+    v.textContent = 'Sim'; cell.className = 'cell sim';
+    cell.title = 'Simulator: the hardware lock does not apply. Cube mode reads PAUSE.json.';
+  } else if (pausedReason) {
+    v.textContent = 'Locked'; cell.className = 'cell lock-on';
+    cell.title = pausedReason + '. Clear with: lasercube-control pause clear';
+  } else {
+    v.textContent = 'Clear'; cell.className = 'cell ok';
+    cell.title = 'Hardware lock clear (PAUSE.json unlocked, origin/main unlocked).';
+  }
 }
 document.getElementById('btnArm').onclick = async () => {
-  if (pausedReason && (!state || state.output_state === 'disarmed')) return;
+  if (armBlockReason()) return;
   if (needsEstopCheck(state) && !(await estopCheck())) return;
   state = await post('/api/arm_step'); render();
 };
@@ -946,6 +973,13 @@ const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
 // Numbers tick toward their new value over ~160 ms instead of jumping.
 const shown = {};
+// Show a dash instead of a number (no data), and forget the old value.
+function noTick(id) {
+  const prev = shown[id];
+  if (prev) cancelAnimationFrame(prev.raf);
+  delete shown[id];
+  document.getElementById(id).textContent = '—';
+}
 function tick(id, target, decimals) {
   const el = document.getElementById(id);
   const fmt = v => decimals ? v.toFixed(decimals) : String(Math.round(v));
@@ -1199,6 +1233,7 @@ function decorate(s) {
   const sub = document.getElementById('stageMsgSub');
   if (st === 'armed') { head.textContent = 'Armed'; sub.textContent = 'Output blanked · Laser On ready'; }
   else if (pausedReason) { head.textContent = 'Hardware locked'; sub.textContent = 'ARM disabled'; }
+  else if (noCubeLink(s)) { head.textContent = 'No cube linked'; sub.textContent = 'ARM disabled · nothing is being sent'; }
   else { head.textContent = 'Disarmed'; sub.textContent = 'Output blanked'; }
   syncPauseArm();
 
@@ -1207,8 +1242,20 @@ function decorate(s) {
   if (!s.allow_usb) { linkEl.textContent = 'Sim'; linkCell.className = 'cell sim'; }
   else if (s.usb && s.usb.connected) { linkEl.textContent = 'USB'; linkCell.className = 'cell ok'; }
   else { linkEl.textContent = 'None'; linkCell.className = 'cell fault'; }
+  // Watchdog: say why it is late. Disarmed, a late heartbeat trips nothing
+  // (amber); armed, the engine blacks out at the limit (red).
   const wdCell = document.getElementById('wdCell');
-  if (wdCell) wdCell.classList.toggle('fault', !s.watchdog_ok);
+  if (wdCell) {
+    const age = Number(s.heartbeat_age_ms) || 0;
+    const lim = Number(s.watchdog_limit_ms) || 0;
+    const live = st !== 'disarmed';
+    wdCell.classList.toggle('fault', !s.watchdog_ok && live);
+    wdCell.classList.toggle('warn', !s.watchdog_ok && !live);
+    wdCell.title = s.watchdog_ok
+      ? `UI heartbeat ${age} ms ago (limit ${lim} ms). Armed output blacks out if it goes past the limit.`
+      : `No UI heartbeat for ${age} ms (limit ${lim} ms). This browser tab stalled or lost the engine. `
+        + (live ? 'The engine blacks out armed output.' : 'Disarmed, so nothing trips.');
+  }
   const fpsCell = document.getElementById('fpsCell');
   if (fpsCell) fpsCell.classList.toggle('warn', !!s.flicker_warn);
 
@@ -1373,7 +1420,8 @@ function render() {
   sp.textContent = s.output_state === 'laser_on' ? 'Laser on' : s.output_state === 'armed' ? 'Armed' : 'Disarmed';
   sp.className = 'pill ' + (s.output_state === 'laser_on' ? 'pill-on' : s.output_state === 'armed' ? 'pill-armed' : 'pill-disarmed');
   document.getElementById('btnLaserOn').disabled = s.output_state !== 'armed';
-  document.getElementById('wdStat').textContent = s.watchdog_ok ? 'OK' : 'Fault';
+  document.getElementById('wdStat').textContent = s.watchdog_ok ? 'OK'
+    : `Late ${((Number(s.heartbeat_age_ms) || 0) / 1000).toFixed(1)} s`;
   const oscEl = document.getElementById('oscStat');
   const fb = s.osc_feedback || [];
   const oscFailed = !s.osc_listening && !!s.osc_error;
@@ -1451,8 +1499,13 @@ function render() {
   }
 
   tick('hudPts', s.point_count, 0);
-  tick('hudPps', s.pps, 0);
-  tick('hudFps', s.est_fps, 1);
+  // Cube mode with no cube: nothing is sent, so the header shows no rate.
+  const dead = noCubeLink(s);
+  document.getElementById('outCell').classList.toggle('idle', dead);
+  document.getElementById('fpsCell').classList.toggle('idle', dead);
+  document.getElementById('outCell').title = dead ? 'No cube linked: nothing is being sent.' : `Scan rate ${s.pps} points per second`;
+  if (dead) { noTick('hudPps'); noTick('hudFps'); }
+  else { tick('hudPps', s.pps, 0); tick('hudFps', s.est_fps, 1); }
   tick('hudClip', s.telemetry.zone_clipped_points, 0);
   tick('hudMask', s.telemetry.keep_out_blanked_points, 0);
   tick('hudDwell', s.telemetry.dwell_blanked_points, 0);

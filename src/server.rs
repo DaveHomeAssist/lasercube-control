@@ -2037,6 +2037,11 @@ struct StateResponse {
     output_state: OutputState,
     armed: bool,
     watchdog_ok: bool,
+    /// Time since the last UI heartbeat, so the console can say why the
+    /// watchdog reads late instead of a bare "Fault".
+    heartbeat_age_ms: u64,
+    /// The heartbeat age at which an armed engine blacks out.
+    watchdog_limit_ms: u64,
     osc_port: u16,
     osc_listening: bool,
     osc_error: Option<String>,
@@ -3282,6 +3287,8 @@ fn build_state_response(state: &AppState) -> StateResponse {
         output_state: out_state,
         armed: out_state == OutputState::LaserOn,
         watchdog_ok: state.heartbeat_age() <= WATCHDOG_TIMEOUT,
+        heartbeat_age_ms: state.heartbeat_age().as_millis() as u64,
+        watchdog_limit_ms: WATCHDOG_TIMEOUT.as_millis() as u64,
         osc_port: state.osc_port,
         osc_listening: inner.osc_listening,
         osc_error: inner.osc_error.clone(),

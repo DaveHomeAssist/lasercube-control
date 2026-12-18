@@ -1,6 +1,10 @@
 /* Laser Live operator console. Color comes only from css/av-theme.css
    (Stage Slate by default, Warm Paper when html[data-av-theme="light"]).
-   No raw hex in this file. */
+   No raw hex in this file, with one exception: --emit below.
+
+   --emit is the LASER ON colour. The theme has no emission colour, and its
+   danger red is BLACKOUT's, so LASER ON gets its own magenta: an operator
+   must never confuse "light is going out" with "the stop button". */
 
 @font-face {
   font-family: "IBM Plex Mono";
@@ -43,7 +47,10 @@
   --dot: 10px;
   --control-sm: 32px;
   --control-md: 44px;
+  --emit: #ff4fd8;
+  --emit-ink: #22001b;
 }
+html[data-av-theme="light"] { --emit: #b0128f; --emit-ink: #ffffff; }
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -197,7 +204,7 @@ header.status {
 }
 .pill-disarmed { color: var(--av-text-2); background: var(--av-surface-3); border-color: var(--av-line); }
 .pill-armed { color: var(--av-primary-ink); background: var(--av-warning); border-color: var(--av-warning); }
-.pill-on { color: var(--av-primary-ink); background: var(--av-danger); border-color: var(--av-danger); }
+.pill-on { color: var(--emit-ink); background: var(--emit); border-color: var(--emit); }
 .pill-sim { height: 32px; font-size: 13px; color: var(--av-info); background: var(--av-focus-soft); border-color: var(--av-focus-line); }
 .pill-flicker {
   height: 22px;
@@ -245,6 +252,11 @@ header.status {
 .cell.fault .v, .cell.fault .v b, .v.err, .err { color: var(--av-danger); }
 .cell.sim .v { color: var(--av-info); }
 .cell.ok .v { color: var(--av-success); }
+/* No cube linked: no rate to report. */
+.cell.idle .v, .cell.idle .v b { color: var(--av-dim); }
+.cell.idle .spark, .cell.idle .pill-flicker, .cell.idle small { display: none; }
+/* Hardware lock set: amber, never the BLACKOUT red or the LASER ON magenta. */
+.cell.lock-on .v { color: var(--av-primary-ink); background: var(--av-warning); padding: 0 6px; border-radius: 4px; font-weight: 700; }
 .hb, .camdot, .fault-dot, .sw {
   width: var(--dot); height: var(--dot);
   border-radius: 50%;
@@ -322,7 +334,7 @@ header.status {
 }
 .frame canvas { display: block; width: 100%; height: 100%; }
 body[data-state="armed"] .frame { box-shadow: inset 0 0 0 3px var(--av-stage-warning); }
-body[data-state="laser_on"] .frame { box-shadow: inset 0 0 0 4px var(--av-stage-danger); }
+body[data-state="laser_on"] .frame { box-shadow: inset 0 0 0 4px var(--emit); }
 body[data-blind="on"] .frame::before {
   content: "";
   position: absolute;
@@ -421,8 +433,8 @@ body[data-state="laser_on"] .watermark { opacity: 0; }
 .live-mini .lm-label { top: 6px; background: var(--av-stage-info); color: var(--av-primary-ink); }
 .live-mini .lm-state { bottom: 6px; background: color-mix(in srgb, var(--av-stage-bg) 80%, transparent); color: var(--av-stage-ink); }
 body[data-state="armed"] .live-mini .lm-state { background: var(--av-stage-warning); color: var(--av-primary-ink); }
-body[data-state="laser_on"] .live-mini { border-color: var(--av-stage-danger); }
-body[data-state="laser_on"] .live-mini .lm-state { background: var(--av-stage-danger); color: var(--av-primary-ink); }
+body[data-state="laser_on"] .live-mini { border-color: var(--emit); }
+body[data-state="laser_on"] .live-mini .lm-state { background: var(--emit); color: var(--emit-ink); }
 body[data-blind="on"] .corner.br { bottom: calc(min(25%, 30%) + 28px); }
 
 #keysHelp {
@@ -733,15 +745,15 @@ body[data-state="laser_on"] .shell .btn-arm {
 }
 body[data-state="armed"] .shell .btn-on:not(:disabled) {
   opacity: 1;
-  border-color: var(--av-danger);
-  color: var(--av-danger);
+  border-color: var(--emit);
+  color: var(--emit);
   background: transparent;
 }
 body[data-state="laser_on"] .shell .btn-on:disabled {
   opacity: 1;
-  background: var(--av-danger);
-  border-color: var(--av-danger);
-  color: var(--av-primary-ink);
+  background: var(--emit);
+  border-color: var(--emit);
+  color: var(--emit-ink);
 }
 .shell .btn-blackout {
   height: var(--blackout-h);
