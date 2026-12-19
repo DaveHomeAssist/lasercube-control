@@ -1,6 +1,13 @@
-﻿# Nick's PC operator scripts (Gate 2, Windows)
+﻿# Nick's computers: operator scripts (Gate 2, Windows)
 
-PowerShell scripts used on Nick's PC for Gate 2 Checklist A/B with the LaserCube on USB.
+PowerShell scripts used on Nick's Windows computers with the LaserCube on USB. Nick has two, and the cube can be on either one:
+
+| Machine | What it is | Tailscale (`nononsensephl`) | LaserCube software | Notes |
+|---|---|---|---|---|
+| `DESKTOP-OAURU90` | Nick's desktop PC | `100.123.118.113` | Source checkout at `C:\Users\nickt\Code\lasercube-control`, built with cargo | Gate 2A/2B and first light (2026-12-17). Port-forward `100.123.118.113:8765 -> 127.0.0.1:8765` for simulator viewing. |
+| `illixir` | Nick's Lenovo 82H8 laptop, Windows 11 Pro | `100.110.94.100` | Packaged installer (Laser Live `v0.9.0-test.2`); hardware engine started by the `LaserCubeHW` / `LaserCubeUI` scheduled tasks | Live test 2026-12-18 (`docs/verification/illixir-12-18/`). Lock folder `C:\Users\nickt\LaserCube-lock\`. SSH `nickt@100.110.94.100` (key only); the firewall only opens port 22 to the tailnet, so view 8765/8766 through an SSH port-forward. |
+
+Both use the Windows account `nickt`, so the `C:\Users\nickt\...` paths below are the same on each. Before running anything, confirm which machine the cube is plugged into.
 
 - `gate2-checklist-b.ps1`: first-light walkthrough. `-Live` for the real run; without it, a keys-OFF dry run. `-AutoConfirm -PreviewLiveText` logs every LIVE pop-up text without showing any.
 - `nick-ask.ps1`: one styled top-most pop-up (steel/amber/red border by state, YES vs NO / BLACKOUT, Esc = No). Launch it with a hidden window style: it spends the hidden flag on its console so nothing flashes.
@@ -10,7 +17,7 @@ PowerShell scripts used on Nick's PC for Gate 2 Checklist A/B with the LaserCube
 - `gate2-step4-6.ps1`, `gate2-step5-unplug.ps1`: Checklist A steps 4 to 6.
 - `sfx/generate_pack.py` regenerates the 10 WAV cues; `sfx/play-sfx.ps1` plays one. The WAVs are not committed.
 
-Paths are hard-coded for Nick's PC (C:\Users\nickt\...).
+Paths are hard-coded to `C:\Users\nickt\...` (same on both machines). The Gate 2 scripts expect the source checkout at `C:\Users\nickt\Code\lasercube-control`, which is on DESKTOP-OAURU90; on illixir, check the checkout exists first.
 Status: the no-flash pop-up (this nick-ask.ps1 + hidden Start-Process in the runner) is not yet tested on hardware; it is swapped in on Nick's PC only after live run 5 ends.
 nick-gate.ps1 was written on a Mac and has not run on Windows yet: run its `-SnapshotPng` test on Nick's PC first.
 
@@ -56,7 +63,9 @@ Testing: `-SnapshotPng C:\temp\gate.png` writes `gate-1-gate.png`, `gate-2-gate-
 
 
 
-## Update Nick's PC in one command (update.ps1)
+## Update a source checkout in one command (update.ps1)
+
+Works on either machine that has the source checkout and a Rust toolchain. On illixir, which runs the packaged build, update by installing the newer `laser-live-windows-x64-setup.exe` release instead, unless a source checkout has been set up there.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\nickt\Code\lasercube-control\tools\nick-pc\update.ps1
@@ -68,7 +77,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\nickt\Code\lasercub
 | Pull | `main` only, clean tracked files only, `git merge --ff-only origin/main` |
 | Stop old simulator | `POST /api/blackout`, then stops the `serve` on 8765 (Windows locks the exe while it runs) |
 | Build + test | `cargo build --release`, `cargo test` (logs in `logs\update-build.txt`, `logs\update-tests.txt`) |
-| Restart | `target\release\lasercube-control.exe serve --port 8765 --osc-port 9000 --allow-host 100.123.118.113:8765`, hidden, logs in `logs\serve-8765-*.txt`; confirms `allow_usb=false` and DISARMED, otherwise blacks out and stops it |
-| Summary | Commit, pull result, build, tests, simulator, and the hardware lock (`lasercube-control pause status`: local `PAUSE.json` and `origin/main`) |
+| Restart | `target\release\lasercube-control.exe serve --port 8765 --osc-port 9000 --allow-host <this machine's tailnet IP>:8765`, hidden, logs in `logs\serve-8765-*.txt`; confirms `allow_usb=false` and DISARMED, otherwise blacks out and stops it |
+| Summary | Machine, commit, pull result, build, tests, simulator, and the hardware lock (`lasercube-control pause status`: local `PAUSE.json` and `origin/main`) |
 
 It never arms, never sends anything but `/api/blackout`, and never passes `--allow-usb`. If the build or tests fail, the simulator still comes back (on the old binary if the build failed) and the script exits 1 naming the step. Options: `-SkipTests`, `-NoRestart`, `-Port`, `-OscPort`, `-AllowHost`. It does not change the logon autostart item.
+
+The default `-AllowHost` comes from `$env:COMPUTERNAME`: `DESKTOP-OAURU90` gives `100.123.118.113:<port>` and `ILLIXIR` gives `100.110.94.100:<port>`. On any other machine the simulator answers on `127.0.0.1` / `localhost` only, unless you pass `-AllowHost`. Pass `-AllowHost ''` to turn it off on a known machine. Add a new computer to `$KnownHosts` at the top of `update.ps1`.

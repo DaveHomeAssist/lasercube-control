@@ -13,7 +13,10 @@ Status: Offline v1 Simulator Development (Gates 1 & 2 complete; Gate 3 in progre
 ## 2. Target Hardware & Verified Ground Truth (2026-12-17)
 - **Laser:** Class 4 RGB diode projector, 1.2 W total (~200 mW 635 nm R, ~300 mW 520 nm G, ~700 mW 445 nm B), ~4.0 mm beam, ~1.0 mRad divergence, ~25 kpps scanners @ 6°–8°.
 - **I/O:** Micro-USB only (unplugging USB acts as a hardware interlock). No Wi-Fi, Ethernet, ILDA, or XLR DMX. WiFiCube MK2 UDP specs are design background only; this unit does **not** use UDP.
-- **Physical unit location:** Currently at Nick's house on Windows PC `DESKTOP-OAURU90` (reachable via Tailscale / RustDesk / Claude remote control).
+- **Physical unit location:** At Nick's house. Nick has two Windows computers and the cube can be plugged into either; confirm which before any hardware work. Both are on the `nononsensephl` tailnet, reachable via Tailscale / RustDesk / Claude remote control:
+  - `DESKTOP-OAURU90`: desktop, `100.123.118.113`, source checkout. Gate 2A/2B and first light (2026-12-17).
+  - `illixir`: Lenovo laptop, `100.110.94.100`, packaged build plus SSH (`nickt`, key only). Live test 2026-12-18 (`docs/verification/illixir-12-18/`). The cube was last on this machine.
+  - Machine table and scripts: `tools/nick-pc/README.md`.
 - **Verified USB & Firmware 3.7 probe (2026-12-17, keys OFF / E-stop engaged):**
   - `VID:PID 0x1FC9:0x04D8`, `Manufacturer: "WICKED"`, `Product: "Laserdock."`, USB serial `431FD0D000000335`, Full Speed 12 Mbit/s.
   - All 3 interfaces vendor-specific (`FF/FF/00`): Interface `0` Control Bulk OUT `0x01` / IN `0x81` (64 B); Interface `1` Alt `0` ISO `0x04` (512 B) / Alt `1` Data Bulk OUT `0x03` (64 B); Interface `2` Bulk `0x02`/`0x82` (unused).

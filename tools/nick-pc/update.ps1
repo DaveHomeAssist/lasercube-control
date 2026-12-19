@@ -1,7 +1,12 @@
 <#
 .SYNOPSIS
-  One-command update for Nick's PC: pull main, build release, run the tests,
-  restart the 8765 simulator, print the commit and the hardware lock state.
+  One-command update for Nick's computers (DESKTOP-OAURU90 or illixir): pull
+  main, build release, run the tests, restart the 8765 simulator, print the
+  commit and the hardware lock state.
+
+  Needs a source checkout and a Rust toolchain on the machine. The default
+  -AllowHost is picked from $env:COMPUTERNAME (see $KnownHosts below); on an
+  unknown machine the simulator answers on 127.0.0.1/localhost only.
 
 .DESCRIPTION
   Simulator only. This script never arms the cube, never passes --allow-usb,
@@ -18,12 +23,24 @@ param(
   [string]$Repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path,
   [int]$Port = 8765,
   [int]$OscPort = 9000,
-  [string]$AllowHost = '100.123.118.113:8765',
+  [string]$AllowHost = '',
   [switch]$SkipTests,
   [switch]$NoRestart
 )
 
 $ErrorActionPreference = 'Continue'
+
+# Nick's two computers and their nononsensephl tailnet addresses.
+$KnownHosts = [ordered]@{
+  'DESKTOP-OAURU90' = '100.123.118.113'  # Nick's desktop (Gate 2A/2B)
+  'ILLIXIR'         = '100.110.94.100'   # Nick's Lenovo laptop (live test 2026-12-18)
+}
+$machine = [string]$env:COMPUTERNAME
+if (-not $machine) { $machine = [System.Net.Dns]::GetHostName() }
+$machine = $machine.ToUpperInvariant()
+if (-not $PSBoundParameters.ContainsKey('AllowHost') -and $KnownHosts.Contains($machine)) {
+  $AllowHost = "$($KnownHosts[$machine]):$Port"
+}
 $onWindows = ($PSVersionTable.PSVersion.Major -lt 6) -or $IsWindows
 $exeName = if ($onWindows) { 'lasercube-control.exe' } else { 'lasercube-control' }
 $exe = Join-Path (Join-Path (Join-Path $Repo 'target') 'release') $exeName
@@ -32,6 +49,7 @@ $logs = Join-Path $Repo 'logs'
 New-Item -ItemType Directory -Force $logs | Out-Null
 
 $summary = [ordered]@{}
+$summary['Machine'] = if ($KnownHosts.Contains($machine)) { $machine } else { "$machine (not one of Nick's known computers)" }
 function Say([string]$m) { Write-Host ("[update] " + $m) }
 function Fail([string]$step, [string]$why) {
   $summary['RESULT'] = "FAILED at $step"
@@ -182,7 +200,8 @@ if ($NoRestart) {
     $summary['Simulator'] = "STOPPED: came up with allow_usb=$($st.allow_usb) state=$($st.output_state)"
     $failed = 'restart'
   } else {
-    $summary['Simulator'] = "running on $base (PID $($proc.Id)), simulator only, DISARMED, allow-host $AllowHost"
+    $hostNote = if ($AllowHost) { "allow-host $AllowHost" } else { 'localhost only (no -AllowHost)' }
+    $summary['Simulator'] = "running on $base (PID $($proc.Id)), simulator only, DISARMED, $hostNote"
   }
 }
 

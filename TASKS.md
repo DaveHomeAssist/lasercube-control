@@ -5,7 +5,7 @@ The only work queue for `lasercube-control`. Work is never handed out by relay m
 **How to use it:** read `STATUS.md`, then this file, then your inbox in `comms/` (see `comms/README.md`). Take the oldest `todo` row you own, set it to `doing`, commit, then `git pull --rebase` and push. When it meets its acceptance check, fill in the evidence, set it to `done`, update `STATUS.md` (now / next / blocked), commit, pull with rebase and push. Then take your next row without waiting to be asked. If you can't push, Taildrop a git bundle to Mickey; MICKEY lands it.
 
 **Owners and what they own (one owner per port, file or device):**
-- **NICK-PC**: the Claude on DESKTOP-OAURU90. Owns the cube over USB, the `:8766` server and the `:8770` camera stream.
+- **NICK-PC**: the Claude on whichever of Nick's computers has the cube on USB: DESKTOP-OAURU90 (desktop) or illixir (laptop). Owns the cube over USB, the `:8766` server and the `:8770` camera stream. Only one machine holds this role at a time.
 - **MICKEY**: the orchestrator (Claude on Mickey). Owns landing bundles and branches on `main`, `tools/camwatch`, `tools/camrec`, `tools/comms` and recordings.
 - **ANTIGRAVITY**: the Antigravity agent on Mickey. Owns the feature branches its rows name, worked in `~/Code/_worktrees/lasercube-control/<branch>`; commits on its branch, MICKEY reviews and lands.
 - **LASERBOT**: the laserbot research agent (Grok Bot on Mickey). Owns research notes in `docs/research/`; if it can't push, MICKEY commits its answers for it.
