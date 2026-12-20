@@ -104,7 +104,7 @@ Hardware arming order. Nothing fires without it:
 13. **Blackout**: BLACKOUT button, `Space` or `Esc`. The red E-stop is the hardware stop. The watchdog also disarms about 1.5 s after the page stops sending heartbeats.
 14. **Finish**: BLACKOUT, E-stop IN, key OFF, then Ctrl+C the server.
 
-**Re-latches the cube** (dark until steps 4 to 7 again): DC power loss, or the interlock cycling (STOP pressed, E-stop cable or key off). USB unplug, software blackout and an idle stream are still being tested. USB can't read the latch: trust the camera or your eyes, not the cube's output flag.
+**Re-latches the cube** (dark until steps 4 to 7 again): DC power loss, or the interlock cycling (STOP pressed, E-stop cable or key off). USB unplug and replug, a software blackout (`SET_OUTPUT` 0 then 1), a server restart and an idle stream all re-light without GREEN (TASKS T6, Run 2, 2026-12-17). USB can't read the latch: trust the camera or your eyes, not the cube's output flag.
 
 ### Guided walkthroughs and show control
 
@@ -127,4 +127,5 @@ Every change, decision and spec version is traceable in the repo, not only in ch
 - [docs/verification/read-lasercube-descriptors.ps1](docs/verification/read-lasercube-descriptors.ps1) — Descriptor capture script.
 
 ## Current Stage
-- **2026-12-17:** Repo initialized, `laser-dac-rs` verified on Mickey (`macOS 27.2.1`, Apple M5 Max, 32/32 `lasercube_usb` unit tests passing), safety & operator workflow drafted. No live emission attempted.
+- Gates 1 and 2 passed. First light with our software on 2026-12-17 ([Gate 2B notes](docs/verification/gate2b-12-17/NOTES.md)); packaged Laser Live live test passed on 2026-12-18 ([illixir notes](docs/verification/illixir-12-18/NOTES.md)).
+- Live state, the hardware lock and what is in progress: [STATUS.md](STATUS.md). Work queue: [TASKS.md](TASKS.md).

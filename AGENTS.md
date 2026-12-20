@@ -2,8 +2,8 @@
 
 > **Start here:** Read `STATUS.md`, then `TASKS.md`, the only work queue, then your inbox in `comms/` (`comms/README.md`). Take the oldest `todo` row you own and set it to `doing`. When it passes its acceptance check, fill in the evidence, set it to `done`, update `STATUS.md` (now / next / blocked), then pull with rebase and push. Then take your next row without waiting to be asked.
 
-Last updated: 2026-12-17
-Status: Offline v1 Simulator Development (Gates 1 & 2 complete; Gate 3 in progress; live emission unverified)
+Last updated: 2026-12-20
+Status: Gates 1 and 2 passed; first light with our software 2026-12-17 14:10 UTC (`docs/verification/gate2b-12-17/NOTES.md`); packaged-app live test passed 2026-12-18 on illixir (`docs/verification/illixir-12-18/NOTES.md`); hardware locked (`PAUSE.json`); new work is simulator-first
 
 ## 1. Mission & Repo
 - **Goal:** Build a custom, safety-first control interface for Dave's **Wicked Lasers / X-Laser LaserCube 1.2W (Gen 1 USB)** (`S/N: LC207200086`, Mfg `Jul-20`). Build and verify v1 completely offline against the simulator on Mickey before any live hardware emission.
@@ -22,7 +22,7 @@ Status: Offline v1 Simulator Development (Gates 1 & 2 complete; Gate 3 in progre
   - All 3 interfaces vendor-specific (`FF/FF/00`): Interface `0` Control Bulk OUT `0x01` / IN `0x81` (64 B); Interface `1` Alt `0` ISO `0x04` (512 B) / Alt `1` Data Bulk OUT `0x03` (64 B); Interface `2` Bulk `0x02`/`0x82` (unused).
   - Firmware `3.7`: `max_dac_rate = 64000`, `ringbuffer_capacity = 768` (~30.7 ms @ 25 kpps), `bulk_packet_sample_count = 64` (512 B), `min..max = 0..4095` (12-bit, X flipped by default), `sample_element_count = 4` (8 B LE: `rg: u16, b: u16, x: u16, y: u16`).
   - **CRITICAL QUIRK:** `output_enabled = 1` at boot/rest — only the physical keys and E-stop hold emission off.
-  - Live emission and armed hardware output remain **unverified**; never claim live-output readiness from simulator tests.
+  - Live emission is verified only by the two hardware sessions above (first light 2026-12-17, illixir 2026-12-18). Anything newer is simulator-verified only until a hardware session with camera evidence says otherwise; never claim live-output readiness from simulator tests.
 
 ## 3. Backend, Toolchain & Platform Rules
 - **Backend:** Use **`laser-dac` (`v0.14.2`, MIT)** (`lasercube-usb` feature). Do **not** use `Wickedlasers/laserdocklib` (LGPL-3.0, archived, infinite USB timeouts, Windows-isms).
@@ -62,7 +62,7 @@ Status: Offline v1 Simulator Development (Gates 1 & 2 complete; Gate 3 in progre
 ## 6. Current Open Gates & Git Delivery
 - **Gate 1 (Hardware ID & FW Probe):** Complete (`2026-12-17`: `0x1FC9:0x04D8`, `431FD0D000000335`, FW `3.7`, recorded in `docs/verification/`).
 - **Gate 2A (Keys-OFF Hardware Dry Run):** Passed on Nick's PC (`f6d175d`: connect + `0x81` read-back, arm/stream/disarm, unplug while armed, watchdog). Re-run Checklist A on latest `main` before the next hardware session after first light.
-- **Gate 2B (First Light):** Active on Nick's PC (`DESKTOP-OAURU90`). Live emission remains unverified until Checklist B evidence is archived.
-- **Gate 3 (Offline v1 Simulator Acceptance):** Re-run passed on `2026-12-17` (92/92 Rust tests, 26/26 UI acceptance checks on ports 28765/29000, 6/6 Show/OSC/Safety checks, 14/14 walkthrough window checks, 0 warnings in `cargo build`, `cargo test`, and `cargo clippy --all-targets`; evidence in `docs/verification/gate3-rerun-12-17/`). Remaining v1 UI polish: editable keep-out mask rectangles + scale/offset UI controls. P1 decided 2026-12-17 (T21): no runtime brightness ceiling. D2 decided 2026-12-18: the dimmer clamps every channel (T193). D3/T47 decided 2026-12-18: USB auto-reconnect ON, always DISARMED, flap limit 3 in 10 min. P2 burn speed floor decided 2026-12-18 (0.02 units/s hard floor, SLOW band below 0.05, Burn-only point rate; see T22). See `HANDOFF.md` and `ROADMAP.md`.
+- **Gate 2B (First Light):** Passed 2026-12-17 14:10 UTC on Nick's PC (`DESKTOP-OAURU90`, `docs/verification/gate2b-12-17/NOTES.md`); packaged-app live test passed 2026-12-18 on `illixir` (`docs/verification/illixir-12-18/NOTES.md`). Still open: camera evidence for the E-stop with the beam lit and the rest of Checklist B (see `ROADMAP.md` release 0.9).
+- **Gate 3 (Offline v1 Simulator Acceptance):** First pass 2026-12-17 (evidence in `docs/verification/gate3-rerun-12-17/`). Latest run on `314a3cf` (2026-12-20): 452 Rust tests, `cargo clippy --all-targets -- -D warnings` 0 warnings, UI acceptance 124/124, show file check 11/11. Remaining v1 UI polish: editable keep-out mask rectangles + scale/offset UI controls. P1 decided 2026-12-17 (T21): no runtime brightness ceiling. D2 decided 2026-12-18: the dimmer clamps every channel (T193). D3/T47 decided 2026-12-18: USB auto-reconnect ON, always DISARMED, flap limit 3 in 10 min. P2 burn speed floor decided 2026-12-18 (0.02 units/s hard floor, SLOW band below 0.05, Burn-only point rate; see T22). See `HANDOFF.md` and `ROADMAP.md`.
 - **Operator walkthroughs:** `lasercube-control walkthrough run|plan|validate <step file>` runs the guided walkthroughs for Nick (`tools/walkthrough/`, Checklist B first light and Checklist A step 5) with `--prompter popup` (default) or `--prompter window` (CDJ console HUD). The runner owns blackout-on-No/timeout, heartbeat, status header and evidence; step files cannot loosen it. DRY RUN unless `--live --hardware`. See `tools/walkthrough/README.md`.
 - **Git delivery:** No PRs, ever. Run `cargo test`, `cargo build` and `cargo clippy --all-targets` (all passing, zero warnings in each), fetch, rebase onto `origin/main` if it moved, rerun them, push `main`, and verify `git ls-remote origin main`. Never force-push `main`.

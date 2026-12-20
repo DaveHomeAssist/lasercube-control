@@ -63,3 +63,7 @@ Status: **🟢 FIRST LIGHT PASSED with our software at `14:10 UTC`** (confirmed 
 
 5. **Remote access note:**
    - RustDesk was installed as a Windows service on Nick's PC earlier on `2026-12-17` (remote session now runs elevated).
+
+## Note added 2026-12-20
+
+The "(twice)" above is how it was reported on the day. The arming step that works, per `HANDOFF.md` and the 2026-12-18 illixir test (`docs/verification/illixir-12-18/NOTES.md`), is: keys ON, E-stop OUT, wait for the white light to flash twice, then press GREEN **once** (once more after about 10 s if it doesn't arm). The original text above is left as recorded.

@@ -42,9 +42,10 @@ Pre-fire rule: every checklist runs keys ON → E-stop OUT → white light flash
 - **Gate 2B: first light on the cube**
   - [✅] First light from our server: white grid at 30%, 50% and 100%, Dave confirmed (2026-12-17 14:10 UTC). [Gate 2B notes](docs/verification/gate2b-12-17/NOTES.md)
   - [✅] Root cause of the dark runs found: the US E-stop box latches until green RESET is pressed. [Research](docs/research/dark-output-and-estop-latch.md)
-  - [🔵] E-stop test with the beam lit
+  - [🔘] E-stop test with the beam lit: Nick pressed the E-stop with light on, DONE 15:04:24 UTC 2026-12-17 (T11); no camera dark verdict is recorded for that window yet. [TASKS T11](TASKS.md)
+  - [✅] Packaged Laser Live `v0.9.0-test.2` lit the cube on `illixir`: all nine light cues, camera read LIGHT, hard Blackout output off in 68 ms (2026-12-18). [illixir notes](docs/verification/illixir-12-18/NOTES.md)
   - [🔵] Remaining Checklist B steps
-  - [🔘] Brightness sweep down to 10%: the 14:48 UTC run streamed 10% (byte 26) with the cube consuming; no camera frame is on file yet. [Session log](docs/verification/2026-12-17-nick-session/README.md)
+  - [🔘] Brightness sweep down to 10%: 10% streamed at 14:48 UTC; Mickey's recording shows LIT at every step (T1), but no clip or frame is archived in the repo. [Session log](docs/verification/2026-12-17-nick-session/README.md)
 - [🔵] **Re-run Checklist A** on latest `main`
 - [🔵] **Switch Nick's PC to the reusable walkthrough runner**
 - [🔵] **Rebuild the 8765 simulator** with `--allow-host`
@@ -55,7 +56,9 @@ Pre-fire rule: every checklist runs keys ON → E-stop OUT → white light flash
   - [🔵] Hardware check on the cube
 
 ### Tooling
-- [🟣] **SSH over Tailscale to Nick's PC** — key auth; the tunnel keeps the localhost-only USB rule. Waiting on Dave's call (T4).
+- **SSH over Tailscale to Nick's PCs** - key auth; the tunnel keeps the localhost-only USB rule.
+  - [✅] `illixir`: key-only OpenSSH, port 22 open to the tailnet only, used for the 12-18 live test. [Nick's PCs](tools/nick-pc/README.md)
+  - [🟣] `DESKTOP-OAURU90`: waiting on Dave's call (T4).
 - **Fixed camera on a beam-path target**
   - [🔀] `camwatch` detector and its verdict in `/api/live` `772e757` `87f15a3`
   - [🔵] Camera fixed on a beam-path target at Nick's (offline since 12-17 15:12 UTC)
@@ -64,12 +67,12 @@ Pre-fire rule: every checklist runs keys ON → E-stop OUT → white light flash
 ### Decisions
 - [✅] **P1 brightness ceiling** — no hard runtime ceiling; the master dimmer caps every channel (T21, D2, T193). [Options](docs/decisions/P1-P2-options.md)
 - [✅] **P2 burn speed floor** — 0.02 units/s hard floor, SLOW warning below 0.05, Burn-only point rate (T22). [Options](docs/decisions/P1-P2-options.md)
-- [🔵] **P2 unknown process probing port 8766** on Nick's PC
+- [✅] **P2 unknown process probing port 8766** on Nick's PC: the Stream Deck "Focusrite Lite" plugin (T23). [Operator guide](docs/OPERATOR.md)
 
 ### Simulator acceptance
 - **Gate 3 simulator acceptance**
   - [✅] Passed 2026-12-17: 92/92 Rust tests, 26/26 UI checks, 14/14 walkthrough window checks, 0 warnings. [Evidence](docs/verification/gate3-rerun-12-17/)
-  - [🔵] Re-run after `fix/black-samples` lands
+  - [✅] Re-run after `fix/black-samples` landed: T18 on `c261bff` (120/120) and `3239914`. [TASKS T18](TASKS.md)
 
 ### Exit gate
 - [🔵] E-stop test passes with the beam lit on the cube
@@ -105,6 +108,7 @@ goal: Zero-CLI, optically calibrated, repeatable live show operation on macOS an
 - **Signed packaged apps** — macOS `.app`/DMG and Windows `.exe`/portable bundle from reproducible CI, no Rust toolchain needed.
   - [🔀] Unsigned `.app`/DMG and Windows zip from `release.yml` (T84) `897baba`
   - [🔀] Packaged-app simulator smoke test on macOS and Windows (T94) `3a40673`
+  - [✅] Packaged app drove the real cube over USB on Windows (`illixir`, 2026-12-18). [illixir notes](docs/verification/illixir-12-18/NOTES.md)
   - [🔵] Signing and release integrity (T189)
 - [🔀] **Control templates** — Companion profile (Stream Deck XL) and QLab/Millumin OSC pack; OSC never arms and never exceeds the ceiling (T26). `4823336`
 

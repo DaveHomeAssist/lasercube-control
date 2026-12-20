@@ -48,9 +48,10 @@ How to add a decision: see [README.md, Versioning and history](../README.md#vers
    Stage Slate and Warm Paper; Gaffer and Call Sheet were vendored but never
    switched on, and are now removed. UI spec v3 describes Stage Slate.
 2. **Hardware lock.** On 2026-12-18 09:48 UTC Dave said in the channel that the
-   cube can be unpaused ("that whole pause thing was way overblown"). As of
-   this commit `PAUSE.json` on main still reads `paused: true` (set by MICKEY
-   2026-12-17 19:22 UTC); only `lasercube-control pause clear --by DAVE`
-   clears it.
+   cube can be unpaused ("that whole pause thing was way overblown"). Dave
+   cleared the lock for the illixir live test (`5269933`) and re-set it after
+   (`70979d8`); `PAUSE.json` on main reads `paused: true`, set by DAVE at
+   2026-12-19 04:24:53Z (checked 2026-12-20). Only
+   `lasercube-control pause clear --by DAVE` clears it.
 3. **Still open:** D6 (hatch job time against the 60 s job limit) and the
    items under Blocked in [STATUS.md](../STATUS.md).

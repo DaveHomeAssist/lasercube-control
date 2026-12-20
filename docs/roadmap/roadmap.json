@@ -314,14 +314,38 @@
          "title_html": ""
         },
         {
-         "body_html": "E-stop test with the beam lit",
+         "body_html": "E-stop test with the beam lit: Nick pressed the E-stop with light on, DONE 15:04:24 UTC 2026-12-17 (T11); no camera dark verdict is recorded for that window yet. <a href=\"https://github.com/DaveHomeAssist/lasercube-control/blob/main/TASKS.md\">TASKS T11</a>",
          "children": [],
          "derived": null,
-         "evidence": [],
-         "status": "🔵",
-         "status_key": "queued",
-         "status_kind": "open",
-         "status_label": "Planned or queued",
+         "evidence": [
+          {
+           "kind": "doc",
+           "ref": "TASKS.md",
+           "url": "https://github.com/DaveHomeAssist/lasercube-control/blob/main/TASKS.md"
+          }
+         ],
+         "status": "🔘",
+         "status_key": "validating",
+         "status_kind": "landed",
+         "status_label": "Post-release validation",
+         "title": "",
+         "title_html": ""
+        },
+        {
+         "body_html": "Packaged Laser Live <code>v0.9.0-test.2</code> lit the cube on <code>illixir</code>: all nine light cues, camera read LIGHT, hard Blackout output off in 68 ms (2026-12-18). <a href=\"https://github.com/DaveHomeAssist/lasercube-control/blob/main/docs/verification/illixir-12-18/NOTES.md\">illixir notes</a>",
+         "children": [],
+         "derived": null,
+         "evidence": [
+          {
+           "kind": "doc",
+           "ref": "docs/verification/illixir-12-18/NOTES.md",
+           "url": "https://github.com/DaveHomeAssist/lasercube-control/blob/main/docs/verification/illixir-12-18/NOTES.md"
+          }
+         ],
+         "status": "✅",
+         "status_key": "verified",
+         "status_kind": "closed",
+         "status_label": "Complete and verified",
          "title": "",
          "title_html": ""
         },
@@ -338,7 +362,7 @@
          "title_html": ""
         },
         {
-         "body_html": "Brightness sweep down to 10%: the 14:48 UTC run streamed 10% (byte 26) with the cube consuming; no camera frame is on file yet. <a href=\"https://github.com/DaveHomeAssist/lasercube-control/blob/main/docs/verification/2026-12-17-nick-session/README.md\">Session log</a>",
+         "body_html": "Brightness sweep down to 10%: 10% streamed at 14:48 UTC; Mickey's recording shows LIT at every step (T1), but no clip or frame is archived in the repo. <a href=\"https://github.com/DaveHomeAssist/lasercube-control/blob/main/docs/verification/2026-12-17-nick-session/README.md\">Session log</a>",
          "children": [],
          "derived": null,
          "evidence": [
@@ -459,16 +483,47 @@
     {
      "items": [
       {
-       "body_html": "key auth; the tunnel keeps the localhost-only USB rule. Waiting on Dave's call (T4).",
-       "children": [],
-       "derived": null,
+       "body_html": "key auth; the tunnel keeps the localhost-only USB rule.",
+       "children": [
+        {
+         "body_html": "<code>illixir</code>: key-only OpenSSH, port 22 open to the tailnet only, used for the 12-18 live test. <a href=\"https://github.com/DaveHomeAssist/lasercube-control/blob/main/tools/nick-pc/README.md\">Nick's PCs</a>",
+         "children": [],
+         "derived": null,
+         "evidence": [
+          {
+           "kind": "doc",
+           "ref": "tools/nick-pc/README.md",
+           "url": "https://github.com/DaveHomeAssist/lasercube-control/blob/main/tools/nick-pc/README.md"
+          }
+         ],
+         "status": "✅",
+         "status_key": "verified",
+         "status_kind": "closed",
+         "status_label": "Complete and verified",
+         "title": "",
+         "title_html": ""
+        },
+        {
+         "body_html": "<code>DESKTOP-OAURU90</code>: waiting on Dave's call (T4).",
+         "children": [],
+         "derived": null,
+         "evidence": [],
+         "status": "🟣",
+         "status_key": "decision",
+         "status_kind": "blocked",
+         "status_label": "Decision required",
+         "title": "",
+         "title_html": ""
+        }
+       ],
+       "derived": "🟣",
        "evidence": [],
        "status": "🟣",
        "status_key": "decision",
        "status_kind": "blocked",
        "status_label": "Decision required",
-       "title": "SSH over Tailscale to Nick's PC",
-       "title_html": "SSH over Tailscale to Nick's PC"
+       "title": "SSH over Tailscale to Nick's PCs",
+       "title_html": "SSH over Tailscale to Nick's PCs"
       },
       {
        "body_html": "",
@@ -590,14 +645,20 @@
        "title_html": "P2 burn speed floor"
       },
       {
-       "body_html": "on Nick's PC",
+       "body_html": "on Nick's PC: the Stream Deck \"Focusrite Lite\" plugin (T23). <a href=\"https://github.com/DaveHomeAssist/lasercube-control/blob/main/docs/OPERATOR.md\">Operator guide</a>",
        "children": [],
        "derived": null,
-       "evidence": [],
-       "status": "🔵",
-       "status_key": "queued",
-       "status_kind": "open",
-       "status_label": "Planned or queued",
+       "evidence": [
+        {
+         "kind": "doc",
+         "ref": "docs/OPERATOR.md",
+         "url": "https://github.com/DaveHomeAssist/lasercube-control/blob/main/docs/OPERATOR.md"
+        }
+       ],
+       "status": "✅",
+       "status_key": "verified",
+       "status_kind": "closed",
+       "status_label": "Complete and verified",
        "title": "P2 unknown process probing port 8766",
        "title_html": "P2 unknown process probing port 8766"
       }
@@ -630,24 +691,40 @@
          "title_html": ""
         },
         {
-         "body_html": "Re-run after <code>fix/black-samples</code> lands",
+         "body_html": "Re-run after <code>fix/black-samples</code> landed: T18 on <a href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/c261bff\"><code>c261bff</code></a> (120/120) and <a href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/3239914\"><code>3239914</code></a>. <a href=\"https://github.com/DaveHomeAssist/lasercube-control/blob/main/TASKS.md\">TASKS T18</a>",
          "children": [],
          "derived": null,
-         "evidence": [],
-         "status": "🔵",
-         "status_key": "queued",
-         "status_kind": "open",
-         "status_label": "Planned or queued",
+         "evidence": [
+          {
+           "kind": "doc",
+           "ref": "TASKS.md",
+           "url": "https://github.com/DaveHomeAssist/lasercube-control/blob/main/TASKS.md"
+          },
+          {
+           "kind": "commit",
+           "ref": "c261bff",
+           "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/c261bff"
+          },
+          {
+           "kind": "commit",
+           "ref": "3239914",
+           "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/3239914"
+          }
+         ],
+         "status": "✅",
+         "status_key": "verified",
+         "status_kind": "closed",
+         "status_label": "Complete and verified",
          "title": "",
          "title_html": ""
         }
        ],
-       "derived": "🚧",
+       "derived": "✅",
        "evidence": [],
-       "status": "🚧",
-       "status_key": "building",
-       "status_kind": "active",
-       "status_label": "Hands-on work underway",
+       "status": "✅",
+       "status_key": "verified",
+       "status_kind": "closed",
+       "status_label": "Complete and verified",
        "title": "Gate 3 simulator acceptance",
        "title_html": "Gate 3 simulator acceptance"
       }
@@ -663,9 +740,9 @@
     "Pre-fire rule: every checklist runs keys ON → E-stop OUT → white light flashes twice → green RESET once, before arming. Without a camera the UI asks for this check at ARM."
    ],
    "progress": {
-    "closed": 5,
-    "landed": 4,
-    "total": 19
+    "closed": 9,
+    "landed": 5,
+    "total": 21
    },
    "status": "🚧",
    "status_key": "building",
@@ -1013,6 +1090,24 @@
          "title_html": ""
         },
         {
+         "body_html": "Packaged app drove the real cube over USB on Windows (<code>illixir</code>, 2026-12-18). <a href=\"https://github.com/DaveHomeAssist/lasercube-control/blob/main/docs/verification/illixir-12-18/NOTES.md\">illixir notes</a>",
+         "children": [],
+         "derived": null,
+         "evidence": [
+          {
+           "kind": "doc",
+           "ref": "docs/verification/illixir-12-18/NOTES.md",
+           "url": "https://github.com/DaveHomeAssist/lasercube-control/blob/main/docs/verification/illixir-12-18/NOTES.md"
+          }
+         ],
+         "status": "✅",
+         "status_key": "verified",
+         "status_kind": "closed",
+         "status_label": "Complete and verified",
+         "title": "",
+         "title_html": ""
+        },
+        {
          "body_html": "Signing and release integrity (T189)",
          "children": [],
          "derived": null,
@@ -1062,9 +1157,9 @@
    "name_html": "Calibrated, Field-Ready Show Controller",
    "notes_html": [],
    "progress": {
-    "closed": 0,
+    "closed": 1,
     "landed": 10,
-    "total": 13
+    "total": 14
    },
    "status": "🚧",
    "status_key": "building",

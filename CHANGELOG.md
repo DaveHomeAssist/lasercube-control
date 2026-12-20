@@ -33,6 +33,21 @@ On `main` after `v0.9.0-test.2`.
   button label is legible, and mode-switch messages say Live and Forge.
 
 ### Added
+- Diagnostics shows a Last session panel: the result and stages of the newest
+  walkthrough `report.md`, read-only from `GET /api/last_session` (T73,
+  `6e36ccf`).
+- Roadmap builder under `tools/roadmap/`: explicit status markers, a validator,
+  a themed renderer for `docs/roadmap/` and a Roadmap CI workflow
+  (`dfb05b1`, `0b07031`, PR #7). `ROADMAP.md` statuses updated from the
+  evidence in STATUS.md and TASKS.md (`b37072d`).
+- Media Picker and SVG Motion Converter spec v1 and v2 with build rows
+  T196-T209; Dave's decisions M1-M4 logged as L26-L29 (`e89720d`, `9e30a4e`).
+  Spec only, nothing built on `main` yet.
+- Hardware evidence: packaged Laser Live `v0.9.0-test.2` drove the real cube
+  over USB on Nick's laptop `illixir` (all nine light cues lit on camera, hard
+  Blackout output off in 68 ms), and `tools/nick-pc` now covers both of
+  Nick's computers
+  ([notes](docs/verification/illixir-12-18/NOTES.md); `964cbfb`, `7e309cb`).
 - Laser Forge imports a strict laser G-code subset (`.gcode`, `.nc`, `.gc`,
   GRBL 1.1 or Marlin inline dialect) as a burn job, compiled upstream of
   `SafetyFilter`. Loading never arms; Blackout pauses the job and leaves it

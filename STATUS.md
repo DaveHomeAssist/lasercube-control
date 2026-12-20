@@ -1,4 +1,4 @@
-Hardware locked: `PAUSE.json` (set by MICKEY at 2026-12-17 19:22:01Z). Nothing runs on the cube until Dave runs `lasercube-control pause clear --by DAVE` and pushes it. Check with `lasercube-control pause status`.
+Hardware locked by DAVE at 2026-12-19 04:24:53Z (`PAUSE.json`; cleared for the illixir test in `5269933` and re-set in `70979d8`). Nothing runs on the cube until Dave runs `lasercube-control pause clear --by DAVE` and pushes it. Check with `lasercube-control pause status`.
 
 # STATUS.md
 
@@ -7,6 +7,9 @@ Read this first, then `TASKS.md` (the only work queue), then your inbox in `comm
 **Lock rule (T195):** the hardware lock is `PAUSE.json`, managed only with `lasercube-control pause set|clear|status`. With `--allow-usb` the engine refuses ARM / LASER ON while it is locked (missing or unreadable counts as locked), and blacks out within 500 ms if a lock appears while lit. A lock pushed to main reaches a running engine on its own within about 20 to 35 s. NICK-PC: when `pause status` says HARDWARE LOCKED, stop every run and pop-up and start nothing on the cube. The old `PAUSED` first line and `PAUSED` file no longer do anything.
 
 ## Now
+- 12-20: Console restyle from the mockups (`367c79b`, mapping `docs/specs/console-mockup-mapping.md`), Last session panel (T73, `6e36ccf`), roadmap builder with validator and rendered page (`dfb05b1`, `0b07031` PR #7), Media Picker and SVG Motion spec v2 with Dave's M1-M4 decisions (`e89720d`, `9e30a4e`). SVG import overhaul T196/T197/T200 is open as PR #8 (CI green, not merged). Simulator-verified only.
+- 12-20 audit of main: 452 Rust tests, clippy 0, UI acceptance 124/124 on `314a3cf` (report in the project files, not the repo).
+- 12-18: illixir live test PASSED: packaged Laser Live `v0.9.0-test.2` on Nick's laptop lit all nine light cues, camera read LIGHT, hard Blackout output off in 68 ms, 0 USB drops (`docs/verification/illixir-12-18/NOTES.md`). Its open findings are queued as new TASKS rows.
 - 12-18: Live monitor thermal advisories (T171) and USB auto-reconnect opt-out flag/UI toggle (T156) landed (simulator-verified only).
 - 12-18: Helios USB DAC behind `DacOutput` landed (T126; fake-transport verified only; off unless `--multi-dac --allow-usb` finds a Helios).
 - 12-18: Burn stall guard sharp-corner and narrow-outline fix landed (T142; simulator-verified only).
@@ -14,12 +17,12 @@ Read this first, then `TASKS.md` (the only work queue), then your inbox in `comm
 - 12-18: T195 made the hardware lock (`PAUSE.json`) the one deliberate lockout for every path: fail-safe (missing/corrupt = locked), fixed lock folder, origin/main locks, 250 ms poll (measured worst 245 ms to blackout). Locked since 12-17 19:22 UTC; nothing runs on the cube until Dave clears it.
 - First light 14:10 UTC; our software lit the cube down to 10% on cam. Arming: keys ON, E-stop OUT, white light flashes twice, GREEN once (again if it doesn't arm).
 - Landed since: two-stage blackout with hard cut (T133), effect layers (T131), hot-spot guard (T139), CI de-flake (T141, CI green), multi-DAC fault isolation (T147), bounded USB data writes + `usb_drops` telemetry via vendored laser-dac (T159, `ecff2ee`), opt-in `serve --supervised` that kills a hung server and blacks out the cube (T165, `e3576a3`).
-- LASERBOT research landed today: T150-T154, T160, T161, T163, T164, T166, T167, T169, T170 (`docs/research/`). Doing: T172 MTC, T173 camera blanking-shift calibration.
-- Nick's camera (:8770) has been offline since about 15:12 UTC; camwatch and the recorder keep retrying.
+- LASERBOT research landed 12-17: T150-T154, T160, T161, T163, T164, T166, T167, T169, T170, T172, T173 (`docs/research/`).
 
 ## Next
 - When the lock is cleared: one bundled NICK-HANDS session with T162 (lit-tail underrun), T174 (supervisor bench), T57 (fan), T76, then T70 (cam target).
-- CLOUD queue: T168 session receipt, T144/T145 decision UIs, T148/T149/T152; Media Picker + SVG Motion Converter build T196-T208 (spec `docs/specs/media-picker-and-svg-motion-spec-v2.md`, M1-M4 decided by Dave 12-20, L26-L29).
+- MICKEY queue: T168 session receipt, T188 adversarial ILDA.
+- CLOUD queue: T144/T145 decision UIs, T148/T149/T152; Media Picker + SVG Motion Converter build T196-T208 (spec `docs/specs/media-picker-and-svg-motion-spec-v2.md`, M1-M4 decided by Dave 12-20, L26-L29).
 - ANTIGRAVITY queue: T130 WiFi LaserCube, T137 IDN, T158 Ether Dream.
 
 ## Blocked
