@@ -649,11 +649,11 @@ fn wait_exit_while_beating(
     events: &Receiver<LinkEvent>,
     last_beat: &mut Option<Instant>,
     cfg: &SupervisorConfig,
-) -> Option<ExitInfo> {
+) -> (Option<ExitInfo>, &'static str) {
     let deadline = Instant::now() + cfg.shutdown_wait;
     loop {
         if let Some(info) = child.try_wait() {
-            return Some(info);
+            return (Some(info), "exited");
         }
         for ev in events.try_iter() {
             if let LinkEvent::Beat { at, .. } = ev {
@@ -661,8 +661,17 @@ fn wait_exit_while_beating(
             }
         }
         let silent = last_beat.is_some_and(|t| t.elapsed() > cfg.heartbeat_timeout);
-        if silent || Instant::now() >= deadline {
-            return None;
+        // Sample the deadline even on silence so the log can report both.
+        let expired = Instant::now() >= deadline;
+        if silent || expired {
+            let reason = if silent && expired {
+                "heartbeat_silence_and_deadline"
+            } else if silent {
+                "heartbeat_silence"
+            } else {
+                "deadline"
+            };
+            return (None, reason);
         }
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -837,10 +846,12 @@ pub fn supervise(
         Ending::Shutdown | Ending::ChildStopped(_) => {
             if exited.is_none() {
                 child.close_link();
-                exited = wait_exit_while_beating(child, events, &mut last_beat, cfg);
+                let (result, reason) = wait_exit_while_beating(child, events, &mut last_beat, cfg);
+                exited = result;
                 if exited.is_none() {
                     log::error!(
-                        "supervisor: server pid {pid} did not stop within {} ms of shutdown (or went silent); killing it",
+                        "supervisor: server pid {pid} shutdown wait reason={reason} heartbeat_timeout_ms={} shutdown_wait_ms={}; killing it",
+                        cfg.heartbeat_timeout.as_millis(),
                         cfg.shutdown_wait.as_millis()
                     );
                     let kill_at = Instant::now();
