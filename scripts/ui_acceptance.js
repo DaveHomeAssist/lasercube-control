@@ -530,6 +530,31 @@ async function goLive(page) {
       check('Relatch note clears when /api/live drops it', !(await page.evaluate(() => document.getElementById('live').classList.contains('relatch'))));
     }
 
+    // ---- T73: Last session panel ----
+    {
+      const report = ['# Walkthrough report: test', '', '| Field | Value |', '|---|---|',
+        '| Result | \u{1F534} STOPPED |', '| Reason | Nick answered NO at the E-stop check |', '| Duration | 42 s |', '',
+        '## Stages', '', '| Stage | Start (UTC) | Pop-ups | LASER ON | Blackouts | Cam passed | Cam skipped | Problems | Status |',
+        '|---|---|---|---|---|---|---|---|---|',
+        '| PREFLIGHT | 15:00:00 | 6 | 0 | 0 | 0 | 0 | 0 | \u{1F7E2} |',
+        '| FIRST LIGHT | 15:00:10 | 3 | 1 | 0 | 0 | 1 | 1 | \u{1F7E0} needed attention |',
+        '| KILL SWITCHES | 15:00:20 | 2 | 0 | 1 | 0 | 0 | 0 | \u{1F534} stopped here |'].join('\n');
+      await page.route('**/api/last_session', route => route.fulfill({ json: { folder: '2026-12-17-test-dry-sim-150000Z', modified_ms: Date.now(), report } }));
+      await page.evaluate(() => loadLastSession());
+      await sleep(300);
+      const ls = await page.evaluate(() => ({ res: document.getElementById('lastResult').textContent,
+        resColor: getComputedStyle(document.getElementById('lastResult')).color,
+        rows: [...document.querySelectorAll('#lastStages tr')].map(r => [r.cells[0].textContent, r.cells[1].textContent, r.cells[1].className, getComputedStyle(r.cells[1]).color]) }));
+      check('Last session shows the report result and every stage', ls.res === 'STOPPED' && ls.rows.length === 3 && ls.rows[0][1] === 'Pass' && ls.rows[2][1] === 'stopped here', JSON.stringify(ls.rows.map(r => r[0] + ':' + r[1])));
+      check('Last session marks problems amber and passes calm, never red',
+        ls.rows[0][2].includes('ok') && ls.rows[1][2].includes('bad') && ls.rows[2][2].includes('bad') && ![ls.resColor, ...ls.rows.map(r => r[3])].some(c => /255, 31, 45/.test(c)), ls.resColor);
+      await page.route('**/api/last_session', route => route.fulfill({ json: null }));
+      await page.evaluate(() => loadLastSession());
+      await sleep(300);
+      check('Last session reads "none yet" with no report', (await page.evaluate(() => document.getElementById('lastResult').textContent)) === 'none yet');
+      await page.unroute('**/api/last_session');
+    }
+
     // ---- T48: keyboard shortcuts help ----
     {
       const shown = () => page.evaluate(() => getComputedStyle(document.getElementById('keysHelp')).display !== 'none');

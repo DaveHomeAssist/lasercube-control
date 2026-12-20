@@ -3,6 +3,7 @@ mod cam;
 mod clip;
 mod color_presets;
 mod pause;
+mod last_session;
 mod cues;
 mod events;
 mod ilda;

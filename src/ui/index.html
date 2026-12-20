@@ -80,6 +80,17 @@
   @media (max-width: 720px) { .live.paused .live-verdict b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; } }
   .live.paused .live-verdict .label { color: var(--amber); }
   .live.relatch .live-verdict b { color: var(--amber); }
+  /* Last session panel (T73): pass reads calm, problems read amber; never red. */
+  .last-sum { cursor: pointer; display: flex; align-items: baseline; gap: 8px; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+  .last-res { font-size: 12px; letter-spacing: 0.08em; color: var(--ink-2); }
+  .last-res.ok { color: var(--safe); }
+  .last-res.bad { color: var(--amber); }
+  .last-meta { margin: 6px 0; font-size: 11px; color: var(--ink-2); line-height: 1.4; overflow-wrap: anywhere; }
+  .last-stages { width: 100%; border-collapse: collapse; font-size: 11px; }
+  .last-stages td { padding: 3px 4px; border-bottom: 1px solid var(--hair); color: var(--ink-2); vertical-align: top; }
+  .last-stages td.st { text-align: right; white-space: nowrap; font-weight: 700; }
+  .last-stages td.st.ok { color: var(--safe); }
+  .last-stages td.st.bad { color: var(--amber); }
   .live.relatch { box-shadow: inset 0 -2px 0 var(--amber); }
   #maskList .mask-cell { min-width: 0; width: 100%; }
   #maskList .mask-del { padding: 2px 0; }
@@ -901,6 +912,15 @@
           </div>
         </div>
 
+        <!-- LAST WALKTHROUGH SESSION (T73) -->
+        <div id="lastSection" class="section">
+          <details id="lastDetails">
+            <summary class="last-sum"><span>Last session</span> <b id="lastResult" class="last-res">none yet</b></summary>
+            <div class="last-meta" id="lastMeta">No walkthrough report in this engine's verification folder.</div>
+            <table class="last-stages" id="lastStages" aria-label="Stages of the last walkthrough session"><tbody></tbody></table>
+          </details>
+        </div>
+
         <!-- SESSION EVENT LOG -->
         <div id="logSection" class="section">
           <h2>Session Log <span class="hint" id="logCount">0 events</span></h2>
@@ -1256,6 +1276,61 @@ function applyTheme(t) {
 applyTheme(document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
 document.getElementById('btnTheme').addEventListener('click', () =>
   applyTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'));
+
+// T73: Last session panel, read from the newest walkthrough report.md.
+function mdTable(md, heading) {
+  const lines = md.split('\n');
+  let i = heading ? lines.findIndex(l => l.trim().toLowerCase() === heading.toLowerCase()) : 0;
+  if (i < 0) return [];
+  while (i < lines.length && !lines[i].trim().startsWith('|')) i++;
+  const rows = [];
+  for (; i < lines.length && lines[i].trim().startsWith('|'); i++) {
+    const cells = lines[i].trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim().replace(/`/g, ''));
+    if (cells.every(c => /^-+$/.test(c))) continue;
+    rows.push(cells);
+  }
+  return rows;
+}
+// report.md marks status with 🟢 / 🟠 / 🔴 / ⚪; the console shows words, and red stays reserved for the beam.
+function statusOf(v) {
+  v = (v || '').trim();
+  const rest = v.replace(/^[\u{1F534}\u{1F535}\u{1F7E0}-\u{1F7EB}\u26AA\u26AB]\uFE0F?\s*/u, '').trim();
+  if (v.startsWith('\u{1F7E2}')) return { cls: 'ok', text: rest || 'Pass' };
+  if (v.startsWith('\u26AA')) return { cls: '', text: rest || 'No result' };
+  if (/^[\u{1F534}\u{1F535}\u{1F7E0}-\u{1F7EB}]/u.test(v)) return { cls: 'bad', text: rest || 'Check' };
+  return { cls: /^(pass|passed|ok)\b/i.test(v) ? 'ok' : 'bad', text: v || '-' };
+}
+async function loadLastSession() {
+  let j = null;
+  try { j = await (await fetch('/api/last_session')).json(); } catch (e) { return; }
+  const res = document.getElementById('lastResult');
+  const meta = document.getElementById('lastMeta');
+  const body = document.querySelector('#lastStages tbody');
+  body.textContent = '';
+  if (!j || !j.report) { res.textContent = 'none yet'; res.className = 'last-res'; meta.textContent = 'No walkthrough report in this engine\'s verification folder.'; return; }
+  const fields = Object.fromEntries(mdTable(j.report, '').filter(r => r.length >= 2).map(r => [r[0], r[1]]));
+  const result = statusOf(fields['Result']);
+  res.textContent = result.text;
+  res.className = 'last-res ' + result.cls;
+  const when = new Date(j.modified_ms);
+  meta.textContent = `${j.folder} · ${when.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`
+    + (fields['Duration'] ? ` · ${fields['Duration']}` : '') + (fields['Reason'] && fields['Reason'] !== '-' ? ` · ${fields['Reason']}` : '');
+  const stages = mdTable(j.report, '## Stages');
+  const hdr = stages.shift() || [];
+  const col = name => hdr.findIndex(h => h.toLowerCase() === name);
+  const si = col('stage'), ti = col('status'), pi = col('problems');
+  for (const r of stages) {
+    const tr = document.createElement('tr');
+    const a = document.createElement('td'); a.textContent = r[si] || '';
+    if (pi >= 0 && r[pi] && r[pi] !== '-' && r[pi] !== '0') a.title = r[pi];
+    const st = statusOf(r[ti]);
+    const b = document.createElement('td'); b.textContent = st.text;
+    b.className = 'st ' + st.cls;
+    tr.append(a, b); body.append(tr);
+  }
+}
+loadLastSession();
+setInterval(() => { if (!document.hidden) loadLastSession(); }, 30000);
 
 // Keyboard help (T48): ? toggles it. Esc closes it AND still blacks out (below).
 function setKeysHelp(open) {
