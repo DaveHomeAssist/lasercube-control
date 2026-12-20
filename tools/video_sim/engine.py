@@ -145,7 +145,7 @@ def samples(start, end, rate, duration):
 def validate_recipe(recipe):
     if not isinstance(recipe, dict) or recipe.keys() != DEFAULT.keys():
         raise ValueError("Invalid recipe")
-    if recipe["look"] not in ("Outline","Silhouette","Colour Outline"):
+    if recipe["look"] not in ("Outline","Silhouette","Colour Outline","Stable Colour"):
         raise ValueError("Invalid look")
     if type(recipe["width"]) is not int or type(recipe["threshold"]) is not int:
         raise ValueError("Expected integer width and threshold")

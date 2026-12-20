@@ -18,7 +18,7 @@ impl Recipe {
         matches!(self.width, 320 | 640)
             && matches!(
                 self.look.as_str(),
-                "Outline" | "Silhouette" | "Colour Outline"
+                "Outline" | "Silhouette" | "Colour Outline" | "Stable Colour"
             )
             && self.threshold > 0
             && (0.0..=3.).contains(&self.blur)
@@ -59,7 +59,7 @@ fn mask(gray: &[i32], r: &Recipe) -> Vec<bool> {
         }
     }
     let mut out = vec![false; n];
-    if r.look == "Silhouette" {
+    if matches!(r.look.as_str(), "Silhouette" | "Stable Colour") {
         // Only foreground bordering exterior background, ignoring holes.
         let mut seen = vec![false; n];
         let mut stack = vec![];
@@ -251,7 +251,24 @@ impl Trace {
             }
         }
         // Luma-only Sobel misses saturated blue against black at the default threshold.
-        let mut m = if r.look == "Colour Outline" {
+        let mut m = if r.look == "Stable Colour" {
+            // A single exterior boundary avoids paired gradient ridges.
+            // Preserve blue subjects that have little luminance.
+            let signal: Vec<_> = rgb
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .zip(&gray)
+                .map(|(c, &y)| {
+                    if y == 0 {
+                        0
+                    } else {
+                        y.max(i32::from(c[2]) * 3 / 4)
+                    }
+                })
+                .collect();
+            mask(&signal, r)
+        } else if r.look == "Colour Outline" {
             let signal: Vec<_> = rgb
                 .as_chunks::<3>()
                 .0
@@ -426,6 +443,32 @@ impl Trace {
         };
         paths.truncate(lines.len());
         self.paths = paths;
+        // Resolve colour after resampling, without changing blanking or point count.
+        let mut pts = pts;
+        if r.look == "Stable Colour" {
+            for p in pts.iter_mut().filter(|p| p.intensity > 0) {
+                let x = ((1. + p.x) * w as f32 * 0.5).round() as usize;
+                let y = ((n / w) as f32 * 0.5 - p.y * w as f32 * 0.5).round() as usize;
+                let mut score = 0;
+                let mut colour = [0u8; 3];
+                for row in y.saturating_sub(2)..=(y + 2).min(n / w - 1) {
+                    for col in x.saturating_sub(2)..=(x + 2).min(w - 1) {
+                        let k = row * w + col;
+                        if self.gray[k] == 0 {
+                            continue;
+                        }
+                        let c = &rgb[3 * k..3 * k + 3];
+                        let value = i32::from(c[0].max(c[1]).max(c[2]))
+                            - 8 * (row.abs_diff(y).pow(2) + col.abs_diff(x).pow(2)) as i32;
+                        if value > score {
+                            score = value;
+                            colour.copy_from_slice(c);
+                        }
+                    }
+                }
+                [p.r, p.g, p.b] = colour.map(|v| u16::from(v) * 257);
+            }
+        }
         let points: Vec<_> = pts
             .iter()
             .map(|p| {

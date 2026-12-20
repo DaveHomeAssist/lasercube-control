@@ -286,7 +286,7 @@ class TestVideo(unittest.TestCase):
             self.assertRegex(str(e.decode_error(p)),r"FFmpeg decode failed .*moov|Invalid data")
 
     def test_local_bake_isolation(self):
-        for module in ("app","engine","receiver","live"):
+        for module in ("app","engine","receiver","live","compare"):
             tree = ast.parse(Path(__file__).with_name(module+".py").read_text())
             for node in ast.walk(tree):
                 if isinstance(node,ast.ImportFrom):
@@ -297,7 +297,7 @@ class TestVideo(unittest.TestCase):
                     continue
                 for name in names:
                     root = name.split(".")[0]
-                    self.assertIn(root,sys.stdlib_module_names | {"engine","live","receiver"})
+                    self.assertIn(root,sys.stdlib_module_names | {"engine","live","receiver","compare"})
                     self.assertNotIn(root,{"socket","http","urllib","socketserver"})
         worker = (e.ROOT/"examples/video_sim.rs").read_text()
         self.assertEqual(worker.count("lasercube_control"),1)

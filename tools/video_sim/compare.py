@@ -34,15 +34,15 @@ class Clip:
         return self.start + round(index * 1_000_000 / self.rate)
 
 
-def prepare(session, path, start, end, rate, settings):
+def prepare(session, path, start, end, rate, settings, evolution=False):
     session.deadline()
     path = e.local(path)
     before = path.stat()
     duration = e.probe(session, path)
     count = e.samples(start, min(duration, start+10_000_000) if end is None else end,
                       rate, duration)
-    recipes = tuple(dict(settings, look=name, threshold=value) for name, value in
-                    (("Silhouette", 128), ("Colour Outline", 100)))
+    modes = (("Colour Outline", 100), ("Stable Colour", 128)) if evolution else (("Silhouette", 128), ("Colour Outline", 100))
+    recipes = tuple(dict(settings, look=name, threshold=value) for name, value in modes)
     left, right = (e.Converter(session, recipe) for recipe in recipes)
     decoder = e.decoder(session, path, recipes[0], start, rate, count)
     frames = []
@@ -114,14 +114,19 @@ def vectors(canvas, frame, x, y, width):
                 canvas.create_line(*coords, fill=colour, width=1.8)
             coords = []
             continue
-        colour = f"#{r:02x}{g:02x}{b:02x}"
+        new = f"#{r:02x}{g:02x}{b:02x}"
+        if len(coords) >= 4 and new != colour:
+            canvas.create_line(*coords, fill=colour, width=1.8)
+            coords = coords[-2:]
+        colour = new
         coords.extend([x+width*(.5+px/20000), y+width*(9/32-py/20000)])
     if len(coords) >= 4:
         canvas.create_line(*coords, fill=colour, width=1.8)
 
 
 class Comparison:
-    def __init__(self, window, path, start=0, end=None, rate=25, settings=None):
+    def __init__(self, window, path, start=0, end=None, rate=25, settings=None, evolution=False):
+        self.evolution = evolution
         self.root = window
         window.title("Laser Live   /   Comparison   ·   Simulator only")
         width = min(2160, int(window.winfo_screenwidth()*.94))
@@ -152,7 +157,7 @@ class Comparison:
 
         def build():
             try:
-                prepare(self.session, path, start, end, rate, settings or e.DEFAULT)
+                prepare(self.session, path, start, end, rate, settings or e.DEFAULT, evolution)
             except Exception as exc:
                 self.session.events.put(("error", str(exc)))
             finally:
@@ -270,8 +275,9 @@ class Comparison:
         y = max(100, (h-height-126)//2)
         if self.science:
             y = 108
-        for j, (title, accent) in enumerate([("Original", WHITE), ("Silhouette", WHITE),
-                                              ("Colour Outline", MINT)]):
+        titles = ("Original", "001   /   Colour Outline", "002   /   Stable Colour") if self.evolution else ("Original", "Silhouette", "Colour Outline")
+        for j, title in enumerate(titles):
+            accent = MINT if j == 2 else WHITE
             x = x0+j*(width+16)
             self.label(x, y-23, title, 17, accent, bold=True)
             c.create_rectangle(x,y,x+width,y+height,fill="#000000",outline="#273140")
@@ -327,7 +333,8 @@ class Comparison:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("movie", type=Path)
+    parser.add_argument("--evolution", action="store_true")
     args = parser.parse_args()
     root = tk.Tk()
-    Comparison(root, args.movie)
+    Comparison(root, args.movie, evolution=args.evolution)
     root.mainloop()

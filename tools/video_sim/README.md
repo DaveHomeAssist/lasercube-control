@@ -75,3 +75,20 @@ The three panels start looping together. One decoded sample drives both independ
 - **Export CSV** in Diagnostics pauses at the current frame. Save two rows per frame with input hash, source timestamp in microseconds, rate, actual recipes, point and path counts, reductions and warnings. The frame number starts at 1. These are baked geometry measurements, not recorder or receiver timing.
 
 Test with `python3 -B tools/video_sim/test_compare.py` and, in a display session, `python3 -B tools/video_sim/check_compare.py target/video-fixtures/figure.mp4`.
+
+## LL-VD-002 · Old versus new
+
+Choose **001 vs 002** with a local MP4 loaded, or run the commands below with the original LL-VD-001 figure fixture. Compare… keeps the earlier Silhouette comparison. Stable Colour is also selectable in the file editor.
+
+```sh
+python3 -B tools/video_sim/test_evolution.py target/synthetic/figure.mp4
+python3 -B tools/video_sim/compare.py target/synthetic/figure.mp4 --evolution
+```
+
+Original, 001 Colour Outline (gradient threshold 100) and 002 Stable Colour (foreground threshold 128) share one frame clock. D toggles measurements and CSV export. Space pauses, arrows step and Home parks on frame 1. These are algorithm presets with different threshold meanings. This comparison does not isolate a single variable.
+
+Stable Colour traces exterior foreground boundaries, with blue-channel support for low-luminance blue, then samples nearby source colour at each rendered position. The brightest peak channel minus a distance penalty wins inside a five-pixel square. Rendering splits colour runs without connecting blank travel. This approach can miss holes, dark features or internal detail, and nearby bright pixels can influence the contour. Keep the original algorithm for detailed interior edges.
+
+On Mickey's 50-frame fixture the reference output matched its pinned digest. Across the loop including the seam, retained-path count changed 14 times in 001 and zero times in 002 (two paths throughout). Warm samples in the orange bounding box plus a one-pixel margin went from 1,407/2,726 to 2,934/2,934. The body check requires ≥95% green-dominant samples below the head margin per frame. Sample densities differ. This is a fixture-specific proxy for hue, not proof of exact colour or absence of jitter. No hardware inferences.
+
+The source fingerprint and reference frame digest are pinned in test_evolution.py. Different decoders can produce different pixels. Investigate a mismatch before changing either reference. The Tk test with --evolution exercises all 32 tolerance steps. Three significant digits preserve quarter increments instead of displaying 0.25 as 0.2.

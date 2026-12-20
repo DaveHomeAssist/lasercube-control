@@ -8,7 +8,31 @@ from compare import Comparison
 
 
 root = tk.Tk()
-view = Comparison(root, Path(sys.argv[1]))
+if "--evolution" in sys.argv:
+    from app import App
+    import engine as e
+    win = tk.Toplevel(root)
+    win.withdraw()
+    editor = App(win)
+    def widgets(widget):
+        yield widget
+        for child in widget.winfo_children():
+            yield from widgets(child)
+    slider = next(w for w in widgets(win) if isinstance(w, tk.Scale) and w.cget("label")=="Tolerance")
+    for i in range(1,33):
+        slider.set(i/4)
+        recipe = editor.recipe()
+        assert recipe["detail"] == i/4, recipe
+        e.validate_recipe(recipe)
+        session = e.Session()
+        try:
+            worker = e.Converter(session, recipe)
+            worker.frame(bytes(worker.length))
+        finally:
+            session.reap()
+    print("PASS 32 Tk tolerance steps")
+    win.destroy()
+view = Comparison(root, Path(sys.argv[1]), evolution="--evolution" in sys.argv)
 root.lift()
 root.focus_force()
 
@@ -23,7 +47,7 @@ def pump(test):
     raise RuntimeError(view.status or "Comparison timed out")
 
 
-pump(lambda: view.clip and view.last >= 3)
+pump(lambda: view.clip and view.last is not None and view.last >= 3)
 assert len(view.clip.frames) == 50
 view.seek(24)
 pump(lambda: view.last == 24)

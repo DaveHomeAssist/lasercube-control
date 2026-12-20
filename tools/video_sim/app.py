@@ -40,6 +40,7 @@ class App:
         self.label("     SIMULATOR ONLY   ·   PRE-FILTER", 11, ACCENT)
         self.button("Stop / clear", self.stop)
         self.button("Compare…", self.compare)
+        self.button("001 vs 002", lambda: self.compare(True))
         self.row()
         self.button("Choose MP4…", self.choose)
         self.button("Relink…", self.relink)
@@ -58,7 +59,7 @@ class App:
         for canvas in (self.original, self.vector):
             canvas.pack(side="left", padx=4)
         self.row()
-        for key, options in (("look", ["Colour Outline","Outline","Silhouette"]),("width",[320,640])):
+        for key, options in (("look", ["Colour Outline","Stable Colour","Outline","Silhouette"]),("width",[320,640])):
             var = self.controls[key] = tk.StringVar(value=str(e.DEFAULT[key]))
             box = self.combo(var, options, 17 if key == "look" else 6)
             if key == "look":
@@ -66,7 +67,7 @@ class App:
         for key, title, lo, hi, step in (("threshold","Threshold",1,255,1),("blur","Blur",0,3,.25),
                                          ("detail","Tolerance",.25,8,.25),("stability","Stability",0,.5,.05)):
             var = self.controls[key] = tk.DoubleVar(value=e.DEFAULT[key])
-            tk.Scale(self.line, label=title, from_=lo, to=hi, resolution=step, variable=var,
+            tk.Scale(self.line, label=title, from_=lo, to=hi, resolution=step, digits=3, variable=var,
                      orient="horizontal", bg=DARK, fg=INK, highlightthickness=0, length=140,
                      troughcolor=PANEL).pack(side="left", padx=6)
         self.row()
@@ -153,7 +154,7 @@ class App:
             pass
 
     def look_changed(self, event):
-        self.controls["threshold"].set(128 if self.controls["look"].get()=="Silhouette" else 100)
+        self.controls["threshold"].set(128 if self.controls["look"].get() in ("Silhouette","Stable Colour") else 100)
 
     def reset(self):
         for key, var in self.controls.items():
@@ -195,14 +196,14 @@ class App:
                 s.reap()
         threading.Thread(target=work, daemon=True).start()
 
-    def compare(self):
+    def compare(self, evolution=False):
         if not self.path:
             raise ValueError("Choose an MP4 first")
         from compare import Comparison
         start, end = [round(float(v.get())*1e6) for v in (self.start, self.end)]
         self.stop()
         view = tk.Toplevel(self.root)
-        Comparison(view, self.path, start, end, int(self.fps.get()), self.recipe())
+        Comparison(view, self.path, start, end, int(self.fps.get()), self.recipe(), evolution=evolution)
         view.focus_set()
 
     def convert(self, draft):
@@ -246,19 +247,8 @@ class App:
 
     def draw(self, frame):
         self.vector.delete("all")
-        line = []
-        colour = ""
-        for x,y,r,g,b,on in frame["points"]:
-            pos = (240+x*.024,135-y*.024)
-            if on:
-                colour = f"#{r:02x}{g:02x}{b:02x}"
-                line.extend(pos)
-            elif line:
-                if len(line) >= 4:
-                    self.vector.create_line(*line,fill=colour,width=1.5)
-                line = []
-        if len(line) >= 4:
-            self.vector.create_line(*line,fill=colour,width=1.5)
+        from compare import vectors
+        vectors(self.vector, frame, 0, 0, 480)
         counts = ""
         if "filtered" in frame:
             counts = (f"   filtered {frame['filtered']}   specks {frame['specks']}"
