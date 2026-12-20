@@ -2,6 +2,10 @@
 
 Custom local control interface for Dave's **LaserCube 1.2W (Gen 1 USB)** (`LC207200086`, USB serial `431FD0D000000335`, `VID:PID 0x1fc9:0x04d8`).
 
+## Video conversion simulator
+
+[Open the standalone Clips / Video guide](tools/video_sim/README.md) for MP4 conversion, private playback, synthetic live input and the experimental Resolume receiver. It never attaches to an operator session.
+
 ## Architecture
 - **Backend:** Rust engine built on [`laser-dac`](https://github.com/ModulaserApp/laser-dac-rs) (MIT) with `lasercube-usb` (`rusb` + vendored `libusb 1.0.27` to avoid the macOS 26+/27 Homebrew `libusb 1.0.29` `IOUSBHostFamily` kernel panic).
 - **Operator UI:** Local web interface served by the Rust engine with a live post-filter simulator preview, explicit arm/disarm controls, brightness cap, scan-zone masking, and watchdog status.

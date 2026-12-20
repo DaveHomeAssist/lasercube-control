@@ -10,6 +10,7 @@ Read this first, then `TASKS.md` (the only work queue), then your inbox in `comm
 - 12-20: Console restyle from the mockups (`367c79b`, mapping `docs/specs/console-mockup-mapping.md`), Last session panel (T73, `6e36ccf`), roadmap builder with validator and rendered page (`dfb05b1`, `0b07031` PR #7), Media Picker and SVG Motion spec v2 with Dave's M1-M4 decisions (`e89720d`, `9e30a4e`). SVG import overhaul T196/T197/T200 is open as PR #8 (CI green, not merged). Simulator-verified only.
 - 12-20 audit of main: 452 Rust tests, clippy 0, UI acceptance 124/124 on `314a3cf` (report in the project files, not the repo).
 - 12-18: illixir live test PASSED: packaged Laser Live `v0.9.0-test.2` on Nick's laptop lit all nine light cues, camera read LIGHT, hard Blackout output off in 68 ms, 0 USB drops (`docs/verification/illixir-12-18/NOTES.md`). Its open findings are queued as new TASKS rows.
+- Video simulator tasks T210 through T223. [Standalone simulator](tools/video_sim/README.md) and [evidence](docs/verification/video-sim-v1.md). Real Resolume and runtime qualification, target-platform timing and shared media dependencies remain open. No output or safety changes.
 - 12-18: Live monitor thermal advisories (T171) and USB auto-reconnect opt-out flag/UI toggle (T156) landed (simulator-verified only).
 - 12-18: Helios USB DAC behind `DacOutput` landed (T126; fake-transport verified only; off unless `--multi-dac --allow-usb` finds a Helios).
 - 12-18: Burn stall guard sharp-corner and narrow-outline fix landed (T142; simulator-verified only).
