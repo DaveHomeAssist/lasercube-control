@@ -338,20 +338,20 @@
          "title_html": ""
         },
         {
-         "body_html": "Brightness sweep down to 10% with <code>tools/sweep/threshold_sweep.py</code>",
+         "body_html": "Brightness sweep down to 10%: the 14:48 UTC run streamed 10% (byte 26) with the cube consuming; no camera frame is on file yet. <a href=\"https://github.com/DaveHomeAssist/lasercube-control/blob/main/docs/verification/2026-12-17-nick-session/README.md\">Session log</a>",
          "children": [],
          "derived": null,
          "evidence": [
           {
            "kind": "doc",
-           "ref": "tools/sweep/threshold_sweep.py",
-           "url": "https://github.com/DaveHomeAssist/lasercube-control/blob/main/tools/sweep/threshold_sweep.py"
+           "ref": "docs/verification/2026-12-17-nick-session/README.md",
+           "url": "https://github.com/DaveHomeAssist/lasercube-control/blob/main/docs/verification/2026-12-17-nick-session/README.md"
           }
          ],
-         "status": "🔵",
-         "status_key": "queued",
-         "status_kind": "open",
-         "status_label": "Planned or queued",
+         "status": "🔘",
+         "status_key": "validating",
+         "status_kind": "landed",
+         "status_label": "Post-release validation",
          "title": "",
          "title_html": ""
         }
@@ -459,38 +459,90 @@
     {
      "items": [
       {
-       "body_html": "key auth; the tunnel keeps the localhost-only USB rule.",
+       "body_html": "key auth; the tunnel keeps the localhost-only USB rule. Waiting on Dave's call (T4).",
        "children": [],
        "derived": null,
        "evidence": [],
-       "status": "🔵",
-       "status_key": "queued",
-       "status_kind": "open",
-       "status_label": "Planned or queued",
+       "status": "🟣",
+       "status_key": "decision",
+       "status_kind": "blocked",
+       "status_label": "Decision required",
        "title": "SSH over Tailscale to Nick's PC",
        "title_html": "SSH over Tailscale to Nick's PC"
       },
       {
-       "body_html": "<code>camwatch</code> verdict in <code>/api/live</code>.",
-       "children": [],
-       "derived": null,
+       "body_html": "",
+       "children": [
+        {
+         "body_html": "<code>camwatch</code> detector and its verdict in <code>/api/live</code> <a href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/772e757\"><code>772e757</code></a> <a href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/87f15a3\"><code>87f15a3</code></a>",
+         "children": [],
+         "derived": null,
+         "evidence": [
+          {
+           "kind": "commit",
+           "ref": "772e757",
+           "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/772e757"
+          },
+          {
+           "kind": "commit",
+           "ref": "87f15a3",
+           "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/87f15a3"
+          }
+         ],
+         "status": "🔀",
+         "status_key": "merged",
+         "status_kind": "landed",
+         "status_label": "Merged to target branch",
+         "title": "",
+         "title_html": ""
+        },
+        {
+         "body_html": "Camera fixed on a beam-path target at Nick's (offline since 12-17 15:12 UTC)",
+         "children": [],
+         "derived": null,
+         "evidence": [],
+         "status": "🔵",
+         "status_key": "queued",
+         "status_kind": "open",
+         "status_label": "Planned or queued",
+         "title": "",
+         "title_html": ""
+        }
+       ],
+       "derived": "🚧",
        "evidence": [],
-       "status": "🔵",
-       "status_key": "queued",
-       "status_kind": "open",
-       "status_label": "Planned or queued",
+       "status": "🚧",
+       "status_key": "building",
+       "status_kind": "active",
+       "status_label": "Hands-on work underway",
        "title": "Fixed camera on a beam-path target",
        "title_html": "Fixed camera on a beam-path target"
       },
       {
-       "body_html": "as the shared work queue",
+       "body_html": "as the shared work queue <a href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/a9f6e62\"><code>a9f6e62</code></a> <a href=\"https://github.com/DaveHomeAssist/lasercube-control/blob/main/STATUS.md\">STATUS.md</a> <a href=\"https://github.com/DaveHomeAssist/lasercube-control/blob/main/TASKS.md\">TASKS.md</a>",
        "children": [],
        "derived": null,
-       "evidence": [],
-       "status": "🔵",
-       "status_key": "queued",
-       "status_kind": "open",
-       "status_label": "Planned or queued",
+       "evidence": [
+        {
+         "kind": "doc",
+         "ref": "STATUS.md",
+         "url": "https://github.com/DaveHomeAssist/lasercube-control/blob/main/STATUS.md"
+        },
+        {
+         "kind": "doc",
+         "ref": "TASKS.md",
+         "url": "https://github.com/DaveHomeAssist/lasercube-control/blob/main/TASKS.md"
+        },
+        {
+         "kind": "commit",
+         "ref": "a9f6e62",
+         "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/a9f6e62"
+        }
+       ],
+       "status": "🔀",
+       "status_key": "merged",
+       "status_kind": "landed",
+       "status_label": "Merged to target branch",
        "title": "Repo STATUS.md and TASKS.md",
        "title_html": "Repo STATUS.md and TASKS.md"
       }
@@ -612,8 +664,8 @@
    ],
    "progress": {
     "closed": 5,
-    "landed": 1,
-    "total": 18
+    "landed": 4,
+    "total": 19
    },
    "status": "🚧",
    "status_key": "building",
@@ -661,16 +713,47 @@
      "title_html": ""
     },
     {
-     "body_html": "USB disconnect and recovery verified under load",
-     "children": [],
-     "derived": null,
+     "body_html": "",
+     "children": [
+      {
+       "body_html": "9-point simulator disconnect and recovery tests (T85) <a href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/36f7e3f\"><code>36f7e3f</code></a>",
+       "children": [],
+       "derived": null,
+       "evidence": [
+        {
+         "kind": "commit",
+         "ref": "36f7e3f",
+         "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/36f7e3f"
+        }
+       ],
+       "status": "🔀",
+       "status_key": "merged",
+       "status_kind": "landed",
+       "status_label": "Merged to target branch",
+       "title": "",
+       "title_html": ""
+      },
+      {
+       "body_html": "Same check on the cube under load",
+       "children": [],
+       "derived": null,
+       "evidence": [],
+       "status": "🔵",
+       "status_key": "queued",
+       "status_kind": "open",
+       "status_label": "Planned or queued",
+       "title": "",
+       "title_html": ""
+      }
+     ],
+     "derived": "🚧",
      "evidence": [],
-     "status": "🔵",
-     "status_key": "queued",
-     "status_kind": "open",
-     "status_label": "Planned or queued",
-     "title": "",
-     "title_html": ""
+     "status": "🚧",
+     "status_key": "building",
+     "status_kind": "active",
+     "status_label": "Hands-on work underway",
+     "title": "USB disconnect and recovery verified under load",
+     "title_html": "USB disconnect and recovery verified under load"
     }
    ],
    "goal": "Zero-CLI, optically calibrated, repeatable live show operation on macOS and Windows for solo operators and venues.",
@@ -680,37 +763,133 @@
      "items": [
       {
        "body_html": "circle-in-square linearity and corner check, plus a corner-pin/keystone, scale, offset and X/Y flip wizard.",
-       "children": [],
-       "derived": null,
+       "children": [
+        {
+         "body_html": "Test pattern cue (T19) <a href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/760bdc2\"><code>760bdc2</code></a>",
+         "children": [],
+         "derived": null,
+         "evidence": [
+          {
+           "kind": "commit",
+           "ref": "760bdc2",
+           "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/760bdc2"
+          }
+         ],
+         "status": "🔀",
+         "status_key": "merged",
+         "status_kind": "landed",
+         "status_label": "Merged to target branch",
+         "title": "",
+         "title_html": ""
+        },
+        {
+         "body_html": "Corner-pin / keystone warp (T77) <a href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/32f0706\"><code>32f0706</code></a>",
+         "children": [],
+         "derived": null,
+         "evidence": [
+          {
+           "kind": "commit",
+           "ref": "32f0706",
+           "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/32f0706"
+          }
+         ],
+         "status": "🔀",
+         "status_key": "merged",
+         "status_kind": "landed",
+         "status_label": "Merged to target branch",
+         "title": "",
+         "title_html": ""
+        },
+        {
+         "body_html": "Calibration wizard, part 2 (T179)",
+         "children": [],
+         "derived": null,
+         "evidence": [],
+         "status": "🔵",
+         "status_key": "queued",
+         "status_kind": "open",
+         "status_label": "Planned or queued",
+         "title": "",
+         "title_html": ""
+        }
+       ],
+       "derived": "🚧",
        "evidence": [],
-       "status": "🔵",
-       "status_key": "queued",
-       "status_kind": "open",
-       "status_label": "Planned or queued",
+       "status": "🚧",
+       "status_key": "building",
+       "status_kind": "active",
+       "status_label": "Hands-on work underway",
        "title": "ILDA test pattern",
        "title_html": "ILDA test pattern"
       },
       {
        "body_html": "R/G/B max-power trim, threshold and gamma so white stays neutral across the ~200/300/700 mW diodes.",
-       "children": [],
-       "derived": null,
+       "children": [
+        {
+         "body_html": "Presets from the diode powers (T20) <a href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/4c7b9fa\"><code>4c7b9fa</code></a>",
+         "children": [],
+         "derived": null,
+         "evidence": [
+          {
+           "kind": "commit",
+           "ref": "4c7b9fa",
+           "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/4c7b9fa"
+          }
+         ],
+         "status": "🔀",
+         "status_key": "merged",
+         "status_kind": "landed",
+         "status_label": "Merged to target branch",
+         "title": "",
+         "title_html": ""
+        },
+        {
+         "body_html": "Hardware check on the cube",
+         "children": [],
+         "derived": null,
+         "evidence": [],
+         "status": "🔵",
+         "status_key": "queued",
+         "status_kind": "open",
+         "status_label": "Planned or queued",
+         "title": "",
+         "title_html": ""
+        }
+       ],
+       "derived": "🚧",
        "evidence": [],
-       "status": "🔵",
-       "status_key": "queued",
-       "status_kind": "open",
-       "status_label": "Planned or queued",
+       "status": "🚧",
+       "status_key": "building",
+       "status_kind": "active",
+       "status_label": "Hands-on work underway",
        "title": "Per-diode color calibration",
        "title_html": "Per-diode color calibration"
       },
       {
-       "body_html": "blanking shift, RGB color-shift timing, adaptive corner dwell, nearest-neighbor sorting, live FPS/flicker warnings.",
+       "body_html": "blanking shift, RGB color-shift timing, adaptive corner dwell, nearest-neighbor sorting, live FPS/flicker warnings (T40, T81, T82, T88). <a href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/8b6bc9f\"><code>8b6bc9f</code></a> <a href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/4a25d5a\"><code>4a25d5a</code></a> <a href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/4cad4ca\"><code>4cad4ca</code></a>",
        "children": [],
        "derived": null,
-       "evidence": [],
-       "status": "🔵",
-       "status_key": "queued",
-       "status_kind": "open",
-       "status_label": "Planned or queued",
+       "evidence": [
+        {
+         "kind": "commit",
+         "ref": "8b6bc9f",
+         "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/8b6bc9f"
+        },
+        {
+         "kind": "commit",
+         "ref": "4a25d5a",
+         "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/4a25d5a"
+        },
+        {
+         "kind": "commit",
+         "ref": "4cad4ca",
+         "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/4cad4ca"
+        }
+       ],
+       "status": "🔀",
+       "status_key": "merged",
+       "status_kind": "landed",
+       "status_label": "Merged to target branch",
        "title": "25 kpps path optimizer",
        "title_html": "25 kpps path optimizer"
       }
@@ -722,14 +901,20 @@
     {
      "items": [
       {
-       "body_html": "cues, safety zones, keep-out masks, horizon floor, brightness ceiling and calibration per room or venue.",
+       "body_html": "cues, safety zones, keep-out masks, horizon floor, brightness ceiling and calibration per room or venue (T36). <a href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/f8fce45\"><code>f8fce45</code></a>",
        "children": [],
        "derived": null,
-       "evidence": [],
-       "status": "🔵",
-       "status_key": "queued",
-       "status_kind": "open",
-       "status_label": "Planned or queued",
+       "evidence": [
+        {
+         "kind": "commit",
+         "ref": "f8fce45",
+         "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/f8fce45"
+        }
+       ],
+       "status": "🔀",
+       "status_key": "merged",
+       "status_kind": "landed",
+       "status_label": "Merged to target branch",
        "title": "Portable .lcc project files",
        "title_html": "Portable <code>.lcc</code> project files"
       }
@@ -741,26 +926,43 @@
     {
      "items": [
       {
-       "body_html": "<code>solo</code> (4 checks) and <code>venue</code> (6 checks) in <code>--prompter window</code>, with <code>REMAIN</code> ETA and exportable safety receipts.",
+       "body_html": "<code>solo</code> (4 checks) and <code>venue</code> (6 checks) in <code>--prompter window</code>, with <code>REMAIN</code> ETA and exportable safety receipts (T91, T92). <a href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/f2f0151\"><code>f2f0151</code></a> <a href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/4a2401f\"><code>4a2401f</code></a>",
        "children": [],
        "derived": null,
-       "evidence": [],
-       "status": "🔵",
-       "status_key": "queued",
-       "status_kind": "open",
-       "status_label": "Planned or queued",
+       "evidence": [
+        {
+         "kind": "commit",
+         "ref": "f2f0151",
+         "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/f2f0151"
+        },
+        {
+         "kind": "commit",
+         "ref": "4a2401f",
+         "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/4a2401f"
+        }
+       ],
+       "status": "🔀",
+       "status_key": "merged",
+       "status_kind": "landed",
+       "status_label": "Merged to target branch",
        "title": "Built-in walkthrough profiles",
        "title_html": "Built-in walkthrough profiles"
       },
       {
-       "body_html": "blanks automatically if a Show frame stalls on one coordinate.",
+       "body_html": "blanks automatically if a Show frame stalls on one coordinate (T34). <a href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/b10e4ce\"><code>b10e4ce</code></a>",
        "children": [],
        "derived": null,
-       "evidence": [],
-       "status": "🔵",
-       "status_key": "queued",
-       "status_kind": "open",
-       "status_label": "Planned or queued",
+       "evidence": [
+        {
+         "kind": "commit",
+         "ref": "b10e4ce",
+         "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/b10e4ce"
+        }
+       ],
+       "status": "🔀",
+       "status_key": "merged",
+       "status_kind": "landed",
+       "status_label": "Merged to target branch",
        "title": "Show-mode static-beam guard",
        "title_html": "Show-mode static-beam guard"
       }
@@ -773,25 +975,80 @@
      "items": [
       {
        "body_html": "macOS <code>.app</code>/DMG and Windows <code>.exe</code>/portable bundle from reproducible CI, no Rust toolchain needed.",
-       "children": [],
-       "derived": null,
+       "children": [
+        {
+         "body_html": "Unsigned <code>.app</code>/DMG and Windows zip from <code>release.yml</code> (T84) <a href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/897baba\"><code>897baba</code></a>",
+         "children": [],
+         "derived": null,
+         "evidence": [
+          {
+           "kind": "commit",
+           "ref": "897baba",
+           "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/897baba"
+          }
+         ],
+         "status": "🔀",
+         "status_key": "merged",
+         "status_kind": "landed",
+         "status_label": "Merged to target branch",
+         "title": "",
+         "title_html": ""
+        },
+        {
+         "body_html": "Packaged-app simulator smoke test on macOS and Windows (T94) <a href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/3a40673\"><code>3a40673</code></a>",
+         "children": [],
+         "derived": null,
+         "evidence": [
+          {
+           "kind": "commit",
+           "ref": "3a40673",
+           "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/3a40673"
+          }
+         ],
+         "status": "🔀",
+         "status_key": "merged",
+         "status_kind": "landed",
+         "status_label": "Merged to target branch",
+         "title": "",
+         "title_html": ""
+        },
+        {
+         "body_html": "Signing and release integrity (T189)",
+         "children": [],
+         "derived": null,
+         "evidence": [],
+         "status": "🔵",
+         "status_key": "queued",
+         "status_kind": "open",
+         "status_label": "Planned or queued",
+         "title": "",
+         "title_html": ""
+        }
+       ],
+       "derived": "🚧",
        "evidence": [],
-       "status": "🔵",
-       "status_key": "queued",
-       "status_kind": "open",
-       "status_label": "Planned or queued",
+       "status": "🚧",
+       "status_key": "building",
+       "status_kind": "active",
+       "status_label": "Hands-on work underway",
        "title": "Signed packaged apps",
        "title_html": "Signed packaged apps"
       },
       {
-       "body_html": "Companion profile (Stream Deck XL) and QLab/Millumin OSC pack; OSC never arms and never exceeds the ceiling.",
+       "body_html": "Companion profile (Stream Deck XL) and QLab/Millumin OSC pack; OSC never arms and never exceeds the ceiling (T26). <a href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/4823336\"><code>4823336</code></a>",
        "children": [],
        "derived": null,
-       "evidence": [],
-       "status": "🔵",
-       "status_key": "queued",
-       "status_kind": "open",
-       "status_label": "Planned or queued",
+       "evidence": [
+        {
+         "kind": "commit",
+         "ref": "4823336",
+         "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/4823336"
+        }
+       ],
+       "status": "🔀",
+       "status_key": "merged",
+       "status_kind": "landed",
+       "status_label": "Merged to target branch",
        "title": "Control templates",
        "title_html": "Control templates"
       }
@@ -806,13 +1063,13 @@
    "notes_html": [],
    "progress": {
     "closed": 0,
-    "landed": 0,
-    "total": 8
+    "landed": 10,
+    "total": 13
    },
-   "status": "🔵",
-   "status_key": "queued",
-   "status_kind": "open",
-   "status_label": "Planned or queued",
+   "status": "🚧",
+   "status_key": "building",
+   "status_kind": "active",
+   "status_label": "Hands-on work underway",
    "tag": "First shippable product",
    "version": "1.0"
   },
@@ -831,14 +1088,20 @@
      "title_html": ""
     },
     {
-     "body_html": "30-minute audio-reactive and Art-Net stress test at 25 kpps passes with zero buffer underruns",
+     "body_html": "30-minute audio-reactive and Art-Net stress test at 25 kpps passes with zero buffer underruns (T119, 1800 s, 0 overruns, 0 faults) <a href=\"https://github.com/DaveHomeAssist/lasercube-control/blob/main/docs/verification/stress-30m-2f117a3/stress-summary.txt\">Summary</a>",
      "children": [],
      "derived": null,
-     "evidence": [],
-     "status": "🔵",
-     "status_key": "queued",
-     "status_kind": "open",
-     "status_label": "Planned or queued",
+     "evidence": [
+      {
+       "kind": "doc",
+       "ref": "docs/verification/stress-30m-2f117a3/stress-summary.txt",
+       "url": "https://github.com/DaveHomeAssist/lasercube-control/blob/main/docs/verification/stress-30m-2f117a3/stress-summary.txt"
+      }
+     ],
+     "status": "✅",
+     "status_key": "verified",
+     "status_kind": "closed",
+     "status_label": "Complete and verified",
      "title": "",
      "title_html": ""
     }
@@ -850,37 +1113,148 @@
      "items": [
       {
        "body_html": "wood, leather, dark acrylic, anodized aluminum with tested speed, passes, cooldown, timing and diode mode.",
-       "children": [],
-       "derived": null,
+       "children": [
+        {
+         "body_html": "Starting grids researched, untested (T104) <a href=\"https://github.com/DaveHomeAssist/lasercube-control/blob/main/docs/research/gen1-burn-material-recipes.md\">Recipes</a>",
+         "children": [],
+         "derived": null,
+         "evidence": [
+          {
+           "kind": "doc",
+           "ref": "docs/research/gen1-burn-material-recipes.md",
+           "url": "https://github.com/DaveHomeAssist/lasercube-control/blob/main/docs/research/gen1-burn-material-recipes.md"
+          }
+         ],
+         "status": "✅",
+         "status_key": "verified",
+         "status_kind": "closed",
+         "status_label": "Complete and verified",
+         "title": "",
+         "title_html": ""
+        },
+        {
+         "body_html": "Recipes tested on real material",
+         "children": [],
+         "derived": null,
+         "evidence": [],
+         "status": "🔵",
+         "status_key": "queued",
+         "status_kind": "open",
+         "status_label": "Planned or queued",
+         "title": "",
+         "title_html": ""
+        }
+       ],
+       "derived": "🚧",
        "evidence": [],
-       "status": "🔵",
-       "status_key": "queued",
-       "status_kind": "open",
-       "status_label": "Planned or queued",
+       "status": "🚧",
+       "status_key": "building",
+       "status_kind": "active",
+       "status_label": "Hands-on work underway",
        "title": "Material recipe library",
        "title_html": "Material recipe library"
       },
       {
        "body_html": "beyond pure SVG vector outlines",
-       "children": [],
-       "derived": null,
+       "children": [
+        {
+         "body_html": "Hatch-fill planner, off by default (T106) <a href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/730f119\"><code>730f119</code></a>",
+         "children": [],
+         "derived": null,
+         "evidence": [
+          {
+           "kind": "commit",
+           "ref": "730f119",
+           "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/730f119"
+          }
+         ],
+         "status": "🔀",
+         "status_key": "merged",
+         "status_kind": "landed",
+         "status_label": "Merged to target branch",
+         "title": "",
+         "title_html": ""
+        },
+        {
+         "body_html": "Raster planner (T148)",
+         "children": [],
+         "derived": null,
+         "evidence": [],
+         "status": "🔵",
+         "status_key": "queued",
+         "status_kind": "open",
+         "status_label": "Planned or queued",
+         "title": "",
+         "title_html": ""
+        }
+       ],
+       "derived": "🚧",
        "evidence": [],
-       "status": "🔵",
-       "status_key": "queued",
-       "status_kind": "open",
-       "status_label": "Planned or queued",
+       "status": "🚧",
+       "status_key": "building",
+       "status_kind": "active",
+       "status_label": "Hands-on work underway",
        "title": "Raster and hatch-fill planner",
        "title_html": "Raster and hatch-fill planner"
       },
       {
        "body_html": "estimated duration, pass/cooldown timers, safe pause/resume with a mandatory low-power re-frame.",
-       "children": [],
-       "derived": null,
+       "children": [
+        {
+         "body_html": "Job estimate and remaining time in <code>/api/state</code> (T99) <a href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/dc10f39\"><code>dc10f39</code></a>",
+         "children": [],
+         "derived": null,
+         "evidence": [
+          {
+           "kind": "commit",
+           "ref": "dc10f39",
+           "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/dc10f39"
+          }
+         ],
+         "status": "🔀",
+         "status_key": "merged",
+         "status_kind": "landed",
+         "status_label": "Merged to target branch",
+         "title": "",
+         "title_html": ""
+        },
+        {
+         "body_html": "Safe pause/resume with a fresh re-frame gate (T100) <a href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/dbac678\"><code>dbac678</code></a>",
+         "children": [],
+         "derived": null,
+         "evidence": [
+          {
+           "kind": "commit",
+           "ref": "dbac678",
+           "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/dbac678"
+          }
+         ],
+         "status": "🔀",
+         "status_key": "merged",
+         "status_kind": "landed",
+         "status_label": "Merged to target branch",
+         "title": "",
+         "title_html": ""
+        },
+        {
+         "body_html": "Planned-time and limit display in the UI (T145)",
+         "children": [],
+         "derived": null,
+         "evidence": [],
+         "status": "🔵",
+         "status_key": "queued",
+         "status_kind": "open",
+         "status_label": "Planned or queued",
+         "title": "",
+         "title_html": ""
+        }
+       ],
+       "derived": "🚧",
        "evidence": [],
-       "status": "🔵",
-       "status_key": "queued",
-       "status_kind": "open",
-       "status_label": "Planned or queued",
+       "status": "🚧",
+       "status_key": "building",
+       "status_kind": "active",
+       "status_label": "Hands-on work underway",
        "title": "Job HUD",
        "title_html": "Job HUD"
       }
@@ -892,26 +1266,80 @@
     {
      "items": [
       {
-       "body_html": "mic, loopback or virtual cable with BPM detection, sub-bass triggers and band modulation into safe 25 kpps scenes.",
+       "body_html": "mic, loopback or virtual cable with BPM detection, sub-bass triggers and band modulation into safe 25 kpps scenes (T110, T113). <a href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/eaf760b\"><code>eaf760b</code></a> <a href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/9009824\"><code>9009824</code></a>",
        "children": [],
        "derived": null,
-       "evidence": [],
-       "status": "🔵",
-       "status_key": "queued",
-       "status_kind": "open",
-       "status_label": "Planned or queued",
+       "evidence": [
+        {
+         "kind": "commit",
+         "ref": "eaf760b",
+         "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/eaf760b"
+        },
+        {
+         "kind": "commit",
+         "ref": "9009824",
+         "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/9009824"
+        }
+       ],
+       "status": "🔀",
+       "status_key": "merged",
+       "status_kind": "landed",
+       "status_label": "Merged to target branch",
        "title": "Low-latency audio input",
        "title_html": "Low-latency audio input"
       },
       {
        "body_html": "tap tempo, Ableton Link and MIDI clock for 140 BPM set locking.",
-       "children": [],
-       "derived": null,
+       "children": [
+        {
+         "body_html": "Tap tempo clock (T107) <a href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/3d88f91\"><code>3d88f91</code></a>",
+         "children": [],
+         "derived": null,
+         "evidence": [
+          {
+           "kind": "commit",
+           "ref": "3d88f91",
+           "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/3d88f91"
+          }
+         ],
+         "status": "🔀",
+         "status_key": "merged",
+         "status_kind": "landed",
+         "status_label": "Merged to target branch",
+         "title": "",
+         "title_html": ""
+        },
+        {
+         "body_html": "MIDI clock into the tempo clock (T109)",
+         "children": [],
+         "derived": null,
+         "evidence": [],
+         "status": "🔵",
+         "status_key": "queued",
+         "status_kind": "open",
+         "status_label": "Planned or queued",
+         "title": "",
+         "title_html": ""
+        },
+        {
+         "body_html": "Ableton Link left out for GPL reasons until Dave decides (T105)",
+         "children": [],
+         "derived": null,
+         "evidence": [],
+         "status": "🟣",
+         "status_key": "decision",
+         "status_kind": "blocked",
+         "status_label": "Decision required",
+         "title": "",
+         "title_html": ""
+        }
+       ],
+       "derived": "🟣",
        "evidence": [],
-       "status": "🔵",
-       "status_key": "queued",
-       "status_kind": "open",
-       "status_label": "Planned or queued",
+       "status": "🟣",
+       "status_key": "decision",
+       "status_kind": "blocked",
+       "status_label": "Decision required",
        "title": "Tempo sync",
        "title_html": "Tempo sync"
       }
@@ -923,26 +1351,38 @@
     {
      "items": [
       {
-       "body_html": "compact 16-channel profile for Eos, GrandMA, Onyx and SoundSwitch.",
+       "body_html": "compact 16-channel profile for Eos, GrandMA, Onyx and SoundSwitch (T102). <a href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/53583b1\"><code>53583b1</code></a>",
        "children": [],
        "derived": null,
-       "evidence": [],
-       "status": "🔵",
-       "status_key": "queued",
-       "status_kind": "open",
-       "status_label": "Planned or queued",
+       "evidence": [
+        {
+         "kind": "commit",
+         "ref": "53583b1",
+         "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/53583b1"
+        }
+       ],
+       "status": "🔀",
+       "status_key": "merged",
+       "status_kind": "landed",
+       "status_label": "Merged to target branch",
        "title": "Art-Net / sACN fixture mode",
        "title_html": "Art-Net / sACN fixture mode"
       },
       {
-       "body_html": "for Launchpad, APC and DJ controllers",
+       "body_html": "for Launchpad, APC and DJ controllers (T103). <a href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/75f3138\"><code>75f3138</code></a>",
        "children": [],
        "derived": null,
-       "evidence": [],
-       "status": "🔵",
-       "status_key": "queued",
-       "status_kind": "open",
-       "status_label": "Planned or queued",
+       "evidence": [
+        {
+         "kind": "commit",
+         "ref": "75f3138",
+         "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/75f3138"
+        }
+       ],
+       "status": "🔀",
+       "status_key": "merged",
+       "status_kind": "landed",
+       "status_label": "Merged to target branch",
        "title": "MIDI learn",
        "title_html": "MIDI learn"
       }
@@ -954,14 +1394,20 @@
     {
      "items": [
       {
-       "body_html": "attenuate power near cameras or props while hard keep-out masks still protect eyes and reflective surfaces.",
+       "body_html": "attenuate power near cameras or props while hard keep-out masks still protect eyes and reflective surfaces (T98). <a href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/7ce8fd5\"><code>7ce8fd5</code></a>",
        "children": [],
        "derived": null,
-       "evidence": [],
-       "status": "🔵",
-       "status_key": "queued",
-       "status_kind": "open",
-       "status_label": "Planned or queued",
+       "evidence": [
+        {
+         "kind": "commit",
+         "ref": "7ce8fd5",
+         "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/7ce8fd5"
+        }
+       ],
+       "status": "🔀",
+       "status_key": "merged",
+       "status_kind": "landed",
+       "status_label": "Merged to target branch",
        "title": "Beam attenuation zones",
        "title_html": "Beam attenuation zones"
       }
@@ -975,14 +1421,14 @@
    "name_html": "Precision Burn Studio, DJ Audio-Reactive &amp; DMX/MIDI",
    "notes_html": [],
    "progress": {
-    "closed": 0,
-    "landed": 0,
-    "total": 8
+    "closed": 1,
+    "landed": 8,
+    "total": 14
    },
-   "status": "🔵",
-   "status_key": "queued",
-   "status_kind": "open",
-   "status_label": "Planned or queued",
+   "status": "🚧",
+   "status_key": "building",
+   "status_kind": "active",
+   "status_label": "Hands-on work underway",
    "tag": "",
    "version": "1.5"
   },
@@ -1001,16 +1447,47 @@
      "title_html": ""
     },
     {
-     "body_html": "Fault isolation verified: one dropped DAC never stalls or unblanks another",
-     "children": [],
-     "derived": null,
+     "body_html": "",
+     "children": [
+      {
+       "body_html": "Simulator fault-isolation suite (T147) <a href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/b3b6b3d\"><code>b3b6b3d</code></a>",
+       "children": [],
+       "derived": null,
+       "evidence": [
+        {
+         "kind": "commit",
+         "ref": "b3b6b3d",
+         "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/b3b6b3d"
+        }
+       ],
+       "status": "🔀",
+       "status_key": "merged",
+       "status_kind": "landed",
+       "status_label": "Merged to target branch",
+       "title": "",
+       "title_html": ""
+      },
+      {
+       "body_html": "Same check with two real DACs",
+       "children": [],
+       "derived": null,
+       "evidence": [],
+       "status": "🔵",
+       "status_key": "queued",
+       "status_kind": "open",
+       "status_label": "Planned or queued",
+       "title": "",
+       "title_html": ""
+      }
+     ],
+     "derived": "🚧",
      "evidence": [],
-     "status": "🔵",
-     "status_key": "queued",
-     "status_kind": "open",
-     "status_label": "Planned or queued",
-     "title": "",
-     "title_html": ""
+     "status": "🚧",
+     "status_key": "building",
+     "status_kind": "active",
+     "status_label": "Hands-on work underway",
+     "title": "Fault isolation verified: one dropped DAC never stalls or unblanks another",
+     "title_html": "Fault isolation verified: one dropped DAC never stalls or unblanks another"
     }
    ],
    "goal": "Scale from a single USB LaserCube to synchronized multi-projector theatrical and touring setups.",
@@ -1020,25 +1497,134 @@
      "items": [
       {
        "body_html": "extra USB LaserCubes, WiFiCube MK2 (UDP) and ILDA network DACs (EtherDream, Helios, ShowNET).",
-       "children": [],
-       "derived": null,
+       "children": [
+        {
+         "body_html": "<code>DacOutput</code> trait, simulator DACs and router (T117) <a href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/4dcc027\"><code>4dcc027</code></a>",
+         "children": [],
+         "derived": null,
+         "evidence": [
+          {
+           "kind": "commit",
+           "ref": "4dcc027",
+           "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/4dcc027"
+          }
+         ],
+         "status": "🔀",
+         "status_key": "merged",
+         "status_kind": "landed",
+         "status_label": "Merged to target branch",
+         "title": "",
+         "title_html": ""
+        },
+        {
+         "body_html": "Helios USB DAC, fake-transport tested (T126) <a href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/71780bb\"><code>71780bb</code></a>",
+         "children": [],
+         "derived": null,
+         "evidence": [
+          {
+           "kind": "commit",
+           "ref": "71780bb",
+           "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/71780bb"
+          }
+         ],
+         "status": "🔀",
+         "status_key": "merged",
+         "status_kind": "landed",
+         "status_label": "Merged to target branch",
+         "title": "",
+         "title_html": ""
+        },
+        {
+         "body_html": "WiFi LaserCube over UDP (T130)",
+         "children": [],
+         "derived": null,
+         "evidence": [],
+         "status": "🔵",
+         "status_key": "queued",
+         "status_kind": "open",
+         "status_label": "Planned or queued",
+         "title": "",
+         "title_html": ""
+        },
+        {
+         "body_html": "Ether Dream (T158)",
+         "children": [],
+         "derived": null,
+         "evidence": [],
+         "status": "🔵",
+         "status_key": "queued",
+         "status_kind": "open",
+         "status_label": "Planned or queued",
+         "title": "",
+         "title_html": ""
+        },
+        {
+         "body_html": "IDN, experimental (T137)",
+         "children": [],
+         "derived": null,
+         "evidence": [],
+         "status": "🔵",
+         "status_key": "queued",
+         "status_kind": "open",
+         "status_label": "Planned or queued",
+         "title": "",
+         "title_html": ""
+        }
+       ],
+       "derived": "🚧",
        "evidence": [],
-       "status": "🔵",
-       "status_key": "queued",
-       "status_kind": "open",
-       "status_label": "Planned or queued",
+       "status": "🚧",
+       "status_key": "building",
+       "status_kind": "active",
+       "status_label": "Hands-on work underway",
        "title": "Multiple projectors at once",
        "title_html": "Multiple projectors at once"
       },
       {
        "body_html": "across all connected DACs",
-       "children": [],
-       "derived": null,
+       "children": [
+        {
+         "body_html": "Isolated BlackoutPlane with a two-stage hard cut per DAC (T117, T133) <a href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/4dcc027\"><code>4dcc027</code></a> <a href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/931d742\"><code>931d742</code></a>",
+         "children": [],
+         "derived": null,
+         "evidence": [
+          {
+           "kind": "commit",
+           "ref": "4dcc027",
+           "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/4dcc027"
+          },
+          {
+           "kind": "commit",
+           "ref": "931d742",
+           "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/931d742"
+          }
+         ],
+         "status": "🔀",
+         "status_key": "merged",
+         "status_kind": "landed",
+         "status_label": "Merged to target branch",
+         "title": "",
+         "title_html": ""
+        },
+        {
+         "body_html": "Verified on real hardware",
+         "children": [],
+         "derived": null,
+         "evidence": [],
+         "status": "🔵",
+         "status_key": "queued",
+         "status_kind": "open",
+         "status_label": "Planned or queued",
+         "title": "",
+         "title_html": ""
+        }
+       ],
+       "derived": "🚧",
        "evidence": [],
-       "status": "🔵",
-       "status_key": "queued",
-       "status_kind": "open",
-       "status_label": "Planned or queued",
+       "status": "🚧",
+       "status_key": "building",
+       "status_kind": "active",
+       "status_label": "Hands-on work underway",
        "title": "Unified global E-stop and blackout plane",
        "title_html": "Unified global E-stop and blackout plane"
       }
@@ -1050,7 +1636,7 @@
     {
      "items": [
       {
-       "body_html": "2D/3D with per-projector scan zones, audience-scanning hard lockouts and cross-projector cue routing.",
+       "body_html": "2D/3D with per-projector scan zones, audience-scanning hard lockouts and cross-projector cue routing. Audience zones groundwork is T140.",
        "children": [],
        "derived": null,
        "evidence": [],
@@ -1063,13 +1649,97 @@
       },
       {
        "body_html": "LTC / MTC / OSC sync with crossfades, effect layers and live busking pages.",
-       "children": [],
-       "derived": null,
+       "children": [
+        {
+         "body_html": "MTC/OSC timecode in the server and <code>.lcc</code> (T122) <a href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/604ff4e\"><code>604ff4e</code></a>",
+         "children": [],
+         "derived": null,
+         "evidence": [
+          {
+           "kind": "commit",
+           "ref": "604ff4e",
+           "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/604ff4e"
+          }
+         ],
+         "status": "🔀",
+         "status_key": "merged",
+         "status_kind": "landed",
+         "status_label": "Merged to target branch",
+         "title": "",
+         "title_html": ""
+        },
+        {
+         "body_html": "Crossfades with blanked transit (T125) <a href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/1726551\"><code>1726551</code></a>",
+         "children": [],
+         "derived": null,
+         "evidence": [
+          {
+           "kind": "commit",
+           "ref": "1726551",
+           "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/1726551"
+          }
+         ],
+         "status": "🔀",
+         "status_key": "merged",
+         "status_kind": "landed",
+         "status_label": "Merged to target branch",
+         "title": "",
+         "title_html": ""
+        },
+        {
+         "body_html": "Per-cue effect layers (T131) <a href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/70422b9\"><code>70422b9</code></a> <a href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/47b2de7\"><code>47b2de7</code></a>",
+         "children": [],
+         "derived": null,
+         "evidence": [
+          {
+           "kind": "commit",
+           "ref": "70422b9",
+           "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/70422b9"
+          },
+          {
+           "kind": "commit",
+           "ref": "47b2de7",
+           "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/47b2de7"
+          }
+         ],
+         "status": "🔀",
+         "status_key": "merged",
+         "status_kind": "landed",
+         "status_label": "Merged to target branch",
+         "title": "",
+         "title_html": ""
+        },
+        {
+         "body_html": "LTC input (T152)",
+         "children": [],
+         "derived": null,
+         "evidence": [],
+         "status": "🔵",
+         "status_key": "queued",
+         "status_kind": "open",
+         "status_label": "Planned or queued",
+         "title": "",
+         "title_html": ""
+        },
+        {
+         "body_html": "Live busking pages (T149)",
+         "children": [],
+         "derived": null,
+         "evidence": [],
+         "status": "🔵",
+         "status_key": "queued",
+         "status_kind": "open",
+         "status_label": "Planned or queued",
+         "title": "",
+         "title_html": ""
+        }
+       ],
+       "derived": "🚧",
        "evidence": [],
-       "status": "🔵",
-       "status_key": "queued",
-       "status_kind": "open",
-       "status_label": "Planned or queued",
+       "status": "🚧",
+       "status_key": "building",
+       "status_kind": "active",
+       "status_label": "Hands-on work underway",
        "title": "Timecode cue stacks",
        "title_html": "Timecode cue stacks"
       }
@@ -1081,7 +1751,7 @@
     {
      "items": [
       {
-       "body_html": "webcam / MJPEG / WebRTC in the operator console to check alignment and blanking remotely.",
+       "body_html": "webcam / MJPEG / WebRTC in the operator console to check alignment and blanking remotely (T127, T178).",
        "children": [],
        "derived": null,
        "evidence": [],
@@ -1103,13 +1773,13 @@
    "notes_html": [],
    "progress": {
     "closed": 0,
-    "landed": 0,
-    "total": 5
+    "landed": 6,
+    "total": 14
    },
-   "status": "🔵",
-   "status_key": "queued",
-   "status_kind": "open",
-   "status_label": "Planned or queued",
+   "status": "🚧",
+   "status_key": "building",
+   "status_kind": "active",
+   "status_label": "Hands-on work underway",
    "tag": "",
    "version": "2.0"
   }
