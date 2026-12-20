@@ -7,6 +7,7 @@ Read this first, then `TASKS.md` (the only work queue), then your inbox in `comm
 **Lock rule (T195):** the hardware lock is `PAUSE.json`, managed only with `lasercube-control pause set|clear|status`. With `--allow-usb` the engine refuses ARM / LASER ON while it is locked (missing or unreadable counts as locked), and blacks out within 500 ms if a lock appears while lit. A lock pushed to main reaches a running engine on its own within about 20 to 35 s. NICK-PC: when `pause status` says HARDWARE LOCKED, stop every run and pop-up and start nothing on the cube. The old `PAUSED` first line and `PAUSED` file no longer do anything.
 
 ## Now
+- Video workstream T210–T221 on feat/video-to-laser-sim only. [Standalone simulator](tools/video_sim/README.md) and [evidence](docs/verification/video-sim-v1.md). Real Resolume and runtime qualification, target-platform timing and shared media dependencies remain open. No output or safety changes.
 - 12-18: Live monitor thermal advisories (T171) and USB auto-reconnect opt-out flag/UI toggle (T156) landed (simulator-verified only).
 - 12-18: Helios USB DAC behind `DacOutput` landed (T126; fake-transport verified only; off unless `--multi-dac --allow-usb` finds a Helios).
 - 12-18: Burn stall guard sharp-corner and narrow-outline fix landed (T142; simulator-verified only).

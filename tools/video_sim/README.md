@@ -1,0 +1,52 @@
+# Laser Live · Clips / Video simulator
+
+Convert a local movie to vector outlines or inspect a moving source. This companion runs separately from the operator console. It cannot open a show, send frames to the console, control devices or assess physical safety. The preview displays pre-filter points.
+
+## Start from the repository root
+
+Requires an existing Rust toolchain and cached dependencies, Python 3.11+ with Tk, and FFmpeg and FFprobe on PATH for file work. The tested filter graph requires scale reset_sar support. No installer, web service, media upload or automatic runtime download.
+
+```sh
+cargo build --offline --locked --release --example video_sim -j 2
+python3 -B tools/video_sim/app.py
+```
+
+Use a normal desktop session. On Windows use the equivalent Python launcher. Windows operation remains unverified. The worker path assumes the standard repository target directory.
+
+1. Choose MP4. Use trusted local 8-bit H.264 4:2:0 SDR footage, up to 512 MiB, 1920 × 1080 or portrait equivalent. Unknown transfer defaults to SDR. Other transfer tags outside the allowlist are rejected. The decoder reads only the first selected video stream. Audio is ignored.
+2. Enter the start and exclusive end in seconds, up to ten seconds apart. Start with Colour Outline on a dark background. Try Silhouette for a bright subject on black. Lower Threshold for weaker edges. Raise Blur to suppress speckles or Tolerance to simplify curves. Stability blends nearby matched points. Changing settings cancels work.
+3. Drag the timeline and choose Draft at cursor for a single stateless sample. Convert builds up to 300 frames in the background. Long seeks can hit the 60-second deadline because decoding starts at the beginning to preserve presentation timing.
+4. Review the source proxy and result with Play, the scrubber and Next warning. A warning may mean tiny edge fragments were discarded, even if the subject remains intact. Once ends blank. Hold retains the last frame. Ping-pong skips repeated endpoints. Play restarts after pause. Escape, Space or Stop clear this preview. A cancelled job leaves the last successful bake available.
+5. Save preview writes the last successful bake to a content-addressed .preview file in ~/.laser-live-video-preview. Open preview works with the movie offline. Relink verifies identical source bytes before re-editing. The low-resolution source proxy lives in memory only. No ordinary show or media pad can load a preview here.
+
+## Live preview
+
+Start live preview defaults to a generated moving square. No discovery occurs until requested. Select the look first. After signal loss, format change or timeout, choose a source and start again. The receiver uses one in-flight frame and one replaceable pending frame. Source age uses a monotonic clock. A repeated source timestamp does not refresh it. An identical picture with fresh timestamps can be a legitimate still.
+
+**Experimental [NDI®](https://ndi.video/) input. NDI® is a registered trademark of Vizrt NDI AB.** No runtime or tools are bundled. Discovery runs a child process and can use the network. This adapter has been tested with a local mock only.
+
+For qualification with an already approved, trusted 64-bit v6 runtime, point LASER_SIM_NDI_LIBRARY at its absolute shared-library file before starting the simulator. This is a native code loading path. Never point it at untrusted files or a runtime extracted from another application. Do not infer approval from a version string.
+
+- Use an isolated test composition on an authorized sender. [Resolume output documentation](https://resolume.com/support/NDI_inputs_and_outputs) says the main composition retains its size. For a larger canvas use Advanced Output to produce a separate SDR progressive screen within the input cap. The receiver rejects larger frames before reading pixel data.
+- Discover, choose the exact sender name and address, then start preview. A duplicate name and address fails closed. No automatic source selection or reconnection. The bridge expects BGRX or BGRA and composites alpha against black.
+- Verify orientation, red and blue bars, timestamps, motion, frame age, source loss, restart and a source change. Record exact sender edition, OS, runtime and network details. Compare a common-clock marker to what is displayed. The conversion p95 shown in the UI excludes capture, receiver scaling and Tk drawing.
+- A real Resolume test remains required. No LaserOS installation is needed.
+
+## Offline checks
+
+Run the release build above first. Fixture generation needs the installed libx264 encoder. Use an empty fixture destination. The mock-library test additionally requires a local C compiler on macOS or Linux. It overrides the runtime path only within its test process.
+
+```sh
+python3 -B tools/video_sim/test_video.py
+python3 -B tools/video_sim/check_receiver.py
+python3 -B tools/video_sim/fixtures.py target/video-fixtures
+ffmpeg -nostdin -n -v error -f lavfi -i testsrc2=duration=10:size=320x180:rate=25 -threads 2 -pix_fmt yuv420p -c:v libx264 target/video-test.mp4
+python3 -B tools/video_sim/check_window.py target/video-test.mp4
+python3 -B tools/video_sim/bench.py target/video-test.mp4
+cargo test --offline --locked -j 2 --lib -- clip:: ilda:: svg_path:: burn:: safety::
+cargo test --offline --locked -j 2 --test burn_stall_guard
+```
+
+The display check creates a withdrawn Tk window. The POSIX benchmark runs 100 complete conversions then 30 minutes of paced worker round trips. It samples the host's peak resident memory, not the receiver or Rust process. Use --bakes 1 --seconds 10 for a smoke check. The simulator never starts the normal Laser Live server.
+
+See [implementation decisions and remaining gates](../../docs/specs/video-to-laser-v1.md#8-implementation-record) and [test evidence](../../docs/verification/video-sim-v1.md).
