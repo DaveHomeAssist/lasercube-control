@@ -38,3 +38,12 @@ never used Gaffer; see [DECISIONS.md](../DECISIONS.md) L22 and note 1.
 
 The read-only review of the code against v2 (gap list v1, 2026-12-18) is
 kept outside the repo.
+
+## Media Picker and SVG Motion Converter spec
+
+Written in the repo. Build rows T196 to T209 in `TASKS.md`; decisions M1 to M4
+in `docs/DECISIONS-PENDING.md`.
+
+| Version | Date | Status | File | Summary |
+|---|---|---|---|---|
+| v1 | 2026-12-20 | current | [media-picker-and-svg-motion-spec-v1.md](media-picker-and-svg-motion-spec-v1.md) | Media library any pad can play, picker in the Clips tab, SVG motion converter (recipe tracks + SMIL subset) baked to 25 kpps frames through effects then SafetyFilter; SVG import gaps G1 to G6 found and queued first. |

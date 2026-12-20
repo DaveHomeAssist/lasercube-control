@@ -19,7 +19,7 @@ Read this first, then `TASKS.md` (the only work queue), then your inbox in `comm
 
 ## Next
 - When the lock is cleared: one bundled NICK-HANDS session with T162 (lit-tail underrun), T174 (supervisor bench), T57 (fan), T76, then T70 (cam target).
-- CLOUD queue: T168 session receipt, T144/T145 decision UIs, T148/T149/T152.
+- CLOUD queue: T168 session receipt, T144/T145 decision UIs, T148/T149/T152; Media Picker + SVG Motion Converter build T196-T208 (spec `docs/specs/media-picker-and-svg-motion-spec-v1.md`, decisions M1-M4 build on the recommended options).
 - ANTIGRAVITY queue: T130 WiFi LaserCube, T137 IDN, T158 Ether Dream.
 
 ## Blocked
