@@ -12,10 +12,10 @@ needs. Code facts only. Record the choice in the matching TASKS.md row.
 | D4 | Burn speed floor | T22 | ✅ Decided 2026-12-18: 0.02 u/s hard floor, SLOW warning below 0.05, Burn-only point rate (`48d566d`). Done | - |
 | D5 | Move today's pause into PAUSE.json | T195 | ✅ Done 2026-12-18 as C: PAUSE.json is the only source; the STATUS line and PAUSED file are retired | - |
 | D6 | Hatch job time vs the 60 s job limit | (new) | Default hatch job (113 s) is refused at Start | 🟡 B: show the estimate before Start and offer the limit |
-| M1 | SVG document model: XML reader | T197 | Hand-rolled tag scanner (drops curves, no groups) | 🟡 B: `roxmltree` (MIT OR Apache-2.0, pure Rust). See `docs/specs/media-picker-and-svg-motion-spec-v1.md` section 7 |
-| M2 | Motion: bake at import vs live evaluation | T202 | (new feature) | 🟡 A: bake, keep the recipe for later live mode |
-| M3 | Media library location | T198 | (new feature) | 🟡 A: per-user app data dir, `--media-dir` override |
-| M4 | Assigning media to the pad that is playing | T199 | (new feature) | 🟡 A: Pending until the pad fires again |
+| M1 | SVG document model: XML reader | T197 | ✅ Decided 2026-12-20: B, `roxmltree` (licence and version checked at merge). Logged L26 | - |
+| M2 | Motion: bake at import vs live evaluation | T202 | ✅ Decided 2026-12-20: A, bake at import. Logged L27 | - |
+| M3 | Media library location | T198 | ✅ Decided 2026-12-20: A, per-user app data dir. Logged L28. Open: pull the `.lccz` bundle forward if shows move between machines often (Dave's condition) | - |
+| M4 | Assigning media to the pad that is playing | T199 | ✅ Decided 2026-12-20: A, Pending until next fire; badge names what the next fire plays and clears on reassign. Logged L29 | - |
 
 ---
 

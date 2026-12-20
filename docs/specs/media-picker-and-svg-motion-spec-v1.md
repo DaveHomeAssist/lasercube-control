@@ -2,7 +2,7 @@
 title: Media Picker and SVG Motion Converter spec
 version: 1
 date: 2026-12-20
-status: current
+status: superseded by v2
 source: written in the repo (project thread "Spec Media Picker and SVG motion converter"), from main at 7e309cb
 ---
 
