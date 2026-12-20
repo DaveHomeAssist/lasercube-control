@@ -1,0 +1,885 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>lasercube-control · Roadmap</title>
+<meta name="description" content="Release roadmap for lasercube-control, rendered from ROADMAP.md.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Tektur:wght@500;700;800&family=Instrument+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<script>
+  /* Theme before first paint: saved choice, else light (WEB-1). */
+  try { var t = localStorage.getItem("lcc-roadmap-theme"); if (t === "dark" || t === "light") document.documentElement.dataset.theme = t; } catch (e) {}
+</script>
+<style>
+/* ── Tokens ─────────────────────────────────────────────────────────────
+   Concept: a vector scope. Each release is a scan point on one beam path;
+   the beam is lit up to the release you are reading, and the rest of the
+   path is drawn as blanked travel. Release accents are the cube's diodes:
+   0.9 green 520 nm, 1.0 blue 445 nm, 1.5 red 635 nm, 2.0 all three. */
+:root {
+  --f-display: "Tektur", "Bahnschrift", "DIN Alternate", sans-serif;
+  --f-body: "Instrument Sans", "Avenir Next", "Segoe UI Variable", sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, "SF Mono", monospace;
+  --ease: cubic-bezier(.2,.8,.2,1);
+  --top-h: 60px;
+  --rail-h: 0px;
+  --r: 14px;
+
+  /* state circles (Dave's status vocabulary) */
+  --st-done: #16a34a; --st-active: #d4a106; --st-waiting: #ea7317; --st-blocked: #dc2626;
+  --st-queued: #2563eb; --st-idle: #c8c8ce; --st-ref: transparent;
+}
+html[data-theme="light"] {
+  --bg: #efeadf;
+  --bg-2: #e6e0d2;
+  --ink: #17191d;
+  --ink-2: #3e434b;
+  --muted: #727780;
+  --line: rgba(23,25,29,.13);
+  --line-2: rgba(23,25,29,.24);
+  --panel: rgba(251,249,243,.82);
+  --panel-solid: #fbf9f3;
+  --grid: rgba(34,70,140,.075);
+  --grid-major: rgba(34,70,140,.14);
+  --d-green: #08884a; --d-blue: #2335d0; --d-red: #c9112a; --d-white: #17191d;
+  --glow: 0;
+  --code-bg: rgba(23,25,29,.06);
+  --st-idle: #b5b5bd;
+  color-scheme: light;
+}
+html[data-theme="dark"] {
+  --bg: #05070a;
+  --bg-2: #0a0e12;
+  --ink: #e3ebe6;
+  --ink-2: #b8c4be;
+  --muted: #74817b;
+  --line: rgba(170,255,205,.10);
+  --line-2: rgba(170,255,205,.22);
+  --panel: rgba(10,14,18,.72);
+  --panel-solid: #0b0f13;
+  --grid: rgba(57,255,122,.045);
+  --grid-major: rgba(57,255,122,.09);
+  --d-green: #3dff86; --d-blue: #5b78ff; --d-red: #ff3150; --d-white: #f2f5ff;
+  --glow: 1;
+  --code-bg: rgba(170,255,205,.07);
+  --st-done: #22c55e; --st-active: #facc15; --st-queued: #3b82f6; --st-idle: #d4d4d8;
+  color-scheme: dark;
+}
+
+/* ── Shell: viewport locked (WEB-2) ────────────────────────────────── */
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; overflow: hidden; }
+body {
+  height: 100dvh;
+  background: var(--bg);
+  color: var(--ink);
+  font: 400 15px/1.5 var(--f-body);
+  -webkit-font-smoothing: antialiased;
+  transition: background-color .35s var(--ease), color .35s var(--ease);
+}
+/* scope graticule: 10 x 8 major divisions with minor ticks */
+body::before {
+  content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 0;
+  background:
+    linear-gradient(var(--grid-major) 1px, transparent 1px) 0 0 / 10% 12.5%,
+    linear-gradient(90deg, var(--grid-major) 1px, transparent 1px) 0 0 / 10% 12.5%,
+    linear-gradient(var(--grid) 1px, transparent 1px) 0 0 / 2% 2.5%,
+    linear-gradient(90deg, var(--grid) 1px, transparent 1px) 0 0 / 2% 2.5%;
+  mask-image: radial-gradient(ellipse 85% 80% at 50% 45%, #000 40%, transparent 100%);
+}
+/* grain + vignette */
+body::after {
+  content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 0; opacity: .35;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 .18 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+html[data-theme="dark"] body::after { opacity: .55; }
+
+.shell {
+  position: relative; z-index: 1;
+  height: 100dvh; overflow: hidden;
+  display: grid;
+  grid-template-rows: var(--top-h) minmax(0, 1fr) var(--rail-h);
+}
+
+/* ── Top bar ──────────────────────────────────────────────────────── */
+.top {
+  display: flex; align-items: center; gap: 22px;
+  padding: 0 22px;
+  border-bottom: 1px solid var(--line);
+  background: linear-gradient(to bottom, var(--bg) 30%, transparent);
+  min-width: 0;
+}
+.brand { display: flex; align-items: center; gap: 12px; min-width: 0; flex: none; }
+.cube {
+  width: 30px; height: 30px; flex: none; position: relative;
+  border: 1.5px solid var(--ink); border-radius: 6px;
+  display: grid; place-items: center;
+}
+.cube::after {
+  content: ""; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--d-green);
+  box-shadow: 0 0 calc(var(--glow) * 10px) var(--d-green), 0 0 calc(var(--glow) * 22px) var(--d-green);
+  animation: aperture 2.4s ease-in-out infinite;
+}
+@keyframes aperture { 50% { transform: scale(.7); opacity: .75; } }
+.brand-txt { display: flex; flex-direction: column; line-height: 1.05; min-width: 0; }
+.brand-txt b { font: 800 15px/1 var(--f-display); letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; }
+.brand-txt span { font: 500 10.5px/1.4 var(--f-mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
+
+.tabs { display: flex; gap: 4px; margin-left: 8px; }
+.tab {
+  appearance: none; border: 1px solid transparent; background: none; color: var(--muted);
+  font: 500 12px/1 var(--f-mono); letter-spacing: .12em; text-transform: uppercase;
+  padding: 9px 14px; border-radius: 999px; cursor: pointer;
+  transition: color .2s, background-color .2s, border-color .2s;
+}
+.tab:hover { color: var(--ink); }
+.tab[aria-selected="true"] { color: var(--ink); border-color: var(--line-2); background: var(--panel); }
+.tab:focus-visible, .node:focus-visible, .theme:focus-visible { outline: 2px solid var(--d-green); outline-offset: 2px; }
+
+.meta { margin-left: auto; display: flex; gap: 18px; align-items: center; min-width: 0; }
+.meta dl { display: flex; gap: 18px; margin: 0; min-width: 0; }
+.meta dl div { display: flex; flex-direction: column; min-width: 0; }
+.meta dt { font: 500 9.5px/1.3 var(--f-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
+.meta dd { margin: 0; font: 500 12.5px/1.3 var(--f-mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.src-live { color: var(--d-green); }
+.theme {
+  appearance: none; cursor: pointer; flex: none;
+  width: 58px; height: 30px; border-radius: 999px; position: relative;
+  border: 1px solid var(--line-2); background: var(--panel);
+}
+.theme::before {
+  content: ""; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%;
+  background: var(--ink); transition: transform .35s var(--ease), background-color .35s;
+}
+html[data-theme="dark"] .theme::before { transform: translateX(28px); background: var(--d-green); box-shadow: 0 0 12px var(--d-green); }
+.theme span { position: absolute; inset: 0; display: flex; justify-content: space-between; align-items: center; padding: 0 8px; font: 600 9px/1 var(--f-mono); color: var(--muted); }
+
+/* ── Stage & views ────────────────────────────────────────────────── */
+.stage { min-height: 0; position: relative; display: grid; padding: 18px 22px 22px; gap: 18px; }
+.view { min-height: 0; display: none; }
+.view.on { display: grid; animation: viewIn .45s var(--ease) both; }
+@keyframes viewIn { from { opacity: 0; transform: translateY(8px); filter: blur(3px); } }
+
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  backdrop-filter: blur(6px);
+  min-height: 0;
+}
+.scroll { overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
+
+/* Releases: beam track + detail */
+.v-releases { grid-template-columns: minmax(300px, 34%) minmax(0, 1fr); gap: 18px; }
+
+.track { position: relative; min-height: 0; padding: 8px 4px; display: flex; flex-direction: column; }
+.track-label { font: 500 10px/1 var(--f-mono); letter-spacing: .2em; text-transform: uppercase; color: var(--muted); display: flex; align-items: center; gap: 10px; padding: 0 6px 6px; }
+.track-label::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.beam { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.beam .blank { fill: none; stroke: var(--line-2); stroke-width: 1.5; stroke-dasharray: 2 7; stroke-linecap: round; }
+.beam .lit {
+  fill: none; stroke: url(#beamGrad); stroke-width: 2.6; stroke-linecap: round;
+  filter: drop-shadow(0 0 calc(var(--glow) * 4px) var(--beam, var(--d-green))) drop-shadow(0 0 calc(var(--glow) * 12px) var(--beam, var(--d-green)));
+  transition: stroke-dashoffset .9s var(--ease);
+}
+.beam .spot { fill: #fff; filter: drop-shadow(0 0 4px var(--beam)) drop-shadow(0 0 10px var(--beam)); }
+html[data-theme="light"] .beam .spot { fill: var(--beam); filter: none; }
+
+.nodes { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: space-around; padding: 6px 0 4px; }
+.node {
+  --c: var(--d-green);
+  appearance: none; background: none; border: 0; color: inherit; cursor: pointer; text-align: left;
+  display: flex; align-items: center; gap: 14px;
+  width: min(100%, 300px); padding: 8px 10px; border-radius: 12px;
+  align-self: flex-start;
+  transition: background-color .25s, transform .35s var(--ease);
+  animation: nodeIn .6s var(--ease) both; animation-delay: calc(var(--i) * 110ms + 200ms);
+}
+.node:nth-child(even) { align-self: flex-end; flex-direction: row-reverse; text-align: right; }
+@keyframes nodeIn { from { opacity: 0; transform: translateY(14px); } }
+.node:hover { background: var(--panel); }
+.node .mk {
+  flex: none; width: 46px; height: 46px; border-radius: 50%; position: relative;
+  border: 1.5px solid var(--c); display: grid; place-items: center;
+  background: var(--bg);
+  transition: box-shadow .3s, transform .35s var(--ease);
+}
+.node .mk::after { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--c); opacity: .35; transition: opacity .3s, transform .3s; }
+.node[aria-selected="true"] .mk { transform: scale(1.12); box-shadow: 0 0 0 5px color-mix(in srgb, var(--c) 16%, transparent), 0 0 calc(var(--glow) * 26px) color-mix(in srgb, var(--c) 60%, transparent); }
+.node[aria-selected="true"] .mk::after { opacity: 1; transform: scale(1.3); }
+.node.is-active .mk::before {
+  content: ""; position: absolute; inset: -7px; border-radius: 50%; border: 1px solid var(--c);
+  animation: ping 2.2s var(--ease) infinite;
+}
+@keyframes ping { from { transform: scale(.8); opacity: .9; } to { transform: scale(1.5); opacity: 0; } }
+.node .tx { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
+.node .ver { font: 700 30px/0.95 var(--f-display); letter-spacing: -.01em; color: var(--c); }
+html[data-theme="light"] .node:not([aria-selected="true"]) .ver { color: var(--ink); }
+.node .nm { font: 500 13px/1.3 var(--f-body); color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.node .stl { margin-top: 3px; }
+.node[data-k="white"] { --c: var(--d-white); }
+.node[data-k="white"] .mk { border-image: none; background: conic-gradient(from 90deg, var(--d-red) 0 33%, var(--d-green) 0 66%, var(--d-blue) 0) border-box; border-color: transparent; }
+.node[data-k="white"] .mk > i { position: absolute; inset: 2px; border-radius: 50%; background: var(--bg); }
+.node[data-k="white"] .mk::after { position: relative; z-index: 1; }
+
+/* status pill */
+.st { display: inline-flex; align-items: center; gap: 7px; font: 500 10.5px/1 var(--f-mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+.node:nth-child(even) .st { flex-direction: row-reverse; }
+.dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--sc); box-shadow: 0 0 calc(var(--glow) * 8px) var(--sc); }
+.dot[data-s="done"] { --sc: var(--st-done); } .dot[data-s="active"] { --sc: var(--st-active); }
+.dot[data-s="waiting"] { --sc: var(--st-waiting); } .dot[data-s="blocked"] { --sc: var(--st-blocked); }
+.dot[data-s="queued"] { --sc: var(--st-queued); } .dot[data-s="idle"] { --sc: var(--st-idle); }
+.dot[data-s="ref"] { background: none; border: 1.5px dashed var(--muted); box-shadow: none; }
+
+/* Detail */
+.detail { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden; position: relative; }
+.detail::before { /* diode accent edge */
+  content: ""; position: absolute; left: 0; top: 18px; bottom: 18px; width: 3px; border-radius: 3px;
+  background: var(--accent); box-shadow: 0 0 calc(var(--glow) * 14px) var(--accent);
+  transition: background .4s;
+}
+.d-head { padding: 22px 26px 16px 30px; border-bottom: 1px solid var(--line); }
+.kicker { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; font: 500 11px/1 var(--f-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
+.kicker .rel { color: var(--accent); font-weight: 600; }
+.kicker .tag { border: 1px solid var(--line-2); padding: 5px 9px; border-radius: 999px; }
+.d-title { font: 700 clamp(24px, 2.4vw, 40px)/1.05 var(--f-display); letter-spacing: -.01em; margin: 12px 0 8px; text-wrap: balance; }
+.goal { margin: 0; color: var(--ink-2); font-size: 15.5px; max-width: 76ch; text-wrap: pretty; }
+.goal b { font: 600 10.5px/1 var(--f-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--accent); margin-right: 8px; }
+.progress { display: flex; align-items: center; gap: 14px; margin-top: 14px; }
+.cells { display: flex; gap: 3px; }
+.cells i { width: 18px; height: 10px; border-radius: 2px; background: var(--line); }
+.cells i.f { background: var(--pc); box-shadow: 0 0 calc(var(--glow) * 6px) var(--pc); animation: cellIn .4s var(--ease) both; animation-delay: calc(var(--j) * 45ms + 200ms); }
+@keyframes cellIn { from { transform: scaleY(.2); opacity: 0; } }
+.progress span { font: 500 12px/1 var(--f-mono); color: var(--muted); }
+.progress span b { color: var(--ink); font-weight: 600; }
+
+.d-body { padding: 8px 26px 22px 30px; }
+.grp { margin-top: 18px; animation: rise .5s var(--ease) both; animation-delay: calc(var(--i) * 70ms + 80ms); }
+@keyframes rise { from { opacity: 0; transform: translateY(10px); } }
+.grp h3 {
+  font: 600 11px/1 var(--f-mono); letter-spacing: .18em; text-transform: uppercase; color: var(--muted);
+  margin: 0 0 10px; display: flex; align-items: center; gap: 10px;
+}
+.grp h3::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.grp h3 .n { color: var(--ink-2); }
+.grp h3 code { text-transform: none; letter-spacing: 0; }
+.items { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.items .items { margin: 6px 0 2px 2px; padding-left: 16px; border-left: 1px dashed var(--line-2); }
+.it { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 10px; padding: 7px 8px; border-radius: 9px; transition: background-color .2s; }
+.it:hover { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.it > .dot, .it > .tick { margin-top: 6px; }
+.tick { width: 9px; height: 9px; border: 1.5px solid var(--accent); transform: rotate(45deg); border-radius: 1px; }
+.it .lead { font-weight: 600; color: var(--ink); }
+.it p { margin: 0; color: var(--ink-2); font-size: 14.5px; text-wrap: pretty; }
+code { font: 500 .86em/1 var(--f-mono); background: var(--code-bg); padding: 2px 4px; border-radius: 4px; white-space: nowrap; }
+.it p code { white-space: normal; overflow-wrap: anywhere; }
+
+.gate {
+  margin: 0 22px 20px 30px; padding: 14px 16px 14px 14px;
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 14px; align-items: start;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); border-radius: 12px;
+  background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--accent) 7%, transparent) 0 8px, transparent 8px 16px);
+}
+.gate .stamp { font: 800 12px/1 var(--f-display); letter-spacing: .14em; text-transform: uppercase; color: var(--bg); background: var(--accent); padding: 7px 9px; border-radius: 6px; }
+html[data-theme="dark"] .gate .stamp { color: #05070a; }
+.gate p { margin: 0; font-size: 14px; color: var(--ink-2); max-height: 6.2em; overflow: auto; }
+
+/* Vision */
+.v-vision { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 18px; }
+.vis-lead { padding: clamp(22px, 3vw, 44px); display: flex; flex-direction: column; justify-content: space-between; gap: 18px; position: relative; overflow: hidden; }
+.vis-lead .eyebrow, .eyebrow { font: 500 11px/1 var(--f-mono); letter-spacing: .2em; text-transform: uppercase; color: var(--muted); }
+.vis-lead h2 { font: 700 clamp(24px, 2.9vw, 50px)/1.06 var(--f-display); margin: 14px 0 0; text-wrap: balance; letter-spacing: -.01em; }
+.vis-lead h2 strong { font-weight: 800; background: linear-gradient(90deg, var(--d-red), var(--d-green) 50%, var(--d-blue)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.hw { display: flex; flex-wrap: wrap; gap: 8px; }
+.hw span { font: 500 11.5px/1 var(--f-mono); border: 1px solid var(--line-2); padding: 7px 10px; border-radius: 999px; color: var(--ink-2); }
+.diodes { display: flex; gap: 0; height: 6px; border-radius: 3px; overflow: hidden; }
+.diodes i { flex: var(--w); background: var(--c); box-shadow: 0 0 calc(var(--glow)*10px) var(--c); }
+.wins { display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: minmax(0, 1fr); gap: 14px; min-height: 0; }
+.win { padding: 18px 18px 16px; display: flex; flex-direction: column; gap: 8px; min-height: 0; animation: rise .55s var(--ease) both; animation-delay: calc(var(--i) * 90ms + 120ms); position: relative; }
+.win .no { font: 800 13px/1 var(--f-display); color: var(--c); letter-spacing: .1em; }
+.win h3 { font: 700 18px/1.15 var(--f-display); margin: 0; }
+.win p { margin: 0; font-size: 14px; color: var(--ink-2); overflow: auto; min-height: 0; max-width: 46ch; }
+.win::after { content: attr(data-n); position: absolute; right: 14px; bottom: 4px; font: 800 clamp(48px, 8vw, 150px)/.9 var(--f-display); color: transparent; -webkit-text-stroke: 1px color-mix(in srgb, var(--c) 35%, transparent); pointer-events: none; }
+
+/* Pillars */
+.v-pillars { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+.pillar { padding: 24px 22px; display: flex; flex-direction: column; gap: 12px; min-height: 0; position: relative; overflow: hidden; animation: rise .55s var(--ease) both; animation-delay: calc(var(--i) * 110ms + 100ms); }
+.pillar .big { order: 2; margin-top: auto; align-self: flex-end; font: 800 clamp(80px, 22vh, 260px)/.8 var(--f-display); color: transparent; -webkit-text-stroke: 1.5px var(--c); opacity: .9; }
+.pillar h3 { font: 700 clamp(18px, 1.6vw, 26px)/1.1 var(--f-display); margin: 6px 0 0; }
+.pillar p { margin: 0; color: var(--ink-2); font-size: 14.5px; }
+.pillar .scroll { min-height: 0; flex: 1; }
+.pillar::after { content: ""; position: absolute; right: -40px; top: -40px; width: 140px; height: 140px; border-radius: 50%; background: radial-gradient(circle, color-mix(in srgb, var(--c) 30%, transparent), transparent 70%); opacity: calc(.4 + var(--glow) * .6); }
+
+.rail { display: none; }
+.err { margin: auto; max-width: 52ch; padding: 24px; text-align: center; color: var(--muted); font-family: var(--f-mono); }
+
+/* ── Laptop ──────────────────────────────────────────────────────── */
+@media (max-width: 1180px) {
+  .meta dl div:nth-child(3) { display: none; }
+  .v-pillars { grid-template-columns: 1fr; grid-template-rows: repeat(3, minmax(0, 1fr)); }
+  .pillar { flex-direction: row; align-items: flex-start; gap: 18px; padding: 16px 18px; }
+  .pillar .big { font-size: 64px; flex: none; order: 0; margin-top: 0; align-self: flex-start; }
+  .pillar > div { display: flex; flex-direction: column; gap: 6px; min-height: 0; height: 100%; }
+}
+@media (max-width: 960px) {
+  .meta dl { display: none; }
+  .v-vision { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+  .vis-lead { padding: 20px; }
+}
+
+/* ── Mobile: compact track strip + bottom rail ───────────────────── */
+@media (max-width: 720px) {
+  :root { --top-h: 52px; --rail-h: calc(62px + env(safe-area-inset-bottom)); }
+  .top { padding: 0 14px; gap: 12px; }
+  .top .tabs { display: none; }
+  .brand-txt span { display: none; }
+  .stage { padding: 12px; gap: 12px; }
+  .v-releases { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); gap: 12px; }
+  .track { padding: 0; }
+  .track-label, .beam { display: none; }
+  .nodes { flex-direction: row; gap: 6px; padding: 0; position: relative; }
+  .nodes::before { content: ""; position: absolute; left: 8%; right: 8%; top: 22px; height: 1.5px; background: repeating-linear-gradient(90deg, var(--line-2) 0 3px, transparent 3px 8px); }
+  .node, .node:nth-child(even) { flex: 1; flex-direction: column; align-self: auto; text-align: center; gap: 6px; padding: 4px 2px 6px; width: auto; }
+  .node .mk { width: 40px; height: 40px; }
+  .node .ver { font-size: 20px; }
+  .node .nm { display: none; }
+  .node .st, .node:nth-child(even) .st { flex-direction: row; font-size: 9px; letter-spacing: .08em; }
+  .d-head { padding: 16px 16px 12px 20px; }
+  .d-title { font-size: 22px; margin: 8px 0 6px; }
+  .goal { font-size: 14px; }
+  .d-body { padding: 4px 14px 16px 18px; }
+  .gate { margin: 0 12px 12px 18px; }
+  .cells i { width: 13px; }
+  .wins { grid-template-columns: 1fr; grid-auto-rows: max-content; overflow: auto; overscroll-behavior: contain; }
+  .win p { overflow: visible; }
+  .win::after { display: none; }
+  .v-vision { grid-template-rows: auto minmax(0, 1fr); }
+  .vis-lead h2 { font-size: 21px; }
+  .vis-lead .hw, .vis-lead .diodes { display: none; }
+  .pillar .big { font-size: 44px; }
+  .rail {
+    display: flex; border-top: 1px solid var(--line); background: var(--panel-solid);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .rail .tab { flex: 1; border-radius: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; font-size: 10px; border: 0; background: none; }
+  .rail .tab::before { content: ""; width: 22px; height: 3px; border-radius: 2px; background: var(--line-2); transition: background .25s, box-shadow .25s; }
+  .rail .tab[aria-selected="true"]::before { background: var(--d-green); box-shadow: 0 0 calc(var(--glow) * 10px) var(--d-green); }
+}
+
+/* ── Ultrawide (WEB-3): everything on one stage, real columns ────── */
+@media (min-width: 2000px) and (min-aspect-ratio: 21/9) {
+  :root { --top-h: 64px; }
+  .top .tabs { display: none; }
+  .stage { grid-template-columns: minmax(0, 2.1fr) minmax(0, 1fr) minmax(0, .8fr); }
+  .view, .view.on { display: grid; animation: none; }
+  .v-releases { grid-template-columns: minmax(320px, 30%) minmax(0, 1fr); }
+  .v-vision { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+  .wins { grid-template-columns: 1fr 1fr; }
+  .v-pillars { grid-template-columns: 1fr; grid-template-rows: repeat(3, minmax(0, 1fr)); }
+  .pillar { flex-direction: column; gap: 8px; padding: 18px; }
+  .pillar .big { font-size: 56px; order: 0; margin-top: 0; align-self: flex-start; }
+  .vis-lead { padding: 22px 24px; }
+  .vis-lead h2 { font-size: 24px; }
+  .wins { gap: 10px; }
+  .win { padding: 12px 14px; gap: 4px; }
+  .win h3 { font-size: 15px; }
+  .win p, .pillar p { font-size: 13px; }
+  .pillar h3 { font-size: 18px; }
+}
+@media (min-width: 2000px) and (min-aspect-ratio: 21/9) and (min-height: 1000px) {
+  .vis-lead h2 { font-size: 34px; }
+  .win h3 { font-size: 18px; }
+  .win p, .pillar p { font-size: 14.5px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0ms !important; transition-duration: .01ms !important; }
+}
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="top">
+    <div class="brand">
+      <div class="cube" aria-hidden="true"></div>
+      <div class="brand-txt"><b>lasercube&#8209;control</b><span>Product roadmap</span></div>
+    </div>
+    <nav class="tabs" role="tablist" aria-label="Views">
+      <button class="tab" role="tab" data-view="releases" aria-selected="true">Releases</button>
+      <button class="tab" role="tab" data-view="vision" aria-selected="false">Vision</button>
+      <button class="tab" role="tab" data-view="pillars" aria-selected="false">Pillars</button>
+    </nav>
+    <div class="meta">
+      <dl>
+        <div><dt>Updated</dt><dd id="m-updated">…</dd></div>
+        <div><dt>Baseline</dt><dd id="m-base">…</dd></div>
+        <div><dt>Source</dt><dd id="m-src">…</dd></div>
+      </dl>
+      <button class="theme" id="theme" type="button" aria-label="Toggle dark mode" aria-pressed="false"><span><em>☀</em><em>☾</em></span></button>
+    </div>
+  </header>
+
+  <main class="stage" id="stage">
+    <section class="view v-releases on" data-view="releases" aria-label="Releases">
+      <div class="track" id="track">
+        <div class="track-label">Beam path · releases</div>
+        <svg class="beam" id="beam" aria-hidden="true">
+          <defs><linearGradient id="beamGrad" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="800">
+            <stop offset="0" stop-color="var(--d-green)"/><stop offset="1" stop-color="var(--beam)"/>
+          </linearGradient></defs>
+          <path class="blank" id="p-blank"/>
+          <path class="lit" id="p-lit"/>
+          <circle class="spot" id="spot" r="3.2"/>
+        </svg>
+        <div class="nodes" id="nodes" role="tablist" aria-label="Releases" aria-orientation="vertical"></div>
+      </div>
+      <article class="panel detail" id="detail" aria-live="polite"></article>
+    </section>
+    <section class="view v-vision" data-view="vision" aria-label="Vision" id="v-vision"></section>
+    <section class="view v-pillars" data-view="pillars" aria-label="Pillars" id="v-pillars"></section>
+  </main>
+
+  <nav class="rail" role="tablist" aria-label="Views">
+    <button class="tab" role="tab" data-view="releases" aria-selected="true">Releases</button>
+    <button class="tab" role="tab" data-view="vision" aria-selected="false">Vision</button>
+    <button class="tab" role="tab" data-view="pillars" aria-selected="false">Pillars</button>
+  </nav>
+</div>
+
+<!-- Snapshot of ROADMAP.md, refreshed by: python3 -I tools/roadmap/embed.py
+     The page prefers the live ../../ROADMAP.md when it can fetch it. -->
+<script id="roadmap-src" type="text/markdown">
+<!-- ROADMAP:BEGIN -->
+# Product Roadmap: lasercube-control
+
+Last updated: 2026-12-17
+Baseline commit: `f74fb2e` (`main`)
+Hardware target (v1): Wicked Lasers / X-Laser LaserCube 1.2W (Gen 1 USB, Firmware `3.7`, ~25 kpps)
+Visual view: [`docs/roadmap/index.html`](docs/roadmap/index.html) (reads this file; refresh its offline snapshot with `python3 -I tools/roadmap/embed.py`)
+
+---
+
+## 1. Product Vision & Positioning
+
+Build a **safety-first, cross-platform Class 4 laser show and engraving controller** that starts with the LaserCube 1.2W (Gen 1 USB) and scales cleanly to multi-projector live production rigs.
+
+### Where `lasercube-control` Wins Over Official LaserOS
+- **Deterministic wired USB engine:** Lean Rust backend (`laser-dac` + vendored `libusb 1.0.27`) with zero Wi-Fi dropouts in crowded clubs and no cloud or account lock-in.
+- **Guided, auditable safety walkthroughs:** Turns the strict key/interlock/E-stop startup sequence into a guided operator console (`--prompter window`) with live state banners, fail-safe blackout, and verification logs.
+- **25 kpps point-budget optimization:** Built-in path sorting, adaptive corner dwell, blanking-shift compensation, and live flicker warnings solve the #1 hardware bottleneck of 25 kpps galvos.
+- **Separately gated precision engraving:** Restores vector/raster etching (dropped in newer official LaserOS builds) behind mandatory low-power framing, diode selection, cooldowns, and a stall guard.
+
+---
+
+## 2. Release 0.9: Hardware Qualification & v1 Core Freeze *(Active)*
+
+**Goal:** Prove safe real-world emission, every hardware/software kill path, and full simulator parity before any live show or burn work.
+
+### Shipped on `main` (`f74fb2e`)
+- **Safety & USB Core (`src/usb_output.rs`, `src/safety.rs`, `src/probe.rs`):** Explicit `SET_OUTPUT(0)` + `0x81` read-back on every connect and disarm, read-only `probe-info` on Interface 0 only, heartbeat watchdog (1.5 s fail-safe), and localhost/CSRF enforcement (`check_request()`).
+- **Show Mode (`src/cues.rs`, `src/clip.rs`, `src/ilda.rs`, `src/patterns.rs`):** Cue Pad Grid, `.ild` and `.svg` clip player (stills + numbered sequences), and 25 kpps geometric generator.
+- **Burn Mode (`src/burn.rs`, `src/svg_path.rs`):** Mandatory low-power framing preview before Start, constant-velocity SVG planner, multi-pass + cooldown, diode selector (445 nm Blue vs. Full RGB), and Burn-only stall guard.
+- **External Control & Telemetry (`src/osc.rs`, `src/osc_feedback.rs`, `src/events.rs`, `src/server.rs`):** OSC receiver + Companion feedback, session event log with Export, and simulator-only `--allow-host` (refused with `--allow-usb`).
+- **Reusable Operator Walkthrough Runner (`src/walkthrough/*`, `tools/walkthrough/`):** Step-file runner (`walkthrough run / plan / validate`), CDJ-style fullscreen console prompter (`--prompter window`), and non-blocking dubstep SFX cues.
+
+### Remaining to Close v0.9
+- **Gate 2B (First Light): 🟢 First light PASSED on `2026-12-17` at `14:10 UTC`.** Our server on Nick's PC (`:8766`, USB) lit the LaserCube 1.2W Gen 1 (FW `3.7`): white test grid at 30% (byte `77`), 50% (`128`), 100% (`255`), then blackout; live verdict "Sending light, cube consuming", ~25 kpps; Dave confirmed light. Root cause of the earlier dark runs was physical: the US E-stop box latches emission off after a power loss or interlock cycle until its **green RESET button** is pressed (manual p. 14: once, after the white light flashes twice; Nick pressed it twice), and no run asked for it. The handshake and diode-threshold theories were red herrings (see `docs/research/dark-output-and-estop-latch.md`). Fixes on `main`: `65f99b6`, `feba10f`, `30a006c`, `62f9a39`, `772e757`, `9b2e72d`, `1d153e0`. See `docs/verification/gate2b-12-17/NOTES.md`.
+  - **Still open in Gate 2B:** E-stop test with light on, the rest of Checklist B, and the brightness sweep down to 10% (`tools/sweep/threshold_sweep.py`).
+  - **Pre-fire rule:** every checklist includes keys ON → E-stop OUT → wait for the white light to flash twice → green RESET once, before arming (in every `tools/nick-pc` and `tools/walkthrough` step). `/api/live` reports `latched` when a camera sees no light after 3 s of lit data (`5336530`); without a camera the UI asks for the check at ARM.
+- **Color Balance (in progress, Antigravity, `feat/color-balance`):** LaserOS-style per-channel min/max/gamma with defaults byte-identical to current output. First cut on `main` as `8d9c86a`; hardware check pending. Early slice of the v1.0 per-diode color calibration below.
+- **Recommended tooling:** SSH over Tailscale to Nick's PC (key auth, tunnel keeps the localhost-only USB rule), fixed camera on a beam-path target with `camwatch` verdict in `/api/live`, and a repo `STATUS.md`/`TASKS.md`.
+- Re-run **Checklist A** on latest `main`, switch Nick's PC to the reusable runner, and rebuild the `8765` simulator with `--allow-host`.
+- Resolve open decisions (see `docs/decisions/P1-P2-options.md`):
+  - **P1 (decided 2026-12-17, T21):** No hard runtime brightness ceiling; Dave approved all levels. The master dimmer is a hard cap on every channel (D2, T193).
+  - **P2 (decided 2026-12-18, T22):** Burn speed floor 0.02 units/s hard, SLOW warning below 0.05, Burn-only point rate.
+  - **P2:** Identify the unknown process probing port `8766` on Nick's PC.
+- **Gate 3 simulator acceptance re-run:** Passed on `2026-12-17` (92/92 Rust tests, 26/26 UI checks, 14/14 walkthrough window checks, 0 warnings; see `docs/verification/gate3-rerun-12-17/`). Re-run after `fix/black-samples` lands.
+
+---
+
+## 3. Release 1.0: Calibrated, Field-Ready Show Controller *(First Shippable Product)*
+
+**Goal:** Zero-CLI, optically calibrated, repeatable live show operation on macOS and Windows for solo operators and venues.
+
+### Deliverables
+- **Galvo & Optical Calibration Suite:**
+  - Built-in **ILDA Test Pattern** (circle-in-square linearity and corner check) plus interactive corner-pin/keystone, scale, offset, and X/Y flip wizard.
+  - **Per-diode color calibration:** R/G/B max-power trim, threshold, and gamma curves to balance the asymmetric LaserCube 1.2W diodes (~200 mW R, ~300 mW G, ~700 mW B) so white stays neutral and fades stay even.
+  - **25 kpps Path Optimizer:** Tunable blanking shift (eliminates ghost streaks), RGB color-shift timing offset, adaptive corner dwell points, and nearest-neighbor path sorting with live FPS/flicker warnings.
+- **Show Files & Venue Profiles:**
+  - Portable `.lcc` (JSON) project files storing cues, safety zones, keep-out masks, horizon floor, brightness ceiling, and optical calibration per room or venue.
+- **Operator Safety & Pre-Show Flow:**
+  - Built-in `solo` (4-check) and `venue` (6-check) walkthrough profiles in `--prompter window`, with live CDJ `REMAIN` ETA timer and exportable run safety receipts.
+  - **Show-Mode Static-Beam Guard:** Automatically blanks if a Show frame stalls on a single coordinate (defense-in-depth alongside hardware keys/E-stop).
+- **Packaged App & Control Ecosystem:**
+  - Signed macOS `.app`/DMG and Windows `.exe`/portable bundle built via reproducible CI (no Rust toolchain required).
+  - Ready-to-import Bitfocus Companion profile (Stream Deck XL) and QLab/Millumin OSC template pack, with strict OSC safety lockouts (never arms, never exceeds brightness ceiling).
+
+### Exit Gate
+Packaged-app acceptance on macOS and Windows, calibrated wall test with the ILDA pattern, live hardware show rehearsal, and verified USB disconnect/recovery under load.
+
+---
+
+## 4. Release 1.5: Precision Burn Studio, DJ Audio-Reactive & DMX/MIDI
+
+**Goal:** Expand from live cue playback into a studio vector/raster engraver and a club/DJ performance instrument.
+
+### Deliverables
+- **Burn / Engraving Studio:**
+  - Material recipe library (wood, leather, dark acrylic, anodized aluminum) with tested linear speed, pass count, cooldown, laser-on/off timing, and diode mode (445 nm Blue kerf vs. Full RGB).
+  - Raster and hatch-fill engraving planner (beyond pure SVG vector outlines).
+  - Job HUD with estimated duration, pass/cooldown timers, and safe pause/resume (mandatory low-power re-frame before resuming).
+- **DJ Audio-Reactive Engine:**
+  - Low-latency audio input (mic / loopback / virtual audio cable) with BPM detection, sub-bass triggers, and frequency-band modulation mapped to safe 25 kpps geometric scenes.
+  - Tap-tempo, Ableton Link, and MIDI clock sync for tight 140 BPM set locking.
+- **Pro Lighting & DJ Control Protocols:**
+  - **Art-Net / sACN DMX fixture mode** (compact 16-channel profile: Safety/Enable, Cue Select, Dimmer within ceiling, Scale/Pos, Rotation, Color, Speed) for Eos, GrandMA, Onyx, and SoundSwitch.
+  - Native MIDI learn for Launchpad, APC, and DJ controllers.
+- **Soft-Dim Safety Layer:**
+  - **Beam Attenuation Zones** (attenuate power in sensitive regions such as cameras or stage props, while preserving hard keep-out masks for eyes and reflective surfaces).
+
+### Exit Gate
+Physical burn calibration test (external focusing lens, OD4+ eyewear for 445/520/635 nm, fume extraction, controlled enclosure) plus a sustained 30-minute audio-reactive and Art-Net stress test at 25 kpps with zero buffer underruns.
+
+---
+
+## 5. Release 2.0: Multi-Unit, Network DACs & Touring Production Rig
+
+**Goal:** Scale from a single USB LaserCube to synchronized multi-projector theatrical and touring setups.
+
+### Deliverables
+- **Multi-DAC Hardware Abstraction:**
+  - Simultaneous control of multiple projectors: additional USB LaserCubes, WiFiCube MK2 (UDP), and ILDA network DACs (EtherDream, Helios, ShowNET).
+  - Unified global E-stop and blackout plane across all connected DACs.
+- **Multi-Zone Stage Canvas & Timeline Sequencer:**
+  - Unified 2D/3D stage preview with per-projector scan zones, audience-scanning hard lockouts, and cross-projector cue routing.
+  - Timecode-synced (LTC / MTC / OSC) cue stacks with fade/crossfade transitions, effect layers, and live busking pages.
+- **Integrated Remote Monitoring:**
+  - Optional live webcam / MJPEG / WebRTC monitor tile inside the operator console to verify beam alignment and blanking remotely alongside telemetry.
+
+### Exit Gate
+Multi-unit synchronized show rehearsal plus fault-isolation verification proving that one dropped DAC never stalls or unblanks another.
+
+---
+
+## 6. Non-Negotiable Product Pillars (Every Release)
+
+1. **Immutable Safety Core:** `SET_OUTPUT(0)` + `0x81` read-back on connect and disarm, never auto-rearm (USB auto-reconnect always returns DISARMED), physical keys and E-stop supremacy, master dimmer as a hard cap on every channel, watchdog fail-safe, and strict localhost-only enforcement whenever `--allow-usb` is active.
+2. **Evidence-Gated Shipping:** Every release is gated by automated unit/integration/browser tests, simulator fault-injection, and versioned hardware verification logs.
+3. **Booth-Ready UX:** Strictly viewport-locked (`100dvh`, zero page scroll), readable from 6 to 10 feet away, unmistakable color and audio state feedback, and zero buried safety controls.
+<!-- ROADMAP:END -->
+</script>
+
+<script>
+(() => {
+  "use strict";
+  const $ = (s, r = document) => r.querySelector(s);
+  const KINDS = ["green", "blue", "red", "white"];
+  const STATUS_LABEL = { done: "Done", active: "Active", waiting: "Waiting", blocked: "Blocked", queued: "Queued", idle: "Idle", ref: "Rule" };
+
+  /* ── Markdown → model ─────────────────────────────────────────────── */
+  const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const inline = s => esc(s)
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[^*])\*([^*\s][^*]*?)\*(?!\*)/g, "$1<em>$2</em>");
+
+  function splitLead(text) {
+    const m = text.match(/^\*\*(.+?)\*\*\s*(.*)$/s);
+    if (!m) return { lead: "", rest: text };
+    return { lead: m[1].replace(/:$/, ""), rest: m[2].replace(/^:\s*/, "") };
+  }
+
+  function blocks(body) {
+    const subs = [{ title: null, paras: [], items: [] }];
+    let cur = subs[0], para = [], stack = [], last = null;
+    const flush = () => { if (para.length) { cur.paras.push(para.join(" ")); para = []; } };
+    for (const raw of body.split("\n")) {
+      const line = raw.replace(/\s+$/, "");
+      if (!line.trim() || /^-{3,}$/.test(line.trim())) { flush(); last = null; continue; }
+      const h = line.match(/^###\s+(.*)$/);
+      if (h) { flush(); cur = { title: h[1].trim(), paras: [], items: [] }; subs.push(cur); stack = []; last = null; continue; }
+      const b = line.match(/^(\s*)(?:[-*]|\d+\.)\s+(.*)$/);
+      if (b) {
+        flush();
+        const depth = Math.floor(b[1].length / 2);
+        const node = { text: b[2], kids: [] };
+        while (stack.length > depth) stack.pop();
+        (stack.length ? stack[stack.length - 1].kids : cur.items).push(node);
+        stack.push(node); last = node;
+        continue;
+      }
+      if (last && /^\s+/.test(line)) { last.text += " " + line.trim(); continue; }
+      stack = []; last = null; para.push(line.trim());
+    }
+    flush();
+    return subs.filter(s => s.title || s.paras.length || s.items.length);
+  }
+
+  function parse(md) {
+    md = md.replace(/\r/g, "");
+    const pick = re => (md.match(re) || [, ""])[1].trim();
+    const doc = {
+      updated: pick(/^Last updated:\s*(.+)$/m),
+      baseline: pick(/^Baseline commit:\s*(.+)$/m).replace(/`/g, ""),
+      hardware: pick(/^Hardware target[^:]*:\s*(.+)$/m),
+      vision: null, releases: [], pillars: []
+    };
+    const chunks = md.split(/^##\s+/m).slice(1);
+    for (const ch of chunks) {
+      const nl = ch.indexOf("\n");
+      const head = (nl < 0 ? ch : ch.slice(0, nl)).trim();
+      const body = nl < 0 ? "" : ch.slice(nl + 1);
+      const rel = head.match(/^\d+\.\s*Release\s+([\d.]+):\s*(.+?)(?:\s*\*\((.+?)\)\*)?\s*$/i);
+      if (rel) {
+        const subs = blocks(body);
+        const intro = subs.find(s => !s.title) || { paras: [] };
+        const goalP = intro.paras.find(p => /^\*\*Goal:?\*\*/i.test(p)) || "";
+        const gate = subs.find(s => /exit gate/i.test(s.title || ""));
+        doc.releases.push({
+          version: rel[1], name: rel[2].trim(), tag: rel[3] || "",
+          goal: goalP.replace(/^\*\*Goal:?\*\*:?\s*/i, ""),
+          groups: subs.filter(s => s.title && s !== gate && s.items.length),
+          gate: gate ? gate.paras.join(" ") : ""
+        });
+      } else if (/vision/i.test(head)) {
+        const subs = blocks(body);
+        doc.vision = { lead: (subs[0] && subs[0].paras[0]) || "", winsTitle: (subs.find(s => s.title) || {}).title || "", wins: (subs.find(s => s.title) || { items: [] }).items };
+      } else if (/pillar/i.test(head)) {
+        doc.pillars = blocks(body).flatMap(s => s.items);
+      }
+    }
+    // release state: the one tagged Active, the next is Queued, later ones Idle
+    let ai = doc.releases.findIndex(r => /active/i.test(r.tag));
+    doc.releases.forEach((r, i) => {
+      r.kind = KINDS[i] || "white";
+      r.state = ai < 0 ? "idle" : i < ai ? "done" : i === ai ? "active" : i === ai + 1 ? "queued" : "idle";
+      if (r.state === "active") r.groups.forEach(g => classifyGroup(g));
+    });
+    return doc;
+  }
+
+  // Item status inside the active release. Heuristic over the roadmap's own words.
+  function classify(text) {
+    if (/🔴|\bblocked\b/i.test(text)) return "blocked";
+    if (/🟢|\bpassed\b|\bdecided\b|\bshipped\b/i.test(text)) return "done";
+    if (/^\*\*[^*]*\brule\b/i.test(text)) return "ref";
+    if (/in progress|still open|pending|🟡/i.test(text)) return "active";
+    return "queued";
+  }
+  function classifyGroup(g) {
+    const shipped = /shipped|done|landed/i.test(g.title);
+    const walk = n => {
+      n.kids.forEach(walk);
+      if (shipped) { n.status = "done"; return; }
+      const own = classify(n.text);
+      if (n.kids.length && own === "queued") {
+        const ks = n.kids.map(k => k.status).filter(s => s !== "ref");
+        n.status = ks.length && ks.every(s => s === "done") ? "done" : ks.some(s => s === "done" || s === "active") ? "active" : "queued";
+      } else n.status = own;
+    };
+    g.items.forEach(walk);
+  }
+  function leaves(items, out = []) { items.forEach(n => n.kids.length ? leaves(n.kids, out) : out.push(n)); return out; }
+
+  /* ── Render ──────────────────────────────────────────────────────── */
+  let DOC = null, sel = 0;
+  const accent = k => `var(--d-${k})`;
+
+  function renderNodes() {
+    const box = $("#nodes");
+    box.innerHTML = DOC.releases.map((r, i) => `
+      <button class="node${r.state === "active" ? " is-active" : ""}" role="tab" data-k="${r.kind}" data-i="${i}" style="--i:${i}" aria-selected="${i === sel}" aria-controls="detail" id="node-${i}">
+        <span class="mk" aria-hidden="true">${r.kind === "white" ? "<i></i>" : ""}</span>
+        <span class="tx">
+          <span class="ver">${esc(r.version)}</span>
+          <span class="nm">${inline(r.name)}</span>
+          <span class="st stl"><span class="dot" data-s="${r.state}"></span>${STATUS_LABEL[r.state]}</span>
+        </span>
+      </button>`).join("");
+    box.querySelectorAll(".node").forEach(b => b.addEventListener("click", () => select(+b.dataset.i)));
+  }
+
+  function itemHTML(n, statused) {
+    const { lead, rest } = splitLead(n.text.replace(/🟢\s*/g, ""));
+    const marker = statused ? `<span class="dot" data-s="${n.status}" title="${STATUS_LABEL[n.status]}"></span>` : `<span class="tick" aria-hidden="true"></span>`;
+    const body = lead ? `<span class="lead">${inline(lead)}</span>${rest ? " " + inline(rest) : ""}` : inline(rest);
+    const kids = n.kids.length ? `<ul class="items">${n.kids.map(k => itemHTML(k, statused)).join("")}</ul>` : "";
+    return `<li class="it">${marker}<div><p>${body}</p>${kids}</div></li>`;
+  }
+
+  function renderDetail() {
+    const r = DOC.releases[sel], d = $("#detail");
+    const statused = r.state === "active";
+    d.style.setProperty("--accent", accent(r.kind));
+    let prog = "";
+    if (statused) {
+      const ls = leaves(r.groups.flatMap(g => g.items)).filter(n => n.status !== "ref");
+      const done = ls.filter(n => n.status === "done").length, tot = ls.length || 1;
+      const cells = Math.round(done / tot * 10);
+      const pc = cells >= 8 ? "var(--st-done)" : cells >= 6 ? "var(--st-active)" : cells >= 4 ? "var(--st-waiting)" : "var(--st-blocked)";
+      prog = `<div class="progress" style="--pc:${pc}"><div class="cells" role="img" aria-label="${done} of ${tot} items closed">${
+        Array.from({ length: 10 }, (_, j) => `<i class="${j < cells ? "f" : ""}" style="--j:${j}"></i>`).join("")
+      }</div><span><b>${done}/${tot}</b> items closed</span></div>`;
+    }
+    d.innerHTML = `
+      <header class="d-head">
+        <div class="kicker"><span class="rel">Release ${esc(r.version)}</span><span class="st"><span class="dot" data-s="${r.state}"></span>${STATUS_LABEL[r.state]}</span>${r.tag && r.tag.toLowerCase() !== STATUS_LABEL[r.state].toLowerCase() ? `<span class="tag">${inline(r.tag)}</span>` : ""}</div>
+        <h2 class="d-title">${inline(r.name)}</h2>
+        ${r.goal ? `<p class="goal"><b>Goal</b>${inline(r.goal)}</p>` : ""}
+        ${prog}
+      </header>
+      <div class="d-body scroll" tabindex="0" aria-label="Release ${esc(r.version)} items">
+        ${r.groups.map((g, i) => `<section class="grp" style="--i:${i}"><h3>${inline(g.title)} <span class="n">${g.items.length}</span></h3><ul class="items">${g.items.map(n => itemHTML(n, statused)).join("")}</ul></section>`).join("")}
+      </div>
+      ${r.gate ? `<footer class="gate"><span class="stamp">Exit gate</span><p>${inline(r.gate)}</p></footer>` : `<div></div>`}`;
+  }
+
+  function renderVision() {
+    const v = DOC.vision, el = $("#v-vision");
+    if (!v) { el.innerHTML = ""; return; }
+    const lead = inline(v.lead).replace(/<strong>/, "<strong>");
+    const ks = ["red", "green", "blue", "white"];
+    el.innerHTML = `
+      <div class="panel vis-lead">
+        <div><div class="eyebrow">Product vision &amp; positioning</div><h2>${lead}</h2></div>
+        <div style="display:grid;gap:14px">
+          <div class="diodes" aria-hidden="true"><i style="--w:2;--c:var(--d-red)"></i><i style="--w:3;--c:var(--d-green)"></i><i style="--w:7;--c:var(--d-blue)"></i></div>
+          <div class="hw">${DOC.hardware.split(/\s*\(\s*|\s*\)\s*|,\s*/).filter(Boolean).map(s => `<span>${inline(s)}</span>`).join("")}</div>
+        </div>
+      </div>
+      <div class="wins" aria-label="${esc(v.winsTitle.replace(/`/g, ""))}">
+        ${v.wins.map((n, i) => { const { lead, rest } = splitLead(n.text); return `
+          <div class="panel win" data-n="${String(i + 1).padStart(2, "0")}" style="--i:${i};--c:var(--d-${ks[i % 4]})"><span class="no">${String(i + 1).padStart(2, "0")} · Wins over LaserOS</span><h3>${inline(lead)}</h3><p class="scroll">${inline(rest)}</p></div>`; }).join("")}
+      </div>`;
+  }
+
+  function renderPillars() {
+    const ks = ["red", "green", "blue"];
+    $("#v-pillars").innerHTML = DOC.pillars.map((n, i) => { const { lead, rest } = splitLead(n.text); return `
+      <div class="panel pillar" style="--i:${i};--c:var(--d-${ks[i % 3]})"><span class="big" aria-hidden="true">${i + 1}</span>
+        <div><div class="eyebrow">Every release</div><h3>${inline(lead)}</h3><p class="scroll">${inline(rest)}</p></div></div>`; }).join("");
+  }
+
+  /* ── Beam path ───────────────────────────────────────────────────── */
+  let segs = [], spotT = 0, rafId = 0;
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)");
+
+  function drawBeam() {
+    const svg = $("#beam"), track = $("#track");
+    if (getComputedStyle(svg).display === "none") return;
+    const tb = track.getBoundingClientRect();
+    svg.setAttribute("viewBox", `0 0 ${tb.width} ${tb.height}`);
+    const pts = [...document.querySelectorAll("#nodes .mk")].map(m => {
+      const b = m.getBoundingClientRect();
+      return [b.left - tb.left + b.width / 2, b.top - tb.top + b.height / 2];
+    });
+    if (!pts.length) return;
+    const lab = $(".track-label"), lb = lab.getBoundingClientRect();
+    const start = [pts[0][0], getComputedStyle(lab).display === "none" ? 0 : lb.bottom - tb.top + 4];
+    const all = [start, ...pts];
+    segs = [];
+    for (let i = 1; i < all.length; i++) {
+      const [x0, y0] = all[i - 1], [x1, y1] = all[i], dy = (y1 - y0) * .55;
+      segs.push(`C ${x0} ${y0 + dy} ${x1} ${y1 - dy} ${x1} ${y1}`);
+    }
+    $("#p-blank").setAttribute("d", `M ${start[0]} ${start[1]} ${segs.join(" ")}`);
+    const grad = $("#beamGrad"); grad.setAttribute("y2", tb.height);
+    setLit(false);
+  }
+
+  function setLit(animate = true) {
+    if (!segs.length) return;
+    const lit = $("#p-lit"), blank = $("#p-blank");
+    const d0 = blank.getAttribute("d").split(" C ")[0];
+    const d = `${d0} ${segs.slice(0, sel + 1).join(" ")}`;
+    lit.setAttribute("d", d);
+    const L = lit.getTotalLength();
+    lit.style.transition = "none";
+    lit.style.strokeDasharray = `${L} ${L}`;
+    if (animate) { lit.style.strokeDashoffset = L; lit.getBoundingClientRect(); lit.style.transition = ""; }
+    lit.style.strokeDashoffset = 0;
+    document.documentElement.style.setProperty("--beam", accent(DOC.releases[sel].kind));
+    $("#track").style.setProperty("--beam", accent(DOC.releases[sel].kind));
+    spotT = 0;
+  }
+
+  function tick() {
+    const lit = $("#p-lit"), spot = $("#spot");
+    if (lit.getAttribute("d")) {
+      const L = lit.getTotalLength();
+      spotT = (spotT + Math.max(1.4, L / 240)) % (L + 120);
+      const p = lit.getPointAtLength(Math.min(spotT, L));
+      spot.setAttribute("cx", p.x); spot.setAttribute("cy", p.y);
+      spot.style.opacity = spotT > L ? 0 : 1;
+    }
+    rafId = requestAnimationFrame(tick);
+  }
+
+  /* ── Interaction ─────────────────────────────────────────────────── */
+  function select(i, focus) {
+    if (!DOC || i < 0 || i >= DOC.releases.length) return;
+    sel = i;
+    document.querySelectorAll("#nodes .node").forEach((b, j) => b.setAttribute("aria-selected", j === sel));
+    if (focus) $("#node-" + i).focus();
+    renderDetail(); setLit(true);
+    try { history.replaceState(null, "", "#v" + DOC.releases[i].version); } catch (e) {}
+  }
+
+  function showView(v) {
+    document.querySelectorAll(".tab").forEach(t => t.setAttribute("aria-selected", t.dataset.view === v));
+    document.querySelectorAll(".view").forEach(s => s.classList.toggle("on", s.dataset.view === v));
+    if (v === "releases") requestAnimationFrame(drawBeam);
+  }
+  document.querySelectorAll(".tab").forEach(t => t.addEventListener("click", () => showView(t.dataset.view)));
+
+  document.addEventListener("keydown", e => {
+    if (e.target.closest && e.target.closest("input,textarea")) return;
+    if (/^[1-9]$/.test(e.key)) { select(+e.key - 1, false); showView("releases"); }
+    else if (["ArrowDown", "ArrowRight"].includes(e.key) && e.target.closest && e.target.closest("#nodes")) { e.preventDefault(); select(Math.min(sel + 1, DOC.releases.length - 1), true); }
+    else if (["ArrowUp", "ArrowLeft"].includes(e.key) && e.target.closest && e.target.closest("#nodes")) { e.preventDefault(); select(Math.max(sel - 1, 0), true); }
+    else if (e.key === "t" && !e.metaKey && !e.ctrlKey) toggleTheme();
+  });
+
+  function toggleTheme() {
+    const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    document.documentElement.dataset.theme = next;
+    $("#theme").setAttribute("aria-pressed", next === "dark");
+    try { localStorage.setItem("lcc-roadmap-theme", next); } catch (e) {}
+  }
+  $("#theme").addEventListener("click", toggleTheme);
+  $("#theme").setAttribute("aria-pressed", document.documentElement.dataset.theme === "dark");
+
+  let rz; addEventListener("resize", () => { cancelAnimationFrame(rz); rz = requestAnimationFrame(drawBeam); });
+
+  /* ── Boot: live ROADMAP.md when reachable, else embedded snapshot ── */
+  function boot(md, live) {
+    DOC = parse(md);
+    if (!DOC.releases.length) throw new Error("no releases found");
+    $("#m-updated").textContent = DOC.updated || "unknown";
+    $("#m-base").textContent = DOC.baseline || "unknown";
+    const src = $("#m-src"); src.textContent = live ? "ROADMAP.md · live" : "Snapshot"; src.className = live ? "src-live" : "";
+    const fromHash = DOC.releases.findIndex(r => location.hash === "#v" + r.version);
+    sel = fromHash >= 0 ? fromHash : Math.max(0, DOC.releases.findIndex(r => r.state === "active"));
+    renderNodes(); renderDetail(); renderVision(); renderPillars();
+    requestAnimationFrame(() => { drawBeam(); setLit(true); });
+    if (!reduce.matches && !rafId) rafId = requestAnimationFrame(tick);
+    document.fonts && document.fonts.ready.then(drawBeam);
+  }
+  const embedded = $("#roadmap-src").textContent.replace(/<!-- ROADMAP:(BEGIN|END) -->/g, "").trim();
+  const fallback = () => {
+    try { if (!embedded) throw new Error("empty snapshot"); boot(embedded, false); }
+    catch (err) { $("#stage").innerHTML = `<p class="err">Could not read ROADMAP.md (${esc(String(err.message || err))}). Run <code>python3 -I tools/roadmap/embed.py</code> to refresh the snapshot.</p>`; }
+  };
+  if (location.protocol === "file:") fallback();
+  else fetch("../../ROADMAP.md", { cache: "no-store" })
+    .then(r => r.ok ? r.text() : Promise.reject(new Error(r.status)))
+    .then(md => { if (!/^##\s+\d+\.\s*Release/m.test(md)) throw new Error("not a roadmap"); boot(md, true); })
+    .catch(fallback);
+})();
+</script>
+</body>
+</html>

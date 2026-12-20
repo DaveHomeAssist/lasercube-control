@@ -3,6 +3,7 @@
 Last updated: 2026-12-17
 Baseline commit: `f74fb2e` (`main`)
 Hardware target (v1): Wicked Lasers / X-Laser LaserCube 1.2W (Gen 1 USB, Firmware `3.7`, ~25 kpps)
+Visual view: [`docs/roadmap/index.html`](docs/roadmap/index.html) (reads this file; refresh its offline snapshot with `python3 -I tools/roadmap/embed.py`)
 
 ---
 
