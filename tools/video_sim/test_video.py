@@ -320,6 +320,44 @@ class TestVideo(unittest.TestCase):
         self.assertIn("invalid filter",str(e.decode_error(p)))
         self.assertEqual(len(p.errors),4096)
 
+    def test_microsecond_keyframe_boundary(self):
+        with tempfile.TemporaryDirectory() as name:
+            path = Path(name)/"boundary.mp4"
+            fixture(path,"testsrc2=duration=5:size=160x90:rate=10",["-g","20"])
+            n = 320*180*3
+            linear = e.decoder(self.s,path,e.DEFAULT,0,10,42).stdout.read(42*n)
+            self.assertEqual(len(linear),42*n)
+            self.assertNotEqual(linear[39*n:40*n],linear[40*n:41*n])
+            for start in (3999900,3999990,3999999,4000000,4000001):
+                i = start//100000
+                p = e.decoder(self.s,path,e.DEFAULT,start,10,2)
+                self.assertEqual(p.stdout.read(2*n)==linear[i*n:(i+2)*n],True,start)
+
+    def test_shadow_specks(self):
+        for level in (1,5,12):
+            c = e.Converter(self.s,e.DEFAULT)
+            for side in (2,3):
+                body = bytearray([level])*c.length
+                for y in range(50,50+side):
+                    i = (320*y+50)*3
+                    body[i:i+3*side] = bytes([255])*3*side
+                frame = c.frame(body)
+                self.assertEqual(frame["specks"],int(side==2))
+                self.assertEqual(any(p[-1] for p in frame["points"]),side==3)
+
+    def test_uneven_downsample(self):
+        row = b"".join(bytes((x%251,x%239,x%233,x%256)) for x in range(1366))
+        buf = ctypes.create_string_buffer((row+bytes(8))*768)
+        f = Frame(w=1366,h=768,stride=len(row)+8,kind=1,data=ctypes.addressof(buf))
+        for fmt in (b"BGRA",b"BGRX"):
+            f.fourcc = int.from_bytes(fmt,"little")
+            expected = bytearray()
+            for x in range(640):
+                i = 4*(x*1366//640)
+                b,g,r,a = row[i:i+4]
+                expected.extend(v*a//255 if fmt==b"BGRA" else v for v in (r,g,b))
+            self.assertTrue(pixels(f,640)==expected*360)
+
     def test_late_seek_matches_linear(self):
         with tempfile.TemporaryDirectory() as name:
             path = Path(name)/"late.mp4"

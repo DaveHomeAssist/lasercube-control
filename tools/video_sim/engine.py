@@ -166,15 +166,17 @@ def size(recipe):
 def decoder(s, path, recipe, start, rate, count):
     w, h = size(recipe)
     # Round incoming transition timestamps UP to the first affected sample.
-    # Input seek rebases PTS relative to the trim. Preserve negative preroll
+    # Keep the source timeline through seek. Subtract trim only in AVTB
     # so fps can choose the last frame at or before a non-grid start.
-    seek = ["-ss", f"{start//1000000}.{start%1000000:06}", "-noaccurate_seek"] if start else []
-    filters = (f"settb=AVTB,fps={rate}:start_time=0:round=up,"
+    # Seek strictly earlier on a whole second so demuxer rounding cannot
+    # skip the predecessor immediately before a keyframe.
+    seek = ["-ss", str((start-1)//1000000), "-noaccurate_seek"] if start else []
+    filters = (f"settb=AVTB,setpts=PTS-{start},fps={rate}:start_time=0:round=up,"
                f"scale=w='min({w},max(1,round({h}*dar)))':"
                f"h='min({h},max(1,round({w}/dar)))',setsar=1,"
                f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,format=rgb24")
     return s.spawn(["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-threads", "2",
-                    "-max_pixels", "2073600", *INPUT, *seek, "-codec:v", "h264", "-i", str(path),
+                    "-max_pixels", "2073600", *INPUT, "-copyts", "-start_at_zero", *seek, "-codec:v", "h264", "-i", str(path),
                     "-map", "0:v:0", "-an", "-sn", "-dn", "-filter_threads", "1",
                     "-vf", filters, "-frames:v", str(count), "-f", "rawvideo", "pipe:1"], diagnostics=True)
 

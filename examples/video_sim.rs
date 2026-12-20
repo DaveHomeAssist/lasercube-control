@@ -211,7 +211,14 @@ impl Trace {
             .collect();
         let n = gray.len();
         // Reject isolated source specks before blur can inflate their edge walks.
-        let mut seen = vec![false; n];
+        // Ignore near-black bridges for connectivity only. Keep shadow values
+        // in the image and use peak RGB so saturated blue stays connected.
+        let mut seen: Vec<_> = rgb
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|c| c.iter().all(|&v| v <= 12))
+            .collect();
         let mut component = Vec::new();
         let mut specks = 0;
         for seed in 0..n {

@@ -53,3 +53,9 @@ cargo test --offline --locked -j 2 --test burn_stall_guard
 The display check creates a withdrawn Tk window. The POSIX benchmark runs 100 complete conversions then 30 minutes of paced worker round trips. It samples the host's peak resident memory, not the receiver or Rust process. Use --bakes 1 --seconds 10 for a smoke check. The simulator never starts the normal Laser Live server.
 
 See [implementation decisions and remaining gates](../../docs/specs/video-to-laser-v1.md#8-implementation-record) and [test evidence](../../docs/verification/video-sim-v1.md).
+
+### Sampling and cleanup tradeoffs
+
+- File trims use the source timeline normalized to zero. Seek to the previous whole second with keyframe preroll, then subtract the exact trim in FFmpeg's microsecond time base before rounding transitions up to the output grid. This avoids a seek rounded forward onto the next keyframe. It can decode an extra second plus GOP preroll. Sub-microsecond distinctions are lost.
+- Uneven receiver widths reuse an integer index map across rows through Python's operator.itemgetter. This trades temporary channel slices and tuples for fewer Python operations per pixel. Sampling still floors the source coordinate, skips stride padding and composites straight alpha over black with integer truncation. Thin lines can alias. A buffer benchmark cannot establish a full preview deadline.
+- Before blur, pixels with all RGB channels at or below 12 (about 5% of code range) cannot join bright components. Their image values remain intact. This keeps dark backgrounds from connecting noise while protecting saturated colours. Eight-connected components smaller than six qualifying pixels are suppressed. Tiny intentional highlights and fine ends linked only by shadows can disappear. Brighter backgrounds can still connect specks. This is a dark-background heuristic.

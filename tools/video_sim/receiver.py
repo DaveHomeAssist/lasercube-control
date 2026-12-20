@@ -88,13 +88,16 @@ def pixels(f, width):
     x0, y0 = (width-w)//2, (height-h)//2
     result = bytearray(width*height*3)
     step = 4*(f.w//w) if f.w % w == 0 else None
-    xs = range(0,4*f.w,step) if step else [4*(x*f.w//w) for x in range(w)]
+    from operator import itemgetter
+    gather = itemgetter(*(x*f.w//w for x in range(w))) if not step and w > 1 else None
     pairs = bytearray(2*w)
     for y in range(h):
         row = c.string_at(f.data+(y*f.h//h)*f.stride, f.w*4)
         offset = ((y+y0)*width+x0)*3
         def channel(k):
-            return row[k::step] if step else bytes(row[x+k] for x in xs)
+            if step:
+                return row[k::step]
+            return bytes(gather(row[k::4])) if gather else row[k:k+1]
         alpha = channel(3) if fmt == b"BGRA" else None
         if alpha:
             pairs[1::2] = alpha
