@@ -1403,7 +1403,7 @@ impl<'a> Ctx<'a> {
                 if nums.len() % 2 == 1 {
                     self.warn.add(format!("<{name}> points has an odd number of values; last one dropped"));
                 }
-                let pts: Vec<P> = nums.chunks_exact(2).map(|c| P(c[0], c[1])).collect();
+                let pts: Vec<P> = nums.as_chunks::<2>().0.iter().map(|&[x, y]| P(x, y)).collect();
                 poly(&pts, name == "polygon")
             }
             "rect" => {
