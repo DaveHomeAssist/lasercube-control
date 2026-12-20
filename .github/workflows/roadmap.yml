@@ -1,0 +1,25 @@
+name: Roadmap
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'ROADMAP.md'
+      - 'docs/roadmap/**'
+      - 'tools/roadmap/**'
+      - '.github/workflows/roadmap.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  roadmap:
+    name: Validate and render check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Roadmap evals
+        run: python3 -I tools/roadmap/evals/run_evals.py
+      - name: Validate ROADMAP.md and check roadmap.json / index.html are current
+        run: python3 -I tools/roadmap/scripts/embed.py --check

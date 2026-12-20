@@ -1,0 +1,22 @@
+/* dark: tokens only. The plain layout at night by default; still has a
+   light palette because every page ships both (WEB-1). */
+:root {
+  --font-display: system-ui, -apple-system, "Segoe UI", "Noto Sans", sans-serif;
+  --font-body: system-ui, -apple-system, "Segoe UI", "Noto Sans", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --display-weight: 700; --display-tracking: -0.01em; --radius: 12px;
+  --accent-count: 4; --bg-pattern: none;
+  --default-theme: dark;
+}
+:root, :root[data-theme="dark"] {
+  --bg: #0d0f12; --ink: #eceef1; --ink-2: #c9cdd3; --muted: #9ba2ac;
+  --line: #22262c; --line-2: #363c45; --panel: #15181d; --panel-solid: #15181d; --code-bg: #1f242b;
+  --accent-1: #ffb347; --accent-2: #6fc3ff; --accent-3: #ff7a9c; --accent-4: #b5f07a;
+  --focus: #6fc3ff; --glow: .5; color-scheme: dark;
+}
+:root[data-theme="light"] {
+  --bg: #f6f7f9; --ink: #121417; --ink-2: #363b43; --muted: #59606a;
+  --line: #e0e3e7; --line-2: #c4c9d0; --panel: #ffffff; --panel-solid: #ffffff; --code-bg: #eceff3;
+  --accent-1: #a35a00; --accent-2: #0b63a8; --accent-3: #b3204a; --accent-4: #3e7a0c;
+  --focus: #0b63a8; --glow: 0; color-scheme: light;
+}

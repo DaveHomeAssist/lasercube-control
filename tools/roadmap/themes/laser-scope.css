@@ -1,0 +1,37 @@
+/* laser-scope: tokens only. A vector scope. Accents are the LaserCube's
+   diodes (520 nm green, 445 nm blue, 635 nm red, combined white) and the
+   background is a 10 x 8 graticule. System fonts only: no network. */
+:root {
+  --font-display: "Bahnschrift", "DIN Alternate", "DIN Condensed", "Avenir Next Condensed", "Roboto Condensed", "Arial Narrow", sans-serif;
+  --font-body: "Avenir Next", "Segoe UI Variable Text", "Segoe UI", "Helvetica Neue", "Noto Sans", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  --display-weight: 700;
+  --display-tracking: -0.01em;
+  --radius: 14px;
+  --accent-count: 4;
+}
+:root, :root[data-theme="light"] {
+  --bg: #efeadf; --ink: #17191d; --ink-2: #3a3f47; --muted: #575c64;
+  --line: rgba(23,25,29,.14); --line-2: rgba(23,25,29,.28);
+  --panel: rgba(251,249,243,.86); --panel-solid: #fbf9f3; --code-bg: rgba(23,25,29,.07);
+  --accent-1: #077a42; --accent-2: #2335d0; --accent-3: #b80f26; --accent-4: #17191d;
+  --focus: #2335d0; --glow: 0;
+  --grid-minor: rgba(34,70,140,.07); --grid-major: rgba(34,70,140,.14);
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --bg: #05070a; --ink: #e3ebe6; --ink-2: #bcc8c2; --muted: #93a09a;
+  --line: rgba(170,255,205,.11); --line-2: rgba(170,255,205,.24);
+  --panel: rgba(10,14,18,.78); --panel-solid: #0b0f13; --code-bg: rgba(170,255,205,.08);
+  --accent-1: #3dff86; --accent-2: #7d93ff; --accent-3: #ff4d66; --accent-4: #f2f5ff;
+  --focus: #3dff86; --glow: 1;
+  --grid-minor: rgba(57,255,122,.045); --grid-major: rgba(57,255,122,.09);
+  color-scheme: dark;
+}
+:root {
+  --bg-pattern:
+    linear-gradient(var(--grid-major) 1px, transparent 1px) 0 0 / 10% 12.5%,
+    linear-gradient(90deg, var(--grid-major) 1px, transparent 1px) 0 0 / 10% 12.5%,
+    linear-gradient(var(--grid-minor) 1px, transparent 1px) 0 0 / 2% 2.5%,
+    linear-gradient(90deg, var(--grid-minor) 1px, transparent 1px) 0 0 / 2% 2.5%;
+}

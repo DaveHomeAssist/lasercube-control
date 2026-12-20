@@ -1,327 +1,214 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="light">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>lasercube-control · Roadmap</title>
-<meta name="description" content="Release roadmap for lasercube-control, rendered from ROADMAP.md.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Tektur:wght@500;700;800&family=Instrument+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<title>Product Roadmap: lasercube-control</title>
+<meta name="description" content="Build a safety-first, cross-platform Class 4 laser show and engraving controller that starts with the LaserCube 1.2W (Gen 1 USB) and scales cleanly to multi-projector live production rigs.">
+<meta name="generator" content="roadmap-builder render.py">
 <script>
-  /* Theme before first paint: saved choice, else light (WEB-1). */
-  try { var t = localStorage.getItem("lcc-roadmap-theme"); if (t === "dark" || t === "light") document.documentElement.dataset.theme = t; } catch (e) {}
+  /* Saved theme before first paint; otherwise the theme file's default (WEB-1). */
+  try { var t = localStorage.getItem("roadmap-theme"); if (t === "dark" || t === "light") document.documentElement.dataset.theme = t; } catch (e) {}
 </script>
-<style>
-/* ── Tokens ─────────────────────────────────────────────────────────────
-   Concept: a vector scope. Each release is a scan point on one beam path;
-   the beam is lit up to the release you are reading, and the rest of the
-   path is drawn as blanked travel. Release accents are the cube's diodes:
-   0.9 green 520 nm, 1.0 blue 445 nm, 1.5 red 635 nm, 2.0 all three. */
+<style id="theme-tokens">
+/* laser-scope: tokens only. A vector scope. Accents are the LaserCube's
+   diodes (520 nm green, 445 nm blue, 635 nm red, combined white) and the
+   background is a 10 x 8 graticule. System fonts only: no network. */
 :root {
-  --f-display: "Tektur", "Bahnschrift", "DIN Alternate", sans-serif;
-  --f-body: "Instrument Sans", "Avenir Next", "Segoe UI Variable", sans-serif;
-  --f-mono: "IBM Plex Mono", ui-monospace, "SF Mono", monospace;
-  --ease: cubic-bezier(.2,.8,.2,1);
-  --top-h: 60px;
-  --rail-h: 0px;
-  --r: 14px;
-
-  /* state circles (Dave's status vocabulary) */
-  --st-done: #16a34a; --st-active: #d4a106; --st-waiting: #ea7317; --st-blocked: #dc2626;
-  --st-queued: #2563eb; --st-idle: #c8c8ce; --st-ref: transparent;
+  --font-display: "Bahnschrift", "DIN Alternate", "DIN Condensed", "Avenir Next Condensed", "Roboto Condensed", "Arial Narrow", sans-serif;
+  --font-body: "Avenir Next", "Segoe UI Variable Text", "Segoe UI", "Helvetica Neue", "Noto Sans", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  --display-weight: 700;
+  --display-tracking: -0.01em;
+  --radius: 14px;
+  --accent-count: 4;
 }
-html[data-theme="light"] {
-  --bg: #efeadf;
-  --bg-2: #e6e0d2;
-  --ink: #17191d;
-  --ink-2: #3e434b;
-  --muted: #727780;
-  --line: rgba(23,25,29,.13);
-  --line-2: rgba(23,25,29,.24);
-  --panel: rgba(251,249,243,.82);
-  --panel-solid: #fbf9f3;
-  --grid: rgba(34,70,140,.075);
-  --grid-major: rgba(34,70,140,.14);
-  --d-green: #08884a; --d-blue: #2335d0; --d-red: #c9112a; --d-white: #17191d;
-  --glow: 0;
-  --code-bg: rgba(23,25,29,.06);
-  --st-idle: #b5b5bd;
+:root, :root[data-theme="light"] {
+  --bg: #efeadf; --ink: #17191d; --ink-2: #3a3f47; --muted: #575c64;
+  --line: rgba(23,25,29,.14); --line-2: rgba(23,25,29,.28);
+  --panel: rgba(251,249,243,.86); --panel-solid: #fbf9f3; --code-bg: rgba(23,25,29,.07);
+  --accent-1: #077a42; --accent-2: #2335d0; --accent-3: #b80f26; --accent-4: #17191d;
+  --focus: #2335d0; --glow: 0;
+  --grid-minor: rgba(34,70,140,.07); --grid-major: rgba(34,70,140,.14);
   color-scheme: light;
 }
-html[data-theme="dark"] {
-  --bg: #05070a;
-  --bg-2: #0a0e12;
-  --ink: #e3ebe6;
-  --ink-2: #b8c4be;
-  --muted: #74817b;
-  --line: rgba(170,255,205,.10);
-  --line-2: rgba(170,255,205,.22);
-  --panel: rgba(10,14,18,.72);
-  --panel-solid: #0b0f13;
-  --grid: rgba(57,255,122,.045);
-  --grid-major: rgba(57,255,122,.09);
-  --d-green: #3dff86; --d-blue: #5b78ff; --d-red: #ff3150; --d-white: #f2f5ff;
-  --glow: 1;
-  --code-bg: rgba(170,255,205,.07);
-  --st-done: #22c55e; --st-active: #facc15; --st-queued: #3b82f6; --st-idle: #d4d4d8;
+:root[data-theme="dark"] {
+  --bg: #05070a; --ink: #e3ebe6; --ink-2: #bcc8c2; --muted: #93a09a;
+  --line: rgba(170,255,205,.11); --line-2: rgba(170,255,205,.24);
+  --panel: rgba(10,14,18,.78); --panel-solid: #0b0f13; --code-bg: rgba(170,255,205,.08);
+  --accent-1: #3dff86; --accent-2: #7d93ff; --accent-3: #ff4d66; --accent-4: #f2f5ff;
+  --focus: #3dff86; --glow: 1;
+  --grid-minor: rgba(57,255,122,.045); --grid-major: rgba(57,255,122,.09);
   color-scheme: dark;
 }
-
-/* ── Shell: viewport locked (WEB-2) ────────────────────────────────── */
-* { box-sizing: border-box; }
-html, body { height: 100%; margin: 0; overflow: hidden; }
-body {
-  height: 100dvh;
-  background: var(--bg);
-  color: var(--ink);
-  font: 400 15px/1.5 var(--f-body);
-  -webkit-font-smoothing: antialiased;
-  transition: background-color .35s var(--ease), color .35s var(--ease);
-}
-/* scope graticule: 10 x 8 major divisions with minor ticks */
-body::before {
-  content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 0;
-  background:
+:root {
+  --bg-pattern:
     linear-gradient(var(--grid-major) 1px, transparent 1px) 0 0 / 10% 12.5%,
     linear-gradient(90deg, var(--grid-major) 1px, transparent 1px) 0 0 / 10% 12.5%,
-    linear-gradient(var(--grid) 1px, transparent 1px) 0 0 / 2% 2.5%,
-    linear-gradient(90deg, var(--grid) 1px, transparent 1px) 0 0 / 2% 2.5%;
-  mask-image: radial-gradient(ellipse 85% 80% at 50% 45%, #000 40%, transparent 100%);
+    linear-gradient(var(--grid-minor) 1px, transparent 1px) 0 0 / 2% 2.5%,
+    linear-gradient(90deg, var(--grid-minor) 1px, transparent 1px) 0 0 / 2% 2.5%;
 }
-/* grain + vignette */
-body::after {
-  content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 0; opacity: .35;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 .18 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+</style>
+<style id="core-layout">
+/* ── roadmap-builder core layout. Reads only theme tokens. ───────────────
+   Viewport locked (WEB-2): html/body never scroll; long panels scroll
+   inside themselves. Beam path, release tabs, detail panel, gate footer. */
+* { box-sizing: border-box; min-width: 0; }
+html, body { height: 100%; margin: 0; overflow: hidden; }
+body {
+  height: 100dvh; background: var(--bg); color: var(--ink);
+  font: 400 15px/1.5 var(--font-body); -webkit-font-smoothing: antialiased;
 }
-html[data-theme="dark"] body::after { opacity: .55; }
+body::before { content: ""; position: fixed; inset: 0; pointer-events: none; background: var(--bg-pattern);
+  mask-image: radial-gradient(ellipse 85% 80% at 50% 45%, #000 40%, transparent 100%); }
+a { color: inherit; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 2px; }
+a:hover { text-decoration-color: currentColor; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 6px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+code { font: 500 .86em/1 var(--font-mono); background: var(--code-bg); padding: 2px 4px; border-radius: 4px; overflow-wrap: anywhere; }
+a code { text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); }
 
 .shell {
-  position: relative; z-index: 1;
-  height: 100dvh; overflow: hidden;
-  display: grid;
-  grid-template-rows: var(--top-h) minmax(0, 1fr) var(--rail-h);
+  position: relative; height: 100dvh; overflow: hidden; display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: 60px minmax(0, 1fr);
+  grid-template-areas: "brand nav meta" "main main main";
+  column-gap: 22px;
 }
+.shell::before { content: ""; grid-row: 1; grid-column: 1 / -1; border-bottom: 1px solid var(--line);
+  background: linear-gradient(to bottom, var(--bg) 35%, transparent); }
+.top { display: contents; }
+.brand { grid-area: brand; display: flex; align-items: center; gap: 12px; padding-left: 22px; }
+.mark { width: 28px; height: 28px; flex: none; border: 1.5px solid var(--ink); border-radius: 6px; display: grid; place-items: center; }
+.mark::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent-1);
+  box-shadow: 0 0 calc(var(--glow) * 12px) var(--accent-1); animation: pulse 2.4s ease-in-out infinite; }
+@keyframes pulse { 50% { transform: scale(.7); opacity: .7; } }
+.brand > div { min-width: 0; overflow: hidden; }
+.brand b { display: block; overflow: hidden; text-overflow: ellipsis; font: var(--display-weight) 16px/1.1 var(--font-display); letter-spacing: var(--display-tracking); white-space: nowrap; }
+.brand small { display: block; font: 500 12px/1.3 var(--font-mono); color: var(--muted); white-space: nowrap; }
 
-/* ── Top bar ──────────────────────────────────────────────────────── */
-.top {
-  display: flex; align-items: center; gap: 22px;
-  padding: 0 22px;
-  border-bottom: 1px solid var(--line);
-  background: linear-gradient(to bottom, var(--bg) 30%, transparent);
-  min-width: 0;
-}
-.brand { display: flex; align-items: center; gap: 12px; min-width: 0; flex: none; }
-.cube {
-  width: 30px; height: 30px; flex: none; position: relative;
-  border: 1.5px solid var(--ink); border-radius: 6px;
-  display: grid; place-items: center;
-}
-.cube::after {
-  content: ""; width: 7px; height: 7px; border-radius: 50%;
-  background: var(--d-green);
-  box-shadow: 0 0 calc(var(--glow) * 10px) var(--d-green), 0 0 calc(var(--glow) * 22px) var(--d-green);
-  animation: aperture 2.4s ease-in-out infinite;
-}
-@keyframes aperture { 50% { transform: scale(.7); opacity: .75; } }
-.brand-txt { display: flex; flex-direction: column; line-height: 1.05; min-width: 0; }
-.brand-txt b { font: 800 15px/1 var(--f-display); letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; }
-.brand-txt span { font: 500 10.5px/1.4 var(--f-mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
-
-.tabs { display: flex; gap: 4px; margin-left: 8px; }
-.tab {
-  appearance: none; border: 1px solid transparent; background: none; color: var(--muted);
-  font: 500 12px/1 var(--f-mono); letter-spacing: .12em; text-transform: uppercase;
-  padding: 9px 14px; border-radius: 999px; cursor: pointer;
-  transition: color .2s, background-color .2s, border-color .2s;
-}
+.tabs { grid-area: nav; display: flex; gap: 4px; align-items: center; }
+.tab { appearance: none; border: 1px solid transparent; background: none; color: var(--muted); cursor: pointer;
+  font: 600 13px/1 var(--font-body); padding: 10px 14px; border-radius: 999px; min-height: 40px; transition: color .2s, background-color .2s, border-color .2s; }
 .tab:hover { color: var(--ink); }
 .tab[aria-selected="true"] { color: var(--ink); border-color: var(--line-2); background: var(--panel); }
-.tab:focus-visible, .node:focus-visible, .theme:focus-visible { outline: 2px solid var(--d-green); outline-offset: 2px; }
 
-.meta { margin-left: auto; display: flex; gap: 18px; align-items: center; min-width: 0; }
-.meta dl { display: flex; gap: 18px; margin: 0; min-width: 0; }
-.meta dl div { display: flex; flex-direction: column; min-width: 0; }
-.meta dt { font: 500 9.5px/1.3 var(--f-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
-.meta dd { margin: 0; font: 500 12.5px/1.3 var(--f-mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.src-live { color: var(--d-green); }
-.theme {
-  appearance: none; cursor: pointer; flex: none;
-  width: 58px; height: 30px; border-radius: 999px; position: relative;
-  border: 1px solid var(--line-2); background: var(--panel);
-}
-.theme::before {
-  content: ""; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%;
-  background: var(--ink); transition: transform .35s var(--ease), background-color .35s;
-}
-html[data-theme="dark"] .theme::before { transform: translateX(28px); background: var(--d-green); box-shadow: 0 0 12px var(--d-green); }
-.theme span { position: absolute; inset: 0; display: flex; justify-content: space-between; align-items: center; padding: 0 8px; font: 600 9px/1 var(--f-mono); color: var(--muted); }
+.meta { grid-area: meta; display: flex; gap: 18px; align-items: center; padding-right: 22px; }
+.meta dl { display: flex; gap: 18px; margin: 0; }
+.meta dt { font: 500 12px/1.2 var(--font-body); color: var(--muted); }
+.meta dd { margin: 0; font: 500 13px/1.3 var(--font-mono); white-space: nowrap; }
+.meta dd.live { color: var(--accent-1); }
+.theme { appearance: none; cursor: pointer; flex: none; width: 58px; height: 32px; border-radius: 999px; position: relative;
+  border: 1px solid var(--line-2); background: var(--panel); color: var(--muted); }
+.theme::before { content: ""; position: absolute; top: 4px; left: 4px; width: 22px; height: 22px; border-radius: 50%;
+  background: var(--ink); transition: transform .35s cubic-bezier(.2,.8,.2,1); }
+.theme[aria-pressed="true"]::before { transform: translateX(26px); background: var(--accent-1); box-shadow: 0 0 calc(var(--glow) * 12px) var(--accent-1); }
 
-/* ── Stage & views ────────────────────────────────────────────────── */
-.stage { min-height: 0; position: relative; display: grid; padding: 18px 22px 22px; gap: 18px; }
+.stage { grid-area: main; min-height: 0; display: grid; padding: 18px 22px 22px; gap: 18px; }
 .view { min-height: 0; display: none; }
-.view.on { display: grid; animation: viewIn .45s var(--ease) both; }
-@keyframes viewIn { from { opacity: 0; transform: translateY(8px); filter: blur(3px); } }
-
-.panel {
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--r);
-  backdrop-filter: blur(6px);
-  min-height: 0;
-}
+.view.on { display: grid; animation: viewIn .4s cubic-bezier(.2,.8,.2,1) both; }
+@keyframes viewIn { from { opacity: 0; transform: translateY(8px); } }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); backdrop-filter: blur(6px); min-height: 0; }
 .scroll { overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
 
 /* Releases: beam track + detail */
-.v-releases { grid-template-columns: minmax(300px, 34%) minmax(0, 1fr); gap: 18px; }
-
-.track { position: relative; min-height: 0; padding: 8px 4px; display: flex; flex-direction: column; }
-.track-label { font: 500 10px/1 var(--f-mono); letter-spacing: .2em; text-transform: uppercase; color: var(--muted); display: flex; align-items: center; gap: 10px; padding: 0 6px 6px; }
-.track-label::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.v-releases { grid-template-columns: minmax(280px, 32%) minmax(0, 1fr); gap: 18px; }
+.track { position: relative; min-height: 0; display: flex; flex-direction: column; }
+.track h2 { margin: 0; padding: 4px 6px 6px; font: 600 13px/1.2 var(--font-body); color: var(--muted); display: flex; gap: 10px; align-items: center; }
+.track h2::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 .beam { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
 .beam .blank { fill: none; stroke: var(--line-2); stroke-width: 1.5; stroke-dasharray: 2 7; stroke-linecap: round; }
-.beam .lit {
-  fill: none; stroke: url(#beamGrad); stroke-width: 2.6; stroke-linecap: round;
-  filter: drop-shadow(0 0 calc(var(--glow) * 4px) var(--beam, var(--d-green))) drop-shadow(0 0 calc(var(--glow) * 12px) var(--beam, var(--d-green)));
-  transition: stroke-dashoffset .9s var(--ease);
-}
-.beam .spot { fill: #fff; filter: drop-shadow(0 0 4px var(--beam)) drop-shadow(0 0 10px var(--beam)); }
-html[data-theme="light"] .beam .spot { fill: var(--beam); filter: none; }
-
-.nodes { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: space-around; padding: 6px 0 4px; }
-.node {
-  --c: var(--d-green);
-  appearance: none; background: none; border: 0; color: inherit; cursor: pointer; text-align: left;
-  display: flex; align-items: center; gap: 14px;
-  width: min(100%, 300px); padding: 8px 10px; border-radius: 12px;
-  align-self: flex-start;
-  transition: background-color .25s, transform .35s var(--ease);
-  animation: nodeIn .6s var(--ease) both; animation-delay: calc(var(--i) * 110ms + 200ms);
-}
+.beam .lit { fill: none; stroke: var(--beam); stroke-width: 2.6; stroke-linecap: round; transition: stroke-dashoffset .9s cubic-bezier(.2,.8,.2,1);
+  filter: drop-shadow(0 0 calc(var(--glow) * 4px) var(--beam)) drop-shadow(0 0 calc(var(--glow) * 12px) var(--beam)); }
+.beam .spot { fill: var(--beam); }
+.nodes { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: space-around; padding: 4px 0; }
+.node { --c: var(--accent-1); appearance: none; background: none; border: 0; color: inherit; cursor: pointer; text-align: left;
+  display: flex; align-items: center; gap: 14px; width: min(100%, 300px); padding: 8px 10px; border-radius: 12px; align-self: flex-start;
+  transition: background-color .25s; animation: nodeIn .6s cubic-bezier(.2,.8,.2,1) both; animation-delay: calc(var(--i) * 100ms + 150ms); }
 .node:nth-child(even) { align-self: flex-end; flex-direction: row-reverse; text-align: right; }
-@keyframes nodeIn { from { opacity: 0; transform: translateY(14px); } }
+@keyframes nodeIn { from { opacity: 0; transform: translateY(12px); } }
 .node:hover { background: var(--panel); }
-.node .mk {
-  flex: none; width: 46px; height: 46px; border-radius: 50%; position: relative;
-  border: 1.5px solid var(--c); display: grid; place-items: center;
-  background: var(--bg);
-  transition: box-shadow .3s, transform .35s var(--ease);
-}
-.node .mk::after { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--c); opacity: .35; transition: opacity .3s, transform .3s; }
-.node[aria-selected="true"] .mk { transform: scale(1.12); box-shadow: 0 0 0 5px color-mix(in srgb, var(--c) 16%, transparent), 0 0 calc(var(--glow) * 26px) color-mix(in srgb, var(--c) 60%, transparent); }
+.mk { flex: none; width: 46px; height: 46px; border-radius: 50%; position: relative; border: 1.5px solid var(--c); display: grid; place-items: center; background: var(--bg); transition: box-shadow .3s, transform .35s; }
+.mk::after { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--c); opacity: .35; transition: opacity .3s, transform .3s; }
+.node[aria-selected="true"] .mk { transform: scale(1.1); box-shadow: 0 0 0 5px color-mix(in srgb, var(--c) 16%, transparent), 0 0 calc(var(--glow) * 24px) color-mix(in srgb, var(--c) 55%, transparent); }
 .node[aria-selected="true"] .mk::after { opacity: 1; transform: scale(1.3); }
-.node.is-active .mk::before {
-  content: ""; position: absolute; inset: -7px; border-radius: 50%; border: 1px solid var(--c);
-  animation: ping 2.2s var(--ease) infinite;
-}
+.node.moving .mk::before { content: ""; position: absolute; inset: -7px; border-radius: 50%; border: 1px solid var(--c); animation: ping 2.2s cubic-bezier(.2,.8,.2,1) infinite; }
 @keyframes ping { from { transform: scale(.8); opacity: .9; } to { transform: scale(1.5); opacity: 0; } }
-.node .tx { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
-.node .ver { font: 700 30px/0.95 var(--f-display); letter-spacing: -.01em; color: var(--c); }
-html[data-theme="light"] .node:not([aria-selected="true"]) .ver { color: var(--ink); }
-.node .nm { font: 500 13px/1.3 var(--f-body); color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.node .stl { margin-top: 3px; }
-.node[data-k="white"] { --c: var(--d-white); }
-.node[data-k="white"] .mk { border-image: none; background: conic-gradient(from 90deg, var(--d-red) 0 33%, var(--d-green) 0 66%, var(--d-blue) 0) border-box; border-color: transparent; }
-.node[data-k="white"] .mk > i { position: absolute; inset: 2px; border-radius: 50%; background: var(--bg); }
-.node[data-k="white"] .mk::after { position: relative; z-index: 1; }
-
-/* status pill */
-.st { display: inline-flex; align-items: center; gap: 7px; font: 500 10.5px/1 var(--f-mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+.node .tx { display: flex; flex-direction: column; gap: 2px; }
+.node .ver { font: var(--display-weight) 30px/1 var(--font-display); letter-spacing: var(--display-tracking); color: var(--c); }
+.node .nm { font: 500 13px/1.3 var(--font-body); color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .node:nth-child(even) .st { flex-direction: row-reverse; }
-.dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--sc); box-shadow: 0 0 calc(var(--glow) * 8px) var(--sc); }
-.dot[data-s="done"] { --sc: var(--st-done); } .dot[data-s="active"] { --sc: var(--st-active); }
-.dot[data-s="waiting"] { --sc: var(--st-waiting); } .dot[data-s="blocked"] { --sc: var(--st-blocked); }
-.dot[data-s="queued"] { --sc: var(--st-queued); } .dot[data-s="idle"] { --sc: var(--st-idle); }
-.dot[data-s="ref"] { background: none; border: 1.5px dashed var(--muted); box-shadow: none; }
 
-/* Detail */
+.st { display: inline-flex; align-items: center; gap: 6px; font: 500 12px/1.2 var(--font-body); color: var(--muted); }
+.emo { font-size: 14px; line-height: 1; font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; }
+
 .detail { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden; position: relative; }
-.detail::before { /* diode accent edge */
-  content: ""; position: absolute; left: 0; top: 18px; bottom: 18px; width: 3px; border-radius: 3px;
-  background: var(--accent); box-shadow: 0 0 calc(var(--glow) * 14px) var(--accent);
-  transition: background .4s;
-}
-.d-head { padding: 22px 26px 16px 30px; border-bottom: 1px solid var(--line); }
-.kicker { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; font: 500 11px/1 var(--f-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
-.kicker .rel { color: var(--accent); font-weight: 600; }
-.kicker .tag { border: 1px solid var(--line-2); padding: 5px 9px; border-radius: 999px; }
-.d-title { font: 700 clamp(24px, 2.4vw, 40px)/1.05 var(--f-display); letter-spacing: -.01em; margin: 12px 0 8px; text-wrap: balance; }
-.goal { margin: 0; color: var(--ink-2); font-size: 15.5px; max-width: 76ch; text-wrap: pretty; }
-.goal b { font: 600 10.5px/1 var(--f-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--accent); margin-right: 8px; }
-.progress { display: flex; align-items: center; gap: 14px; margin-top: 14px; }
-.cells { display: flex; gap: 3px; }
-.cells i { width: 18px; height: 10px; border-radius: 2px; background: var(--line); }
-.cells i.f { background: var(--pc); box-shadow: 0 0 calc(var(--glow) * 6px) var(--pc); animation: cellIn .4s var(--ease) both; animation-delay: calc(var(--j) * 45ms + 200ms); }
-@keyframes cellIn { from { transform: scaleY(.2); opacity: 0; } }
-.progress span { font: 500 12px/1 var(--f-mono); color: var(--muted); }
-.progress span b { color: var(--ink); font-weight: 600; }
-
-.d-body { padding: 8px 26px 22px 30px; }
-.grp { margin-top: 18px; animation: rise .5s var(--ease) both; animation-delay: calc(var(--i) * 70ms + 80ms); }
-@keyframes rise { from { opacity: 0; transform: translateY(10px); } }
-.grp h3 {
-  font: 600 11px/1 var(--f-mono); letter-spacing: .18em; text-transform: uppercase; color: var(--muted);
-  margin: 0 0 10px; display: flex; align-items: center; gap: 10px;
-}
+.detail::before { content: ""; position: absolute; left: 0; top: 18px; bottom: 18px; width: 3px; border-radius: 3px; background: var(--accent); box-shadow: 0 0 calc(var(--glow) * 14px) var(--accent); }
+.d-head { padding: 20px 26px 16px 30px; border-bottom: 1px solid var(--line); }
+.kicker { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; font: 600 13px/1.2 var(--font-body); color: var(--muted); }
+.kicker .rel { color: var(--accent); }
+.kicker .tag { border: 1px solid var(--line-2); padding: 4px 9px; border-radius: 999px; font-weight: 500; }
+.d-title { font: var(--display-weight) clamp(24px, 2.4vw, 40px)/1.06 var(--font-display); letter-spacing: var(--display-tracking); margin: 10px 0 8px; text-wrap: balance; }
+.goal { margin: 0; color: var(--ink-2); font-size: 15.5px; max-width: 78ch; text-wrap: pretty; }
+.goal b { color: var(--ink); margin-right: 6px; }
+.progress { display: flex; align-items: center; gap: 12px; margin-top: 12px; font: 500 13px/1.2 var(--font-body); color: var(--muted); flex-wrap: wrap; }
+.progress b { color: var(--ink); font: 600 13px/1 var(--font-mono); }
+.bar { width: 160px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; display: flex; }
+.bar i { display: block; height: 100%; background: var(--ink); }
+.bar i + i { background: var(--line-2); }
+.d-body { padding: 4px 26px 20px 30px; }
+.grp { margin-top: 18px; animation: rise .45s cubic-bezier(.2,.8,.2,1) both; animation-delay: calc(var(--i) * 60ms + 60ms); }
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+.grp h3 { font: 600 13px/1.2 var(--font-body); color: var(--muted); margin: 0 0 8px; display: flex; align-items: center; gap: 10px; }
 .grp h3::after { content: ""; flex: 1; height: 1px; background: var(--line); }
-.grp h3 .n { color: var(--ink-2); }
-.grp h3 code { text-transform: none; letter-spacing: 0; }
+.grp h3 .log { font-weight: 500; border: 1px dashed var(--line-2); padding: 2px 7px; border-radius: 999px; }
 .items { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
-.items .items { margin: 6px 0 2px 2px; padding-left: 16px; border-left: 1px dashed var(--line-2); }
-.it { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 10px; padding: 7px 8px; border-radius: 9px; transition: background-color .2s; }
+.items .items { margin: 6px 0 2px; padding-left: 14px; border-left: 1px dashed var(--line-2); }
+.it { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 8px; padding: 6px 8px; border-radius: 9px; }
 .it:hover { background: color-mix(in srgb, var(--accent) 6%, transparent); }
-.it > .dot, .it > .tick { margin-top: 6px; }
-.tick { width: 9px; height: 9px; border: 1.5px solid var(--accent); transform: rotate(45deg); border-radius: 1px; }
-.it .lead { font-weight: 600; color: var(--ink); }
+.it > .emo { margin-top: 3px; text-align: center; }
 .it p { margin: 0; color: var(--ink-2); font-size: 14.5px; text-wrap: pretty; }
-code { font: 500 .86em/1 var(--f-mono); background: var(--code-bg); padding: 2px 4px; border-radius: 4px; white-space: nowrap; }
-.it p code { white-space: normal; overflow-wrap: anywhere; }
-
-.gate {
-  margin: 0 22px 20px 30px; padding: 14px 16px 14px 14px;
-  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 14px; align-items: start;
+.it .lead { font-weight: 600; color: var(--ink); }
+.it .der { font: 500 12px/1 var(--font-body); color: var(--muted); margin-left: 6px; white-space: nowrap; }
+.gate { margin: 0 22px 18px 30px; padding: 12px 14px; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 14px; align-items: start;
   border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); border-radius: 12px;
-  background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--accent) 7%, transparent) 0 8px, transparent 8px 16px);
-}
-.gate .stamp { font: 800 12px/1 var(--f-display); letter-spacing: .14em; text-transform: uppercase; color: var(--bg); background: var(--accent); padding: 7px 9px; border-radius: 6px; }
-html[data-theme="dark"] .gate .stamp { color: #05070a; }
-.gate p { margin: 0; font-size: 14px; color: var(--ink-2); max-height: 6.2em; overflow: auto; }
+  background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--accent) 7%, transparent) 0 8px, transparent 8px 16px); }
+.gate .stamp { font: var(--display-weight) 13px/1 var(--font-display); color: var(--bg); background: var(--accent); padding: 7px 9px; border-radius: 6px; white-space: nowrap; }
+.gate ul { max-height: 7.5em; }
+.gate .it { padding: 3px 4px; }
+.gate .it p { font-size: 14px; }
 
 /* Vision */
 .v-vision { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 18px; }
-.vis-lead { padding: clamp(22px, 3vw, 44px); display: flex; flex-direction: column; justify-content: space-between; gap: 18px; position: relative; overflow: hidden; }
-.vis-lead .eyebrow, .eyebrow { font: 500 11px/1 var(--f-mono); letter-spacing: .2em; text-transform: uppercase; color: var(--muted); }
-.vis-lead h2 { font: 700 clamp(24px, 2.9vw, 50px)/1.06 var(--f-display); margin: 14px 0 0; text-wrap: balance; letter-spacing: -.01em; }
-.vis-lead h2 strong { font-weight: 800; background: linear-gradient(90deg, var(--d-red), var(--d-green) 50%, var(--d-blue)); -webkit-background-clip: text; background-clip: text; color: transparent; }
-.hw { display: flex; flex-wrap: wrap; gap: 8px; }
-.hw span { font: 500 11.5px/1 var(--f-mono); border: 1px solid var(--line-2); padding: 7px 10px; border-radius: 999px; color: var(--ink-2); }
-.diodes { display: flex; gap: 0; height: 6px; border-radius: 3px; overflow: hidden; }
-.diodes i { flex: var(--w); background: var(--c); box-shadow: 0 0 calc(var(--glow)*10px) var(--c); }
-.wins { display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: minmax(0, 1fr); gap: 14px; min-height: 0; }
-.win { padding: 18px 18px 16px; display: flex; flex-direction: column; gap: 8px; min-height: 0; animation: rise .55s var(--ease) both; animation-delay: calc(var(--i) * 90ms + 120ms); position: relative; }
-.win .no { font: 800 13px/1 var(--f-display); color: var(--c); letter-spacing: .1em; }
-.win h3 { font: 700 18px/1.15 var(--f-display); margin: 0; }
-.win p { margin: 0; font-size: 14px; color: var(--ink-2); overflow: auto; min-height: 0; max-width: 46ch; }
-.win::after { content: attr(data-n); position: absolute; right: 14px; bottom: 4px; font: 800 clamp(48px, 8vw, 150px)/.9 var(--f-display); color: transparent; -webkit-text-stroke: 1px color-mix(in srgb, var(--c) 35%, transparent); pointer-events: none; }
+.vis-lead { padding: clamp(22px, 3vw, 44px); display: flex; flex-direction: column; justify-content: space-between; gap: 18px; }
+.vis-lead h2 { margin: 0 0 12px; font: 600 13px/1.2 var(--font-body); color: var(--muted); }
+.vis-lead .statement { margin: 0; font: var(--display-weight) clamp(24px, 2.7vw, 46px)/1.08 var(--font-display); letter-spacing: var(--display-tracking); text-wrap: balance; }
+.vis-lead .statement strong { color: var(--accent-1); }
+.vis-lead .more { color: var(--ink-2); margin: 12px 0 0; }
+.facts { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 0; padding: 0; }
+.facts li { font: 500 13px/1.2 var(--font-mono); border: 1px solid var(--line-2); padding: 7px 10px; border-radius: 999px; color: var(--ink-2); }
+.spectrum { display: flex; height: 6px; border-radius: 3px; overflow: hidden; }
+.spectrum i { flex: 1; background: var(--c); box-shadow: 0 0 calc(var(--glow) * 10px) var(--c); }
+.wins { display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: minmax(0, 1fr); gap: 14px; min-height: 0; margin: 0; padding: 0; list-style: none; }
+.win { padding: 18px; display: flex; flex-direction: column; gap: 8px; min-height: 0; position: relative; overflow: hidden; animation: rise .5s cubic-bezier(.2,.8,.2,1) both; animation-delay: calc(var(--i) * 80ms + 100ms); }
+.win h3 { font: var(--display-weight) 18px/1.15 var(--font-display); margin: 0; color: var(--c); }
+.win p { margin: 0; font-size: 14px; color: var(--ink-2); overflow: auto; min-height: 0; max-width: 48ch; }
+.win::after { content: attr(data-n); position: absolute; right: 14px; bottom: 2px; font: var(--display-weight) clamp(48px, 8vw, 140px)/.9 var(--font-display);
+  color: transparent; -webkit-text-stroke: 1px color-mix(in srgb, var(--c) 35%, transparent); pointer-events: none; }
 
 /* Pillars */
-.v-pillars { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
-.pillar { padding: 24px 22px; display: flex; flex-direction: column; gap: 12px; min-height: 0; position: relative; overflow: hidden; animation: rise .55s var(--ease) both; animation-delay: calc(var(--i) * 110ms + 100ms); }
-.pillar .big { order: 2; margin-top: auto; align-self: flex-end; font: 800 clamp(80px, 22vh, 260px)/.8 var(--f-display); color: transparent; -webkit-text-stroke: 1.5px var(--c); opacity: .9; }
-.pillar h3 { font: 700 clamp(18px, 1.6vw, 26px)/1.1 var(--f-display); margin: 6px 0 0; }
+.v-pillars { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; margin: 0; padding: 0; list-style: none; }
+.pillar { padding: 24px 22px; display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow: hidden; animation: rise .5s cubic-bezier(.2,.8,.2,1) both; animation-delay: calc(var(--i) * 100ms + 80ms); }
+.pillar .big { order: 2; margin-top: auto; align-self: flex-end; font: var(--display-weight) clamp(80px, 22vh, 260px)/.8 var(--font-display); color: transparent; -webkit-text-stroke: 1.5px var(--c); }
+.pillar h3 { font: var(--display-weight) clamp(18px, 1.6vw, 26px)/1.1 var(--font-display); margin: 0; letter-spacing: var(--display-tracking); }
 .pillar p { margin: 0; color: var(--ink-2); font-size: 14.5px; }
-.pillar .scroll { min-height: 0; flex: 1; }
-.pillar::after { content: ""; position: absolute; right: -40px; top: -40px; width: 140px; height: 140px; border-radius: 50%; background: radial-gradient(circle, color-mix(in srgb, var(--c) 30%, transparent), transparent 70%); opacity: calc(.4 + var(--glow) * .6); }
+.err { margin: auto; max-width: 56ch; padding: 24px; text-align: center; color: var(--ink-2); }
 
-.rail { display: none; }
-.err { margin: auto; max-width: 52ch; padding: 24px; text-align: center; color: var(--muted); font-family: var(--f-mono); }
-
-/* ── Laptop ──────────────────────────────────────────────────────── */
 @media (max-width: 1180px) {
-  .meta dl div:nth-child(3) { display: none; }
+  .meta dl > div:nth-child(n+3) { display: none; }
   .v-pillars { grid-template-columns: 1fr; grid-template-rows: repeat(3, minmax(0, 1fr)); }
   .pillar { flex-direction: row; align-items: flex-start; gap: 18px; padding: 16px 18px; }
-  .pillar .big { font-size: 64px; flex: none; order: 0; margin-top: 0; align-self: flex-start; }
+  .pillar .big { font-size: 64px; order: 0; margin-top: 0; align-self: flex-start; flex: none; }
   .pillar > div { display: flex; flex-direction: column; gap: 6px; min-height: 0; height: 100%; }
 }
 @media (max-width: 960px) {
@@ -329,72 +216,45 @@ html[data-theme="dark"] .gate .stamp { color: #05070a; }
   .v-vision { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
   .vis-lead { padding: 20px; }
 }
-
-/* ── Mobile: compact track strip + bottom rail ───────────────────── */
+/* Mobile: release strip on top, tabs become the bottom rail (same element). */
 @media (max-width: 720px) {
-  :root { --top-h: 52px; --rail-h: calc(62px + env(safe-area-inset-bottom)); }
-  .top { padding: 0 14px; gap: 12px; }
-  .top .tabs { display: none; }
-  .brand-txt span { display: none; }
+  .shell { grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 52px minmax(0, 1fr) calc(62px + env(safe-area-inset-bottom));
+    grid-template-areas: "brand meta" "main main" "nav nav"; column-gap: 12px; }
+  .brand { padding-left: 14px; } .meta { padding-right: 14px; }
+  .brand small { display: none; }
+  .tabs { border-top: 1px solid var(--line); background: var(--panel-solid); padding-bottom: env(safe-area-inset-bottom); gap: 0; }
+  .tab { flex: 1; border-radius: 0; border: 0; height: 100%; background: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; }
+  .tab::before { content: ""; width: 22px; height: 3px; border-radius: 2px; background: var(--line-2); }
+  .tab[aria-selected="true"] { background: none; }
+  .tab[aria-selected="true"]::before { background: var(--accent-1); }
   .stage { padding: 12px; gap: 12px; }
   .v-releases { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); gap: 12px; }
-  .track { padding: 0; }
-  .track-label, .beam { display: none; }
-  .nodes { flex-direction: row; gap: 6px; padding: 0; position: relative; }
-  .nodes::before { content: ""; position: absolute; left: 8%; right: 8%; top: 22px; height: 1.5px; background: repeating-linear-gradient(90deg, var(--line-2) 0 3px, transparent 3px 8px); }
-  .node, .node:nth-child(even) { flex: 1; flex-direction: column; align-self: auto; text-align: center; gap: 6px; padding: 4px 2px 6px; width: auto; }
-  .node .mk { width: 40px; height: 40px; }
-  .node .ver { font-size: 20px; }
-  .node .nm { display: none; }
-  .node .st, .node:nth-child(even) .st { flex-direction: row; font-size: 9px; letter-spacing: .08em; }
-  .d-head { padding: 16px 16px 12px 20px; }
-  .d-title { font-size: 22px; margin: 8px 0 6px; }
-  .goal { font-size: 14px; }
-  .d-body { padding: 4px 14px 16px 18px; }
-  .gate { margin: 0 12px 12px 18px; }
-  .cells i { width: 13px; }
+  .track h2, .beam { display: none; }
+  .nodes { flex-direction: row; gap: 4px; padding: 0; }
+  .nodes::before { content: ""; position: absolute; left: 8%; right: 8%; top: 24px; height: 1.5px; background: repeating-linear-gradient(90deg, var(--line-2) 0 3px, transparent 3px 8px); }
+  .node, .node:nth-child(even) { flex: 1; flex-direction: column; align-self: auto; text-align: center; gap: 4px; padding: 4px 2px 6px; width: auto; }
+  .node .mk { width: 40px; height: 40px; } .node .ver { font-size: 20px; } .node .nm { display: none; }
+  .node .st, .node:nth-child(even) .st { flex-direction: row; } .node .st .lbl { display: none; }
+  .d-head { padding: 14px 14px 12px 18px; } .d-title { font-size: 22px; margin: 6px 0; } .goal { font-size: 14px; }
+  .detail { display: block; overflow: auto; overscroll-behavior: contain; }
+  .d-body { padding: 2px 10px 14px 14px; overflow: visible; } .gate { margin: 0 10px 10px 16px; grid-template-columns: 1fr; gap: 8px; }
+  .gate ul { max-height: none; overflow: visible; }
   .wins { grid-template-columns: 1fr; grid-auto-rows: max-content; overflow: auto; overscroll-behavior: contain; }
-  .win p { overflow: visible; }
-  .win::after { display: none; }
-  .v-vision { grid-template-rows: auto minmax(0, 1fr); }
-  .vis-lead h2 { font-size: 21px; }
-  .vis-lead .hw, .vis-lead .diodes { display: none; }
+  .win p { overflow: visible; } .win::after { display: none; }
+  .vis-lead .statement { font-size: 21px; } .vis-lead .facts, .vis-lead .spectrum { display: none; }
   .pillar .big { font-size: 44px; }
-  .rail {
-    display: flex; border-top: 1px solid var(--line); background: var(--panel-solid);
-    padding-bottom: env(safe-area-inset-bottom);
-  }
-  .rail .tab { flex: 1; border-radius: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; font-size: 10px; border: 0; background: none; }
-  .rail .tab::before { content: ""; width: 22px; height: 3px; border-radius: 2px; background: var(--line-2); transition: background .25s, box-shadow .25s; }
-  .rail .tab[aria-selected="true"]::before { background: var(--d-green); box-shadow: 0 0 calc(var(--glow) * 10px) var(--d-green); }
 }
-
-/* ── Ultrawide (WEB-3): everything on one stage, real columns ────── */
+/* Ultrawide (WEB-3): every view on one stage in real columns. */
 @media (min-width: 2000px) and (min-aspect-ratio: 21/9) {
-  :root { --top-h: 64px; }
-  .top .tabs { display: none; }
+  .tabs { visibility: hidden; }
   .stage { grid-template-columns: minmax(0, 2.1fr) minmax(0, 1fr) minmax(0, .8fr); }
   .view, .view.on { display: grid; animation: none; }
-  .v-releases { grid-template-columns: minmax(320px, 30%) minmax(0, 1fr); }
   .v-vision { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
-  .wins { grid-template-columns: 1fr 1fr; }
   .v-pillars { grid-template-columns: 1fr; grid-template-rows: repeat(3, minmax(0, 1fr)); }
-  .pillar { flex-direction: column; gap: 8px; padding: 18px; }
-  .pillar .big { font-size: 56px; order: 0; margin-top: 0; align-self: flex-start; }
-  .vis-lead { padding: 22px 24px; }
-  .vis-lead h2 { font-size: 24px; }
-  .wins { gap: 10px; }
-  .win { padding: 12px 14px; gap: 4px; }
-  .win h3 { font-size: 15px; }
-  .win p, .pillar p { font-size: 13px; }
-  .pillar h3 { font-size: 18px; }
+  .pillar { gap: 6px; padding: 16px 18px; } .pillar .big { font-size: 52px; order: 0; margin-top: 0; align-self: flex-start; }
+  .vis-lead { padding: 22px 24px; } .vis-lead .statement { font-size: 24px; }
+  .win { padding: 12px 14px; gap: 4px; } .win::after { display: none; } .win h3 { font-size: 15px; } .win p, .pillar p { font-size: 13px; }
 }
-@media (min-width: 2000px) and (min-aspect-ratio: 21/9) and (min-height: 1000px) {
-  .vis-lead h2 { font-size: 34px; }
-  .win h3 { font-size: 18px; }
-  .win p, .pillar p { font-size: 14.5px; }
-}
-
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0ms !important; transition-duration: .01ms !important; }
 }
@@ -403,483 +263,219 @@ html[data-theme="dark"] .gate .stamp { color: #05070a; }
 <body>
 <div class="shell">
   <header class="top">
-    <div class="brand">
-      <div class="cube" aria-hidden="true"></div>
-      <div class="brand-txt"><b>lasercube&#8209;control</b><span>Product roadmap</span></div>
-    </div>
+    <div class="brand"><span class="mark" aria-hidden="true"></span><div><b id="t-title"></b><small>Product roadmap</small></div></div>
     <nav class="tabs" role="tablist" aria-label="Views">
-      <button class="tab" role="tab" data-view="releases" aria-selected="true">Releases</button>
-      <button class="tab" role="tab" data-view="vision" aria-selected="false">Vision</button>
-      <button class="tab" role="tab" data-view="pillars" aria-selected="false">Pillars</button>
+      <button class="tab" role="tab" id="tab-releases" aria-controls="panel-releases" aria-selected="true">Releases</button>
+      <button class="tab" role="tab" id="tab-vision" aria-controls="panel-vision" aria-selected="false" tabindex="-1">Vision</button>
+      <button class="tab" role="tab" id="tab-pillars" aria-controls="panel-pillars" aria-selected="false" tabindex="-1">Pillars</button>
     </nav>
     <div class="meta">
-      <dl>
-        <div><dt>Updated</dt><dd id="m-updated">…</dd></div>
-        <div><dt>Baseline</dt><dd id="m-base">…</dd></div>
-        <div><dt>Source</dt><dd id="m-src">…</dd></div>
-      </dl>
-      <button class="theme" id="theme" type="button" aria-label="Toggle dark mode" aria-pressed="false"><span><em>☀</em><em>☾</em></span></button>
+      <dl id="meta"></dl>
+      <button class="theme" id="theme" type="button" aria-label="Dark mode" aria-pressed="false"></button>
     </div>
   </header>
 
   <main class="stage" id="stage">
-    <section class="view v-releases on" data-view="releases" aria-label="Releases">
+    <section class="view v-releases on" id="panel-releases" role="tabpanel" aria-labelledby="tab-releases">
       <div class="track" id="track">
-        <div class="track-label">Beam path · releases</div>
-        <svg class="beam" id="beam" aria-hidden="true">
-          <defs><linearGradient id="beamGrad" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="800">
-            <stop offset="0" stop-color="var(--d-green)"/><stop offset="1" stop-color="var(--beam)"/>
-          </linearGradient></defs>
-          <path class="blank" id="p-blank"/>
-          <path class="lit" id="p-lit"/>
-          <circle class="spot" id="spot" r="3.2"/>
-        </svg>
+        <h2>Releases</h2>
+        <svg class="beam" id="beam" aria-hidden="true"><path class="blank" id="p-blank"/><path class="lit" id="p-lit"/><circle class="spot" id="spot" r="3.2"/></svg>
         <div class="nodes" id="nodes" role="tablist" aria-label="Releases" aria-orientation="vertical"></div>
       </div>
-      <article class="panel detail" id="detail" aria-live="polite"></article>
+      <article class="panel detail" id="detail" role="tabpanel"></article>
     </section>
-    <section class="view v-vision" data-view="vision" aria-label="Vision" id="v-vision"></section>
-    <section class="view v-pillars" data-view="pillars" aria-label="Pillars" id="v-pillars"></section>
+    <section class="view v-vision" id="panel-vision" role="tabpanel" aria-labelledby="tab-vision"></section>
+    <ol class="view v-pillars" id="panel-pillars" role="tabpanel" aria-labelledby="tab-pillars"></ol>
   </main>
-
-  <nav class="rail" role="tablist" aria-label="Views">
-    <button class="tab" role="tab" data-view="releases" aria-selected="true">Releases</button>
-    <button class="tab" role="tab" data-view="vision" aria-selected="false">Vision</button>
-    <button class="tab" role="tab" data-view="pillars" aria-selected="false">Pillars</button>
-  </nav>
 </div>
 
-<!-- Snapshot of ROADMAP.md, refreshed by: python3 -I tools/roadmap/embed.py
-     The page prefers the live ../../ROADMAP.md when it can fetch it. -->
-<script id="roadmap-src" type="text/markdown">
-<!-- ROADMAP:BEGIN -->
-# Product Roadmap: lasercube-control
-
-Last updated: 2026-12-17
-Baseline commit: `f74fb2e` (`main`)
-Hardware target (v1): Wicked Lasers / X-Laser LaserCube 1.2W (Gen 1 USB, Firmware `3.7`, ~25 kpps)
-Visual view: [`docs/roadmap/index.html`](docs/roadmap/index.html) (reads this file; refresh its offline snapshot with `python3 -I tools/roadmap/embed.py`)
-
----
-
-## 1. Product Vision & Positioning
-
-Build a **safety-first, cross-platform Class 4 laser show and engraving controller** that starts with the LaserCube 1.2W (Gen 1 USB) and scales cleanly to multi-projector live production rigs.
-
-### Where `lasercube-control` Wins Over Official LaserOS
-- **Deterministic wired USB engine:** Lean Rust backend (`laser-dac` + vendored `libusb 1.0.27`) with zero Wi-Fi dropouts in crowded clubs and no cloud or account lock-in.
-- **Guided, auditable safety walkthroughs:** Turns the strict key/interlock/E-stop startup sequence into a guided operator console (`--prompter window`) with live state banners, fail-safe blackout, and verification logs.
-- **25 kpps point-budget optimization:** Built-in path sorting, adaptive corner dwell, blanking-shift compensation, and live flicker warnings solve the #1 hardware bottleneck of 25 kpps galvos.
-- **Separately gated precision engraving:** Restores vector/raster etching (dropped in newer official LaserOS builds) behind mandatory low-power framing, diode selection, cooldowns, and a stall guard.
-
----
-
-## 2. Release 0.9: Hardware Qualification & v1 Core Freeze *(Active)*
-
-**Goal:** Prove safe real-world emission, every hardware/software kill path, and full simulator parity before any live show or burn work.
-
-### Shipped on `main` (`f74fb2e`)
-- **Safety & USB Core (`src/usb_output.rs`, `src/safety.rs`, `src/probe.rs`):** Explicit `SET_OUTPUT(0)` + `0x81` read-back on every connect and disarm, read-only `probe-info` on Interface 0 only, heartbeat watchdog (1.5 s fail-safe), and localhost/CSRF enforcement (`check_request()`).
-- **Show Mode (`src/cues.rs`, `src/clip.rs`, `src/ilda.rs`, `src/patterns.rs`):** Cue Pad Grid, `.ild` and `.svg` clip player (stills + numbered sequences), and 25 kpps geometric generator.
-- **Burn Mode (`src/burn.rs`, `src/svg_path.rs`):** Mandatory low-power framing preview before Start, constant-velocity SVG planner, multi-pass + cooldown, diode selector (445 nm Blue vs. Full RGB), and Burn-only stall guard.
-- **External Control & Telemetry (`src/osc.rs`, `src/osc_feedback.rs`, `src/events.rs`, `src/server.rs`):** OSC receiver + Companion feedback, session event log with Export, and simulator-only `--allow-host` (refused with `--allow-usb`).
-- **Reusable Operator Walkthrough Runner (`src/walkthrough/*`, `tools/walkthrough/`):** Step-file runner (`walkthrough run / plan / validate`), CDJ-style fullscreen console prompter (`--prompter window`), and non-blocking dubstep SFX cues.
-
-### Remaining to Close v0.9
-- **Gate 2B (First Light): 🟢 First light PASSED on `2026-12-17` at `14:10 UTC`.** Our server on Nick's PC (`:8766`, USB) lit the LaserCube 1.2W Gen 1 (FW `3.7`): white test grid at 30% (byte `77`), 50% (`128`), 100% (`255`), then blackout; live verdict "Sending light, cube consuming", ~25 kpps; Dave confirmed light. Root cause of the earlier dark runs was physical: the US E-stop box latches emission off after a power loss or interlock cycle until its **green RESET button** is pressed (manual p. 14: once, after the white light flashes twice; Nick pressed it twice), and no run asked for it. The handshake and diode-threshold theories were red herrings (see `docs/research/dark-output-and-estop-latch.md`). Fixes on `main`: `65f99b6`, `feba10f`, `30a006c`, `62f9a39`, `772e757`, `9b2e72d`, `1d153e0`. See `docs/verification/gate2b-12-17/NOTES.md`.
-  - **Still open in Gate 2B:** E-stop test with light on, the rest of Checklist B, and the brightness sweep down to 10% (`tools/sweep/threshold_sweep.py`).
-  - **Pre-fire rule:** every checklist includes keys ON → E-stop OUT → wait for the white light to flash twice → green RESET once, before arming (in every `tools/nick-pc` and `tools/walkthrough` step). `/api/live` reports `latched` when a camera sees no light after 3 s of lit data (`5336530`); without a camera the UI asks for the check at ARM.
-- **Color Balance (in progress, Antigravity, `feat/color-balance`):** LaserOS-style per-channel min/max/gamma with defaults byte-identical to current output. First cut on `main` as `8d9c86a`; hardware check pending. Early slice of the v1.0 per-diode color calibration below.
-- **Recommended tooling:** SSH over Tailscale to Nick's PC (key auth, tunnel keeps the localhost-only USB rule), fixed camera on a beam-path target with `camwatch` verdict in `/api/live`, and a repo `STATUS.md`/`TASKS.md`.
-- Re-run **Checklist A** on latest `main`, switch Nick's PC to the reusable runner, and rebuild the `8765` simulator with `--allow-host`.
-- Resolve open decisions (see `docs/decisions/P1-P2-options.md`):
-  - **P1 (decided 2026-12-17, T21):** No hard runtime brightness ceiling; Dave approved all levels. The master dimmer is a hard cap on every channel (D2, T193).
-  - **P2 (decided 2026-12-18, T22):** Burn speed floor 0.02 units/s hard, SLOW warning below 0.05, Burn-only point rate.
-  - **P2:** Identify the unknown process probing port `8766` on Nick's PC.
-- **Gate 3 simulator acceptance re-run:** Passed on `2026-12-17` (92/92 Rust tests, 26/26 UI checks, 14/14 walkthrough window checks, 0 warnings; see `docs/verification/gate3-rerun-12-17/`). Re-run after `fix/black-samples` lands.
-
----
-
-## 3. Release 1.0: Calibrated, Field-Ready Show Controller *(First Shippable Product)*
-
-**Goal:** Zero-CLI, optically calibrated, repeatable live show operation on macOS and Windows for solo operators and venues.
-
-### Deliverables
-- **Galvo & Optical Calibration Suite:**
-  - Built-in **ILDA Test Pattern** (circle-in-square linearity and corner check) plus interactive corner-pin/keystone, scale, offset, and X/Y flip wizard.
-  - **Per-diode color calibration:** R/G/B max-power trim, threshold, and gamma curves to balance the asymmetric LaserCube 1.2W diodes (~200 mW R, ~300 mW G, ~700 mW B) so white stays neutral and fades stay even.
-  - **25 kpps Path Optimizer:** Tunable blanking shift (eliminates ghost streaks), RGB color-shift timing offset, adaptive corner dwell points, and nearest-neighbor path sorting with live FPS/flicker warnings.
-- **Show Files & Venue Profiles:**
-  - Portable `.lcc` (JSON) project files storing cues, safety zones, keep-out masks, horizon floor, brightness ceiling, and optical calibration per room or venue.
-- **Operator Safety & Pre-Show Flow:**
-  - Built-in `solo` (4-check) and `venue` (6-check) walkthrough profiles in `--prompter window`, with live CDJ `REMAIN` ETA timer and exportable run safety receipts.
-  - **Show-Mode Static-Beam Guard:** Automatically blanks if a Show frame stalls on a single coordinate (defense-in-depth alongside hardware keys/E-stop).
-- **Packaged App & Control Ecosystem:**
-  - Signed macOS `.app`/DMG and Windows `.exe`/portable bundle built via reproducible CI (no Rust toolchain required).
-  - Ready-to-import Bitfocus Companion profile (Stream Deck XL) and QLab/Millumin OSC template pack, with strict OSC safety lockouts (never arms, never exceeds brightness ceiling).
-
-### Exit Gate
-Packaged-app acceptance on macOS and Windows, calibrated wall test with the ILDA pattern, live hardware show rehearsal, and verified USB disconnect/recovery under load.
-
----
-
-## 4. Release 1.5: Precision Burn Studio, DJ Audio-Reactive & DMX/MIDI
-
-**Goal:** Expand from live cue playback into a studio vector/raster engraver and a club/DJ performance instrument.
-
-### Deliverables
-- **Burn / Engraving Studio:**
-  - Material recipe library (wood, leather, dark acrylic, anodized aluminum) with tested linear speed, pass count, cooldown, laser-on/off timing, and diode mode (445 nm Blue kerf vs. Full RGB).
-  - Raster and hatch-fill engraving planner (beyond pure SVG vector outlines).
-  - Job HUD with estimated duration, pass/cooldown timers, and safe pause/resume (mandatory low-power re-frame before resuming).
-- **DJ Audio-Reactive Engine:**
-  - Low-latency audio input (mic / loopback / virtual audio cable) with BPM detection, sub-bass triggers, and frequency-band modulation mapped to safe 25 kpps geometric scenes.
-  - Tap-tempo, Ableton Link, and MIDI clock sync for tight 140 BPM set locking.
-- **Pro Lighting & DJ Control Protocols:**
-  - **Art-Net / sACN DMX fixture mode** (compact 16-channel profile: Safety/Enable, Cue Select, Dimmer within ceiling, Scale/Pos, Rotation, Color, Speed) for Eos, GrandMA, Onyx, and SoundSwitch.
-  - Native MIDI learn for Launchpad, APC, and DJ controllers.
-- **Soft-Dim Safety Layer:**
-  - **Beam Attenuation Zones** (attenuate power in sensitive regions such as cameras or stage props, while preserving hard keep-out masks for eyes and reflective surfaces).
-
-### Exit Gate
-Physical burn calibration test (external focusing lens, OD4+ eyewear for 445/520/635 nm, fume extraction, controlled enclosure) plus a sustained 30-minute audio-reactive and Art-Net stress test at 25 kpps with zero buffer underruns.
-
----
-
-## 5. Release 2.0: Multi-Unit, Network DACs & Touring Production Rig
-
-**Goal:** Scale from a single USB LaserCube to synchronized multi-projector theatrical and touring setups.
-
-### Deliverables
-- **Multi-DAC Hardware Abstraction:**
-  - Simultaneous control of multiple projectors: additional USB LaserCubes, WiFiCube MK2 (UDP), and ILDA network DACs (EtherDream, Helios, ShowNET).
-  - Unified global E-stop and blackout plane across all connected DACs.
-- **Multi-Zone Stage Canvas & Timeline Sequencer:**
-  - Unified 2D/3D stage preview with per-projector scan zones, audience-scanning hard lockouts, and cross-projector cue routing.
-  - Timecode-synced (LTC / MTC / OSC) cue stacks with fade/crossfade transitions, effect layers, and live busking pages.
-- **Integrated Remote Monitoring:**
-  - Optional live webcam / MJPEG / WebRTC monitor tile inside the operator console to verify beam alignment and blanking remotely alongside telemetry.
-
-### Exit Gate
-Multi-unit synchronized show rehearsal plus fault-isolation verification proving that one dropped DAC never stalls or unblanks another.
-
----
-
-## 6. Non-Negotiable Product Pillars (Every Release)
-
-1. **Immutable Safety Core:** `SET_OUTPUT(0)` + `0x81` read-back on connect and disarm, never auto-rearm (USB auto-reconnect always returns DISARMED), physical keys and E-stop supremacy, master dimmer as a hard cap on every channel, watchdog fail-safe, and strict localhost-only enforcement whenever `--allow-usb` is active.
-2. **Evidence-Gated Shipping:** Every release is gated by automated unit/integration/browser tests, simulator fault-injection, and versioned hardware verification logs.
-3. **Booth-Ready UX:** Strictly viewport-locked (`100dvh`, zero page scroll), readable from 6 to 10 feet away, unmistakable color and audio state feedback, and zero buried safety controls.
-<!-- ROADMAP:END -->
-</script>
-
+<!-- Snapshot of the model, written by render.py. The page prefers the live
+     model at the configured URL and falls back to this when it can't load it. -->
+<script id="roadmap-model" type="application/json">{"meta": {"Baseline commit": "\u003ca href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/f74fb2e\">\u003ccode>f74fb2e\u003c/code>\u003c/a> (\u003ccode>main\u003c/code>)", "Format": "every item carries an explicit status marker and every claimed event links its evidence. Rules and markers: \u003ca href=\"https://github.com/DaveHomeAssist/lasercube-control/blob/main/tools/roadmap/SKILL.md\">tools/roadmap/SKILL.md\u003c/a>. After editing, run \u003ccode>python3 -I tools/roadmap/scripts/embed.py\u003c/code>.", "Last updated": "2026-12-20", "Visual view": "\u003ca href=\"https://github.com/DaveHomeAssist/lasercube-control/blob/main/docs/roadmap/index.html\">docs/roadmap/index.html\u003c/a>"}, "model_version": 1, "pillars": [{"body_html": "\u003ccode>SET_OUTPUT(0)\u003c/code> + \u003ccode>0x81\u003c/code> read-back on connect and disarm, never auto-rearm, keys and E-stop supremacy, dimmer as a hard cap, watchdog fail-safe, localhost-only with \u003ccode>--allow-usb\u003c/code>.", "children": [], "derived": null, "evidence": [], "status": null, "status_key": null, "status_kind": null, "status_label": null, "title": "Immutable Safety Core", "title_html": "Immutable Safety Core"}, {"body_html": "every release is gated by automated unit, integration and browser tests, simulator fault injection and versioned hardware verification logs.", "children": [], "derived": null, "evidence": [], "status": null, "status_key": null, "status_kind": null, "status_label": null, "title": "Evidence-Gated Shipping", "title_html": "Evidence-Gated Shipping"}, {"body_html": "viewport-locked (\u003ccode>100dvh\u003c/code>, zero page scroll), readable from 6 to 10 feet, unmistakable color and audio state feedback, no buried safety controls.", "children": [], "derived": null, "evidence": [], "status": null, "status_key": null, "status_kind": null, "status_label": null, "title": "Booth-Ready UX", "title_html": "Booth-Ready UX"}], "pillars_heading": "6. Non-Negotiable Product Pillars (Every Release)", "releases": [{"gate": [{"body_html": "E-stop test passes with the beam lit on the cube", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "", "title_html": ""}, {"body_html": "Brightness sweep down to 10% passes on camera", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "", "title_html": ""}, {"body_html": "Checklist A re-run passes on latest \u003ccode>main\u003c/code>", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "", "title_html": ""}, {"body_html": "Gate 3 re-run passes on latest \u003ccode>main\u003c/code> with 0 warnings", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "", "title_html": ""}], "goal": "Prove safe real-world emission, every hardware/software kill path, and full simulator parity before any live show or burn work.", "goal_html": "Prove safe real-world emission, every hardware/software kill path, and full simulator parity before any live show or burn work.", "groups": [{"items": [{"body_html": "explicit \u003ccode>SET_OUTPUT(0)\u003c/code> + \u003ccode>0x81\u003c/code> read-back on connect and disarm, read-only \u003ccode>probe-info\u003c/code>, 1.5 s watchdog, localhost/CSRF checks. \u003ccode>src/usb_output.rs\u003c/code> \u003ccode>src/safety.rs\u003c/code> \u003ccode>src/probe.rs\u003c/code> \u003ca href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/f74fb2e\">\u003ccode>f74fb2e\u003c/code>\u003c/a>", "children": [], "derived": null, "evidence": [{"kind": "doc", "ref": "src/usb_output.rs", "url": "https://github.com/DaveHomeAssist/lasercube-control/blob/main/src/usb_output.rs"}, {"kind": "doc", "ref": "src/safety.rs", "url": "https://github.com/DaveHomeAssist/lasercube-control/blob/main/src/safety.rs"}, {"kind": "doc", "ref": "src/probe.rs", "url": "https://github.com/DaveHomeAssist/lasercube-control/blob/main/src/probe.rs"}, {"kind": "commit", "ref": "f74fb2e", "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/f74fb2e"}], "status": "🔀", "status_key": "merged", "status_kind": "landed", "status_label": "Merged to target branch", "title": "Safety & USB core", "title_html": "Safety &amp; USB core"}, {"body_html": "Cue Pad Grid, \u003ccode>.ild\u003c/code>/\u003ccode>.svg\u003c/code> clip player and 25 kpps geometric generator. \u003ccode>src/cues.rs\u003c/code> \u003ccode>src/clip.rs\u003c/code> \u003ccode>src/ilda.rs\u003c/code> \u003ccode>src/patterns.rs\u003c/code> \u003ca href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/f74fb2e\">\u003ccode>f74fb2e\u003c/code>\u003c/a>", "children": [], "derived": null, "evidence": [{"kind": "doc", "ref": "src/cues.rs", "url": "https://github.com/DaveHomeAssist/lasercube-control/blob/main/src/cues.rs"}, {"kind": "doc", "ref": "src/clip.rs", "url": "https://github.com/DaveHomeAssist/lasercube-control/blob/main/src/clip.rs"}, {"kind": "doc", "ref": "src/ilda.rs", "url": "https://github.com/DaveHomeAssist/lasercube-control/blob/main/src/ilda.rs"}, {"kind": "doc", "ref": "src/patterns.rs", "url": "https://github.com/DaveHomeAssist/lasercube-control/blob/main/src/patterns.rs"}, {"kind": "commit", "ref": "f74fb2e", "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/f74fb2e"}], "status": "🔀", "status_key": "merged", "status_kind": "landed", "status_label": "Merged to target branch", "title": "Show Mode", "title_html": "Show Mode"}, {"body_html": "mandatory low-power framing, constant-velocity SVG planner, multi-pass + cooldown, diode selector, stall guard. \u003ccode>src/burn.rs\u003c/code> \u003ccode>src/svg_path.rs\u003c/code> \u003ca href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/f74fb2e\">\u003ccode>f74fb2e\u003c/code>\u003c/a>", "children": [], "derived": null, "evidence": [{"kind": "doc", "ref": "src/burn.rs", "url": "https://github.com/DaveHomeAssist/lasercube-control/blob/main/src/burn.rs"}, {"kind": "doc", "ref": "src/svg_path.rs", "url": "https://github.com/DaveHomeAssist/lasercube-control/blob/main/src/svg_path.rs"}, {"kind": "commit", "ref": "f74fb2e", "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/f74fb2e"}], "status": "🔀", "status_key": "merged", "status_kind": "landed", "status_label": "Merged to target branch", "title": "Burn Mode", "title_html": "Burn Mode"}, {"body_html": "OSC receiver + Companion feedback, session event log with Export, simulator-only \u003ccode>--allow-host\u003c/code>. \u003ccode>src/osc.rs\u003c/code> \u003ccode>src/osc_feedback.rs\u003c/code> \u003ccode>src/events.rs\u003c/code> \u003ccode>src/server.rs\u003c/code> \u003ca href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/f74fb2e\">\u003ccode>f74fb2e\u003c/code>\u003c/a>", "children": [], "derived": null, "evidence": [{"kind": "doc", "ref": "src/osc.rs", "url": "https://github.com/DaveHomeAssist/lasercube-control/blob/main/src/osc.rs"}, {"kind": "doc", "ref": "src/osc_feedback.rs", "url": "https://github.com/DaveHomeAssist/lasercube-control/blob/main/src/osc_feedback.rs"}, {"kind": "doc", "ref": "src/events.rs", "url": "https://github.com/DaveHomeAssist/lasercube-control/blob/main/src/events.rs"}, {"kind": "doc", "ref": "src/server.rs", "url": "https://github.com/DaveHomeAssist/lasercube-control/blob/main/src/server.rs"}, {"kind": "commit", "ref": "f74fb2e", "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/f74fb2e"}], "status": "🔀", "status_key": "merged", "status_kind": "landed", "status_label": "Merged to target branch", "title": "External control & telemetry", "title_html": "External control &amp; telemetry"}, {"body_html": "step-file runner, CDJ-style \u003ccode>--prompter window\u003c/code> console and non-blocking SFX cues. \u003ccode>src/walkthrough/mod.rs\u003c/code> \u003ccode>tools/walkthrough/\u003c/code> \u003ca href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/f74fb2e\">\u003ccode>f74fb2e\u003c/code>\u003c/a>", "children": [], "derived": null, "evidence": [{"kind": "doc", "ref": "src/walkthrough/mod.rs", "url": "https://github.com/DaveHomeAssist/lasercube-control/blob/main/src/walkthrough/mod.rs"}, {"kind": "doc", "ref": "tools/walkthrough/", "url": "https://github.com/DaveHomeAssist/lasercube-control/blob/main/tools/walkthrough/"}, {"kind": "commit", "ref": "f74fb2e", "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/f74fb2e"}], "status": "🔀", "status_key": "merged", "status_kind": "landed", "status_label": "Merged to target branch", "title": "Operator walkthrough runner", "title_html": "Operator walkthrough runner"}], "log": true, "title": "Shipped on main", "title_html": "Shipped on main"}, {"items": [{"body_html": "", "children": [{"body_html": "First light from our server: white grid at 30%, 50% and 100%, Dave confirmed (2026-12-17 14:10 UTC). \u003ca href=\"https://github.com/DaveHomeAssist/lasercube-control/blob/main/docs/verification/gate2b-12-17/NOTES.md\">Gate 2B notes\u003c/a>", "children": [], "derived": null, "evidence": [{"kind": "doc", "ref": "docs/verification/gate2b-12-17/NOTES.md", "url": "https://github.com/DaveHomeAssist/lasercube-control/blob/main/docs/verification/gate2b-12-17/NOTES.md"}], "status": "✅", "status_key": "verified", "status_kind": "closed", "status_label": "Complete and verified", "title": "", "title_html": ""}, {"body_html": "Root cause of the dark runs found: the US E-stop box latches until green RESET is pressed. \u003ca href=\"https://github.com/DaveHomeAssist/lasercube-control/blob/main/docs/research/dark-output-and-estop-latch.md\">Research\u003c/a>", "children": [], "derived": null, "evidence": [{"kind": "doc", "ref": "docs/research/dark-output-and-estop-latch.md", "url": "https://github.com/DaveHomeAssist/lasercube-control/blob/main/docs/research/dark-output-and-estop-latch.md"}], "status": "✅", "status_key": "verified", "status_kind": "closed", "status_label": "Complete and verified", "title": "", "title_html": ""}, {"body_html": "E-stop test with the beam lit", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "", "title_html": ""}, {"body_html": "Remaining Checklist B steps", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "", "title_html": ""}, {"body_html": "Brightness sweep down to 10% with \u003ccode>tools/sweep/threshold_sweep.py\u003c/code>", "children": [], "derived": null, "evidence": [{"kind": "doc", "ref": "tools/sweep/threshold_sweep.py", "url": "https://github.com/DaveHomeAssist/lasercube-control/blob/main/tools/sweep/threshold_sweep.py"}], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "", "title_html": ""}], "derived": "🚧", "evidence": [], "status": "🚧", "status_key": "building", "status_kind": "active", "status_label": "Hands-on work underway", "title": "Gate 2B: first light on the cube", "title_html": "Gate 2B: first light on the cube"}, {"body_html": "on latest \u003ccode>main\u003c/code>", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "Re-run Checklist A", "title_html": "Re-run Checklist A"}, {"body_html": "", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "Switch Nick's PC to the reusable walkthrough runner", "title_html": "Switch Nick's PC to the reusable walkthrough runner"}, {"body_html": "with \u003ccode>--allow-host\u003c/code>", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "Rebuild the 8765 simulator", "title_html": "Rebuild the 8765 simulator"}], "log": false, "title": "Hardware qualification", "title_html": "Hardware qualification"}, {"items": [{"body_html": "LaserOS-style, defaults byte-identical to current output. \u003ccode>feat/color-balance\u003c/code>", "children": [{"body_html": "First cut on main \u003ca href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/8d9c86a\">\u003ccode>8d9c86a\u003c/code>\u003c/a>", "children": [], "derived": null, "evidence": [{"kind": "commit", "ref": "8d9c86a", "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/8d9c86a"}], "status": "🔀", "status_key": "merged", "status_kind": "landed", "status_label": "Merged to target branch", "title": "", "title_html": ""}, {"body_html": "Hardware check on the cube", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "", "title_html": ""}], "derived": "🚧", "evidence": [], "status": "🚧", "status_key": "building", "status_kind": "active", "status_label": "Hands-on work underway", "title": "Per-channel min/max/gamma", "title_html": "Per-channel min/max/gamma"}], "log": false, "title": "Color balance", "title_html": "Color balance"}, {"items": [{"body_html": "key auth; the tunnel keeps the localhost-only USB rule.", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "SSH over Tailscale to Nick's PC", "title_html": "SSH over Tailscale to Nick's PC"}, {"body_html": "\u003ccode>camwatch\u003c/code> verdict in \u003ccode>/api/live\u003c/code>.", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "Fixed camera on a beam-path target", "title_html": "Fixed camera on a beam-path target"}, {"body_html": "as the shared work queue", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "Repo STATUS.md and TASKS.md", "title_html": "Repo STATUS.md and TASKS.md"}], "log": false, "title": "Tooling", "title_html": "Tooling"}, {"items": [{"body_html": "no hard runtime ceiling; the master dimmer caps every channel (T21, D2, T193). \u003ca href=\"https://github.com/DaveHomeAssist/lasercube-control/blob/main/docs/decisions/P1-P2-options.md\">Options\u003c/a>", "children": [], "derived": null, "evidence": [{"kind": "doc", "ref": "docs/decisions/P1-P2-options.md", "url": "https://github.com/DaveHomeAssist/lasercube-control/blob/main/docs/decisions/P1-P2-options.md"}], "status": "✅", "status_key": "verified", "status_kind": "closed", "status_label": "Complete and verified", "title": "P1 brightness ceiling", "title_html": "P1 brightness ceiling"}, {"body_html": "0.02 units/s hard floor, SLOW warning below 0.05, Burn-only point rate (T22). \u003ca href=\"https://github.com/DaveHomeAssist/lasercube-control/blob/main/docs/decisions/P1-P2-options.md\">Options\u003c/a>", "children": [], "derived": null, "evidence": [{"kind": "doc", "ref": "docs/decisions/P1-P2-options.md", "url": "https://github.com/DaveHomeAssist/lasercube-control/blob/main/docs/decisions/P1-P2-options.md"}], "status": "✅", "status_key": "verified", "status_kind": "closed", "status_label": "Complete and verified", "title": "P2 burn speed floor", "title_html": "P2 burn speed floor"}, {"body_html": "on Nick's PC", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "P2 unknown process probing port 8766", "title_html": "P2 unknown process probing port 8766"}], "log": false, "title": "Decisions", "title_html": "Decisions"}, {"items": [{"body_html": "", "children": [{"body_html": "Passed 2026-12-17: 92/92 Rust tests, 26/26 UI checks, 14/14 walkthrough window checks, 0 warnings. \u003ca href=\"https://github.com/DaveHomeAssist/lasercube-control/blob/main/docs/verification/gate3-rerun-12-17/\">Evidence\u003c/a>", "children": [], "derived": null, "evidence": [{"kind": "doc", "ref": "docs/verification/gate3-rerun-12-17/", "url": "https://github.com/DaveHomeAssist/lasercube-control/blob/main/docs/verification/gate3-rerun-12-17/"}], "status": "✅", "status_key": "verified", "status_kind": "closed", "status_label": "Complete and verified", "title": "", "title_html": ""}, {"body_html": "Re-run after \u003ccode>fix/black-samples\u003c/code> lands", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "", "title_html": ""}], "derived": "🚧", "evidence": [], "status": "🚧", "status_key": "building", "status_kind": "active", "status_label": "Hands-on work underway", "title": "Gate 3 simulator acceptance", "title_html": "Gate 3 simulator acceptance"}], "log": false, "title": "Simulator acceptance", "title_html": "Simulator acceptance"}], "name": "Hardware Qualification & v1 Core Freeze", "name_html": "Hardware Qualification &amp; v1 Core Freeze", "notes_html": ["Pre-fire rule: every checklist runs keys ON → E-stop OUT → white light flashes twice → green RESET once, before arming. Without a camera the UI asks for this check at ARM."], "progress": {"closed": 5, "landed": 1, "total": 18}, "status": "🚧", "status_key": "building", "status_kind": "active", "status_label": "Hands-on work underway", "tag": "", "version": "0.9"}, {"gate": [{"body_html": "Packaged app passes acceptance on macOS and Windows", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "", "title_html": ""}, {"body_html": "Calibrated wall test with the ILDA pattern passes", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "", "title_html": ""}, {"body_html": "Live hardware show rehearsal passes", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "", "title_html": ""}, {"body_html": "USB disconnect and recovery verified under load", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "", "title_html": ""}], "goal": "Zero-CLI, optically calibrated, repeatable live show operation on macOS and Windows for solo operators and venues.", "goal_html": "Zero-CLI, optically calibrated, repeatable live show operation on macOS and Windows for solo operators and venues.", "groups": [{"items": [{"body_html": "circle-in-square linearity and corner check, plus a corner-pin/keystone, scale, offset and X/Y flip wizard.", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "ILDA test pattern", "title_html": "ILDA test pattern"}, {"body_html": "R/G/B max-power trim, threshold and gamma so white stays neutral across the ~200/300/700 mW diodes.", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "Per-diode color calibration", "title_html": "Per-diode color calibration"}, {"body_html": "blanking shift, RGB color-shift timing, adaptive corner dwell, nearest-neighbor sorting, live FPS/flicker warnings.", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "25 kpps path optimizer", "title_html": "25 kpps path optimizer"}], "log": false, "title": "Galvo & optical calibration", "title_html": "Galvo &amp; optical calibration"}, {"items": [{"body_html": "cues, safety zones, keep-out masks, horizon floor, brightness ceiling and calibration per room or venue.", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "Portable .lcc project files", "title_html": "Portable \u003ccode>.lcc\u003c/code> project files"}], "log": false, "title": "Show files & venue profiles", "title_html": "Show files &amp; venue profiles"}, {"items": [{"body_html": "\u003ccode>solo\u003c/code> (4 checks) and \u003ccode>venue\u003c/code> (6 checks) in \u003ccode>--prompter window\u003c/code>, with \u003ccode>REMAIN\u003c/code> ETA and exportable safety receipts.", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "Built-in walkthrough profiles", "title_html": "Built-in walkthrough profiles"}, {"body_html": "blanks automatically if a Show frame stalls on one coordinate.", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "Show-mode static-beam guard", "title_html": "Show-mode static-beam guard"}], "log": false, "title": "Operator safety & pre-show flow", "title_html": "Operator safety &amp; pre-show flow"}, {"items": [{"body_html": "macOS \u003ccode>.app\u003c/code>/DMG and Windows \u003ccode>.exe\u003c/code>/portable bundle from reproducible CI, no Rust toolchain needed.", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "Signed packaged apps", "title_html": "Signed packaged apps"}, {"body_html": "Companion profile (Stream Deck XL) and QLab/Millumin OSC pack; OSC never arms and never exceeds the ceiling.", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "Control templates", "title_html": "Control templates"}], "log": false, "title": "Packaged app & control ecosystem", "title_html": "Packaged app &amp; control ecosystem"}], "name": "Calibrated, Field-Ready Show Controller", "name_html": "Calibrated, Field-Ready Show Controller", "notes_html": [], "progress": {"closed": 0, "landed": 0, "total": 8}, "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "tag": "First shippable product", "version": "1.0"}, {"gate": [{"body_html": "Physical burn calibration test passes with an external focusing lens, OD4+ eyewear for 445/520/635 nm, fume extraction and a controlled enclosure", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "", "title_html": ""}, {"body_html": "30-minute audio-reactive and Art-Net stress test at 25 kpps passes with zero buffer underruns", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "", "title_html": ""}], "goal": "Expand from live cue playback into a studio vector/raster engraver and a club/DJ performance instrument.", "goal_html": "Expand from live cue playback into a studio vector/raster engraver and a club/DJ performance instrument.", "groups": [{"items": [{"body_html": "wood, leather, dark acrylic, anodized aluminum with tested speed, passes, cooldown, timing and diode mode.", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "Material recipe library", "title_html": "Material recipe library"}, {"body_html": "beyond pure SVG vector outlines", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "Raster and hatch-fill planner", "title_html": "Raster and hatch-fill planner"}, {"body_html": "estimated duration, pass/cooldown timers, safe pause/resume with a mandatory low-power re-frame.", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "Job HUD", "title_html": "Job HUD"}], "log": false, "title": "Burn / engraving studio", "title_html": "Burn / engraving studio"}, {"items": [{"body_html": "mic, loopback or virtual cable with BPM detection, sub-bass triggers and band modulation into safe 25 kpps scenes.", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "Low-latency audio input", "title_html": "Low-latency audio input"}, {"body_html": "tap tempo, Ableton Link and MIDI clock for 140 BPM set locking.", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "Tempo sync", "title_html": "Tempo sync"}], "log": false, "title": "DJ audio-reactive engine", "title_html": "DJ audio-reactive engine"}, {"items": [{"body_html": "compact 16-channel profile for Eos, GrandMA, Onyx and SoundSwitch.", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "Art-Net / sACN fixture mode", "title_html": "Art-Net / sACN fixture mode"}, {"body_html": "for Launchpad, APC and DJ controllers", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "MIDI learn", "title_html": "MIDI learn"}], "log": false, "title": "Pro lighting & DJ control protocols", "title_html": "Pro lighting &amp; DJ control protocols"}, {"items": [{"body_html": "attenuate power near cameras or props while hard keep-out masks still protect eyes and reflective surfaces.", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "Beam attenuation zones", "title_html": "Beam attenuation zones"}], "log": false, "title": "Soft-dim safety layer", "title_html": "Soft-dim safety layer"}], "name": "Precision Burn Studio, DJ Audio-Reactive & DMX/MIDI", "name_html": "Precision Burn Studio, DJ Audio-Reactive &amp; DMX/MIDI", "notes_html": [], "progress": {"closed": 0, "landed": 0, "total": 8}, "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "tag": "", "version": "1.5"}, {"gate": [{"body_html": "Multi-unit synchronized show rehearsal passes", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "", "title_html": ""}, {"body_html": "Fault isolation verified: one dropped DAC never stalls or unblanks another", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "", "title_html": ""}], "goal": "Scale from a single USB LaserCube to synchronized multi-projector theatrical and touring setups.", "goal_html": "Scale from a single USB LaserCube to synchronized multi-projector theatrical and touring setups.", "groups": [{"items": [{"body_html": "extra USB LaserCubes, WiFiCube MK2 (UDP) and ILDA network DACs (EtherDream, Helios, ShowNET).", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "Multiple projectors at once", "title_html": "Multiple projectors at once"}, {"body_html": "across all connected DACs", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "Unified global E-stop and blackout plane", "title_html": "Unified global E-stop and blackout plane"}], "log": false, "title": "Multi-DAC hardware abstraction", "title_html": "Multi-DAC hardware abstraction"}, {"items": [{"body_html": "2D/3D with per-projector scan zones, audience-scanning hard lockouts and cross-projector cue routing.", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "Stage preview", "title_html": "Stage preview"}, {"body_html": "LTC / MTC / OSC sync with crossfades, effect layers and live busking pages.", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "Timecode cue stacks", "title_html": "Timecode cue stacks"}], "log": false, "title": "Multi-zone stage canvas & timeline", "title_html": "Multi-zone stage canvas &amp; timeline"}, {"items": [{"body_html": "webcam / MJPEG / WebRTC in the operator console to check alignment and blanking remotely.", "children": [], "derived": null, "evidence": [], "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "title": "Live camera tile", "title_html": "Live camera tile"}], "log": false, "title": "Remote monitoring", "title_html": "Remote monitoring"}], "name": "Multi-Unit, Network DACs & Touring Production Rig", "name_html": "Multi-Unit, Network DACs &amp; Touring Production Rig", "notes_html": [], "progress": {"closed": 0, "landed": 0, "total": 5}, "status": "🔵", "status_key": "queued", "status_kind": "open", "status_label": "Planned or queued", "tag": "", "version": "2.0"}], "source": "ROADMAP.md", "statuses": {"⚪": {"emoji": "⚪", "evidence": false, "key": "unknown", "kind": "open", "label": "No reliable state"}, "⛔": {"emoji": "⛔", "evidence": false, "key": "canceled", "kind": "dropped", "label": "Canceled"}, "✅": {"emoji": "✅", "evidence": true, "key": "verified", "kind": "closed", "label": "Complete and verified"}, "⬆": {"emoji": "⬆", "evidence": true, "key": "pushed", "kind": "landed", "label": "Pushed to remote"}, "🌐": {"emoji": "🌐", "evidence": true, "key": "live", "kind": "landed", "label": "Live or deployed"}, "🎬": {"emoji": "🎬", "evidence": false, "key": "ready", "kind": "open", "label": "Ready to begin"}, "🏝": {"emoji": "🏝", "evidence": false, "key": "waiting", "kind": "open", "label": "Waiting or dormant"}, "🔀": {"emoji": "🔀", "evidence": true, "key": "merged", "kind": "landed", "label": "Merged to target branch"}, "🔘": {"emoji": "🔘", "evidence": true, "key": "validating", "kind": "landed", "label": "Post-release validation"}, "🔴": {"emoji": "🔴", "evidence": false, "key": "blocked", "kind": "blocked", "label": "Blocked"}, "🔵": {"emoji": "🔵", "evidence": false, "key": "queued", "kind": "open", "label": "Planned or queued"}, "🚚": {"emoji": "🚚", "evidence": false, "key": "delivered", "kind": "landed", "label": "Handed off or delivered"}, "🚧": {"emoji": "🚧", "evidence": false, "key": "building", "kind": "active", "label": "Hands-on work underway"}, "🛸": {"emoji": "🛸", "evidence": false, "key": "exploratory", "kind": "active", "label": "Exploratory"}, "🟠": {"emoji": "🟠", "evidence": false, "key": "at-risk", "kind": "active", "label": "At risk"}, "🟡": {"emoji": "🟡", "evidence": false, "key": "attention", "kind": "active", "label": "Attention needed"}, "🟢": {"emoji": "🟢", "evidence": false, "key": "on-track", "kind": "active", "label": "Progressing normally"}, "🟣": {"emoji": "🟣", "evidence": false, "key": "decision", "kind": "blocked", "label": "Decision required"}, "🟤": {"emoji": "🟤", "evidence": false, "key": "deferred", "kind": "open", "label": "Deliberately deferred"}, "🥷": {"emoji": "🥷", "evidence": false, "key": "private", "kind": "open", "label": "Private"}, "🧨": {"emoji": "🧨", "evidence": false, "key": "incident", "kind": "blocked", "label": "Severe incident"}, "🪦": {"emoji": "🪦", "evidence": false, "key": "retired", "kind": "dropped", "label": "Retired"}}, "title": "Product Roadmap: lasercube-control", "vision": {"advantages": [{"body_html": "lean Rust backend (\u003ccode>laser-dac\u003c/code> + vendored \u003ccode>libusb 1.0.27\u003c/code>) with zero Wi-Fi dropouts in crowded clubs and no cloud or account lock-in.", "children": [], "derived": null, "evidence": [], "status": null, "status_key": null, "status_kind": null, "status_label": null, "title": "Deterministic wired USB engine", "title_html": "Deterministic wired USB engine"}, {"body_html": "the key/interlock/E-stop startup sequence becomes a guided operator console (\u003ccode>--prompter window\u003c/code>) with live state banners, fail-safe blackout and verification logs.", "children": [], "derived": null, "evidence": [], "status": null, "status_key": null, "status_kind": null, "status_label": null, "title": "Guided, auditable safety walkthroughs", "title_html": "Guided, auditable safety walkthroughs"}, {"body_html": "path sorting, adaptive corner dwell, blanking-shift compensation and live flicker warnings for the #1 bottleneck of 25 kpps galvos.", "children": [], "derived": null, "evidence": [], "status": null, "status_key": null, "status_kind": null, "status_label": null, "title": "25 kpps point-budget optimization", "title_html": "25 kpps point-budget optimization"}, {"body_html": "vector/raster etching (dropped in newer official LaserOS builds) behind mandatory low-power framing, diode selection, cooldowns and a stall guard.", "children": [], "derived": null, "evidence": [], "status": null, "status_key": null, "status_kind": null, "status_label": null, "title": "Separately gated precision engraving", "title_html": "Separately gated precision engraving"}], "advantages_title": "Where lasercube-control wins over LaserOS", "facts": ["Wicked Lasers / X-Laser LaserCube 1.2W", "Gen 1 USB", "Firmware \u003ccode>3.7\u003c/code>", "~25 kpps"], "heading": "1. Product Vision & Positioning", "more_html": [], "statement_html": "Build a \u003cstrong>safety-first, cross-platform Class 4 laser show and engraving controller\u003c/strong> that starts with the LaserCube 1.2W (Gen 1 USB) and scales cleanly to multi-projector live production rigs."}}</script>
+<script id="roadmap-config" type="application/json">{"live_model_url": "roadmap.json", "meta_display": ["Last updated", "Baseline commit"], "page_title": null}</script>
 <script>
-(() => {
+{
   "use strict";
   const $ = (s, r = document) => r.querySelector(s);
-  const KINDS = ["green", "blue", "red", "white"];
-  const STATUS_LABEL = { done: "Done", active: "Active", waiting: "Waiting", blocked: "Blocked", queued: "Queued", idle: "Idle", ref: "Rule" };
+  const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  const CFG = JSON.parse($("#roadmap-config").textContent);
+  let M = null, sel = 0, segs = [], spotT = 0, raf = 0;
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)");
+  const accentCount = () => Math.max(1, parseInt(getComputedStyle(document.documentElement).getPropertyValue("--accent-count")) || 1);
+  const accent = i => `var(--accent-${(i % accentCount()) + 1})`;
+  // *_html fields are produced by build.py from escaped text; everything else is escaped here.
+  const emo = (s, label) => `<span class="emo" aria-hidden="true" title="${esc(label)}">${esc(s)}</span><span class="sr">${esc(label)}</span>`;
+  const stat = (s, label, showLabel = true) => `<span class="st">${emo(s, label)}${showLabel ? `<span class="lbl" aria-hidden="true">${esc(label)}</span>` : ""}</span>`;
+  const MOVING = new Set(["active", "landed", "blocked"]);
 
-  /* ── Markdown → model ─────────────────────────────────────────────── */
-  const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-  const inline = s => esc(s)
-    .replace(/`([^`]+)`/g, "<code>$1</code>")
-    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
-    .replace(/(^|[^*])\*([^*\s][^*]*?)\*(?!\*)/g, "$1<em>$2</em>");
-
-  function splitLead(text) {
-    const m = text.match(/^\*\*(.+?)\*\*\s*(.*)$/s);
-    if (!m) return { lead: "", rest: text };
-    return { lead: m[1].replace(/:$/, ""), rest: m[2].replace(/^:\s*/, "") };
+  function renderMeta() {
+    const keys = CFG.meta_display || [];
+    $("#meta").innerHTML = keys.filter(k => M.meta[k]).map(k => `<div><dt>${esc(k)}</dt><dd>${M.meta[k]}</dd></div>`).join("")
+      + `<div><dt>Source</dt><dd id="src"></dd></div>`;
+    $("#t-title").textContent = CFG.page_title || M.title;
   }
-
-  function blocks(body) {
-    const subs = [{ title: null, paras: [], items: [] }];
-    let cur = subs[0], para = [], stack = [], last = null;
-    const flush = () => { if (para.length) { cur.paras.push(para.join(" ")); para = []; } };
-    for (const raw of body.split("\n")) {
-      const line = raw.replace(/\s+$/, "");
-      if (!line.trim() || /^-{3,}$/.test(line.trim())) { flush(); last = null; continue; }
-      const h = line.match(/^###\s+(.*)$/);
-      if (h) { flush(); cur = { title: h[1].trim(), paras: [], items: [] }; subs.push(cur); stack = []; last = null; continue; }
-      const b = line.match(/^(\s*)(?:[-*]|\d+\.)\s+(.*)$/);
-      if (b) {
-        flush();
-        const depth = Math.floor(b[1].length / 2);
-        const node = { text: b[2], kids: [] };
-        while (stack.length > depth) stack.pop();
-        (stack.length ? stack[stack.length - 1].kids : cur.items).push(node);
-        stack.push(node); last = node;
-        continue;
-      }
-      if (last && /^\s+/.test(line)) { last.text += " " + line.trim(); continue; }
-      stack = []; last = null; para.push(line.trim());
-    }
-    flush();
-    return subs.filter(s => s.title || s.paras.length || s.items.length);
-  }
-
-  function parse(md) {
-    md = md.replace(/\r/g, "");
-    const pick = re => (md.match(re) || [, ""])[1].trim();
-    const doc = {
-      updated: pick(/^Last updated:\s*(.+)$/m),
-      baseline: pick(/^Baseline commit:\s*(.+)$/m).replace(/`/g, ""),
-      hardware: pick(/^Hardware target[^:]*:\s*(.+)$/m),
-      vision: null, releases: [], pillars: []
-    };
-    const chunks = md.split(/^##\s+/m).slice(1);
-    for (const ch of chunks) {
-      const nl = ch.indexOf("\n");
-      const head = (nl < 0 ? ch : ch.slice(0, nl)).trim();
-      const body = nl < 0 ? "" : ch.slice(nl + 1);
-      const rel = head.match(/^\d+\.\s*Release\s+([\d.]+):\s*(.+?)(?:\s*\*\((.+?)\)\*)?\s*$/i);
-      if (rel) {
-        const subs = blocks(body);
-        const intro = subs.find(s => !s.title) || { paras: [] };
-        const goalP = intro.paras.find(p => /^\*\*Goal:?\*\*/i.test(p)) || "";
-        const gate = subs.find(s => /exit gate/i.test(s.title || ""));
-        doc.releases.push({
-          version: rel[1], name: rel[2].trim(), tag: rel[3] || "",
-          goal: goalP.replace(/^\*\*Goal:?\*\*:?\s*/i, ""),
-          groups: subs.filter(s => s.title && s !== gate && s.items.length),
-          gate: gate ? gate.paras.join(" ") : ""
-        });
-      } else if (/vision/i.test(head)) {
-        const subs = blocks(body);
-        doc.vision = { lead: (subs[0] && subs[0].paras[0]) || "", winsTitle: (subs.find(s => s.title) || {}).title || "", wins: (subs.find(s => s.title) || { items: [] }).items };
-      } else if (/pillar/i.test(head)) {
-        doc.pillars = blocks(body).flatMap(s => s.items);
-      }
-    }
-    // release state: the one tagged Active, the next is Queued, later ones Idle
-    let ai = doc.releases.findIndex(r => /active/i.test(r.tag));
-    doc.releases.forEach((r, i) => {
-      r.kind = KINDS[i] || "white";
-      r.state = ai < 0 ? "idle" : i < ai ? "done" : i === ai ? "active" : i === ai + 1 ? "queued" : "idle";
-      if (r.state === "active") r.groups.forEach(g => classifyGroup(g));
-    });
-    return doc;
-  }
-
-  // Item status inside the active release. Heuristic over the roadmap's own words.
-  function classify(text) {
-    if (/🔴|\bblocked\b/i.test(text)) return "blocked";
-    if (/🟢|\bpassed\b|\bdecided\b|\bshipped\b/i.test(text)) return "done";
-    if (/^\*\*[^*]*\brule\b/i.test(text)) return "ref";
-    if (/in progress|still open|pending|🟡/i.test(text)) return "active";
-    return "queued";
-  }
-  function classifyGroup(g) {
-    const shipped = /shipped|done|landed/i.test(g.title);
-    const walk = n => {
-      n.kids.forEach(walk);
-      if (shipped) { n.status = "done"; return; }
-      const own = classify(n.text);
-      if (n.kids.length && own === "queued") {
-        const ks = n.kids.map(k => k.status).filter(s => s !== "ref");
-        n.status = ks.length && ks.every(s => s === "done") ? "done" : ks.some(s => s === "done" || s === "active") ? "active" : "queued";
-      } else n.status = own;
-    };
-    g.items.forEach(walk);
-  }
-  function leaves(items, out = []) { items.forEach(n => n.kids.length ? leaves(n.kids, out) : out.push(n)); return out; }
-
-  /* ── Render ──────────────────────────────────────────────────────── */
-  let DOC = null, sel = 0;
-  const accent = k => `var(--d-${k})`;
 
   function renderNodes() {
-    const box = $("#nodes");
-    box.innerHTML = DOC.releases.map((r, i) => `
-      <button class="node${r.state === "active" ? " is-active" : ""}" role="tab" data-k="${r.kind}" data-i="${i}" style="--i:${i}" aria-selected="${i === sel}" aria-controls="detail" id="node-${i}">
-        <span class="mk" aria-hidden="true">${r.kind === "white" ? "<i></i>" : ""}</span>
-        <span class="tx">
-          <span class="ver">${esc(r.version)}</span>
-          <span class="nm">${inline(r.name)}</span>
-          <span class="st stl"><span class="dot" data-s="${r.state}"></span>${STATUS_LABEL[r.state]}</span>
-        </span>
+    $("#nodes").innerHTML = M.releases.map((r, i) => `
+      <button class="node${MOVING.has(r.status_kind) ? " moving" : ""}" role="tab" id="node-${i}" style="--i:${i};--c:${accent(i)}"
+        aria-selected="${i === sel}" aria-controls="detail" tabindex="${i === sel ? 0 : -1}" data-i="${i}">
+        <span class="mk" aria-hidden="true"></span>
+        <span class="tx"><span class="ver">${esc(r.version)}</span><span class="nm">${r.name_html}</span>${stat(r.status, r.status_label)}</span>
       </button>`).join("");
-    box.querySelectorAll(".node").forEach(b => b.addEventListener("click", () => select(+b.dataset.i)));
+    document.querySelectorAll("#nodes .node").forEach(b => b.addEventListener("click", () => select(+b.dataset.i)));
   }
 
-  function itemHTML(n, statused) {
-    const { lead, rest } = splitLead(n.text.replace(/🟢\s*/g, ""));
-    const marker = statused ? `<span class="dot" data-s="${n.status}" title="${STATUS_LABEL[n.status]}"></span>` : `<span class="tick" aria-hidden="true"></span>`;
-    const body = lead ? `<span class="lead">${inline(lead)}</span>${rest ? " " + inline(rest) : ""}` : inline(rest);
-    const kids = n.kids.length ? `<ul class="items">${n.kids.map(k => itemHTML(k, statused)).join("")}</ul>` : "";
-    return `<li class="it">${marker}<div><p>${body}</p>${kids}</div></li>`;
+  function itemHTML(n) {
+    const lead = n.title_html ? `<span class="lead">${n.title_html}</span>${n.body_html ? " " : ""}` : "";
+    const der = n.children && n.children.length && n.derived && n.derived !== n.status ? `<span class="der">children: ${esc(n.derived)}</span>` : "";
+    const kids = n.children && n.children.length ? `<ul class="items">${n.children.map(itemHTML).join("")}</ul>` : "";
+    return `<li class="it">${emo(n.status, n.status_label)}<div><p>${lead}${n.body_html}${der}</p>${kids}</div></li>`;
   }
 
   function renderDetail() {
-    const r = DOC.releases[sel], d = $("#detail");
-    const statused = r.state === "active";
-    d.style.setProperty("--accent", accent(r.kind));
-    let prog = "";
-    if (statused) {
-      const ls = leaves(r.groups.flatMap(g => g.items)).filter(n => n.status !== "ref");
-      const done = ls.filter(n => n.status === "done").length, tot = ls.length || 1;
-      const cells = Math.round(done / tot * 10);
-      const pc = cells >= 8 ? "var(--st-done)" : cells >= 6 ? "var(--st-active)" : cells >= 4 ? "var(--st-waiting)" : "var(--st-blocked)";
-      prog = `<div class="progress" style="--pc:${pc}"><div class="cells" role="img" aria-label="${done} of ${tot} items closed">${
-        Array.from({ length: 10 }, (_, j) => `<i class="${j < cells ? "f" : ""}" style="--j:${j}"></i>`).join("")
-      }</div><span><b>${done}/${tot}</b> items closed</span></div>`;
-    }
+    const r = M.releases[sel], d = $("#detail");
+    d.setAttribute("aria-labelledby", "node-" + sel);
+    d.style.setProperty("--accent", accent(sel));
+    const p = r.progress, pc = p.total ? p.closed / p.total * 100 : 0, pl = p.total ? p.landed / p.total * 100 : 0;
     d.innerHTML = `
       <header class="d-head">
-        <div class="kicker"><span class="rel">Release ${esc(r.version)}</span><span class="st"><span class="dot" data-s="${r.state}"></span>${STATUS_LABEL[r.state]}</span>${r.tag && r.tag.toLowerCase() !== STATUS_LABEL[r.state].toLowerCase() ? `<span class="tag">${inline(r.tag)}</span>` : ""}</div>
-        <h2 class="d-title">${inline(r.name)}</h2>
-        ${r.goal ? `<p class="goal"><b>Goal</b>${inline(r.goal)}</p>` : ""}
-        ${prog}
+        <div class="kicker"><span class="rel">Release ${esc(r.version)}</span>${stat(r.status, r.status_label)}${r.tag ? `<span class="tag">${esc(r.tag)}</span>` : ""}</div>
+        <h2 class="d-title">${r.name_html}</h2>
+        ${r.goal_html ? `<p class="goal"><b>Goal</b>${r.goal_html}</p>` : ""}
+        ${p.total ? `<div class="progress"><div class="bar" aria-hidden="true"><i style="width:${pc}%"></i><i style="width:${pl}%"></i></div><span><b>${p.closed}/${p.total}</b> deliverables verified${p.landed ? ` · <b>${p.landed}</b> landed, awaiting verification` : ""}</span></div>` : ""}
       </header>
-      <div class="d-body scroll" tabindex="0" aria-label="Release ${esc(r.version)} items">
-        ${r.groups.map((g, i) => `<section class="grp" style="--i:${i}"><h3>${inline(g.title)} <span class="n">${g.items.length}</span></h3><ul class="items">${g.items.map(n => itemHTML(n, statused)).join("")}</ul></section>`).join("")}
+      <div class="d-body scroll" tabindex="0" aria-label="Release ${esc(r.version)} deliverables">
+        ${r.notes_html.map(n => `<p class="goal">${n}</p>`).join("")}
+        ${r.groups.map((g, i) => `<section class="grp" style="--i:${i}"><h3>${g.title_html}${g.log ? ` <span class="log">log, not counted</span>` : ""}</h3><ul class="items">${g.items.map(itemHTML).join("")}</ul></section>`).join("")}
       </div>
-      ${r.gate ? `<footer class="gate"><span class="stamp">Exit gate</span><p>${inline(r.gate)}</p></footer>` : `<div></div>`}`;
+      ${r.gate.length ? `<footer class="gate"><span class="stamp">Exit gate</span><ul class="items scroll">${r.gate.map(itemHTML).join("")}</ul></footer>` : "<div></div>"}`;
   }
 
   function renderVision() {
-    const v = DOC.vision, el = $("#v-vision");
-    if (!v) { el.innerHTML = ""; return; }
-    const lead = inline(v.lead).replace(/<strong>/, "<strong>");
-    const ks = ["red", "green", "blue", "white"];
+    const v = M.vision, el = $("#panel-vision");
+    if (!v) { el.innerHTML = `<p class="err">No vision section in the roadmap.</p>`; return; }
     el.innerHTML = `
       <div class="panel vis-lead">
-        <div><div class="eyebrow">Product vision &amp; positioning</div><h2>${lead}</h2></div>
+        <div><h2>${esc(v.heading)}</h2><p class="statement">${v.statement_html}</p>${v.more_html.map(m => `<p class="more">${m}</p>`).join("")}</div>
         <div style="display:grid;gap:14px">
-          <div class="diodes" aria-hidden="true"><i style="--w:2;--c:var(--d-red)"></i><i style="--w:3;--c:var(--d-green)"></i><i style="--w:7;--c:var(--d-blue)"></i></div>
-          <div class="hw">${DOC.hardware.split(/\s*\(\s*|\s*\)\s*|,\s*/).filter(Boolean).map(s => `<span>${inline(s)}</span>`).join("")}</div>
+          <div class="spectrum" aria-hidden="true">${Array.from({ length: accentCount() }, (_, i) => `<i style="--c:${accent(i)}"></i>`).join("")}</div>
+          ${v.facts.length ? `<ul class="facts" aria-label="Facts">${v.facts.map(f => `<li>${f}</li>`).join("")}</ul>` : ""}
         </div>
       </div>
-      <div class="wins" aria-label="${esc(v.winsTitle.replace(/`/g, ""))}">
-        ${v.wins.map((n, i) => { const { lead, rest } = splitLead(n.text); return `
-          <div class="panel win" data-n="${String(i + 1).padStart(2, "0")}" style="--i:${i};--c:var(--d-${ks[i % 4]})"><span class="no">${String(i + 1).padStart(2, "0")} · Wins over LaserOS</span><h3>${inline(lead)}</h3><p class="scroll">${inline(rest)}</p></div>`; }).join("")}
-      </div>`;
+      <ul class="wins" aria-label="${esc(v.advantages_title)}">
+        ${v.advantages.map((n, i) => `<li class="panel win" data-n="${String(i + 1).padStart(2, "0")}" style="--i:${i};--c:${accent(i)}"><h3>${n.title_html || n.body_html}</h3>${n.title_html ? `<p class="scroll">${n.body_html}</p>` : ""}</li>`).join("")}
+      </ul>`;
   }
 
   function renderPillars() {
-    const ks = ["red", "green", "blue"];
-    $("#v-pillars").innerHTML = DOC.pillars.map((n, i) => { const { lead, rest } = splitLead(n.text); return `
-      <div class="panel pillar" style="--i:${i};--c:var(--d-${ks[i % 3]})"><span class="big" aria-hidden="true">${i + 1}</span>
-        <div><div class="eyebrow">Every release</div><h3>${inline(lead)}</h3><p class="scroll">${inline(rest)}</p></div></div>`; }).join("");
+    $("#panel-pillars").innerHTML = M.pillars.map((n, i) => `
+      <li class="panel pillar" style="--i:${i};--c:${accent(i)}"><span class="big" aria-hidden="true">${i + 1}</span>
+        <div><h3>${n.title_html || ""}</h3><p class="scroll">${n.body_html}</p></div></li>`).join("");
   }
 
-  /* ── Beam path ───────────────────────────────────────────────────── */
-  let segs = [], spotT = 0, rafId = 0;
-  const reduce = matchMedia("(prefers-reduced-motion: reduce)");
-
+  /* Beam path: lit up to the selected release, blanked travel beyond it. */
   function drawBeam() {
     const svg = $("#beam"), track = $("#track");
-    if (getComputedStyle(svg).display === "none") return;
+    if (!M || getComputedStyle(svg).display === "none") return;
     const tb = track.getBoundingClientRect();
     svg.setAttribute("viewBox", `0 0 ${tb.width} ${tb.height}`);
-    const pts = [...document.querySelectorAll("#nodes .mk")].map(m => {
-      const b = m.getBoundingClientRect();
-      return [b.left - tb.left + b.width / 2, b.top - tb.top + b.height / 2];
-    });
+    const pts = [...document.querySelectorAll("#nodes .mk")].map(m => { const b = m.getBoundingClientRect(); return [b.left - tb.left + b.width / 2, b.top - tb.top + b.height / 2]; });
     if (!pts.length) return;
-    const lab = $(".track-label"), lb = lab.getBoundingClientRect();
-    const start = [pts[0][0], getComputedStyle(lab).display === "none" ? 0 : lb.bottom - tb.top + 4];
-    const all = [start, ...pts];
+    const h = $("#track h2").getBoundingClientRect();
+    const all = [[pts[0][0], h.bottom - tb.top + 4], ...pts];
     segs = [];
-    for (let i = 1; i < all.length; i++) {
-      const [x0, y0] = all[i - 1], [x1, y1] = all[i], dy = (y1 - y0) * .55;
-      segs.push(`C ${x0} ${y0 + dy} ${x1} ${y1 - dy} ${x1} ${y1}`);
-    }
-    $("#p-blank").setAttribute("d", `M ${start[0]} ${start[1]} ${segs.join(" ")}`);
-    const grad = $("#beamGrad"); grad.setAttribute("y2", tb.height);
+    for (let i = 1; i < all.length; i++) { const [x0, y0] = all[i - 1], [x1, y1] = all[i], dy = (y1 - y0) * .55; segs.push(`C ${x0} ${y0 + dy} ${x1} ${y1 - dy} ${x1} ${y1}`); }
+    $("#p-blank").setAttribute("d", `M ${all[0][0]} ${all[0][1]} ${segs.join(" ")}`);
     setLit(false);
   }
-
-  function setLit(animate = true) {
+  function setLit(animate) {
     if (!segs.length) return;
-    const lit = $("#p-lit"), blank = $("#p-blank");
-    const d0 = blank.getAttribute("d").split(" C ")[0];
-    const d = `${d0} ${segs.slice(0, sel + 1).join(" ")}`;
-    lit.setAttribute("d", d);
+    const lit = $("#p-lit"), start = $("#p-blank").getAttribute("d").split(" C ")[0];
+    lit.setAttribute("d", `${start} ${segs.slice(0, sel + 1).join(" ")}`);
     const L = lit.getTotalLength();
-    lit.style.transition = "none";
-    lit.style.strokeDasharray = `${L} ${L}`;
+    lit.style.transition = "none"; lit.style.strokeDasharray = `${L} ${L}`;
     if (animate) { lit.style.strokeDashoffset = L; lit.getBoundingClientRect(); lit.style.transition = ""; }
     lit.style.strokeDashoffset = 0;
-    document.documentElement.style.setProperty("--beam", accent(DOC.releases[sel].kind));
-    $("#track").style.setProperty("--beam", accent(DOC.releases[sel].kind));
+    $("#track").style.setProperty("--beam", accent(sel));
     spotT = 0;
   }
-
   function tick() {
     const lit = $("#p-lit"), spot = $("#spot");
     if (lit.getAttribute("d")) {
       const L = lit.getTotalLength();
       spotT = (spotT + Math.max(1.4, L / 240)) % (L + 120);
       const p = lit.getPointAtLength(Math.min(spotT, L));
-      spot.setAttribute("cx", p.x); spot.setAttribute("cy", p.y);
-      spot.style.opacity = spotT > L ? 0 : 1;
+      spot.setAttribute("cx", p.x); spot.setAttribute("cy", p.y); spot.style.opacity = spotT > L ? 0 : 1;
     }
-    rafId = requestAnimationFrame(tick);
+    raf = requestAnimationFrame(tick);
   }
 
-  /* ── Interaction ─────────────────────────────────────────────────── */
   function select(i, focus) {
-    if (!DOC || i < 0 || i >= DOC.releases.length) return;
+    if (!M || i < 0 || i >= M.releases.length) return;
     sel = i;
-    document.querySelectorAll("#nodes .node").forEach((b, j) => b.setAttribute("aria-selected", j === sel));
+    document.querySelectorAll("#nodes .node").forEach((b, j) => { b.setAttribute("aria-selected", j === sel); b.tabIndex = j === sel ? 0 : -1; });
     if (focus) $("#node-" + i).focus();
     renderDetail(); setLit(true);
-    try { history.replaceState(null, "", "#v" + DOC.releases[i].version); } catch (e) {}
+    try { history.replaceState(null, "", "#v" + M.releases[i].version.replace(/[^\w-]/g, "-")); } catch (e) {}
   }
-
-  function showView(v) {
-    document.querySelectorAll(".tab").forEach(t => t.setAttribute("aria-selected", t.dataset.view === v));
-    document.querySelectorAll(".view").forEach(s => s.classList.toggle("on", s.dataset.view === v));
+  const VIEWS = ["releases", "vision", "pillars"];
+  function showView(v, focus) {
+    VIEWS.forEach(x => {
+      const t = $("#tab-" + x); t.setAttribute("aria-selected", x === v); t.tabIndex = x === v ? 0 : -1;
+      $("#panel-" + x).classList.toggle("on", x === v);
+    });
+    if (focus) $("#tab-" + v).focus();
     if (v === "releases") requestAnimationFrame(drawBeam);
   }
-  document.querySelectorAll(".tab").forEach(t => t.addEventListener("click", () => showView(t.dataset.view)));
-
+  VIEWS.forEach(v => $("#tab-" + v).addEventListener("click", () => showView(v)));
+  $(".tabs").addEventListener("keydown", e => {
+    const i = VIEWS.indexOf(e.target.id.replace("tab-", ""));
+    if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); showView(VIEWS[(i + (e.key === "ArrowRight" ? 1 : VIEWS.length - 1)) % VIEWS.length], true); }
+  });
+  $("#nodes").addEventListener("keydown", e => {
+    if (["ArrowDown", "ArrowRight"].includes(e.key)) { e.preventDefault(); select(Math.min(sel + 1, M.releases.length - 1), true); }
+    if (["ArrowUp", "ArrowLeft"].includes(e.key)) { e.preventDefault(); select(Math.max(sel - 1, 0), true); }
+    if (e.key === "Home") { e.preventDefault(); select(0, true); }
+    if (e.key === "End") { e.preventDefault(); select(M.releases.length - 1, true); }
+  });
   document.addEventListener("keydown", e => {
-    if (e.target.closest && e.target.closest("input,textarea")) return;
-    if (/^[1-9]$/.test(e.key)) { select(+e.key - 1, false); showView("releases"); }
-    else if (["ArrowDown", "ArrowRight"].includes(e.key) && e.target.closest && e.target.closest("#nodes")) { e.preventDefault(); select(Math.min(sel + 1, DOC.releases.length - 1), true); }
-    else if (["ArrowUp", "ArrowLeft"].includes(e.key) && e.target.closest && e.target.closest("#nodes")) { e.preventDefault(); select(Math.max(sel - 1, 0), true); }
-    else if (e.key === "t" && !e.metaKey && !e.ctrlKey) toggleTheme();
+    if (e.metaKey || e.ctrlKey || e.altKey || (e.target.closest && e.target.closest("input,textarea,select"))) return;
+    if (/^[1-9]$/.test(e.key) && M && +e.key <= M.releases.length) { showView("releases"); select(+e.key - 1); }
+    else if (e.key === "t") toggleTheme();
   });
 
+  const isDark = () => getComputedStyle(document.documentElement).colorScheme.includes("dark");
   function toggleTheme() {
-    const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    const next = isDark() ? "light" : "dark";
     document.documentElement.dataset.theme = next;
     $("#theme").setAttribute("aria-pressed", next === "dark");
-    try { localStorage.setItem("lcc-roadmap-theme", next); } catch (e) {}
+    try { localStorage.setItem("roadmap-theme", next); } catch (e) {}
   }
   $("#theme").addEventListener("click", toggleTheme);
-  $("#theme").setAttribute("aria-pressed", document.documentElement.dataset.theme === "dark");
-
+  $("#theme").setAttribute("aria-pressed", isDark());
   let rz; addEventListener("resize", () => { cancelAnimationFrame(rz); rz = requestAnimationFrame(drawBeam); });
 
-  /* ── Boot: live ROADMAP.md when reachable, else embedded snapshot ── */
-  function boot(md, live) {
-    DOC = parse(md);
-    if (!DOC.releases.length) throw new Error("no releases found");
-    $("#m-updated").textContent = DOC.updated || "unknown";
-    $("#m-base").textContent = DOC.baseline || "unknown";
-    const src = $("#m-src"); src.textContent = live ? "ROADMAP.md · live" : "Snapshot"; src.className = live ? "src-live" : "";
-    const fromHash = DOC.releases.findIndex(r => location.hash === "#v" + r.version);
-    sel = fromHash >= 0 ? fromHash : Math.max(0, DOC.releases.findIndex(r => r.state === "active"));
+  function boot(model, live) {
+    if (!model || model.model_version !== 1 || !model.releases || !model.releases.length) throw new Error("unreadable model");
+    M = model;
+    renderMeta();
+    const src = $("#src"); src.textContent = live ? `${M.source || "roadmap"} · live` : "Snapshot"; src.classList.toggle("live", live);
+    const fromHash = M.releases.findIndex(r => location.hash === "#v" + r.version.replace(/[^\w-]/g, "-"));
+    const moving = M.releases.findIndex(r => MOVING.has(r.status_kind));
+    sel = fromHash >= 0 ? fromHash : Math.max(0, moving);
     renderNodes(); renderDetail(); renderVision(); renderPillars();
     requestAnimationFrame(() => { drawBeam(); setLit(true); });
-    if (!reduce.matches && !rafId) rafId = requestAnimationFrame(tick);
-    document.fonts && document.fonts.ready.then(drawBeam);
+    if (!reduce.matches && !raf) raf = requestAnimationFrame(tick);
   }
-  const embedded = $("#roadmap-src").textContent.replace(/<!-- ROADMAP:(BEGIN|END) -->/g, "").trim();
-  const fallback = () => {
-    try { if (!embedded) throw new Error("empty snapshot"); boot(embedded, false); }
-    catch (err) { $("#stage").innerHTML = `<p class="err">Could not read ROADMAP.md (${esc(String(err.message || err))}). Run <code>python3 -I tools/roadmap/embed.py</code> to refresh the snapshot.</p>`; }
+  const snapshot = () => {
+    try { boot(JSON.parse($("#roadmap-model").textContent), false); }
+    catch (err) { $("#stage").innerHTML = `<p class="err">Could not read the roadmap model (${esc(err.message || err)}). Run <code>python3 -I tools/roadmap/scripts/embed.py</code>.</p>`; }
   };
-  if (location.protocol === "file:") fallback();
-  else fetch("../../ROADMAP.md", { cache: "no-store" })
-    .then(r => r.ok ? r.text() : Promise.reject(new Error(r.status)))
-    .then(md => { if (!/^##\s+\d+\.\s*Release/m.test(md)) throw new Error("not a roadmap"); boot(md, true); })
-    .catch(fallback);
-})();
+  if (location.protocol === "file:" || !CFG.live_model_url) snapshot();
+  else fetch(CFG.live_model_url, { cache: "no-store" })
+    .then(r => r.ok ? r.json() : Promise.reject(new Error(r.status)))
+    .then(m => boot(m, true)).catch(snapshot);
+}
 </script>
 </body>
 </html>

@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{{TITLE}}</title>
+<meta name="description" content="{{DESCRIPTION}}">
+<meta name="generator" content="roadmap-builder render.py">
+<script>
+  /* Saved theme before first paint; otherwise the theme file's default (WEB-1). */
+  try { var t = localStorage.getItem("roadmap-theme"); if (t === "dark" || t === "light") document.documentElement.dataset.theme = t; } catch (e) {}
+</script>
+<style id="theme-tokens">
+/*{{THEME_CSS}}*/
+</style>
+<style id="core-layout">
+/* ── roadmap-builder core layout. Reads only theme tokens. ───────────────
+   Viewport locked (WEB-2): html/body never scroll; long panels scroll
+   inside themselves. Beam path, release tabs, detail panel, gate footer. */
+* { box-sizing: border-box; min-width: 0; }
+html, body { height: 100%; margin: 0; overflow: hidden; }
+body {
+  height: 100dvh; background: var(--bg); color: var(--ink);
+  font: 400 15px/1.5 var(--font-body); -webkit-font-smoothing: antialiased;
+}
+body::before { content: ""; position: fixed; inset: 0; pointer-events: none; background: var(--bg-pattern);
+  mask-image: radial-gradient(ellipse 85% 80% at 50% 45%, #000 40%, transparent 100%); }
+a { color: inherit; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 2px; }
+a:hover { text-decoration-color: currentColor; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 6px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+code { font: 500 .86em/1 var(--font-mono); background: var(--code-bg); padding: 2px 4px; border-radius: 4px; overflow-wrap: anywhere; }
+a code { text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); }
+
+.shell {
+  position: relative; height: 100dvh; overflow: hidden; display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: 60px minmax(0, 1fr);
+  grid-template-areas: "brand nav meta" "main main main";
+  column-gap: 22px;
+}
+.shell::before { content: ""; grid-row: 1; grid-column: 1 / -1; border-bottom: 1px solid var(--line);
+  background: linear-gradient(to bottom, var(--bg) 35%, transparent); }
+.top { display: contents; }
+.brand { grid-area: brand; display: flex; align-items: center; gap: 12px; padding-left: 22px; }
+.mark { width: 28px; height: 28px; flex: none; border: 1.5px solid var(--ink); border-radius: 6px; display: grid; place-items: center; }
+.mark::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent-1);
+  box-shadow: 0 0 calc(var(--glow) * 12px) var(--accent-1); animation: pulse 2.4s ease-in-out infinite; }
+@keyframes pulse { 50% { transform: scale(.7); opacity: .7; } }
+.brand > div { min-width: 0; overflow: hidden; }
+.brand b { display: block; overflow: hidden; text-overflow: ellipsis; font: var(--display-weight) 16px/1.1 var(--font-display); letter-spacing: var(--display-tracking); white-space: nowrap; }
+.brand small { display: block; font: 500 12px/1.3 var(--font-mono); color: var(--muted); white-space: nowrap; }
+
+.tabs { grid-area: nav; display: flex; gap: 4px; align-items: center; }
+.tab { appearance: none; border: 1px solid transparent; background: none; color: var(--muted); cursor: pointer;
+  font: 600 13px/1 var(--font-body); padding: 10px 14px; border-radius: 999px; min-height: 40px; transition: color .2s, background-color .2s, border-color .2s; }
+.tab:hover { color: var(--ink); }
+.tab[aria-selected="true"] { color: var(--ink); border-color: var(--line-2); background: var(--panel); }
+
+.meta { grid-area: meta; display: flex; gap: 18px; align-items: center; padding-right: 22px; }
+.meta dl { display: flex; gap: 18px; margin: 0; }
+.meta dt { font: 500 12px/1.2 var(--font-body); color: var(--muted); }
+.meta dd { margin: 0; font: 500 13px/1.3 var(--font-mono); white-space: nowrap; }
+.meta dd.live { color: var(--accent-1); }
+.theme { appearance: none; cursor: pointer; flex: none; width: 58px; height: 32px; border-radius: 999px; position: relative;
+  border: 1px solid var(--line-2); background: var(--panel); color: var(--muted); }
+.theme::before { content: ""; position: absolute; top: 4px; left: 4px; width: 22px; height: 22px; border-radius: 50%;
+  background: var(--ink); transition: transform .35s cubic-bezier(.2,.8,.2,1); }
+.theme[aria-pressed="true"]::before { transform: translateX(26px); background: var(--accent-1); box-shadow: 0 0 calc(var(--glow) * 12px) var(--accent-1); }
+
+.stage { grid-area: main; min-height: 0; display: grid; padding: 18px 22px 22px; gap: 18px; }
+.view { min-height: 0; display: none; }
+.view.on { display: grid; animation: viewIn .4s cubic-bezier(.2,.8,.2,1) both; }
+@keyframes viewIn { from { opacity: 0; transform: translateY(8px); } }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); backdrop-filter: blur(6px); min-height: 0; }
+.scroll { overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
+
+/* Releases: beam track + detail */
+.v-releases { grid-template-columns: minmax(280px, 32%) minmax(0, 1fr); gap: 18px; }
+.track { position: relative; min-height: 0; display: flex; flex-direction: column; }
+.track h2 { margin: 0; padding: 4px 6px 6px; font: 600 13px/1.2 var(--font-body); color: var(--muted); display: flex; gap: 10px; align-items: center; }
+.track h2::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.beam { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.beam .blank { fill: none; stroke: var(--line-2); stroke-width: 1.5; stroke-dasharray: 2 7; stroke-linecap: round; }
+.beam .lit { fill: none; stroke: var(--beam); stroke-width: 2.6; stroke-linecap: round; transition: stroke-dashoffset .9s cubic-bezier(.2,.8,.2,1);
+  filter: drop-shadow(0 0 calc(var(--glow) * 4px) var(--beam)) drop-shadow(0 0 calc(var(--glow) * 12px) var(--beam)); }
+.beam .spot { fill: var(--beam); }
+.nodes { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: space-around; padding: 4px 0; }
+.node { --c: var(--accent-1); appearance: none; background: none; border: 0; color: inherit; cursor: pointer; text-align: left;
+  display: flex; align-items: center; gap: 14px; width: min(100%, 300px); padding: 8px 10px; border-radius: 12px; align-self: flex-start;
+  transition: background-color .25s; animation: nodeIn .6s cubic-bezier(.2,.8,.2,1) both; animation-delay: calc(var(--i) * 100ms + 150ms); }
+.node:nth-child(even) { align-self: flex-end; flex-direction: row-reverse; text-align: right; }
+@keyframes nodeIn { from { opacity: 0; transform: translateY(12px); } }
+.node:hover { background: var(--panel); }
+.mk { flex: none; width: 46px; height: 46px; border-radius: 50%; position: relative; border: 1.5px solid var(--c); display: grid; place-items: center; background: var(--bg); transition: box-shadow .3s, transform .35s; }
+.mk::after { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--c); opacity: .35; transition: opacity .3s, transform .3s; }
+.node[aria-selected="true"] .mk { transform: scale(1.1); box-shadow: 0 0 0 5px color-mix(in srgb, var(--c) 16%, transparent), 0 0 calc(var(--glow) * 24px) color-mix(in srgb, var(--c) 55%, transparent); }
+.node[aria-selected="true"] .mk::after { opacity: 1; transform: scale(1.3); }
+.node.moving .mk::before { content: ""; position: absolute; inset: -7px; border-radius: 50%; border: 1px solid var(--c); animation: ping 2.2s cubic-bezier(.2,.8,.2,1) infinite; }
+@keyframes ping { from { transform: scale(.8); opacity: .9; } to { transform: scale(1.5); opacity: 0; } }
+.node .tx { display: flex; flex-direction: column; gap: 2px; }
+.node .ver { font: var(--display-weight) 30px/1 var(--font-display); letter-spacing: var(--display-tracking); color: var(--c); }
+.node .nm { font: 500 13px/1.3 var(--font-body); color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.node:nth-child(even) .st { flex-direction: row-reverse; }
+
+.st { display: inline-flex; align-items: center; gap: 6px; font: 500 12px/1.2 var(--font-body); color: var(--muted); }
+.emo { font-size: 14px; line-height: 1; font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; }
+
+.detail { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden; position: relative; }
+.detail::before { content: ""; position: absolute; left: 0; top: 18px; bottom: 18px; width: 3px; border-radius: 3px; background: var(--accent); box-shadow: 0 0 calc(var(--glow) * 14px) var(--accent); }
+.d-head { padding: 20px 26px 16px 30px; border-bottom: 1px solid var(--line); }
+.kicker { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; font: 600 13px/1.2 var(--font-body); color: var(--muted); }
+.kicker .rel { color: var(--accent); }
+.kicker .tag { border: 1px solid var(--line-2); padding: 4px 9px; border-radius: 999px; font-weight: 500; }
+.d-title { font: var(--display-weight) clamp(24px, 2.4vw, 40px)/1.06 var(--font-display); letter-spacing: var(--display-tracking); margin: 10px 0 8px; text-wrap: balance; }
+.goal { margin: 0; color: var(--ink-2); font-size: 15.5px; max-width: 78ch; text-wrap: pretty; }
+.goal b { color: var(--ink); margin-right: 6px; }
+.progress { display: flex; align-items: center; gap: 12px; margin-top: 12px; font: 500 13px/1.2 var(--font-body); color: var(--muted); flex-wrap: wrap; }
+.progress b { color: var(--ink); font: 600 13px/1 var(--font-mono); }
+.bar { width: 160px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; display: flex; }
+.bar i { display: block; height: 100%; background: var(--ink); }
+.bar i + i { background: var(--line-2); }
+.d-body { padding: 4px 26px 20px 30px; }
+.grp { margin-top: 18px; animation: rise .45s cubic-bezier(.2,.8,.2,1) both; animation-delay: calc(var(--i) * 60ms + 60ms); }
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+.grp h3 { font: 600 13px/1.2 var(--font-body); color: var(--muted); margin: 0 0 8px; display: flex; align-items: center; gap: 10px; }
+.grp h3::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.grp h3 .log { font-weight: 500; border: 1px dashed var(--line-2); padding: 2px 7px; border-radius: 999px; }
+.items { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.items .items { margin: 6px 0 2px; padding-left: 14px; border-left: 1px dashed var(--line-2); }
+.it { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 8px; padding: 6px 8px; border-radius: 9px; }
+.it:hover { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.it > .emo { margin-top: 3px; text-align: center; }
+.it p { margin: 0; color: var(--ink-2); font-size: 14.5px; text-wrap: pretty; }
+.it .lead { font-weight: 600; color: var(--ink); }
+.it .der { font: 500 12px/1 var(--font-body); color: var(--muted); margin-left: 6px; white-space: nowrap; }
+.gate { margin: 0 22px 18px 30px; padding: 12px 14px; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 14px; align-items: start;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); border-radius: 12px;
+  background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--accent) 7%, transparent) 0 8px, transparent 8px 16px); }
+.gate .stamp { font: var(--display-weight) 13px/1 var(--font-display); color: var(--bg); background: var(--accent); padding: 7px 9px; border-radius: 6px; white-space: nowrap; }
+.gate ul { max-height: 7.5em; }
+.gate .it { padding: 3px 4px; }
+.gate .it p { font-size: 14px; }
+
+/* Vision */
+.v-vision { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 18px; }
+.vis-lead { padding: clamp(22px, 3vw, 44px); display: flex; flex-direction: column; justify-content: space-between; gap: 18px; }
+.vis-lead h2 { margin: 0 0 12px; font: 600 13px/1.2 var(--font-body); color: var(--muted); }
+.vis-lead .statement { margin: 0; font: var(--display-weight) clamp(24px, 2.7vw, 46px)/1.08 var(--font-display); letter-spacing: var(--display-tracking); text-wrap: balance; }
+.vis-lead .statement strong { color: var(--accent-1); }
+.vis-lead .more { color: var(--ink-2); margin: 12px 0 0; }
+.facts { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 0; padding: 0; }
+.facts li { font: 500 13px/1.2 var(--font-mono); border: 1px solid var(--line-2); padding: 7px 10px; border-radius: 999px; color: var(--ink-2); }
+.spectrum { display: flex; height: 6px; border-radius: 3px; overflow: hidden; }
+.spectrum i { flex: 1; background: var(--c); box-shadow: 0 0 calc(var(--glow) * 10px) var(--c); }
+.wins { display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: minmax(0, 1fr); gap: 14px; min-height: 0; margin: 0; padding: 0; list-style: none; }
+.win { padding: 18px; display: flex; flex-direction: column; gap: 8px; min-height: 0; position: relative; overflow: hidden; animation: rise .5s cubic-bezier(.2,.8,.2,1) both; animation-delay: calc(var(--i) * 80ms + 100ms); }
+.win h3 { font: var(--display-weight) 18px/1.15 var(--font-display); margin: 0; color: var(--c); }
+.win p { margin: 0; font-size: 14px; color: var(--ink-2); overflow: auto; min-height: 0; max-width: 48ch; }
+.win::after { content: attr(data-n); position: absolute; right: 14px; bottom: 2px; font: var(--display-weight) clamp(48px, 8vw, 140px)/.9 var(--font-display);
+  color: transparent; -webkit-text-stroke: 1px color-mix(in srgb, var(--c) 35%, transparent); pointer-events: none; }
+
+/* Pillars */
+.v-pillars { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; margin: 0; padding: 0; list-style: none; }
+.pillar { padding: 24px 22px; display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow: hidden; animation: rise .5s cubic-bezier(.2,.8,.2,1) both; animation-delay: calc(var(--i) * 100ms + 80ms); }
+.pillar .big { order: 2; margin-top: auto; align-self: flex-end; font: var(--display-weight) clamp(80px, 22vh, 260px)/.8 var(--font-display); color: transparent; -webkit-text-stroke: 1.5px var(--c); }
+.pillar h3 { font: var(--display-weight) clamp(18px, 1.6vw, 26px)/1.1 var(--font-display); margin: 0; letter-spacing: var(--display-tracking); }
+.pillar p { margin: 0; color: var(--ink-2); font-size: 14.5px; }
+.err { margin: auto; max-width: 56ch; padding: 24px; text-align: center; color: var(--ink-2); }
+
+@media (max-width: 1180px) {
+  .meta dl > div:nth-child(n+3) { display: none; }
+  .v-pillars { grid-template-columns: 1fr; grid-template-rows: repeat(3, minmax(0, 1fr)); }
+  .pillar { flex-direction: row; align-items: flex-start; gap: 18px; padding: 16px 18px; }
+  .pillar .big { font-size: 64px; order: 0; margin-top: 0; align-self: flex-start; flex: none; }
+  .pillar > div { display: flex; flex-direction: column; gap: 6px; min-height: 0; height: 100%; }
+}
+@media (max-width: 960px) {
+  .meta dl { display: none; }
+  .v-vision { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+  .vis-lead { padding: 20px; }
+}
+/* Mobile: release strip on top, tabs become the bottom rail (same element). */
+@media (max-width: 720px) {
+  .shell { grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 52px minmax(0, 1fr) calc(62px + env(safe-area-inset-bottom));
+    grid-template-areas: "brand meta" "main main" "nav nav"; column-gap: 12px; }
+  .brand { padding-left: 14px; } .meta { padding-right: 14px; }
+  .brand small { display: none; }
+  .tabs { border-top: 1px solid var(--line); background: var(--panel-solid); padding-bottom: env(safe-area-inset-bottom); gap: 0; }
+  .tab { flex: 1; border-radius: 0; border: 0; height: 100%; background: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; }
+  .tab::before { content: ""; width: 22px; height: 3px; border-radius: 2px; background: var(--line-2); }
+  .tab[aria-selected="true"] { background: none; }
+  .tab[aria-selected="true"]::before { background: var(--accent-1); }
+  .stage { padding: 12px; gap: 12px; }
+  .v-releases { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); gap: 12px; }
+  .track h2, .beam { display: none; }
+  .nodes { flex-direction: row; gap: 4px; padding: 0; }
+  .nodes::before { content: ""; position: absolute; left: 8%; right: 8%; top: 24px; height: 1.5px; background: repeating-linear-gradient(90deg, var(--line-2) 0 3px, transparent 3px 8px); }
+  .node, .node:nth-child(even) { flex: 1; flex-direction: column; align-self: auto; text-align: center; gap: 4px; padding: 4px 2px 6px; width: auto; }
+  .node .mk { width: 40px; height: 40px; } .node .ver { font-size: 20px; } .node .nm { display: none; }
+  .node .st, .node:nth-child(even) .st { flex-direction: row; } .node .st .lbl { display: none; }
+  .d-head { padding: 14px 14px 12px 18px; } .d-title { font-size: 22px; margin: 6px 0; } .goal { font-size: 14px; }
+  .detail { display: block; overflow: auto; overscroll-behavior: contain; }
+  .d-body { padding: 2px 10px 14px 14px; overflow: visible; } .gate { margin: 0 10px 10px 16px; grid-template-columns: 1fr; gap: 8px; }
+  .gate ul { max-height: none; overflow: visible; }
+  .wins { grid-template-columns: 1fr; grid-auto-rows: max-content; overflow: auto; overscroll-behavior: contain; }
+  .win p { overflow: visible; } .win::after { display: none; }
+  .vis-lead .statement { font-size: 21px; } .vis-lead .facts, .vis-lead .spectrum { display: none; }
+  .pillar .big { font-size: 44px; }
+}
+/* Ultrawide (WEB-3): every view on one stage in real columns. */
+@media (min-width: 2000px) and (min-aspect-ratio: 21/9) {
+  .tabs { visibility: hidden; }
+  .stage { grid-template-columns: minmax(0, 2.1fr) minmax(0, 1fr) minmax(0, .8fr); }
+  .view, .view.on { display: grid; animation: none; }
+  .v-vision { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+  .v-pillars { grid-template-columns: 1fr; grid-template-rows: repeat(3, minmax(0, 1fr)); }
+  .pillar { gap: 6px; padding: 16px 18px; } .pillar .big { font-size: 52px; order: 0; margin-top: 0; align-self: flex-start; }
+  .vis-lead { padding: 22px 24px; } .vis-lead .statement { font-size: 24px; }
+  .win { padding: 12px 14px; gap: 4px; } .win::after { display: none; } .win h3 { font-size: 15px; } .win p, .pillar p { font-size: 13px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0ms !important; transition-duration: .01ms !important; }
+}
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="top">
+    <div class="brand"><span class="mark" aria-hidden="true"></span><div><b id="t-title"></b><small>Product roadmap</small></div></div>
+    <nav class="tabs" role="tablist" aria-label="Views">
+      <button class="tab" role="tab" id="tab-releases" aria-controls="panel-releases" aria-selected="true">Releases</button>
+      <button class="tab" role="tab" id="tab-vision" aria-controls="panel-vision" aria-selected="false" tabindex="-1">Vision</button>
+      <button class="tab" role="tab" id="tab-pillars" aria-controls="panel-pillars" aria-selected="false" tabindex="-1">Pillars</button>
+    </nav>
+    <div class="meta">
+      <dl id="meta"></dl>
+      <button class="theme" id="theme" type="button" aria-label="Dark mode" aria-pressed="false"></button>
+    </div>
+  </header>
+
+  <main class="stage" id="stage">
+    <section class="view v-releases on" id="panel-releases" role="tabpanel" aria-labelledby="tab-releases">
+      <div class="track" id="track">
+        <h2>Releases</h2>
+        <svg class="beam" id="beam" aria-hidden="true"><path class="blank" id="p-blank"/><path class="lit" id="p-lit"/><circle class="spot" id="spot" r="3.2"/></svg>
+        <div class="nodes" id="nodes" role="tablist" aria-label="Releases" aria-orientation="vertical"></div>
+      </div>
+      <article class="panel detail" id="detail" role="tabpanel"></article>
+    </section>
+    <section class="view v-vision" id="panel-vision" role="tabpanel" aria-labelledby="tab-vision"></section>
+    <ol class="view v-pillars" id="panel-pillars" role="tabpanel" aria-labelledby="tab-pillars"></ol>
+  </main>
+</div>
+
+<!-- Snapshot of the model, written by render.py. The page prefers the live
+     model at the configured URL and falls back to this when it can't load it. -->
+<script id="roadmap-model" type="application/json">{{MODEL_JSON}}</script>
+<script id="roadmap-config" type="application/json">{{CONFIG_JSON}}</script>
+<script>
+{
+  "use strict";
+  const $ = (s, r = document) => r.querySelector(s);
+  const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  const CFG = JSON.parse($("#roadmap-config").textContent);
+  let M = null, sel = 0, segs = [], spotT = 0, raf = 0;
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)");
+  const accentCount = () => Math.max(1, parseInt(getComputedStyle(document.documentElement).getPropertyValue("--accent-count")) || 1);
+  const accent = i => `var(--accent-${(i % accentCount()) + 1})`;
+  // *_html fields are produced by build.py from escaped text; everything else is escaped here.
+  const emo = (s, label) => `<span class="emo" aria-hidden="true" title="${esc(label)}">${esc(s)}</span><span class="sr">${esc(label)}</span>`;
+  const stat = (s, label, showLabel = true) => `<span class="st">${emo(s, label)}${showLabel ? `<span class="lbl" aria-hidden="true">${esc(label)}</span>` : ""}</span>`;
+  const MOVING = new Set(["active", "landed", "blocked"]);
+
+  function renderMeta() {
+    const keys = CFG.meta_display || [];
+    $("#meta").innerHTML = keys.filter(k => M.meta[k]).map(k => `<div><dt>${esc(k)}</dt><dd>${M.meta[k]}</dd></div>`).join("")
+      + `<div><dt>Source</dt><dd id="src"></dd></div>`;
+    $("#t-title").textContent = CFG.page_title || M.title;
+  }
+
+  function renderNodes() {
+    $("#nodes").innerHTML = M.releases.map((r, i) => `
+      <button class="node${MOVING.has(r.status_kind) ? " moving" : ""}" role="tab" id="node-${i}" style="--i:${i};--c:${accent(i)}"
+        aria-selected="${i === sel}" aria-controls="detail" tabindex="${i === sel ? 0 : -1}" data-i="${i}">
+        <span class="mk" aria-hidden="true"></span>
+        <span class="tx"><span class="ver">${esc(r.version)}</span><span class="nm">${r.name_html}</span>${stat(r.status, r.status_label)}</span>
+      </button>`).join("");
+    document.querySelectorAll("#nodes .node").forEach(b => b.addEventListener("click", () => select(+b.dataset.i)));
+  }
+
+  function itemHTML(n) {
+    const lead = n.title_html ? `<span class="lead">${n.title_html}</span>${n.body_html ? " " : ""}` : "";
+    const der = n.children && n.children.length && n.derived && n.derived !== n.status ? `<span class="der">children: ${esc(n.derived)}</span>` : "";
+    const kids = n.children && n.children.length ? `<ul class="items">${n.children.map(itemHTML).join("")}</ul>` : "";
+    return `<li class="it">${emo(n.status, n.status_label)}<div><p>${lead}${n.body_html}${der}</p>${kids}</div></li>`;
+  }
+
+  function renderDetail() {
+    const r = M.releases[sel], d = $("#detail");
+    d.setAttribute("aria-labelledby", "node-" + sel);
+    d.style.setProperty("--accent", accent(sel));
+    const p = r.progress, pc = p.total ? p.closed / p.total * 100 : 0, pl = p.total ? p.landed / p.total * 100 : 0;
+    d.innerHTML = `
+      <header class="d-head">
+        <div class="kicker"><span class="rel">Release ${esc(r.version)}</span>${stat(r.status, r.status_label)}${r.tag ? `<span class="tag">${esc(r.tag)}</span>` : ""}</div>
+        <h2 class="d-title">${r.name_html}</h2>
+        ${r.goal_html ? `<p class="goal"><b>Goal</b>${r.goal_html}</p>` : ""}
+        ${p.total ? `<div class="progress"><div class="bar" aria-hidden="true"><i style="width:${pc}%"></i><i style="width:${pl}%"></i></div><span><b>${p.closed}/${p.total}</b> deliverables verified${p.landed ? ` · <b>${p.landed}</b> landed, awaiting verification` : ""}</span></div>` : ""}
+      </header>
+      <div class="d-body scroll" tabindex="0" aria-label="Release ${esc(r.version)} deliverables">
+        ${r.notes_html.map(n => `<p class="goal">${n}</p>`).join("")}
+        ${r.groups.map((g, i) => `<section class="grp" style="--i:${i}"><h3>${g.title_html}${g.log ? ` <span class="log">log, not counted</span>` : ""}</h3><ul class="items">${g.items.map(itemHTML).join("")}</ul></section>`).join("")}
+      </div>
+      ${r.gate.length ? `<footer class="gate"><span class="stamp">Exit gate</span><ul class="items scroll">${r.gate.map(itemHTML).join("")}</ul></footer>` : "<div></div>"}`;
+  }
+
+  function renderVision() {
+    const v = M.vision, el = $("#panel-vision");
+    if (!v) { el.innerHTML = `<p class="err">No vision section in the roadmap.</p>`; return; }
+    el.innerHTML = `
+      <div class="panel vis-lead">
+        <div><h2>${esc(v.heading)}</h2><p class="statement">${v.statement_html}</p>${v.more_html.map(m => `<p class="more">${m}</p>`).join("")}</div>
+        <div style="display:grid;gap:14px">
+          <div class="spectrum" aria-hidden="true">${Array.from({ length: accentCount() }, (_, i) => `<i style="--c:${accent(i)}"></i>`).join("")}</div>
+          ${v.facts.length ? `<ul class="facts" aria-label="Facts">${v.facts.map(f => `<li>${f}</li>`).join("")}</ul>` : ""}
+        </div>
+      </div>
+      <ul class="wins" aria-label="${esc(v.advantages_title)}">
+        ${v.advantages.map((n, i) => `<li class="panel win" data-n="${String(i + 1).padStart(2, "0")}" style="--i:${i};--c:${accent(i)}"><h3>${n.title_html || n.body_html}</h3>${n.title_html ? `<p class="scroll">${n.body_html}</p>` : ""}</li>`).join("")}
+      </ul>`;
+  }
+
+  function renderPillars() {
+    $("#panel-pillars").innerHTML = M.pillars.map((n, i) => `
+      <li class="panel pillar" style="--i:${i};--c:${accent(i)}"><span class="big" aria-hidden="true">${i + 1}</span>
+        <div><h3>${n.title_html || ""}</h3><p class="scroll">${n.body_html}</p></div></li>`).join("");
+  }
+
+  /* Beam path: lit up to the selected release, blanked travel beyond it. */
+  function drawBeam() {
+    const svg = $("#beam"), track = $("#track");
+    if (!M || getComputedStyle(svg).display === "none") return;
+    const tb = track.getBoundingClientRect();
+    svg.setAttribute("viewBox", `0 0 ${tb.width} ${tb.height}`);
+    const pts = [...document.querySelectorAll("#nodes .mk")].map(m => { const b = m.getBoundingClientRect(); return [b.left - tb.left + b.width / 2, b.top - tb.top + b.height / 2]; });
+    if (!pts.length) return;
+    const h = $("#track h2").getBoundingClientRect();
+    const all = [[pts[0][0], h.bottom - tb.top + 4], ...pts];
+    segs = [];
+    for (let i = 1; i < all.length; i++) { const [x0, y0] = all[i - 1], [x1, y1] = all[i], dy = (y1 - y0) * .55; segs.push(`C ${x0} ${y0 + dy} ${x1} ${y1 - dy} ${x1} ${y1}`); }
+    $("#p-blank").setAttribute("d", `M ${all[0][0]} ${all[0][1]} ${segs.join(" ")}`);
+    setLit(false);
+  }
+  function setLit(animate) {
+    if (!segs.length) return;
+    const lit = $("#p-lit"), start = $("#p-blank").getAttribute("d").split(" C ")[0];
+    lit.setAttribute("d", `${start} ${segs.slice(0, sel + 1).join(" ")}`);
+    const L = lit.getTotalLength();
+    lit.style.transition = "none"; lit.style.strokeDasharray = `${L} ${L}`;
+    if (animate) { lit.style.strokeDashoffset = L; lit.getBoundingClientRect(); lit.style.transition = ""; }
+    lit.style.strokeDashoffset = 0;
+    $("#track").style.setProperty("--beam", accent(sel));
+    spotT = 0;
+  }
+  function tick() {
+    const lit = $("#p-lit"), spot = $("#spot");
+    if (lit.getAttribute("d")) {
+      const L = lit.getTotalLength();
+      spotT = (spotT + Math.max(1.4, L / 240)) % (L + 120);
+      const p = lit.getPointAtLength(Math.min(spotT, L));
+      spot.setAttribute("cx", p.x); spot.setAttribute("cy", p.y); spot.style.opacity = spotT > L ? 0 : 1;
+    }
+    raf = requestAnimationFrame(tick);
+  }
+
+  function select(i, focus) {
+    if (!M || i < 0 || i >= M.releases.length) return;
+    sel = i;
+    document.querySelectorAll("#nodes .node").forEach((b, j) => { b.setAttribute("aria-selected", j === sel); b.tabIndex = j === sel ? 0 : -1; });
+    if (focus) $("#node-" + i).focus();
+    renderDetail(); setLit(true);
+    try { history.replaceState(null, "", "#v" + M.releases[i].version.replace(/[^\w-]/g, "-")); } catch (e) {}
+  }
+  const VIEWS = ["releases", "vision", "pillars"];
+  function showView(v, focus) {
+    VIEWS.forEach(x => {
+      const t = $("#tab-" + x); t.setAttribute("aria-selected", x === v); t.tabIndex = x === v ? 0 : -1;
+      $("#panel-" + x).classList.toggle("on", x === v);
+    });
+    if (focus) $("#tab-" + v).focus();
+    if (v === "releases") requestAnimationFrame(drawBeam);
+  }
+  VIEWS.forEach(v => $("#tab-" + v).addEventListener("click", () => showView(v)));
+  $(".tabs").addEventListener("keydown", e => {
+    const i = VIEWS.indexOf(e.target.id.replace("tab-", ""));
+    if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); showView(VIEWS[(i + (e.key === "ArrowRight" ? 1 : VIEWS.length - 1)) % VIEWS.length], true); }
+  });
+  $("#nodes").addEventListener("keydown", e => {
+    if (["ArrowDown", "ArrowRight"].includes(e.key)) { e.preventDefault(); select(Math.min(sel + 1, M.releases.length - 1), true); }
+    if (["ArrowUp", "ArrowLeft"].includes(e.key)) { e.preventDefault(); select(Math.max(sel - 1, 0), true); }
+    if (e.key === "Home") { e.preventDefault(); select(0, true); }
+    if (e.key === "End") { e.preventDefault(); select(M.releases.length - 1, true); }
+  });
+  document.addEventListener("keydown", e => {
+    if (e.metaKey || e.ctrlKey || e.altKey || (e.target.closest && e.target.closest("input,textarea,select"))) return;
+    if (/^[1-9]$/.test(e.key) && M && +e.key <= M.releases.length) { showView("releases"); select(+e.key - 1); }
+    else if (e.key === "t") toggleTheme();
+  });
+
+  const isDark = () => getComputedStyle(document.documentElement).colorScheme.includes("dark");
+  function toggleTheme() {
+    const next = isDark() ? "light" : "dark";
+    document.documentElement.dataset.theme = next;
+    $("#theme").setAttribute("aria-pressed", next === "dark");
+    try { localStorage.setItem("roadmap-theme", next); } catch (e) {}
+  }
+  $("#theme").addEventListener("click", toggleTheme);
+  $("#theme").setAttribute("aria-pressed", isDark());
+  let rz; addEventListener("resize", () => { cancelAnimationFrame(rz); rz = requestAnimationFrame(drawBeam); });
+
+  function boot(model, live) {
+    if (!model || model.model_version !== 1 || !model.releases || !model.releases.length) throw new Error("unreadable model");
+    M = model;
+    renderMeta();
+    const src = $("#src"); src.textContent = live ? `${M.source || "roadmap"} · live` : "Snapshot"; src.classList.toggle("live", live);
+    const fromHash = M.releases.findIndex(r => location.hash === "#v" + r.version.replace(/[^\w-]/g, "-"));
+    const moving = M.releases.findIndex(r => MOVING.has(r.status_kind));
+    sel = fromHash >= 0 ? fromHash : Math.max(0, moving);
+    renderNodes(); renderDetail(); renderVision(); renderPillars();
+    requestAnimationFrame(() => { drawBeam(); setLit(true); });
+    if (!reduce.matches && !raf) raf = requestAnimationFrame(tick);
+  }
+  const snapshot = () => {
+    try { boot(JSON.parse($("#roadmap-model").textContent), false); }
+    catch (err) { $("#stage").innerHTML = `<p class="err">Could not read the roadmap model (${esc(err.message || err)}). Run <code>python3 -I tools/roadmap/scripts/embed.py</code>.</p>`; }
+  };
+  if (location.protocol === "file:" || !CFG.live_model_url) snapshot();
+  else fetch(CFG.live_model_url, { cache: "no-store" })
+    .then(r => r.ok ? r.json() : Promise.reject(new Error(r.status)))
+    .then(m => boot(m, true)).catch(snapshot);
+}
+</script>
+</body>
+</html>

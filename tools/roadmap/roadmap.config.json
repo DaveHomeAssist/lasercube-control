@@ -1,0 +1,14 @@
+{
+  "repo_root": "../..",
+  "source": "../../ROADMAP.md",
+  "model_out": "../../docs/roadmap/roadmap.json",
+  "html_out": "../../docs/roadmap/index.html",
+  "live_model_url": "roadmap.json",
+  "template": "templates/page.html",
+  "themes_dir": "themes",
+  "theme": "laser-scope",
+  "repo_url": "https://github.com/DaveHomeAssist/lasercube-control",
+  "branch": "main",
+  "max_item_chars": 200,
+  "meta_display": ["Last updated", "Baseline commit"]
+}

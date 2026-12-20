@@ -1,0 +1,27 @@
+/* plain: tokens only. Quiet document look for any project. System fonts. */
+:root {
+  --font-display: ui-serif, "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  --font-body: system-ui, -apple-system, "Segoe UI", "Noto Sans", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --display-weight: 600;
+  --display-tracking: 0;
+  --radius: 8px;
+  --accent-count: 3;
+  --bg-pattern: none;
+}
+:root, :root[data-theme="light"] {
+  --bg: #ffffff; --ink: #111418; --ink-2: #353a42; --muted: #59606a;
+  --line: #e3e5e8; --line-2: #c8ccd2;
+  --panel: #fafbfc; --panel-solid: #fafbfc; --code-bg: #eef0f3;
+  --accent-1: #1f5fbf; --accent-2: #0f7b62; --accent-3: #9a3fbf;
+  --focus: #1f5fbf; --glow: 0;
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --bg: #111418; --ink: #e8eaed; --ink-2: #c5c9cf; --muted: #9aa1ab;
+  --line: #262b32; --line-2: #3a414b;
+  --panel: #171b20; --panel-solid: #171b20; --code-bg: #20262d;
+  --accent-1: #7fb0ff; --accent-2: #5fd4b4; --accent-3: #d29bf0;
+  --focus: #7fb0ff; --glow: 0;
+  color-scheme: dark;
+}
