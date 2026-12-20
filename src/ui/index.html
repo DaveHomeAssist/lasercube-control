@@ -833,8 +833,7 @@ document.getElementById('btnBlind').onclick = async () => {
 };
 document.getElementById('btnBlindApply').onclick = async () => {
   if (!state || !state.blind) return;
-  const n = plural(state.blind.edits, 'staged edit');
-  if (state.output_state === 'laser_on' && !confirm(`The laser is ON. Apply ${n} to the live output now?`)) return;
+  // Apply to live is the explicit action. A blocking dialog stalls the UI heartbeat.
   state = await post('/api/blind', { action: 'apply' }); render();
 };
 document.getElementById('btnBlindDiscard').onclick = async () => {

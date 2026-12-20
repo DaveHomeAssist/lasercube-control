@@ -168,6 +168,43 @@ async function goLive(page) {
       await api(page, 'POST', '/api/cue', { id: 1 });
     }
 
+    // Blind Apply must not block the heartbeat or issue an implicit re-arm.
+    {
+      await goLive(page);
+      let dialogs = 0;
+      const dismiss = dialog => { dialogs++; return dialog.dismiss(); };
+      const transitions = [];
+      const track = req => {
+        const path = new URL(req.url()).pathname;
+        if (['/api/arm_step', '/api/laser_on', '/api/blackout'].includes(path)) transitions.push(path);
+      };
+      page.on('dialog', dismiss);
+      page.on('request', track);
+      await page.click('#btnBlind');
+      await page.waitForSelector('#btnBlind[aria-pressed="true"]');
+      await page.click('#cue-4');
+      await page.waitForSelector('#btnBlindApply');
+      const staged = await state(page);
+      check('Blind keeps the original cue live', staged.active_cue === 1 && staged.output_state === 'laser_on');
+      await page.click('#btnBlindApply');
+      const live = await waitFor(page, s => !s.blind && s.active_cue === 4);
+      page.off('request', track);
+      page.off('dialog', dismiss);
+      check('Blind Apply changes the live cue without a dialog or re-arm',
+        !live.blind && live.active_cue === 4 && live.output_state === 'laser_on' &&
+        dialogs === 0 && transitions.length === 0);
+
+      await page.click('#btnBlind');
+      await page.waitForSelector('#btnBlind[aria-pressed="true"]');
+      await page.click('#cue-1');
+      await page.waitForSelector('#btnBlindApply');
+      await api(page, 'POST', '/api/blackout');
+      await page.click('#btnBlindApply');
+      const dark = await waitFor(page, s => !s.blind && s.active_cue === 1);
+      check('Blind Apply after blackout stays disarmed',
+        !dark.blind && dark.active_cue === 1 && dark.output_state === 'disarmed');
+    }
+
     // ---- Gap 1: Esc blacks out from every focus, including the Burn SVG textarea ----
     await api(page, 'POST', '/api/mode', { op_mode: 'burn' });
     await sleep(150);
