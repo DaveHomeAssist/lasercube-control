@@ -91,6 +91,13 @@ pub const LOCK_BLACKOUT_SPEC: Duration = Duration::from_millis(500);
 /// machine reaches a running server within this plus one fetch (at most
 /// `pause::FETCH_LIMIT`) plus `PAUSE_POLL`.
 pub const ORIGIN_LOCK_POLL: Duration = Duration::from_secs(20);
+/// PROPOSAL (docs/proposals/lock-watch-thread.md, not approved): also run the
+/// hardware-lock check on its own thread, so a hung feeder cannot keep a lit
+/// cube lit after a lock appears. `false` = today's behaviour (feeder only).
+pub const LOCK_WATCH_THREAD: bool = false;
+/// How often the proposed lock-watch thread wakes; file reads stay rate-limited
+/// to `PAUSE_POLL` (shared with the feeder's check).
+pub const LOCK_WATCH_TICK: Duration = Duration::from_millis(25);
 /// The UI only needs a picture of the stream, not every point of a long burn job.
 const MAX_PREVIEW_POINTS: usize = 8_000;
 /// The Live view is drawn from the frame the feeder last sent. Older than this
@@ -1154,6 +1161,41 @@ impl AppState {
         true
     }
 
+    /// PROPOSAL (see `LOCK_WATCH_THREAD`): the lock check for a thread that
+    /// shares nothing with the feeder. Same rules as `check_pause_blackout`
+    /// (`--allow-usb` only, only while ARMED or LASER ON, file reads at most once
+    /// per `PAUSE_POLL`), with one difference: it disarms the SafetyFilter
+    /// atomically *before* taking any lock, as the heartbeat watchdog does, so a
+    /// feeder stuck in a USB write or holding `usb` / `inner` cannot delay the
+    /// software blank. The hard blackout (SET_OUTPUT(0)) follows once the locks
+    /// are free. Never arms, never raises brightness. Returns true if it acted.
+    pub fn lock_watch_pass(&self) -> bool {
+        let live = |s: OutputState| matches!(s, OutputState::Armed | OutputState::LaserOn);
+        if !self.allow_usb || !live(self.safety.output_state()) {
+            return false;
+        }
+        {
+            let mut polled = self.pause_polled_at.lock().unwrap();
+            if polled.is_some_and(|at| at.elapsed() < PAUSE_POLL) {
+                return false;
+            }
+            *polled = Some(Instant::now());
+        }
+        let sources = self.pause_sources();
+        let prior = self.safety.output_state();
+        if sources.is_empty() || !live(prior) {
+            return false;
+        }
+        // Lock-free first: the SafetyFilter blanks from this instant.
+        self.safety.disarm();
+        let mut names: Vec<&str> = sources.iter().map(crate::pause::LockSource::name).collect();
+        names.dedup();
+        let reason = format!("hardware locked ({}) · was {} · lock watch", names.join(", "), state_label(prior));
+        log::warn!("{reason}: auto-blackout from the lock-watch thread");
+        self.blackout_by(EventSource::Engine, Some(&reason));
+        true
+    }
+
     /// Server-side lock guard: refuse anything that would arm or light a
     /// locked cube, whoever calls the API. Logged once per refusal.
     pub fn refuse_if_paused(&self, action: &str) -> Result<(), String> {
@@ -1953,7 +1995,7 @@ pub fn spawn_feeder(state: Arc<AppState>) -> std::thread::JoinHandle<()> {
 /// good after that long, as a deadlocked safety loop would (the process and
 /// every other thread keep running). Simulator only; `run_server` refuses it
 /// with `--allow-usb`.
-fn spawn_feeder_with_hang(
+pub(crate) fn spawn_feeder_with_hang(
     state: Arc<AppState>,
     hang_after: Option<Duration>,
 ) -> std::thread::JoinHandle<()> {
@@ -2015,6 +2057,15 @@ pub fn start_supervisor_link(state: &Arc<AppState>) {
 /// the watchdog timeout. Pure, so the timing budget can be tested exactly.
 fn watchdog_expired(age: Duration) -> bool {
     age > WATCHDOG_TIMEOUT
+}
+
+/// PROPOSAL (see `LOCK_WATCH_THREAD`): the hardware-lock check on its own
+/// thread, independent of the feeder.
+pub fn spawn_lock_watch(state: Arc<AppState>) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(LOCK_WATCH_TICK);
+        state.lock_watch_pass();
+    })
 }
 
 pub fn spawn_watchdog(state: Arc<AppState>) -> std::thread::JoinHandle<()> {
@@ -2637,6 +2688,9 @@ pub fn run_server(
     }
 
     spawn_watchdog(state.clone());
+    if LOCK_WATCH_THREAD && allow_usb {
+        spawn_lock_watch(state.clone());
+    }
     spawn_feeder_with_hang(state.clone(), child.hang_safety_loop_after);
 
     let listener = TcpListener::bind(format!("127.0.0.1:{port}"))?;

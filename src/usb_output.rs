@@ -2492,6 +2492,162 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    // ---- PROPOSAL: lock-watch thread (docs/proposals/lock-watch-thread.md) ----
+    // `LOCK_WATCH_THREAD` is false, so nothing below changes how `serve` runs.
+
+    /// Lit until the feeder hangs, then lock-watch tests start from LASER ON.
+    fn live_then_hang_feeder(tag: &str) -> (std::path::PathBuf, Arc<AppState>, Arc<Mutex<MockState>>) {
+        let dir = pause_root(tag);
+        let state = AppState::new(true, 0);
+        *state.pause_dir.lock().unwrap() = Some(dir.clone());
+        let mock = connect_mock(&state);
+        live_on(&state);
+        let _feeder = crate::server::spawn_feeder_with_hang(state.clone(), Some(Duration::from_millis(300)));
+        let t0 = Instant::now();
+        while lit_samples(&mock) == 0 {
+            assert!(t0.elapsed() < Duration::from_secs(3), "LASER ON never wrote lit samples");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // Past the hang point, plus a margin for the last tick in flight.
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(state.safety.output_state(), OutputState::LaserOn);
+        (dir, state, mock)
+    }
+
+    /// The gap the proposal closes: the lock check runs only inside the
+    /// feeder, so a lock written after the feeder hangs is never seen and the
+    /// engine stays LASER ON. (The cube is then fed nothing; what it emits
+    /// with output still enabled is a hardware question, see the proposal.)
+    #[test]
+    fn lock_watch_gap_today_a_hung_feeder_never_sees_a_new_lock() {
+        let (dir, state, _mock) = live_then_hang_feeder("gap");
+        write_pause_json(&dir);
+        std::thread::sleep(crate::server::LOCK_BLACKOUT_SPEC * 3);
+        assert_eq!(state.safety.output_state(), OutputState::LaserOn, "today's feeder-only check should miss this");
+        assert!(pause_blackouts(&state).is_empty());
+        // The proposed pass catches it.
+        assert!(state.lock_watch_pass());
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+        state.usb.lock().unwrap().disconnect();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// With the lock-watch thread, a hung feeder no longer matters: DISARMED
+    /// within `LOCK_BLACKOUT_SPEC`, SET_OUTPUT(0) reaches the cube, USB stays
+    /// connected, one event naming the source and the lock-watch path.
+    #[test]
+    fn lock_watch_blacks_out_within_spec_while_the_feeder_is_hung() {
+        let (dir, state, mock) = live_then_hang_feeder("hung");
+        let _watch = crate::server::spawn_lock_watch(state.clone());
+        mock.lock().unwrap().ops.clear();
+        let t0 = Instant::now();
+        write_pause_json(&dir);
+        while state.safety.output_state() != OutputState::Disarmed {
+            assert!(t0.elapsed() < Duration::from_secs(3), "lock watch never blacked out");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let took = t0.elapsed();
+        eprintln!("lock-watch latency with a hung feeder: {} ms", took.as_millis());
+        assert!(took <= crate::server::LOCK_BLACKOUT_SPEC, "{took:?} > {:?}", crate::server::LOCK_BLACKOUT_SPEC);
+        wait_for_set_output_zero(&mock);
+        assert!(!mock.lock().unwrap().output_enabled, "cube output still enabled");
+        assert!(state.usb.lock().unwrap().status().connected, "lock watch disconnected USB");
+        let ev = pause_blackouts(&state);
+        assert_eq!(ev.len(), 1, "{ev:?}");
+        assert_eq!(ev[0].message, "Blackout: hardware locked (PAUSE.json) · was LASER ON · lock watch");
+        // Locked and dark: later passes do nothing.
+        std::thread::sleep(crate::server::PAUSE_POLL * 2);
+        assert_eq!(pause_blackouts(&state).len(), 1);
+        state.usb.lock().unwrap().disconnect();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The software blank does not wait for locks: with `usb` held by another
+    /// thread (a stuck USB write), the pass disarms the SafetyFilter at once;
+    /// SET_OUTPUT(0) follows as soon as the lock is free.
+    #[test]
+    fn lock_watch_disarms_before_waiting_on_a_held_usb_lock() {
+        let dir = pause_root("held");
+        let state = AppState::new(true, 0);
+        *state.pause_dir.lock().unwrap() = Some(dir.clone());
+        let mock = connect_mock(&state);
+        live_on(&state);
+        assert!(feed_until(&state, Duration::from_secs(5), || lit_samples(&mock) > 0), "never lit");
+        mock.lock().unwrap().ops.clear();
+        // The feeder's own lock check just used the shared PAUSE_POLL slot.
+        std::thread::sleep(crate::server::PAUSE_POLL);
+        write_pause_json(&dir);
+        let guard = state.usb.lock().unwrap();
+        let s = state.clone();
+        let pass = std::thread::spawn(move || s.lock_watch_pass());
+        let t0 = Instant::now();
+        while state.safety.output_state() != OutputState::Disarmed {
+            assert!(t0.elapsed() < Duration::from_millis(500), "not disarmed while usb was held");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(!mock.lock().unwrap().ops.contains(&MockOp::SetOutput(0)), "SET_OUTPUT(0) can't have gone out yet");
+        drop(guard);
+        assert!(pass.join().unwrap());
+        // The hard cut goes out on the next feeder pass, as for every blackout.
+        feed_for(&state, Duration::from_millis(100));
+        wait_for_set_output_zero(&mock);
+        state.usb.lock().unwrap().disconnect();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Fail-safe: an unreadable PAUSE.json and a deleted one both lock, so
+    /// both black out a live cube through the lock-watch pass.
+    #[test]
+    fn lock_watch_treats_unreadable_or_missing_lock_files_as_locked() {
+        for (tag, corrupt) in [("corrupt", true), ("missing", false)] {
+            let dir = pause_root(tag);
+            let state = AppState::new(true, 0);
+            *state.pause_dir.lock().unwrap() = Some(dir.clone());
+            let mock = connect_mock(&state);
+            live_on(&state);
+            assert!(feed_until(&state, Duration::from_secs(5), || lit_samples(&mock) > 0), "{tag}: never lit");
+            mock.lock().unwrap().ops.clear();
+            let file = dir.join(crate::pause::PAUSE_FILE);
+            if corrupt {
+                std::fs::write(&file, b"{ not json").unwrap();
+            } else {
+                std::fs::remove_file(&file).unwrap();
+            }
+            std::thread::sleep(crate::server::PAUSE_POLL);
+            assert!(state.lock_watch_pass(), "{tag}: no blackout");
+            assert_eq!(state.safety.output_state(), OutputState::Disarmed, "{tag}");
+            feed_for(&state, Duration::from_millis(100));
+            wait_for_set_output_zero(&mock);
+            state.usb.lock().unwrap().disconnect();
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// Never in the simulator, never while DISARMED, and never more than one
+    /// file read per `PAUSE_POLL`.
+    #[test]
+    fn lock_watch_ignores_the_simulator_and_disarmed_engines() {
+        let dir = pause_root("idle");
+        write_pause_json(&dir);
+        let sim = AppState::new(false, 0);
+        *sim.pause_dir.lock().unwrap() = Some(dir.clone());
+        sim.safety.set_output_state(OutputState::Armed);
+        laser_on_must_return(&sim);
+        assert!(!sim.lock_watch_pass());
+        assert_eq!(sim.safety.output_state(), OutputState::LaserOn);
+        let usb = AppState::new(true, 0);
+        *usb.pause_dir.lock().unwrap() = Some(dir.clone());
+        assert_eq!(usb.safety.output_state(), OutputState::Disarmed);
+        assert!(!usb.lock_watch_pass());
+        assert!(pause_blackouts(&usb).is_empty());
+        // Rate limit: a pass right after another reads nothing and does nothing.
+        usb.safety.set_output_state(OutputState::LaserOn);
+        assert!(usb.lock_watch_pass());
+        usb.safety.set_output_state(OutputState::LaserOn);
+        assert!(!usb.lock_watch_pass(), "second pass inside PAUSE_POLL must not read again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// With `--multi-dac`, the pause blackout is the same T133 hard cut the
     /// UI's BLACKOUT runs: every DAC disarmed and cut, SET_OUTPUT(0) to the cube.
     #[test]
