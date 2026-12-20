@@ -21,7 +21,7 @@
 //!   DMX, timecode or audio moved the live cue, Apply keeps it and says so.
 
 use crate::burn::BurnConfig;
-use crate::clip::{load_clip, sanitize_fps, Clip, ClipFile, ClipSnapshot};
+use crate::clip::{load_clip_with, sanitize_fps, Clip, ClipFile, ClipOptions, ClipSnapshot};
 use crate::cues::CuePad;
 use crate::effects::{apply_effects, EffectLayer};
 use crate::patterns::{generate_pattern, PatternKind};
@@ -260,16 +260,17 @@ impl BlindStage {
         self.pps_edited && live_pps != self.base_pps
     }
 
-    /// Stage a Clip Player action ("load", "fps", "clear" or "play").
+    /// Stage a Clip Player action ("load", "fps", "playback", "clear" or "play").
     pub fn clip_action(
         &mut self,
         action: &str,
         files: Vec<ClipFile>,
-        fps: Option<f32>,
+        opts: ClipOptions,
     ) -> Result<String, String> {
+        let fps = opts.fps;
         match action {
             "load" => {
-                let clip = load_clip(files, fps)?;
+                let clip = load_clip_with(files, opts)?;
                 let snap = clip.snapshot();
                 self.clip = Some(Arc::new(clip));
                 self.clip_staged = true;
@@ -282,16 +283,17 @@ impl BlindStage {
             "fps" => {
                 let clip = self.clip.clone().ok_or("no clip staged")?;
                 let fps = sanitize_fps(fps.unwrap_or(0.0));
-                self.clip = Some(Arc::new(Clip {
-                    name: clip.name.clone(),
-                    frames: clip.frames.clone(),
-                    fps,
-                    files: clip.files,
-                    warnings: clip.warnings.clone(),
-                }));
+                self.clip = Some(Arc::new(clip.with_fps(fps)));
                 self.clip_staged = true;
                 self.note_edit();
                 Ok(format!("clip rate {fps:.0} fps staged"))
+            }
+            "playback" => {
+                let clip = self.clip.clone().ok_or("no clip staged")?;
+                self.clip = Some(Arc::new(clip.with_playback(opts.playback)));
+                self.clip_staged = true;
+                self.note_edit();
+                Ok(format!("clip playback {:?} staged", opts.playback).to_lowercase())
             }
             "clear" => {
                 self.clip = None;

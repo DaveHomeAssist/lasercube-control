@@ -65,6 +65,15 @@ On `main` after `v0.9.0-test.2`.
   button label is legible, and mode-switch messages say Live and Forge.
 
 ### Added
+- SVG import overhaul (T196, T197, T200; branch `claude/project-thread-165vtg`):
+  a strict in-tree XML reader and SVG document model. Curves and arcs,
+  exponent and compact numbers, `circle`/`ellipse`/rounded `rect`, `use`,
+  nested `svg`, group transforms, and colours from `style`, `<style>`, names
+  and inheritance are now drawn instead of dropped or turned white. Numbered
+  SVG sequences share one scale, so motion survives (`framing` content or
+  viewbox). Clip playback modes Loop, Once, Hold and Ping-pong replace the
+  unwired Loop checkbox. Unsupported content warns; malformed files are
+  refused with line and column. Plain line art is bit-identical to before.
 - Diagnostics shows a Last session panel: the result and stages of the newest
   walkthrough `report.md`, read-only from `GET /api/last_session` (T73,
   `6e36ccf`).

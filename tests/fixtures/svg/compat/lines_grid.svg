@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <line x1="0" y1="0" x2="100" y2="0" stroke="#112233"/>
+  <line x1="0" y1="50" x2="100" y2="50" stroke="#445566"/>
+  <line x1="0" y1="100" x2="100" y2="100" stroke="#778899"/>
+  <line x1="50" y1="0" x2="50" y2="100"/>
+  <rect x="25" y="25" width="50" height="50" stroke="#ffaa00"/>
+</svg>

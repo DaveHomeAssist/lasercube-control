@@ -1,0 +1,2 @@
+[stress] starting simulator (log: <tmp>/server.log): target/release/lasercube-control serve --port 28795 --osc-port 29795 --dmx artnet --dmx-universe 0 --dmx-address 1 --dmx-bind 127.0.0.1 --audio --audio-device synthetic:140 --midi-port LaserCube Stress MIDI
+[stress] DONE in 60.0s | artnet=2640 (seen=True) | audio_onsets=136 bpm=140.625 | midi_enabled=False midi_seen=False | frame_build_max=1070us/4000us overruns=0 poll_errors=0 live_faults=0 unexpected_blackouts=0
