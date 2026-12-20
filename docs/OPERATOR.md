@@ -234,3 +234,15 @@ Off by default. With `--multi-dac` the engine drives the USB cube (with `--allow
   - `409 Conflict` (JSON `error`, `dac`): refused, fault kept. The output is ARMED or LASER ON, the DAC is armed or stuck, it faulted again after you asked, or a Helios DAC did not come back on USB.
   - `404 Not Found`: no DAC with that id, or `--multi-dac` is off.
   - **While hardware locked** Clear Fault still works (it lights nothing); ARM and LASER ON stay `423 Locked`.
+
+## 12. SVG Import (Clips and Forge)
+
+Both the Clips tab and Forge read SVG through the same importer (`src/svg_doc.rs`). The full supported subset, the paint rules and the specs they follow are in [docs/plans/svg-import-overhaul.md](plans/svg-import-overhaul.md), sections 4 to 7.
+
+- **Drawn:** `path` (every command, including curves and arcs), `line`, `polyline`, `polygon`, `rect` (rounded too), `circle`, `ellipse`, `use`/`symbol`, nested `svg`, groups with `transform`, colours from attributes, `style=""` and simple `<style>` rules.
+- **Colour:** the stroke colour is drawn. A filled shape with no stroke is drawn as an outline in its fill colour (no hatch in v1). Art with no colour at all is drawn white, as before. A colour the importer can't read is ignored with a warning; it no longer turns the shape full white. Black art stays black, so it is invisible, and the load warns.
+- **Not drawn, with a warning:** `text`, `image`, `%` and `em` sizes, descendant CSS selectors, filters, masks. Animation inside the SVG (SMIL) is not read yet.
+- **Sequences:** a numbered SVG sequence uses one scale for every file, so motion in the artwork stays. **SVG framing** in the Clips tab picks Artwork (fit every frame, default) or Page (the first file's viewBox, for art that enters from off the page). It applies at load.
+- **Playback:** Loop (default), Once then blank, Once and hold the last frame, or Ping-pong. Change it any time; the clip info line says `done, blank` when Once has finished.
+- **Errors:** a broken file is refused with the line and column, and the last clip stays loaded. Warnings show on the clip info line and in the session log, and Forge lists them under the job notes.
+- Nothing here changes the dimmer, zones, dwell guard or arming. Every SVG frame still goes through effects, then SafetyFilter.

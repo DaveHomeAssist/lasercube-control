@@ -1,12 +1,15 @@
-//! Pure-Rust SVG vector importer and constant-velocity path planner.
+//! SVG normalization and the constant-velocity path planner.
 //!
-//! Supports basic SVG vector primitives (`<line>`, `<polyline>`, `<polygon>`,
-//! `<rect>`, and `<path d="M/L/H/V/Z">`) normalized to `-1.0..=1.0`, plus
+//! SVG reading lives in [`crate::svg_doc`] (T197: full path grammar, shapes,
+//! transforms, styles); this module maps its user-space polylines into laser
+//! units (one mapping can be shared by a whole sequence, T196), plus
 //! constant-velocity resampling for Burn / Engraving Mode and low-power
 //! bounding-box Framing Preview generation.
 
 use laser_dac::LaserPoint;
 use crate::burn::{BURN_SPEED_MAX, BURN_SPEED_MIN};
+use crate::svg_doc::import_svg;
+pub use crate::svg_doc::SvgImport;
 
 #[derive(Clone, Debug)]
 pub struct Polyline {
@@ -22,97 +25,63 @@ pub struct Bounds {
     pub y_max: f32,
 }
 
-/// Extract polylines from an SVG string and normalize coordinates into `-scale..=scale`.
+/// Polylines from an SVG, normalized into `-scale..=scale` around their own
+/// bounds (a single still). Warnings are dropped here; use [`parse_svg`] and
+/// [`normalize_polylines`] to keep them or to share one mapping (T196).
 pub fn parse_svg_polylines(svg: &str, target_half_extent: f32) -> Result<Vec<Polyline>, String> {
-    let mut raw: Vec<Polyline> = Vec::new();
-    let bytes = svg.as_bytes();
-    let mut i = 0;
+    parse_svg_polylines_with_warnings(svg, target_half_extent).map(|(pls, _)| pls)
+}
 
-    while i < bytes.len() {
-        if bytes[i] == b'<' {
-            if let Some(end) = svg[i..].find('>') {
-                let tag = &svg[i + 1..i + end];
-                let trimmed = tag.trim();
-                let color = parse_stroke_color(trimmed).unwrap_or((65535, 65535, 65535));
+/// [`parse_svg_polylines`] that also returns the import warnings (Forge load).
+pub fn parse_svg_polylines_with_warnings(svg: &str, target_half_extent: f32) -> Result<(Vec<Polyline>, Vec<String>), String> {
+    let imp = parse_svg(svg)?;
+    let mut pls = imp.polylines;
+    let b = compute_bounds(&pls).ok_or_else(|| no_shapes_message(&imp.warnings))?;
+    normalize_polylines(&mut pls, b, target_half_extent);
+    Ok((pls, imp.warnings))
+}
 
-                if trimmed.starts_with("line ") {
-                    if let (Some(x1), Some(y1), Some(x2), Some(y2)) = (
-                        attr_f32(trimmed, "x1"),
-                        attr_f32(trimmed, "y1"),
-                        attr_f32(trimmed, "x2"),
-                        attr_f32(trimmed, "y2"),
-                    ) {
-                        raw.push(Polyline {
-                            points: vec![(x1, y1), (x2, y2)],
-                            color,
-                        });
-                    }
-                } else if trimmed.starts_with("rect ") {
-                    let x = attr_f32(trimmed, "x").unwrap_or(0.0);
-                    let y = attr_f32(trimmed, "y").unwrap_or(0.0);
-                    if let (Some(w), Some(h)) = (attr_f32(trimmed, "width"), attr_f32(trimmed, "height")) {
-                        raw.push(Polyline {
-                            points: vec![(x, y), (x + w, y), (x + w, y + h), (x, y + h), (x, y)],
-                            color,
-                        });
-                    }
-                } else if trimmed.starts_with("polyline ") || trimmed.starts_with("polygon ") {
-                    if let Some(pts_str) = attr_str(trimmed, "points") {
-                        let mut pts = parse_point_list(&pts_str);
-                        if trimmed.starts_with("polygon ") && pts.len() >= 2 {
-                            pts.push(pts[0]);
-                        }
-                        if pts.len() >= 2 {
-                            raw.push(Polyline { points: pts, color });
-                        }
-                    }
-                } else if trimmed.starts_with("path ") {
-                    if let Some(d) = attr_str(trimmed, "d") {
-                        for sub in parse_path_d(&d) {
-                            if sub.len() >= 2 {
-                                raw.push(Polyline { points: sub, color });
-                            }
-                        }
-                    }
-                }
-                i += end + 1;
-                continue;
-            }
-        }
-        i += 1;
+/// Read an SVG into user-space polylines plus operator warnings (T197).
+pub fn parse_svg(svg: &str) -> Result<SvgImport, String> {
+    import_svg(svg)
+}
+
+/// Error text when a document has nothing to draw.
+pub fn no_shapes_message(warnings: &[String]) -> String {
+    if warnings.is_empty() {
+        "No drawable SVG shapes found".to_string()
+    } else {
+        format!("No drawable SVG shapes found ({})", warnings.join("; "))
     }
+}
 
-    if raw.is_empty() {
-        return Err("No supported SVG vector primitives found".to_string());
-    }
-
-    // Normalize into [-target_half_extent, target_half_extent] with Y flipped (SVG Y-down -> Laser Y-up).
-    let (mut min_x, mut max_x) = (f32::INFINITY, f32::NEG_INFINITY);
-    let (mut min_y, mut max_y) = (f32::INFINITY, f32::NEG_INFINITY);
-    for pl in &raw {
-        for &(x, y) in &pl.points {
-            min_x = min_x.min(x);
-            max_x = max_x.max(x);
-            min_y = min_y.min(y);
-            max_y = max_y.max(y);
-        }
-    }
-    let cx = (min_x + max_x) * 0.5;
-    let cy = (min_y + max_y) * 0.5;
-    let span = (max_x - min_x).max(max_y - min_y).max(1e-5);
+/// Map user-space polylines into `-half..=half` with one mapping taken from
+/// `b` (the largest side fills the range, centred), Y flipped (SVG Y-down to
+/// laser Y-up). The arithmetic is the old importer's, kept bit for bit so a
+/// single still comes out exactly as before (golden tests).
+pub fn normalize_polylines(polylines: &mut [Polyline], b: Bounds, target_half_extent: f32) {
+    let cx = (b.x_min + b.x_max) * 0.5;
+    let cy = (b.y_min + b.y_max) * 0.5;
+    let span = (b.x_max - b.x_min).max(b.y_max - b.y_min).max(1e-5);
     let scale = (2.0 * target_half_extent.clamp(0.05, 0.95)) / span;
-
-    for pl in &mut raw {
+    for pl in polylines {
         for p in &mut pl.points {
             p.0 = (p.0 - cx) * scale;
             p.1 = -((p.1 - cy) * scale);
         }
     }
-
-    Ok(raw)
 }
 
-/// Compute axis-aligned bounding box for Framing Preview.
+/// Union of several bounds (a whole sequence, T196).
+pub fn union_bounds(all: impl IntoIterator<Item = Bounds>) -> Option<Bounds> {
+    all.into_iter().reduce(|a, b| Bounds {
+        x_min: a.x_min.min(b.x_min),
+        x_max: a.x_max.max(b.x_max),
+        y_min: a.y_min.min(b.y_min),
+        y_max: a.y_max.max(b.y_max),
+    })
+}
+
 pub fn compute_bounds(polylines: &[Polyline]) -> Option<Bounds> {
     let mut b = Bounds {
         x_min: f32::INFINITY,
@@ -361,134 +330,6 @@ pub fn burn_paths(polylines: &[Polyline], hatch_spacing: f32, hatch_angle_deg: f
     let mut out = hatch_fill(polylines, hatch_spacing, hatch_angle_deg);
     out.extend(polylines.iter().cloned());
     out
-}
-
-fn attr_str(tag: &str, name: &str) -> Option<String> {
-    for quote in ['"', '\''] {
-        let pat = format!("{name}={quote}");
-        if let Some(pos) = tag.find(&pat) {
-            let rest = &tag[pos + pat.len()..];
-            if let Some(end) = rest.find(quote) {
-                return Some(rest[..end].to_string());
-            }
-        }
-    }
-    None
-}
-
-fn attr_f32(tag: &str, name: &str) -> Option<f32> {
-    attr_str(tag, name)?.trim().parse::<f32>().ok()
-}
-
-fn parse_stroke_color(tag: &str) -> Option<(u16, u16, u16)> {
-    let val = attr_str(tag, "stroke")?;
-    let hex = val.trim().strip_prefix('#')?;
-    if hex.len() == 6 {
-        let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
-        let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
-        let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
-        return Some(((r as u16) * 257, (g as u16) * 257, (b as u16) * 257));
-    }
-    None
-}
-
-fn parse_point_list(s: &str) -> Vec<(f32, f32)> {
-    let nums: Vec<f32> = s
-        .split(|c: char| c == ',' || c.is_whitespace())
-        .filter(|t| !t.is_empty())
-        .filter_map(|t| t.parse::<f32>().ok())
-        .collect();
-    nums.as_chunks::<2>().0.iter().map(|&[a, b]| (a, b)).collect()
-}
-
-fn parse_path_d(d: &str) -> Vec<Vec<(f32, f32)>> {
-    let mut paths: Vec<Vec<(f32, f32)>> = Vec::new();
-    let mut current: Vec<(f32, f32)> = Vec::new();
-    let mut tokens: Vec<String> = Vec::new();
-    let mut buf = String::new();
-    for ch in d.chars() {
-        if ch.is_ascii_alphabetic() {
-            if !buf.is_empty() {
-                tokens.push(std::mem::take(&mut buf));
-            }
-            tokens.push(ch.to_string());
-        } else if ch == ',' || ch.is_whitespace() {
-            if !buf.is_empty() {
-                tokens.push(std::mem::take(&mut buf));
-            }
-        } else {
-            buf.push(ch);
-        }
-    }
-    if !buf.is_empty() {
-        tokens.push(buf);
-    }
-
-    let mut idx = 0;
-    let mut cmd = 'M';
-    let mut cur = (0.0f32, 0.0f32);
-    let mut start = (0.0f32, 0.0f32);
-
-    while idx < tokens.len() {
-        let t = &tokens[idx];
-        if t.len() == 1 && t.chars().next().unwrap().is_ascii_alphabetic() {
-            cmd = t.chars().next().unwrap();
-            idx += 1;
-            if cmd == 'Z' || cmd == 'z' {
-                if !current.is_empty() {
-                    current.push(start);
-                    cur = start;
-                }
-                continue;
-            }
-        }
-        match cmd {
-            'M' | 'm' => {
-                if idx + 1 >= tokens.len() {
-                    break;
-                }
-                let x: f32 = tokens[idx].parse().unwrap_or(0.0);
-                let y: f32 = tokens[idx + 1].parse().unwrap_or(0.0);
-                idx += 2;
-                if !current.is_empty() {
-                    paths.push(std::mem::take(&mut current));
-                }
-                cur = if cmd == 'm' { (cur.0 + x, cur.1 + y) } else { (x, y) };
-                start = cur;
-                current.push(cur);
-                cmd = if cmd == 'm' { 'l' } else { 'L' };
-            }
-            'L' | 'l' => {
-                if idx + 1 >= tokens.len() {
-                    break;
-                }
-                let x: f32 = tokens[idx].parse().unwrap_or(0.0);
-                let y: f32 = tokens[idx + 1].parse().unwrap_or(0.0);
-                idx += 2;
-                cur = if cmd == 'l' { (cur.0 + x, cur.1 + y) } else { (x, y) };
-                current.push(cur);
-            }
-            'H' | 'h' => {
-                let x: f32 = tokens[idx].parse().unwrap_or(0.0);
-                idx += 1;
-                cur.0 = if cmd == 'h' { cur.0 + x } else { x };
-                current.push(cur);
-            }
-            'V' | 'v' => {
-                let y: f32 = tokens[idx].parse().unwrap_or(0.0);
-                idx += 1;
-                cur.1 = if cmd == 'v' { cur.1 + y } else { y };
-                current.push(cur);
-            }
-            _ => {
-                idx += 1;
-            }
-        }
-    }
-    if !current.is_empty() {
-        paths.push(current);
-    }
-    paths
 }
 
 #[cfg(test)]

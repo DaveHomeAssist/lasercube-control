@@ -224,6 +224,15 @@ async function goLive(page) {
       const t0 = Date.now();
       while (Date.now() - t0 < 1500) { seen.add((await state(page)).clip_frame); await sleep(40); }
       check('Sequence advances through all frames at 5 fps', seen.size === 3, `frames seen ${[...seen].sort().join(',')}`);
+      // T200: the Playback select is wired (was a disabled Loop checkbox).
+      check('Playback select enabled once a clip is loaded', !(await page.isDisabled('#clipPlayback')));
+      await page.selectOption('#clipPlayback', 'once');
+      s = await waitFor(page, s => s.clip.playback === 'once' && s.clip_done, 3000);
+      check('Playback Once finishes and goes blank', s.clip.playback === 'once' && s.clip_done === true,
+        `playback=${s.clip.playback} done=${s.clip_done} info=${await page.textContent('#clipInfo')}`);
+      await page.selectOption('#clipPlayback', 'loop');
+      s = await waitFor(page, s => s.clip.playback === 'loop' && !s.clip_done, 3000);
+      check('Playback Loop restarts the sequence', s.clip.playback === 'loop' && s.clip_done === false, `playback=${s.clip.playback}`);
       await goLive(page);
       s = await waitFor(page, s => s.output_state === 'laser_on' && s.preview.some(p => p.lit), 2000);
       check('Clip frames reach the post-filter preview while LASER ON', s.preview.some(p => p.lit) && s.point_count > 50,

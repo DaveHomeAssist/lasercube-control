@@ -2,7 +2,7 @@
 
 use crate::blind::{BlindSnapshot, BlindStage};
 use crate::burn::{BeamSpectrum, BurnConfig, BurnController, BurnSnapshot, BurnStatus};
-use crate::clip::{load_clip, sanitize_fps, Clip, ClipFile, ClipSnapshot};
+use crate::clip::{load_clip_with, sanitize_fps, Clip, ClipFile, ClipOptions, ClipSnapshot, Framing, Playback};
 use crate::cues::{default_cue_pads, CuePad};
 use crate::effects::{apply_effects, EffectLayer};
 use crate::showfile::ShowFile;
@@ -20,7 +20,7 @@ use crate::safety::{
 };
 use crate::gcode::{self, GcodeDialect, GcodePreflight, GcodeResult, KeepIn};
 use crate::svg_path::{
-    build_framing_preview, burn_paths, burn_pps, compute_bounds, parse_svg_polylines, planned_speed,
+    build_framing_preview, burn_paths, burn_pps, compute_bounds, parse_svg_polylines, parse_svg_polylines_with_warnings, planned_speed,
     resample_constant_velocity,
     Polyline,
 };
@@ -840,20 +840,22 @@ impl AppState {
             .iter()
             .find(|c| c.pattern == PatternKind::Clip)
             .map(|c| c.id);
+        let opts = req.options();
         let msg = match req.action.as_str() {
-            "load" => match load_clip(req.files, req.fps) {
+            "load" => match load_clip_with(req.files, opts) {
                 Ok(clip) => {
                     let snap = clip.snapshot();
                     let mut inner = self.inner.lock().unwrap();
                     inner.clip = Some(Arc::new(clip));
                     inner.clip_started_at = Instant::now();
                     let mut msg = format!(
-                        "Clip loaded: {} · {} frame{} · {} pts max · {:.0} fps",
+                        "Clip loaded: {} · {} frame{} · {} pts max · {:.0} fps · {}",
                         snap.name,
                         snap.frames,
                         if snap.frames == 1 { "" } else { "s" },
                         snap.max_points,
-                        snap.fps
+                        snap.fps,
+                        playback_label(snap.playback)
                     );
                     // T182: load warnings (big frames, stray colours) go to the session log too.
                     for w in &snap.warnings {
@@ -883,14 +885,21 @@ impl AppState {
                 let Some(clip) = inner.clip.clone() else {
                     return;
                 };
-                inner.clip = Some(Arc::new(Clip {
-                    name: clip.name.clone(),
-                    frames: clip.frames.clone(),
-                    fps,
-                    files: clip.files,
-                    warnings: clip.warnings.clone(),
-                }));
+                inner.clip = Some(Arc::new(clip.with_fps(fps)));
                 format!("Clip rate {fps:.0} fps")
+            }
+            "playback" => {
+                let mut inner = self.inner.lock().unwrap();
+                let Some(mode) = req.playback else {
+                    drop(inner);
+                    self.log_event(source, "clip", "Clip playback ignored: no mode given".to_string());
+                    return;
+                };
+                let Some(clip) = inner.clip.clone() else {
+                    return;
+                };
+                inner.clip = Some(Arc::new(clip.with_playback(mode)));
+                format!("Clip playback {}", playback_label(mode))
             }
             "clear" => {
                 let mut inner = self.inner.lock().unwrap();
@@ -2187,6 +2196,8 @@ struct StateResponse {
     multi_dac: Vec<crate::dac_router::DacOutputStatus>,
     clip: Option<ClipSnapshot>,
     clip_frame: usize,
+    /// T200: a Once clip has played its last frame and now sends blank.
+    clip_done: bool,
     point_count: usize,
     est_fps: f32,
     /// `est_fps` below [`FLICKER_WARN_HZ`]: the frame visibly flickers (T82).
@@ -2249,13 +2260,36 @@ struct CueEffectsUpdate {
     effects: Vec<EffectLayer>,
 }
 
+fn playback_label(p: Playback) -> &'static str {
+    match p {
+        Playback::Loop => "loop",
+        Playback::Once => "once",
+        Playback::Hold => "hold",
+        Playback::PingPong => "ping-pong",
+    }
+}
+
 #[derive(Deserialize)]
 struct ClipRequest {
-    /// "load" (with `files`), "play", "fps" or "clear".
+    /// "load" (with `files`), "play", "fps", "playback" or "clear".
     action: String,
     #[serde(default)]
     files: Vec<ClipFile>,
     fps: Option<f32>,
+    /// T200: loop (default), once, hold or ping_pong; on "load" and "playback".
+    playback: Option<Playback>,
+    /// T196: content (default) or viewbox; on "load".
+    framing: Option<Framing>,
+}
+
+impl ClipRequest {
+    fn options(&self) -> ClipOptions {
+        ClipOptions {
+            fps: self.fps,
+            playback: self.playback.unwrap_or_default(),
+            framing: self.framing.unwrap_or_default(),
+        }
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -2981,7 +3015,13 @@ pub(crate) fn handle_connection(
         ("POST", "/api/clip") => {
             if let Ok(req) = serde_json::from_slice::<ClipRequest>(&body) {
                 if state.blind_on() {
-                    let msg = match state.blind_edit(|b| b.clip_action(&req.action, req.files, req.fps)) {
+                    let msg = match state.blind_edit(|b| {
+                        if req.action == "playback" && req.playback.is_none() {
+                            return Err("no playback mode given".to_string());
+                        }
+                        let opts = req.options();
+                        b.clip_action(&req.action, req.files, opts)
+                    }) {
                         Ok(m) => format!("Blind: {m} (not live)"),
                         Err(e) => format!("Blind: clip not staged: {e}"),
                     };
@@ -3094,9 +3134,13 @@ pub(crate) fn handle_connection(
                     inner.burn.config = cfg;
                 }
                 if let Some(svg) = req.svg {
-                    match parse_svg_polylines(&svg, 0.35) {
-                        Ok(pls) => {
+                    match parse_svg_polylines_with_warnings(&svg, 0.35) {
+                        Ok((pls, warnings)) => {
                             notes.push(format!("SVG loaded: {} paths", pls.len()));
+                            // T197: anything skipped or approximated is said, not hidden.
+                            for w in warnings {
+                                notes.push(format!("SVG warning: {w}"));
+                            }
                             inner.burn_polylines = pls;
                             inner.gcode = None;
                             inner.svg_generation += 1;
@@ -3679,6 +3723,10 @@ fn build_state_response(state: &AppState) -> StateResponse {
             .as_ref()
             .map(|c| c.frame_index(inner.clip_started_at.elapsed().as_secs_f32()))
             .unwrap_or(0),
+        clip_done: inner
+            .clip
+            .as_ref()
+            .is_some_and(|c| c.finished(inner.clip_started_at.elapsed().as_secs_f32())),
         point_count,
         est_fps,
         flicker_warn: est_fps < FLICKER_WARN_HZ,

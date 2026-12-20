@@ -22,6 +22,15 @@ numbers (D1 to D6, P1, P2) to [docs/DECISIONS.md](docs/DECISIONS.md).
 On `main` after `v0.9.0-test.2`.
 
 ### Added
+- SVG import overhaul (T196, T197, T200; branch `claude/project-thread-165vtg`):
+  a strict in-tree XML reader and SVG document model. Curves and arcs,
+  exponent and compact numbers, `circle`/`ellipse`/rounded `rect`, `use`,
+  nested `svg`, group transforms, and colours from `style`, `<style>`, names
+  and inheritance are now drawn instead of dropped or turned white. Numbered
+  SVG sequences share one scale, so motion survives (`framing` content or
+  viewbox). Clip playback modes Loop, Once, Hold and Ping-pong replace the
+  unwired Loop checkbox. Unsupported content warns; malformed files are
+  refused with line and column. Plain line art is bit-identical to before.
 - Laser Forge imports a strict laser G-code subset (`.gcode`, `.nc`, `.gc`,
   GRBL 1.1 or Marlin inline dialect) as a burn job, compiled upstream of
   `SafetyFilter`. Loading never arms; Blackout pauses the job and leaves it

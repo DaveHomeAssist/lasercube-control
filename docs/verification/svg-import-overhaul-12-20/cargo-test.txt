@@ -1,0 +1,40 @@
+     Running unittests src/lib.rs (target/debug/deps/lasercube_control-ac38f8164d617783)
+test result: ok. 368 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.23s
+     Running unittests src/main.rs (target/debug/deps/lasercube_control-a8255d3f28fea85c)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/audio_scene_mod.rs (target/debug/deps/audio_scene_mod-cfa03677396cf87a)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.33s
+     Running tests/burn_stall_guard.rs (target/debug/deps/burn_stall_guard-efe7f374d265a606)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+     Running tests/crossfade.rs (target/debug/deps/crossfade-3f0e8c4f6d926a20)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/dac_router.rs (target/debug/deps/dac_router-511dd47f9f714c73)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.31s
+     Running tests/dmx_fixtures.rs (target/debug/deps/dmx_fixtures-85df6f40ad50a9ff)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/effect_layers.rs (target/debug/deps/effect_layers-16949957b9f522c3)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.07s
+     Running tests/hardware_lock.rs (target/debug/deps/hardware_lock-775c634f2d6f7eb6)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.06s
+     Running tests/helios_dac.rs (target/debug/deps/helios_dac-83306ba31000065c)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+     Running tests/hotspot_guard.rs (target/debug/deps/hotspot_guard-7c7d6b4193569197)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.32s
+     Running tests/inputs_telemetry.rs (target/debug/deps/inputs_telemetry-96f4ad49f2aa8e2c)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+     Running tests/keepout_segment.rs (target/debug/deps/keepout_segment-ae8efbfffd733d54)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/multi_dac_fault_isolation.rs (target/debug/deps/multi_dac_fault_isolation-ea2b1d7f92770687)
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.21s
+     Running tests/supervisor.rs (target/debug/deps/supervisor-d2385d16b36f8db1)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.13s
+     Running tests/svg_import.rs (target/debug/deps/svg_import-8381f3ce90ce8f08)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/timecode.rs (target/debug/deps/timecode-f6d793d19ddf9af3)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/usb_recovery.rs (target/debug/deps/usb_recovery-3bc7a2d7a6e66642)
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.13s
+     Running tests/walkthrough.rs (target/debug/deps/walkthrough-3c61ca931a215d1e)
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 70.28s
+     Running unittests examples/light_probe.rs (target/debug/examples/light_probe-5defcaa5ca3b23e8)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
