@@ -2,7 +2,7 @@
 
 use crate::blind::{BlindSnapshot, BlindStage};
 use crate::burn::{BeamSpectrum, BurnConfig, BurnController, BurnSnapshot, BurnStatus};
-use crate::clip::{load_clip, sanitize_fps, Clip, ClipFile, ClipSnapshot};
+use crate::clip::{load_clip_with, sanitize_fps, Clip, ClipFile, ClipOptions, ClipSnapshot, Framing, Playback};
 use crate::cues::{default_cue_pads, CuePad};
 use crate::effects::{apply_effects, EffectLayer};
 use crate::showfile::ShowFile;
@@ -20,7 +20,7 @@ use crate::safety::{
 };
 use crate::gcode::{self, GcodeDialect, GcodePreflight, GcodeResult, KeepIn};
 use crate::svg_path::{
-    build_framing_preview, burn_paths, burn_pps, compute_bounds, parse_svg_polylines, planned_speed,
+    build_framing_preview, burn_paths, burn_pps, compute_bounds, parse_svg_polylines, parse_svg_polylines_with_warnings, planned_speed,
     resample_constant_velocity,
     Polyline,
 };
@@ -47,6 +47,8 @@ const FONT_PLEX_SEMI: &[u8] = include_bytes!("ui/vendor/fonts/IBMPlexMono-SemiBo
 fn static_asset(path: &str) -> Option<(&'static str, &'static [u8])> {
     match path {
         "/av/css/av-theme.css" => Some(("text/css; charset=utf-8", AV_THEME_CSS.as_bytes())),
+        "/av/report.js" => Some(("text/javascript; charset=utf-8", include_bytes!("ui/report.js"))),
+        "/av/media.js" => Some(("text/javascript; charset=utf-8", include_bytes!("ui/media.js"))),
         "/av/css/console.css" => Some(("text/css; charset=utf-8", CONSOLE_CSS.as_bytes())),
         "/av/fonts/dm-sans.woff2" => Some(("font/woff2", FONT_DM_SANS)),
         "/av/fonts/IBMPlexMono-Regular.woff2" => Some(("font/woff2", FONT_PLEX_REG)),
@@ -840,20 +842,22 @@ impl AppState {
             .iter()
             .find(|c| c.pattern == PatternKind::Clip)
             .map(|c| c.id);
+        let opts = req.options();
         let msg = match req.action.as_str() {
-            "load" => match load_clip(req.files, req.fps) {
+            "load" => match load_clip_with(req.files, opts) {
                 Ok(clip) => {
                     let snap = clip.snapshot();
                     let mut inner = self.inner.lock().unwrap();
                     inner.clip = Some(Arc::new(clip));
                     inner.clip_started_at = Instant::now();
                     let mut msg = format!(
-                        "Clip loaded: {} · {} frame{} · {} pts max · {:.0} fps",
+                        "Clip loaded: {} · {} frame{} · {} pts max · {:.0} fps · {}",
                         snap.name,
                         snap.frames,
                         if snap.frames == 1 { "" } else { "s" },
                         snap.max_points,
-                        snap.fps
+                        snap.fps,
+                        playback_label(snap.playback)
                     );
                     // T182: load warnings (big frames, stray colours) go to the session log too.
                     for w in &snap.warnings {
@@ -883,14 +887,21 @@ impl AppState {
                 let Some(clip) = inner.clip.clone() else {
                     return;
                 };
-                inner.clip = Some(Arc::new(Clip {
-                    name: clip.name.clone(),
-                    frames: clip.frames.clone(),
-                    fps,
-                    files: clip.files,
-                    warnings: clip.warnings.clone(),
-                }));
+                inner.clip = Some(Arc::new(clip.with_fps(fps)));
                 format!("Clip rate {fps:.0} fps")
+            }
+            "playback" => {
+                let mut inner = self.inner.lock().unwrap();
+                let Some(mode) = req.playback else {
+                    drop(inner);
+                    self.log_event(source, "clip", "Clip playback ignored: no mode given".to_string());
+                    return;
+                };
+                let Some(clip) = inner.clip.clone() else {
+                    return;
+                };
+                inner.clip = Some(Arc::new(clip.with_playback(mode)));
+                format!("Clip playback {}", playback_label(mode))
             }
             "clear" => {
                 let mut inner = self.inner.lock().unwrap();
@@ -1420,7 +1431,7 @@ impl AppState {
             if inner.blind.is_some() {
                 false
             } else {
-                let stage = BlindStage::new(
+                let mut stage = BlindStage::new(
                     inner.cues.clone(),
                     inner.active_cue,
                     inner.pattern,
@@ -1429,6 +1440,8 @@ impl AppState {
                     inner.burn.config.clone(),
                     inner.burn_polylines.clone(),
                 );
+                // Inherit current playback once. Staged Play and live cues then diverge.
+                stage.clip_started_at = inner.clip_started_at;
                 inner.blind = Some(stage);
                 true
             }
@@ -1617,20 +1630,6 @@ impl AppState {
         for n in notes {
             self.log_event(source, "blind", n);
         }
-    }
-
-    /// The Blind preview: the staged look, never output.
-    fn blind_preview_frame(&self) -> Option<Vec<LaserPoint>> {
-        let inner = self.inner.lock().unwrap();
-        let stage = inner.blind.as_ref()?;
-        let phase = (inner.start_time.elapsed().as_secs_f32() * 0.25) % 1.0;
-        let fx_t = inner.start_time.elapsed().as_secs_f64();
-        Some(stage.preview_frame(
-            inner.op_mode == OperatorMode::Burn,
-            phase,
-            fx_t,
-            inner.clip_started_at.elapsed().as_secs_f32(),
-        ))
     }
 
     /// Advance the burn controller by the wall time since the last tick.
@@ -2187,6 +2186,8 @@ struct StateResponse {
     multi_dac: Vec<crate::dac_router::DacOutputStatus>,
     clip: Option<ClipSnapshot>,
     clip_frame: usize,
+    /// T200: a Once clip has played its last frame and now sends blank.
+    clip_done: bool,
     point_count: usize,
     est_fps: f32,
     /// `est_fps` below [`FLICKER_WARN_HZ`]: the frame visibly flickers (T82).
@@ -2249,13 +2250,36 @@ struct CueEffectsUpdate {
     effects: Vec<EffectLayer>,
 }
 
+fn playback_label(p: Playback) -> &'static str {
+    match p {
+        Playback::Loop => "loop",
+        Playback::Once => "once",
+        Playback::Hold => "hold",
+        Playback::PingPong => "ping-pong",
+    }
+}
+
 #[derive(Deserialize)]
 struct ClipRequest {
-    /// "load" (with `files`), "play", "fps" or "clear".
+    /// "load" (with `files`), "play", "fps", "playback" or "clear".
     action: String,
     #[serde(default)]
     files: Vec<ClipFile>,
     fps: Option<f32>,
+    /// T200: loop (default), once, hold or ping_pong; on "load" and "playback".
+    playback: Option<Playback>,
+    /// T196: content (default) or viewbox; on "load".
+    framing: Option<Framing>,
+}
+
+impl ClipRequest {
+    fn options(&self) -> ClipOptions {
+        ClipOptions {
+            fps: self.fps,
+            playback: self.playback.unwrap_or_default(),
+            framing: self.framing.unwrap_or_default(),
+        }
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -2700,7 +2724,7 @@ pub fn validate_allow_hosts(allow_usb: bool, hosts: &[String]) -> Result<Vec<Str
         .map(|raw| {
             let h = raw.trim().to_ascii_lowercase();
             let bad = || {
-                format!("--allow-host {raw:?} must be HOST:PORT (e.g. 100.123.118.113:8765), no scheme or path")
+                format!("--allow-host {raw:?} must be HOST:PORT (e.g. 192.0.2.1:8765), no scheme or path")
             };
             if h.is_empty() || h.contains("://") || h.contains('/') || h.chars().any(char::is_whitespace) {
                 return Err(bad());
@@ -2865,6 +2889,17 @@ pub(crate) fn handle_connection(
             let (content_type, body) = static_asset(p).unwrap();
             send_response(&mut stream, "200 OK", content_type, body)
         }
+        ("GET", "/api/support") if !state.allow_usb && extra_hosts.is_empty() => {
+            let previous = std::env::var("LL_PREVIOUS").ok()
+                .and_then(|v| serde_json::from_str::<serde_json::Value>(&v).ok());
+            send_json(&mut stream, &serde_json::json!({
+                "candidate":"RC2", "revision":env!("LL_BUILD"), "mode":"simulator",
+                "os":std::env::consts::OS,"arch":std::env::consts::ARCH,
+                "session_start_ms":std::env::var("LL_SESSION").ok().and_then(|s|s.parse::<u64>().ok()),
+                "previous":previous
+            }))
+        }
+        ("GET", "/api/last_session") => send_json(&mut stream, &crate::last_session::newest()),
         ("GET", "/api/state") => send_json(&mut stream, &build_state_response(state)),
         ("GET", "/api/config") => {
             let (pattern, pps) = {
@@ -2885,7 +2920,6 @@ pub(crate) fn handle_connection(
             send_json(&mut stream, &state.export_show(&percent_decode(name), &stamp))
         }
         ("GET", "/api/color_presets") => send_json(&mut stream, &crate::color_presets::presets()),
-        ("GET", "/api/last_session") => send_json(&mut stream, &crate::last_session::newest()),
         ("GET", p) if p == "/api/events" || p.starts_with("/api/events?") => {
             let since = query_param(p, "since").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
             let log = state.events.lock().unwrap();
@@ -2979,10 +3013,27 @@ pub(crate) fn handle_connection(
                 }
             }
         }
+        ("POST", "/api/media/preview") => {
+            let result = if state.allow_usb {
+                Err("Media preview is simulator-only".to_owned())
+            } else {
+                media_preview(&body)
+            };
+            match result {
+                Ok(preview) => send_json(&mut stream, &preview),
+                Err(error) => send_json_status(&mut stream, "400 Bad Request", &serde_json::json!({ "error": error })),
+            }
+        }
         ("POST", "/api/clip") => {
             if let Ok(req) = serde_json::from_slice::<ClipRequest>(&body) {
                 if state.blind_on() {
-                    let msg = match state.blind_edit(|b| b.clip_action(&req.action, req.files, req.fps)) {
+                    let msg = match state.blind_edit(|b| {
+                        if req.action == "playback" && req.playback.is_none() {
+                            return Err("no playback mode given".to_string());
+                        }
+                        let opts = req.options();
+                        b.clip_action(&req.action, req.files, opts)
+                    }) {
                         Ok(m) => format!("Blind: {m} (not live)"),
                         Err(e) => format!("Blind: clip not staged: {e}"),
                     };
@@ -3095,9 +3146,13 @@ pub(crate) fn handle_connection(
                     inner.burn.config = cfg;
                 }
                 if let Some(svg) = req.svg {
-                    match parse_svg_polylines(&svg, 0.35) {
-                        Ok(pls) => {
+                    match parse_svg_polylines_with_warnings(&svg, 0.35) {
+                        Ok((pls, warnings)) => {
                             notes.push(format!("SVG loaded: {} paths", pls.len()));
+                            // T197: anything skipped or approximated is said, not hidden.
+                            for w in warnings {
+                                notes.push(format!("SVG warning: {w}"));
+                            }
                             inner.burn_polylines = pls;
                             inner.gcode = None;
                             inner.svg_generation += 1;
@@ -3594,7 +3649,7 @@ fn build_state_response(state: &AppState) -> StateResponse {
     };
 
     let preview = preview_points(&raw);
-    let blind_preview = state.blind_preview_frame().map(|f| preview_points(&f)).unwrap_or_default();
+
 
     let usb = state.usb.lock().unwrap().status();
     let osc_feedback = state.osc_feedback.lock().unwrap().clone();
@@ -3602,8 +3657,25 @@ fn build_state_response(state: &AppState) -> StateResponse {
     let inner = state.inner.lock().unwrap();
     let out_state = state.safety.output_state();
 
+    // One sample for geometry and counters, including the Once -> blank boundary.
+    let now = Instant::now();
+    let live_secs = now.duration_since(inner.clip_started_at).as_secs_f32();
+    let (blind, blind_preview) = match &inner.blind {
+        Some(stage) => {
+            let elapsed = now.duration_since(stage.clip_started_at).as_secs_f32();
+            let t = now.duration_since(inner.start_time);
+            let frame = stage.preview_frame(
+                inner.op_mode == OperatorMode::Burn,
+                (t.as_secs_f32() * 0.25) % 1.0,
+                t.as_secs_f64(),
+                elapsed,
+            );
+            (Some(stage.snapshot_at(elapsed)), preview_points(&frame))
+        }
+        None => (None, Vec::new()),
+    };
     StateResponse {
-        blind: inner.blind.as_ref().map(|b| b.snapshot()),
+        blind,
         blind_preview,
         mode: if state.allow_usb && usb.connected {
             "usb-live"
@@ -3678,13 +3750,60 @@ fn build_state_response(state: &AppState) -> StateResponse {
         clip_frame: inner
             .clip
             .as_ref()
-            .map(|c| c.frame_index(inner.clip_started_at.elapsed().as_secs_f32()))
+            .map(|c| c.frame_index(live_secs))
             .unwrap_or(0),
+        clip_done: inner
+            .clip
+            .as_ref()
+            .is_some_and(|c| c.finished(live_secs)),
         point_count,
         est_fps,
         flicker_warn: est_fps < FLICKER_WARN_HZ,
         preview,
     }
+}
+
+/// Stateless source inspection. Deliberately no AppState, cue or output handle.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MediaRequest {
+    files: Vec<ClipFile>,
+    #[serde(default)]
+    draw_on: bool,
+}
+
+#[derive(Serialize)]
+struct SourcePreview {
+    clip: ClipSnapshot,
+    frames: Vec<Vec<PreviewPoint>>,
+}
+
+fn media_preview(body: &[u8]) -> Result<SourcePreview, String> {
+    let req: MediaRequest = serde_json::from_slice(body).map_err(|e| e.to_string())?;
+    if req.files.is_empty() || req.files.len() > 256 {
+        return Err("Select 1 to 256 source files per preview".into());
+    }
+    let svg = req.files[0].name.to_ascii_lowercase().ends_with(".svg");
+    if req.files.iter().any(|f| !f.name.to_ascii_lowercase().ends_with(if svg { ".svg" } else { ".ild" })) {
+        return Err("Use one file type per sequence (.ild or .svg)".into());
+    }
+    let clip = if req.draw_on {
+        if !svg || req.files.len() != 1 {
+            return Err("Draw-on needs one SVG".into());
+        }
+        let bytes = crate::clip::decode_base64(&req.files[0].data)?;
+        let svg = std::str::from_utf8(&bytes).map_err(|_| "SVG must be UTF-8")?;
+        crate::motion::draw_on(svg, 2.0, 25)?
+    } else {
+        load_clip_with(req.files, ClipOptions::default())?
+    };
+    if clip.frames.iter().map(Vec::len).sum::<usize>() > 150_000 {
+        return Err("Source preview limit is 150000 points per item".into());
+    }
+    Ok(SourcePreview {
+        clip: clip.snapshot(),
+        frames: clip.frames.iter().map(|frame| preview_points(frame)).collect(),
+    })
 }
 
 /// Display points for a preview, at most `MAX_PREVIEW_POINTS`.
@@ -4631,6 +4750,64 @@ mod tests {
         state.touch_heartbeat();
         state.safety.set_output_state(OutputState::LaserOn);
         state
+    }
+
+    #[test]
+    fn media_preview_rejects_invalid_or_control_requests() {
+        for body in [r#"{"files":[]}"#, r#"{"files":[],"action":"play"}"#,
+                     r#"{"files":[{"name":"x.svg","data":"bad!"}]}"#,
+                     r#"{"files":[{"name":"x.ild","data":""}],"draw_on":true}"#] {
+            assert!(media_preview(body.as_bytes()).is_err());
+        }
+        assert!(check_request("POST", "/api/media/preview", &RequestHeaders::default(), PORT, &[]).is_err());
+    }
+
+    #[test]
+    fn blind_clip_has_its_own_clock_and_completion() {
+        let state = AppState::new(false, 0);
+        let now = Instant::now();
+        let live_start = now - Duration::from_secs(30);
+        {
+            let mut inner = state.inner.lock().unwrap();
+            inner.clip = Some(Arc::new(Clip {
+                name: "pulse".into(),
+                frames: vec![vec![LaserPoint::new(0.1, 0.1, 65535, 0, 0, 65535)],
+                             vec![LaserPoint::new(0.2, 0.2, 0, 65535, 0, 65535)]],
+                fps: 1.0, files: 2, warnings: vec![],
+                playback: Playback::Loop, framing: Framing::Content,
+            }));
+            inner.clip_started_at = live_start;
+        }
+        state.blind_enter_by(EventSource::Ui);
+        let once = ClipOptions { playback: Playback::Once, ..ClipOptions::default() };
+        state.blind_edit(|b| {
+            assert_eq!(b.clip_started_at, live_start);
+            b.clip_action("playback", vec![], once)?;
+            b.clip_action("play", vec![], once)
+        }).unwrap();
+        let first = build_state_response(&state);
+        assert_eq!(first.blind.unwrap().clip_frame, 0);
+        assert!(first.blind_preview.iter().any(|p| p.r > 0));
+        assert_eq!(state.inner.lock().unwrap().clip_started_at, live_start);
+
+        state.blind_edit(|b| {
+            b.clip_started_at = Instant::now() - Duration::from_secs(3);
+            Ok(())
+        }).unwrap();
+        let done = build_state_response(&state);
+        assert!(!done.clip_done);
+        let b = done.blind.unwrap();
+        assert!(b.clip_done);
+        assert_eq!(b.clip_frame, 1);
+        assert!(done.blind_preview.iter().all(|p| !p.lit));
+        assert!(done.preview.iter().all(|p| !p.lit));
+        assert!(!done.armed && !done.allow_usb);
+        state.blind_edit(|b| b.clip_action("play", vec![], once)).unwrap();
+        let replay = build_state_response(&state);
+        assert!(!replay.blind.unwrap().clip_done);
+        assert!(replay.blind_preview.iter().any(|p| p.r > 0));
+        state.blind_discard_by(EventSource::Ui);
+        assert_eq!(state.inner.lock().unwrap().clip_started_at, live_start);
     }
 
     #[test]

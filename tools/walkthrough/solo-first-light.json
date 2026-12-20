@@ -2,15 +2,15 @@
   "name": "solo-first-light",
   "title": "LaserCube first light (solo)",
   "description": "Short first-light test for one operator at home. 3 pre-checks, then the laser comes on and the brightness steps up (10, 15, 20, 25, 30%) until the operator says they see light. Only then are the kill switches tested, at the brightness where light was seen. Any NO, a timeout while light is possible, or no light at 30% blacks out and stops.",
-  "operator": "Nick",
+  "operator": "Operator",
   "allows_live": true,
   "limits": { "first_cap_max": 0.10, "cap_max": 0.30 },
   "params": { "find": [0.10, 0.15, 0.20, 0.25, 0.30] },
   "steps": [
     { "do": "stage", "name": "GET READY" },
     { "do": "ask", "cue": "riser_wobble", "stop": "keys/E-stop not safe at start",
-      "text": "Hi Nick! Short version this time: one question per window.\nNO / BLACKOUT stops everything at any moment.\n\nAre BOTH keys OFF and the E-stop pressed IN?",
-      "dry_text": "Hi Nick! This is a DRY RUN: keys stay OFF and the E-stop stays IN the whole time. No light.\n\nAre BOTH keys OFF and the E-stop pressed IN?" },
+      "text": "Hello! Short version this time: one question per window.\nNO / BLACKOUT stops everything at any moment.\n\nAre BOTH keys OFF and the E-stop pressed IN?",
+      "dry_text": "Hello! This is a DRY RUN: keys stay OFF and the E-stop stays IN the whole time. No light.\n\nAre BOTH keys OFF and the E-stop pressed IN?" },
     { "do": "ask", "stop": "glasses",
       "text": "Are your laser safety glasses ON?\n(OD4+ for blue 445, green 520 and red 635 nm)" },
     { "do": "ask", "stop": "beam path not clear",
@@ -83,6 +83,6 @@
       "text": "Did the light go OUT by itself shortly after the chord?",
       "dry_text": "The watchdog switched the software OFF. Click YES." },
 
-    { "do": "finish_pass", "text": "DONE! Light found and all three stops worked. Thank you, Nick!" }
+    { "do": "finish_pass", "text": "DONE! Light found and all three stops worked. Thank you!" }
   ]
 }

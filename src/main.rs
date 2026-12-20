@@ -98,7 +98,7 @@ enum Command {
         /// set (lock), clear (unlock) or status
         #[arg(value_parser = ["set", "clear", "status"])]
         action: String,
-        /// Who is locking or unlocking (required for set and clear), e.g. DAVE
+        /// Who is locking or unlocking (required for set and clear), e.g. OPERATOR
         #[arg(long)]
         by: Option<String>,
         /// Optional one-line reason for set (max 120 chars). PAUSE.json is public: keep it generic

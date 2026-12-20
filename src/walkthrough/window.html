@@ -232,7 +232,7 @@
   }
 </style>
 <style>
-  /* Runner window additions (the console look above comes from prototypes/nick-walkthrough). */
+  /* Runner window additions (the console look above comes from the walkthrough prototype). */
   body[data-state="halt"] { --rim: var(--red); }
   body[data-state="halt"] .state { background: var(--red); color: #fff; }
   .banner {
@@ -419,7 +419,7 @@ function render() {
   const card = $('card');
   let html;
   if (lost && !d.ended) {
-    html = `<div class="step-no">RUNNER LOST</div><h1>Blacked out</h1><p class="detail">The walkthrough runner stopped answering. A blackout was sent to the engine, and its watchdog disarms within 1.5 s anyway.\nPress the E-stop in, turn BOTH keys OFF, and tell Dave.</p>`;
+    html = `<div class="step-no">RUNNER LOST</div><h1>Blacked out</h1><p class="detail">The walkthrough runner stopped answering. A blackout was sent to the engine, and its watchdog disarms within 1.5 s anyway.\nPress the E-stop in, turn BOTH keys OFF, and notify the supervisor.</p>`;
   } else if (d.ended) {
     html = `<div class="step-no">${d.ended.passed ? 'COMPLETE' : 'STOPPED'}</div><h1 class="long">${esc(d.ended.why)}</h1><p class="detail">The laser is blacked out and the software is disconnected. Keys OFF, E-stop in. You can close this window.</p>`;
   } else if (halted && !(v && v.ok_only)) {

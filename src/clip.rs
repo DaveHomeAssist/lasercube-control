@@ -12,13 +12,23 @@
 //! passes through the SafetyFilter (zones, masks, dimmer, dwell guard) before
 //! it can reach the laser.
 //!
+//! All SVG files of one clip share one mapping into laser units (T196), so
+//! motion drawn across a numbered sequence survives: by default the union of
+//! every file's drawn bounds ([`Framing::Content`]; a single still maps
+//! exactly as before), or the first file's `viewBox` ([`Framing::Viewbox`]).
+//! SVG reading itself (shapes, curves, transforms, styles) is
+//! [`crate::svg_doc`] (T197); its warnings join the clip's warnings.
+//!
+//! [`Playback`] (T200) decides what happens after the last frame: loop
+//! (default), play once then blank, hold the last frame, or ping-pong.
+//!
 //! Loading can raise warnings that do not stop the clip (T182): frames over
 //! [`crate::ilda::BIG_FRAME_POINTS`] that will flicker at 25 kpps, colour
 //! indices past the palette, ignored trailing bytes. They travel on
 //! [`Clip::warnings`] and [`ClipSnapshot::warnings`] to the operator.
 
 use crate::ilda::{big_frame_warning, parse_ilda, ParseLimits};
-use crate::svg_path::{parse_svg_polylines, Polyline};
+use crate::svg_path::{compute_bounds, no_shapes_message, normalize_polylines, parse_svg, union_bounds, Polyline, SvgImport};
 use laser_dac::LaserPoint;
 use serde::{Deserialize, Serialize};
 
@@ -35,6 +45,41 @@ pub struct ClipFile {
     pub data: String,
 }
 
+/// What a clip does after its last frame (T200).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Playback {
+    /// Start again from the first frame (the behaviour before T200).
+    #[default]
+    Loop,
+    /// Play once, then blank.
+    Once,
+    /// Play once, then stay on the last frame.
+    Hold,
+    /// Forward, then back, ends not repeated.
+    PingPong,
+}
+
+/// How SVG files are mapped into laser units (T196).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Framing {
+    /// Union of every SVG file's drawn bounds, largest side to +/-0.5.
+    #[default]
+    Content,
+    /// The first SVG file's `viewBox` (else its `width`/`height`).
+    Viewbox,
+}
+
+/// Load options; `Default` is the behaviour before T196/T200.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ClipOptions {
+    pub fps: Option<f32>,
+    pub playback: Playback,
+    pub framing: Framing,
+}
+
+#[derive(Clone)]
 pub struct Clip {
     pub name: String,
     pub frames: Vec<Vec<LaserPoint>>,
@@ -42,6 +87,8 @@ pub struct Clip {
     pub files: usize,
     /// Load warnings for the operator; the clip still plays (T182).
     pub warnings: Vec<String>,
+    pub playback: Playback,
+    pub framing: Framing,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -52,6 +99,8 @@ pub struct ClipSnapshot {
     pub fps: f32,
     pub max_points: usize,
     pub warnings: Vec<String>,
+    pub playback: Playback,
+    pub framing: Framing,
 }
 
 impl Clip {
@@ -63,20 +112,58 @@ impl Clip {
             fps: self.fps,
             max_points: self.frames.iter().map(Vec::len).max().unwrap_or(0),
             warnings: self.warnings.clone(),
+            playback: self.playback,
+            framing: self.framing,
         }
     }
 
-    /// Frame index to show `elapsed_secs` after Play (loops).
-    pub fn frame_index(&self, elapsed_secs: f32) -> usize {
-        if self.frames.len() <= 1 {
-            return 0;
+    /// The same clip at another rate (playback and frames unchanged).
+    pub fn with_fps(&self, fps: f32) -> Clip {
+        Clip { fps: sanitize_fps(fps), ..self.clone() }
+    }
+
+    /// The same clip with another playback mode.
+    pub fn with_playback(&self, playback: Playback) -> Clip {
+        Clip { playback, ..self.clone() }
+    }
+
+    /// Frame to show `elapsed_secs` after Play, or `None` once a
+    /// [`Playback::Once`] clip has finished (the player then sends blank).
+    pub fn frame_slot(&self, elapsed_secs: f32) -> Option<usize> {
+        let n = self.frames.len();
+        if n == 0 {
+            return None;
         }
-        ((elapsed_secs.max(0.0) * self.fps) as usize) % self.frames.len()
+        let e = if elapsed_secs.is_finite() { elapsed_secs.max(0.0) } else { 0.0 };
+        let step = (e * self.fps) as usize;
+        match self.playback {
+            Playback::Loop => Some(step % n),
+            Playback::Once => (step < n).then_some(step),
+            Playback::Hold => Some(step.min(n - 1)),
+            Playback::PingPong => {
+                if n == 1 {
+                    return Some(0);
+                }
+                let period = 2 * n - 2;
+                let k = step % period;
+                Some(if k < n { k } else { period - k })
+            }
+        }
+    }
+
+    /// True once a [`Playback::Once`] clip has played its last frame.
+    pub fn finished(&self, elapsed_secs: f32) -> bool {
+        self.frame_slot(elapsed_secs).is_none()
+    }
+
+    /// Frame index for telemetry (the last frame once a Once clip is done).
+    pub fn frame_index(&self, elapsed_secs: f32) -> usize {
+        self.frame_slot(elapsed_secs).unwrap_or(self.frames.len().saturating_sub(1))
     }
 
     pub fn frame_at(&self, elapsed_secs: f32) -> Vec<LaserPoint> {
-        self.frames
-            .get(self.frame_index(elapsed_secs))
+        self.frame_slot(elapsed_secs)
+            .and_then(|i| self.frames.get(i))
             .cloned()
             .unwrap_or_else(|| vec![LaserPoint::blanked(0.0, 0.0)])
     }
@@ -90,8 +177,14 @@ pub fn sanitize_fps(fps: f32) -> f32 {
     }
 }
 
-/// Build a clip from uploaded files (any mix of `.ild` and `.svg`).
-pub fn load_clip(mut files: Vec<ClipFile>, fps: Option<f32>) -> Result<Clip, String> {
+/// Build a clip from uploaded files (any mix of `.ild` and `.svg`), loop
+/// playback, content framing.
+pub fn load_clip(files: Vec<ClipFile>, fps: Option<f32>) -> Result<Clip, String> {
+    load_clip_with(files, ClipOptions { fps, ..ClipOptions::default() })
+}
+
+/// Build a clip with explicit playback and framing options.
+pub fn load_clip_with(mut files: Vec<ClipFile>, opts: ClipOptions) -> Result<Clip, String> {
     if files.is_empty() {
         return Err("No files selected".into());
     }
@@ -99,6 +192,9 @@ pub fn load_clip(mut files: Vec<ClipFile>, fps: Option<f32>) -> Result<Clip, Str
 
     let mut frames = Vec::new();
     let mut warnings = Vec::new();
+    // SVG files are read first and rendered after every file is known, so
+    // they can share one mapping (T196). Index into `frames` + the import.
+    let mut svgs: Vec<(usize, String, SvgImport)> = Vec::new();
     // First non-empty ILDA frame name, shown next to the file name.
     let mut title: Option<String> = None;
     for f in &files {
@@ -114,8 +210,12 @@ pub fn load_clip(mut files: Vec<ClipFile>, fps: Option<f32>) -> Result<Clip, Str
             frames.extend(parsed.frames.into_iter().map(|fr| fr.points));
         } else if lower.ends_with(".svg") {
             let text = String::from_utf8(bytes).map_err(|_| format!("{}: not UTF-8 text", f.name))?;
-            let polylines = parse_svg_polylines(&text, 0.5).map_err(|e| format!("{}: {e}", f.name))?;
-            frames.push(svg_show_frame(&polylines, SVG_FRAME_POINTS));
+            let imp = parse_svg(&text).map_err(|e| format!("{}: {e}", f.name))?;
+            if imp.polylines.is_empty() && files.len() == 1 {
+                return Err(format!("{}: {}", f.name, no_shapes_message(&imp.warnings)));
+            }
+            svgs.push((frames.len(), f.name.clone(), imp));
+            frames.push(Vec::new());
         } else {
             return Err(format!("{}: only .ild and .svg files are supported", f.name));
         }
@@ -123,6 +223,7 @@ pub fn load_clip(mut files: Vec<ClipFile>, fps: Option<f32>) -> Result<Clip, Str
             return Err(format!("Clip has more than {MAX_CLIP_FRAMES} frames"));
         }
     }
+    render_svg_frames(&mut frames, &mut warnings, svgs, opts.framing)?;
     if let Some((i, fr)) = frames.iter().enumerate().find(|(_, fr)| fr.len() > MAX_FRAME_POINTS) {
         return Err(format!(
             "Frame {} has {} points (limit {MAX_FRAME_POINTS})",
@@ -147,10 +248,67 @@ pub fn load_clip(mut files: Vec<ClipFile>, fps: Option<f32>) -> Result<Clip, Str
     Ok(Clip {
         name,
         frames,
-        fps: sanitize_fps(fps.unwrap_or(DEFAULT_CLIP_FPS)),
+        fps: sanitize_fps(opts.fps.unwrap_or(DEFAULT_CLIP_FPS)),
         files: files.len(),
         warnings,
+        playback: opts.playback,
+        framing: opts.framing,
     })
+}
+
+/// Map every SVG of the clip with one shared mapping and render its frame.
+fn render_svg_frames(
+    frames: &mut [Vec<LaserPoint>],
+    warnings: &mut Vec<String>,
+    svgs: Vec<(usize, String, SvgImport)>,
+    framing: Framing,
+) -> Result<(), String> {
+    if svgs.is_empty() {
+        return Ok(());
+    }
+    if svgs.iter().all(|(_, _, imp)| imp.polylines.is_empty()) {
+        let (_, name, imp) = &svgs[0];
+        return Err(format!("{name}: {}", no_shapes_message(&imp.warnings)));
+    }
+    let content = union_bounds(svgs.iter().filter_map(|(_, _, imp)| compute_bounds(&imp.polylines)));
+    let bounds = match framing {
+        Framing::Content => content,
+        Framing::Viewbox => match svgs[0].2.viewbox {
+            Some((x, y, w, h)) => Some(crate::svg_path::Bounds {
+                x_min: x as f32,
+                x_max: (x + w) as f32,
+                y_min: y as f32,
+                y_max: (y + h) as f32,
+            }),
+            None => {
+                warnings.push(format!("{}: no viewBox or size; framed by content instead", svgs[0].1));
+                content
+            }
+        },
+    };
+    let Some(bounds) = bounds else { return Ok(()) };
+    // Same warning from many files of a sequence: say it once, with the count.
+    let mut agg: Vec<(String, String, usize)> = Vec::new();
+    for (idx, name, imp) in svgs {
+        for w in &imp.warnings {
+            match agg.iter_mut().find(|(t, _, _)| t == w) {
+                Some(e) => e.2 += 1,
+                None => agg.push((w.clone(), name.clone(), 1)),
+            }
+        }
+        if imp.polylines.is_empty() {
+            agg.push(("nothing to draw; frame is blank".into(), name.clone(), 1));
+            frames[idx] = vec![LaserPoint::blanked(0.0, 0.0)];
+            continue;
+        }
+        let mut pls = imp.polylines;
+        normalize_polylines(&mut pls, bounds, 0.5);
+        frames[idx] = svg_show_frame(&pls, SVG_FRAME_POINTS);
+    }
+    for (w, first, n) in agg {
+        warnings.push(if n == 1 { format!("{first}: {w}") } else { format!("{first} and {} more: {w}", n - 1) });
+    }
+    Ok(())
 }
 
 /// Sort key for numbered sequences: the text without the last number, then
@@ -261,11 +419,27 @@ pub fn jump_travel(paths: &[&Polyline], order: &[(usize, bool)], start: (f32, f3
 /// spread evenly by path length, 6-point blanked jumps between paths, paths
 /// drawn in nearest-neighbour order (T81).
 pub fn svg_show_frame(polylines: &[Polyline], budget: usize) -> Vec<LaserPoint> {
-    const JUMP: usize = 6;
     let paths: Vec<&Polyline> = polylines.iter().filter(|p| p.points.len() >= 2).collect();
     if paths.is_empty() {
         return vec![LaserPoint::blanked(0.0, 0.0)];
     }
+    let spacing = full_spacing(&paths, budget);
+    let pos = (0.0f32, 0.0f32);
+    // Greedy is not optimal, so never ship an order worse than the file's.
+    let file_order: Vec<(usize, bool)> = (0..paths.len()).map(|i| (i, false)).collect();
+    let nn = order_paths_nearest(&paths, pos);
+    let order = if jump_travel(&paths, &nn, pos) <= jump_travel(&paths, &file_order, pos) {
+        nn
+    } else {
+        file_order
+    };
+    render_paths(&paths, order, spacing, budget)
+}
+
+const JUMP: usize = 6;
+
+/// Measure once against the complete drawing, including jumps and corner dwell.
+pub(crate) fn full_spacing(paths: &[&Polyline], budget: usize) -> f32 {
     let seg_len = |a: (f32, f32), b: (f32, f32)| ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt();
     let total: f32 = paths
         .iter()
@@ -277,18 +451,18 @@ pub fn svg_show_frame(polylines: &[Polyline], budget: usize) -> Vec<LaserPoint> 
     let lit_budget = budget
         .saturating_sub(paths.len() * (JUMP + 1) + corner_total)
         .max(paths.len() * 2);
-    let spacing = total / lit_budget as f32;
+    total / lit_budget as f32
+}
 
+pub(crate) fn render_paths(
+    paths: &[&Polyline],
+    order: Vec<(usize, bool)>,
+    spacing: f32,
+    budget: usize,
+) -> Vec<LaserPoint> {
+    let seg_len = |a: (f32, f32), b: (f32, f32)| ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt();
     let mut out = Vec::with_capacity(budget + 16);
     let mut pos = (0.0f32, 0.0f32);
-    // Greedy is not optimal, so never ship an order worse than the file's.
-    let file_order: Vec<(usize, bool)> = (0..paths.len()).map(|i| (i, false)).collect();
-    let nn = order_paths_nearest(&paths, pos);
-    let order = if jump_travel(&paths, &nn, pos) <= jump_travel(&paths, &file_order, pos) {
-        nn
-    } else {
-        file_order
-    };
     for (i, rev) in order {
         let pl = paths[i];
         let reversed: Vec<(f32, f32)>;
@@ -468,6 +642,100 @@ mod tests {
         assert_eq!(clip.frame_index(123.4), 0);
         let n = clip.frames[0].len();
         assert!((SVG_FRAME_POINTS / 2..=SVG_FRAME_POINTS + 16).contains(&n), "{n} points");
+    }
+
+    fn svg_named(name: &str, svg: &str) -> ClipFile {
+        ClipFile { name: name.into(), data: b64(svg.as_bytes()) }
+    }
+
+    fn lit_x_range(frame: &[LaserPoint]) -> (f32, f32) {
+        frame.iter().filter(|p| is_lit(p)).fold((f32::INFINITY, f32::NEG_INFINITY), |(a, b), p| (a.min(p.x), b.max(p.x)))
+    }
+
+    /// T196 / G1: a square that moves right across a 2-file sequence moves on
+    /// the laser too (before: both frames were rescaled to the same place).
+    #[test]
+    fn g1_sequence_shares_one_mapping_so_motion_survives() {
+        let f = |x: u32| format!(r##"<svg viewBox="0 0 100 100"><rect x="{x}" y="40" width="20" height="20" stroke="#ffffff"/></svg>"##);
+        let clip = load_clip(vec![svg_named("seq_001.svg", &f(10)), svg_named("seq_002.svg", &f(60))], None).unwrap();
+        let (a0, a1) = lit_x_range(&clip.frames[0]);
+        let (b0, b1) = lit_x_range(&clip.frames[1]);
+        // Union bounds x 10..80 (span 70) -> 1/70 per unit; square 20 wide = 0.2857.
+        assert!((a1 - a0 - 0.2857).abs() < 1e-3 && (b1 - b0 - 0.2857).abs() < 1e-3, "same size: {a0} {a1} {b0} {b1}");
+        assert!((a0 + 0.5).abs() < 1e-4, "first square starts at the left edge: {a0}");
+        assert!((b1 - 0.5).abs() < 1e-4, "second square ends at the right edge: {b1}");
+        assert!(b0 - a0 > 0.7, "moved right by 50/70");
+
+        let vb = load_clip_with(
+            vec![svg_named("seq_001.svg", &f(10)), svg_named("seq_002.svg", &f(60))],
+            ClipOptions { framing: Framing::Viewbox, ..ClipOptions::default() },
+        )
+        .unwrap();
+        let (a0, a1) = lit_x_range(&vb.frames[0]);
+        assert!((a0 + 0.4).abs() < 1e-4 && (a1 + 0.2).abs() < 1e-4, "viewBox framing keeps absolute placement: {a0} {a1}");
+        assert_eq!(vb.snapshot().framing, Framing::Viewbox);
+    }
+
+    #[test]
+    fn single_still_keeps_its_own_bounds_and_matches_the_renderer() {
+        let svg = r##"<svg><polyline points="0,0 30,10 60,0" stroke="#ff0000"/></svg>"##;
+        let clip = load_clip(vec![svg_named("still.svg", svg)], None).unwrap();
+        let direct = svg_show_frame(&crate::svg_path::parse_svg_polylines(svg, 0.5).unwrap(), SVG_FRAME_POINTS);
+        assert_eq!(clip.frames[0].len(), direct.len());
+        assert!(clip.frames[0].iter().zip(&direct).all(|(a, b)| a.x.to_bits() == b.x.to_bits() && a.y.to_bits() == b.y.to_bits() && (a.r, a.g, a.b) == (b.r, b.g, b.b)));
+    }
+
+    #[test]
+    fn svg_warnings_reach_the_clip_once_per_sequence() {
+        let f = |i: u32| svg_named(&format!("w_{i}.svg"), &format!(r##"<svg><text>x</text><line x2="{}" stroke="bogus"/></svg>"##, i + 1));
+        let clip = load_clip((1..=3).map(f).collect(), None).unwrap();
+        let w = clip.warnings.join(" | ");
+        assert!(w.contains("w_1.svg and 2 more: <text> is not supported"), "{w}");
+        assert!(w.contains("unreadable colour 'bogus'"), "{w}");
+        // A blank frame inside a sequence is allowed and said.
+        let clip = load_clip(vec![svg_named("b_1.svg", r##"<svg><line x2="1"/></svg>"##), svg_named("b_2.svg", "<svg/>")], None).unwrap();
+        assert_eq!(clip.frames.len(), 2);
+        assert!(clip.frames[1].iter().all(|p| !is_lit(p)));
+        assert!(clip.warnings.iter().any(|w| w.contains("b_2.svg: nothing to draw")), "{:?}", clip.warnings);
+        // A single file with nothing drawable is refused, with the reason.
+        let e = load_clip(vec![svg_named("t.svg", "<svg><text>hi</text></svg>")], None).err().unwrap();
+        assert!(e.contains("No drawable SVG shapes") && e.contains("<text>"), "{e}");
+        let e = load_clip(vec![svg_named("bad.svg", "<svg><g></svg>")], None).err().unwrap();
+        assert!(e.starts_with("bad.svg: XML error at line 1"), "{e}");
+    }
+
+    fn numbered(n: usize, playback: Playback) -> Clip {
+        let clip = load_clip(vec![ClipFile { name: "p.ild".into(), data: b64(&ilda(&vec![2; n])) }], Some(10.0)).unwrap();
+        clip.with_playback(playback)
+    }
+
+    /// T200 / G5: every playback mode, at 10 fps (one frame per 0.1 s).
+    #[test]
+    fn playback_modes() {
+        let at = |c: &Clip, t: f32| c.frame_slot(t);
+        let l = numbered(3, Playback::Loop);
+        assert_eq!([0.0, 0.1, 0.2, 0.3, 0.45].map(|t| at(&l, t)), [Some(0), Some(1), Some(2), Some(0), Some(1)]);
+        let o = numbered(3, Playback::Once);
+        assert_eq!([0.0, 0.25, 0.3, 5.0].map(|t| at(&o, t)), [Some(0), Some(2), None, None]);
+        assert!(o.finished(0.31) && !o.finished(0.29));
+        assert!(o.frame_at(0.31).iter().all(|p| !is_lit(p)), "once blanks after the last frame");
+        assert_eq!(o.frame_index(0.31), 2, "telemetry shows the last frame");
+        let h = numbered(3, Playback::Hold);
+        assert_eq!([0.0, 0.25, 0.3, 99.0].map(|t| at(&h, t)), [Some(0), Some(2), Some(2), Some(2)]);
+        assert!(h.frame_at(99.0).iter().all(is_lit));
+        let p = numbered(4, Playback::PingPong);
+        let seq: Vec<_> = (0..9).map(|i| at(&p, i as f32 * 0.1 + 0.01).unwrap()).collect();
+        assert_eq!(seq, [0, 1, 2, 3, 2, 1, 0, 1, 2], "ends not repeated");
+        // One-frame clips: loop, hold and ping-pong stay; once blanks after one period.
+        assert_eq!(numbered(1, Playback::PingPong).frame_slot(5.0), Some(0));
+        assert_eq!(numbered(1, Playback::Once).frame_slot(0.05), Some(0));
+        assert_eq!(numbered(1, Playback::Once).frame_slot(0.15), None);
+        // Rate change keeps the mode; NaN time is time zero.
+        assert_eq!(o.with_fps(20.0).playback, Playback::Once);
+        assert_eq!(o.frame_slot(f32::NAN), Some(0));
+        // Default and JSON names.
+        assert_eq!(load_clip(vec![svg_file("a.svg", 1)], None).unwrap().playback, Playback::Loop);
+        assert_eq!(serde_json::to_string(&Playback::PingPong).unwrap(), "\"ping_pong\"");
     }
 
     #[test]

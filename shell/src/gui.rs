@@ -285,6 +285,18 @@ pub fn run(opts: Options) -> i32 {
                         &format!("Last session: {title}"),
                         &body,
                     );
+                    // Startup only. No running engine or HTTP endpoint required.
+                    if code == 70 && rfd::MessageDialog::new()
+                        .set_title("Previous engine session")
+                        .set_description("Save a local JSON summary of the exit code, time and recent event labels? No raw logs or media are included.")
+                        .set_buttons(rfd::MessageButtons::YesNo).show() == rfd::MessageDialogResult::Yes {
+                        if let Some(path) = rfd::FileDialog::new().set_file_name("LaserLive-previous.json").save_file() {
+                            let report = crate::previous::summary(&engine::log_dir());
+                            if let Err(e) = std::fs::write(path, report.to_string()) {
+                                dialog(rfd::MessageLevel::Error,"Report could not be saved",&e.to_string());
+                            }
+                        }
+                    }
                 }
             }
         }

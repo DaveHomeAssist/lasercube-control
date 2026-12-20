@@ -8,6 +8,8 @@
 <link rel="icon" href="data:," />
 <link rel="stylesheet" href="/av/css/av-theme.css" />
 <link rel="stylesheet" href="/av/css/console.css" />
+<script defer src="/av/report.js"></script>
+<script defer src="/av/media.js"></script>
 </head>
 <body data-state="disarmed" data-op="live" data-blind="off">
 <div class="shell">
@@ -153,7 +155,27 @@
           </div>
         </div>
 
-        <h3>Last session</h3>
+        <section id="support" hidden>
+          <h3>Simulator support</h3>
+          <div id="buildId" class="mono"></div>
+          <button type="button" id="copyBuild">Copy build information</button>
+          <h3>Previous engine session</h3>
+          <div id="previousExit"></div>
+          <details id="reportForm">
+            <summary>Report a problem</summary>
+            <label>Session <select id="reportWhen"><option value="current">Current</option><option value="previous">Previous</option></select></label>
+            <label>Activity <select id="reportActivity"><option>Blind / Apply</option><option>Clips and SVG</option><option>Playback</option><option>Startup</option><option>Closing</option><option>Engine fault</option><option>Other</option></select></label>
+            <label>What happened?<textarea id="reportNote" maxlength="3000" rows="4"></textarea></label>
+            <label><input type="checkbox" checked id="reportEvents"> Include recent event labels</label>
+            <p>Only the text below goes into the ZIP. Check your description for private information. Nothing is sent automatically.</p>
+            <button type="button" id="reportReview">Review</button>
+            <button type="button" id="reportCancel">Cancel</button>
+            <pre id="reportPreview" hidden></pre>
+            <button type="button" id="reportSave" hidden>Save report ZIP</button>
+          </details>
+          <div role="status" id="reportStatus"></div>
+        </section>
+        <h3>Last verification</h3>
         <div class="last-session" id="lastSection">
           <div class="last-head"><span class="label">Walkthrough</span> <b id="lastResult" class="last-res">None yet</b></div>
           <div class="last-meta" id="lastMeta">No walkthrough report in this engine's verification folder.</div>
@@ -177,6 +199,30 @@
 
       <div id="panelClips" class="section" style="display:none">
         <h2 class="pane-title">Clips</h2>
+        <details id="mediaPicker" hidden>
+          <summary>Media picker · session only</summary>
+          <p class="formats">Preview only. Reloading clears this list. Live cues stay unchanged.</p>
+          <div class="row">
+            <input id="mediaSearch" type="search" placeholder="Search media" aria-label="Search media by file name">
+            <input id="mediaFiles" type="file" accept=".ild,.svg" multiple hidden>
+            <button type="button" id="mediaImport">Import</button>
+          </div>
+          <div id="mediaKinds" class="btn-row" role="group" aria-label="Filter media"></div>
+          <p id="mediaCount" class="formats"></p>
+          <div id="mediaList" aria-label="Session media"></div>
+          <p id="mediaMessage" role="status"></p>
+          <div id="mediaSelected" hidden>
+            <p id="mediaName"></p>
+            <p class="formats">Source preview (before output filter)</p>
+            <canvas id="mediaCanvas" width="360" height="200" aria-label="Source preview"></canvas>
+            <div class="row">
+              <span id="mediaFrame" class="mono"></span>
+              <button type="button" id="mediaPause">Pause</button>
+              <button type="button" id="mediaDraw">Preview draw-on</button>
+            </div>
+            <p id="mediaWarnings"></p>
+          </div>
+        </details>
         <input id="clipFiles" type="file" accept=".ild,.svg" multiple aria-label="Choose .ild or .svg files" style="display:none" />
         <div class="btn-row">
           <button id="btnClipChoose" type="button">Load files</button>
@@ -192,7 +238,23 @@
             <input id="clipFpsNum" type="number" min="1" max="60" value="25" disabled aria-label="Clip rate frames per second" />
           </div>
         </div>
-        <label class="toggle"><input id="clipLoop" type="checkbox" checked disabled /> Loop <span class="hint">Sequences repeat until Stop</span></label>
+        <div class="row">
+          <label for="clipPlayback">Playback</label>
+          <select id="clipPlayback" aria-describedby="clipPlaybackHint">
+            <option value="loop">Loop</option>
+            <option value="once">Once, then blank</option>
+            <option value="hold">Once, hold last frame</option>
+            <option value="ping_pong">Ping-pong</option>
+          </select>
+        </div>
+        <div class="row">
+          <label for="clipFraming">SVG framing</label>
+          <select id="clipFraming" aria-describedby="clipPlaybackHint">
+            <option value="content">Artwork (fit all frames)</option>
+            <option value="viewbox">Page (first file's viewBox)</option>
+          </select>
+        </div>
+        <p class="formats" id="clipPlaybackHint">Framing applies at load. One scale covers the whole sequence, so motion is kept.</p>
         <div class="row"><span class="label">Clip</span><span class="burn-status" id="clipInfo">none loaded</span></div>
       </div>
 
@@ -801,7 +863,8 @@ window.addEventListener('keydown', e => {
   const isEsc = e.code === 'Escape' || e.key === 'Escape' || e.key === 'Esc';
   if (isEsc) setKeysHelp(false);
   const isSpace = e.code === 'Space' || e.key === ' ';
-  if (isEsc || (isSpace && !isTextEntry(document.activeElement))) {
+  const inPicker = document.getElementById('mediaPicker').contains(document.activeElement);
+  if (isEsc || (isSpace && (inPicker || !isTextEntry(document.activeElement)))) {
     e.preventDefault(); e.stopPropagation(); blackout();
   }
 }, true);
@@ -967,9 +1030,14 @@ document.getElementById('clipFiles').onchange = async (e) => {
   clipNote = `reading ${list.length} file(s)…`;
   document.getElementById('clipInfo').textContent = clipNote;
   const files = await Promise.all(list.map(async f => ({ name: f.name, data: await fileToBase64(f) })));
-  state = await post('/api/clip', { action: 'load', files, fps: Number(document.getElementById('clipFps').value) });
+  state = await post('/api/clip', {
+    action: 'load', files,
+    fps: Number(document.getElementById('clipFps').value),
+    playback: document.getElementById('clipPlayback').value,
+    framing: document.getElementById('clipFraming').value,
+  });
   e.target.value = '';
-  clipNote = state.clip ? 'none loaded' : (state.last_event || 'Clip rejected');
+  clipNote = edited(state).clip ? 'none loaded' : (state.last_event || 'Clip rejected');
   render();
 };
 document.getElementById('btnClipPlay').onclick = async () => { state = await post('/api/clip', { action: 'play' }); render(); };
@@ -990,6 +1058,11 @@ document.getElementById('clipFps').addEventListener('input', async () => {
   const next = await postClipRateInOrder({ action: 'fps', fps });
   if (!next || mySeq !== editSeq) return;
   state = next; render();
+});
+document.getElementById('clipPlayback').addEventListener('change', async (e) => {
+  if (!state || !edited(state).clip) return; // applied at the next load
+  state = await post('/api/clip', { action: 'playback', playback: e.target.value });
+  render();
 });
 document.getElementById('clipFpsNum').addEventListener('change', () => {
   const el = document.getElementById('clipFps');
@@ -1403,6 +1476,7 @@ function edited(s) {
   const b = s.blind;
   return Object.assign({}, s, {
     cues: b.cues, active_cue: b.active_cue, pattern: b.pattern, pps: b.pps, clip: b.clip,
+    clip_frame: b.clip_frame, clip_done: b.clip_done,
     burn: Object.assign({}, s.burn, { config: b.burn_config }),
   });
 }
@@ -1572,9 +1646,11 @@ function render() {
   document.getElementById('btnFramePrev').disabled = !s.burn.gate_confirmed;
   document.getElementById('btnBurnStart').disabled = !s.burn.framing_ready;
   const clip = e.clip;
+  document.getElementById('mediaPicker').hidden = s.mode !== 'simulator' || s.allow_usb;
   document.getElementById('btnClipPlay').disabled = !clip;
   document.getElementById('clipFps').disabled = !clip;
   document.getElementById('clipFpsNum').disabled = !clip;
+  document.getElementById('clipPlayback').disabled = false;
   document.getElementById('btnClipStop').disabled = !clip || e.pattern !== 'clip';
   if (clip) {
     if (dragging !== 'clipFps' && document.activeElement !== document.getElementById('clipFpsNum')) {
@@ -1582,10 +1658,12 @@ function render() {
       document.getElementById('clipFpsNum').value = String(Math.round(clip.fps));
     }
     document.getElementById('clipFpsVal').textContent = Math.round(clip.fps);
+    const pb = document.getElementById('clipPlayback');
+    if (document.activeElement !== pb && clip.playback) pb.value = clip.playback;
     const playing = e.pattern === 'clip';
     const warnings = clip.warnings || []; // T182: big frames, stray colours
     document.getElementById('clipInfo').textContent =
-      `${clip.name} · ${clip.frames} fr · ≤${clip.max_points} pts` + (playing ? ` · ▶ ${s.clip_frame + 1}/${clip.frames}` : '') +
+      `${clip.name} · ${clip.frames} fr · ≤${clip.max_points} pts` + (playing ? (e.clip_done ? ' · done, blank' : ` · ▶ ${e.clip_frame + 1}/${clip.frames}`) : '') +
       (warnings.length ? ` · warning: ${warnings.join(' · ')}` : '');
     document.getElementById('clipInfo').title = warnings.join('\n');
   } else {

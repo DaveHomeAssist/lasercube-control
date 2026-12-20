@@ -124,12 +124,17 @@ impl Engine {
         let logs = log_dir();
         let log_file = logs.join("server.log");
         let exit_record = logs.join("last-exit.json");
+        let previous = crate::previous::summary(&logs);
+        let session = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
         let _ = fs::remove_file(&exit_record);
         let log = OpenOptions::new()
             .create(true)
             .append(true)
             .open(&log_file)?;
+        use std::io::Write;
+        writeln!(&log, "\nLL simulator session {session}")?;
         let mut cmd = Command::new(&exe);
+        cmd.env("LL_PREVIOUS", previous.to_string()).env("LL_SESSION", session.to_string());
         cmd.args(serve_args(&opts))
             .env("LASERCUBE_SUPERVISOR_STDIN", "watch")
             .env("LASERCUBE_ALARM_ONCE", "1")

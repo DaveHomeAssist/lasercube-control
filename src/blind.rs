@@ -21,7 +21,7 @@
 //!   DMX, timecode or audio moved the live cue, Apply keeps it and says so.
 
 use crate::burn::BurnConfig;
-use crate::clip::{load_clip, sanitize_fps, Clip, ClipFile, ClipSnapshot};
+use crate::clip::{load_clip_with, sanitize_fps, Clip, ClipFile, ClipOptions, ClipSnapshot};
 use crate::cues::CuePad;
 use crate::effects::{apply_effects, EffectLayer};
 use crate::patterns::{generate_pattern, PatternKind};
@@ -29,6 +29,7 @@ use crate::svg_path::{burn_paths, parse_svg_polylines, Polyline};
 use laser_dac::LaserPoint;
 use serde::Serialize;
 use std::sync::Arc;
+use std::time::Instant;
 
 /// Show and Forge content staged while Blind is on.
 #[derive(Clone)]
@@ -38,6 +39,7 @@ pub struct BlindStage {
     pub pattern: PatternKind,
     pub pps: u32,
     pub clip: Option<Arc<Clip>>,
+    pub(crate) clip_started_at: Instant,
     pub burn_config: BurnConfig,
     pub burn_polylines: Vec<Polyline>,
     /// True once a new Forge config was staged (applied on Apply).
@@ -69,6 +71,8 @@ pub struct BlindSnapshot {
     pub pattern: PatternKind,
     pub pps: u32,
     pub clip: Option<ClipSnapshot>,
+    pub clip_frame: usize,
+    pub clip_done: bool,
     pub burn_config: BurnConfig,
     pub burn_paths: usize,
     pub svg_staged: bool,
@@ -91,6 +95,7 @@ impl BlindStage {
             pattern,
             pps,
             clip,
+            clip_started_at: Instant::now(),
             burn_config,
             burn_polylines,
             burn_config_staged: false,
@@ -117,6 +122,10 @@ impl BlindStage {
     }
 
     pub fn snapshot(&self) -> BlindSnapshot {
+        self.snapshot_at(self.clip_started_at.elapsed().as_secs_f32())
+    }
+
+    pub(crate) fn snapshot_at(&self, elapsed: f32) -> BlindSnapshot {
         BlindSnapshot {
             edits: self.edits,
             cues: self.cues.clone(),
@@ -124,6 +133,8 @@ impl BlindStage {
             pattern: self.pattern,
             pps: self.pps,
             clip: self.clip.as_ref().map(|c| c.snapshot()),
+            clip_frame: self.clip.as_ref().map_or(0, |c| c.frame_index(elapsed)),
+            clip_done: self.clip.as_ref().is_some_and(|c| c.finished(elapsed)),
             burn_config: self.burn_config.clone(),
             burn_paths: self.burn_polylines.len(),
             svg_staged: self.svg_staged,
@@ -138,6 +149,9 @@ impl BlindStage {
             .find(|c| c.id == cue_id)
             .map(|c| (c.pattern, c.label.clone()))
             .ok_or_else(|| format!("no cue pad {cue_id}"))?;
+        if pattern == PatternKind::Clip {
+            self.clip_started_at = Instant::now();
+        }
         self.active_cue = cue_id;
         self.pattern = pattern;
         self.look_edited = true;
@@ -260,18 +274,20 @@ impl BlindStage {
         self.pps_edited && live_pps != self.base_pps
     }
 
-    /// Stage a Clip Player action ("load", "fps", "clear" or "play").
+    /// Stage a Clip Player action ("load", "fps", "playback", "clear" or "play").
     pub fn clip_action(
         &mut self,
         action: &str,
         files: Vec<ClipFile>,
-        fps: Option<f32>,
+        opts: ClipOptions,
     ) -> Result<String, String> {
+        let fps = opts.fps;
         match action {
             "load" => {
-                let clip = load_clip(files, fps)?;
+                let clip = load_clip_with(files, opts)?;
                 let snap = clip.snapshot();
                 self.clip = Some(Arc::new(clip));
+                self.clip_started_at = Instant::now();
                 self.clip_staged = true;
                 self.note_edit();
                 Ok(format!(
@@ -282,16 +298,17 @@ impl BlindStage {
             "fps" => {
                 let clip = self.clip.clone().ok_or("no clip staged")?;
                 let fps = sanitize_fps(fps.unwrap_or(0.0));
-                self.clip = Some(Arc::new(Clip {
-                    name: clip.name.clone(),
-                    frames: clip.frames.clone(),
-                    fps,
-                    files: clip.files,
-                    warnings: clip.warnings.clone(),
-                }));
+                self.clip = Some(Arc::new(clip.with_fps(fps)));
                 self.clip_staged = true;
                 self.note_edit();
                 Ok(format!("clip rate {fps:.0} fps staged"))
+            }
+            "playback" => {
+                let clip = self.clip.clone().ok_or("no clip staged")?;
+                self.clip = Some(Arc::new(clip.with_playback(opts.playback)));
+                self.clip_staged = true;
+                self.note_edit();
+                Ok(format!("clip playback {:?} staged", opts.playback).to_lowercase())
             }
             "clear" => {
                 self.clip = None;

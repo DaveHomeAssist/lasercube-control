@@ -866,3 +866,27 @@ body[data-state="laser_on"] .shell .btn-on:disabled {
 .last-stages { width: 100%; border-collapse: collapse; font-size: 12px; }
 .last-stages td { padding: 3px 2px; border-top: 1px solid var(--av-line); color: var(--av-text); vertical-align: top; }
 .last-stages td.st { text-align: right; white-space: nowrap; font-weight: 650; }
+
+/* Clips · isolated source picker */
+#mediaPicker { border-bottom: 1px solid var(--av-line); padding-bottom: 10px; }
+#mediaPicker summary { cursor: pointer; color: var(--av-info); font-weight: 650; }
+#mediaPicker .row, #mediaPicker .btn-row { margin-block: 8px; gap: 5px; }
+#mediaSearch { flex: 1; min-width: 0; font: inherit; color: var(--av-text); background: var(--av-control); border: 1px solid var(--av-line); padding: 7px; }
+#mediaKinds button { min-width: 0; padding-inline: 6px; }
+#mediaPicker button[aria-pressed=true] { border-color: var(--av-info); color: var(--av-info); }
+#mediaList { max-height: 170px; overflow: auto; font-size: 13px; color: var(--av-muted); }
+#mediaList button { width: 100%; display: flex; align-items: center; gap: 8px; text-align: left; height: 56px; padding: 3px; }
+#mediaList span { min-width: 0; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#mediaList small { display: block; font: 11px var(--av-font-mono); color: var(--av-text-2); }
+#mediaPicker canvas { flex: none; background: var(--av-stage-bg); border-radius: var(--av-radius-control); }
+#mediaCanvas { display: block; width: 100%; height: auto; }
+#mediaPicker p { margin-block: 6px; overflow-wrap: anywhere; }
+#mediaMessage, #mediaWarnings, #mediaList strong { color: var(--av-warning); font-size: 13px; }
+#mediaPicker [hidden] { display: none; }
+
+#support { font-size: 14px; overflow-wrap: anywhere; }
+#support summary { cursor: pointer; color: var(--av-info); font-weight: 650; }
+#support label, #support details, #support button { display: block; margin-block: 10px; }
+#support textarea, #support pre { width: 100%; box-sizing: border-box; padding: 8px; color: var(--av-text); background: var(--av-surface-2); border: 1px solid var(--av-line); }
+#support pre { white-space: pre-wrap; max-height: 230px; overflow: auto; }
+#support [hidden] { display: none !important; }

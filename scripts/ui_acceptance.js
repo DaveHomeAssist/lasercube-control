@@ -70,7 +70,7 @@ async function goLive(page) {
 (async () => {
   const server = spawn(BIN, ['serve', '--port', String(PORT), '--osc-port', String(OSC_PORT)], {
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, RUST_LOG: 'warn' },
+    env: { ...process.env, RUST_LOG: 'warn', LL_PREVIOUS: JSON.stringify({exit:70,unix_time:1797778800,recent_event_labels:['Blind on:']}) },
   });
   let exitCode = 1;
   let serverExited = false;
@@ -188,6 +188,55 @@ async function goLive(page) {
       check('Blind keeps the original cue live', staged.active_cue === 1 && staged.output_state === 'laser_on');
       await page.click('#btnBlindApply');
       const live = await waitFor(page, s => !s.blind && s.active_cue === 4);
+      if (process.env.RC2_ACCEPTANCE) {
+        const assert = require('node:assert/strict');
+        assert.equal(live.allow_usb, false);
+        assert.equal(live.mode, 'simulator');
+        for (let n = 0; n < 20; n++) {
+          const id = n % 2 ? 4 : 1;
+          await page.click('#btnBlind');
+          await page.waitForSelector('body[data-blind="on"]');
+          await page.click('#cue-' + id);
+          await page.waitForSelector('#btnBlindApply:enabled');
+          if (!n) await sleep(30000);
+          const before = await state(page);
+          assert.equal(before.output_state,'laser_on');
+          assert.notEqual(before.active_cue,id);
+          await page.click('#btnBlindApply');
+          const after = await waitFor(page, s => !s.blind && s.active_cue === id);
+          assert.equal(after.active_cue,id);
+          assert.equal(after.output_state,'laser_on');
+        }
+        check('20 uninterrupted Blind transitions including 30s staging', !dialogs && !transitions.length);
+        await page.click('#btnDiag');
+        await page.click('#reportForm summary');
+        assert.match(await page.innerText('#previousExit'), /70/);
+        const note = 'Cue → next look 🎵';
+        await page.fill('#reportNote',note);
+        await page.click('#reportReview');
+        const reviewed = await page.textContent('#reportPreview');
+        const current = JSON.parse(reviewed);
+        assert.equal(current.description,note);
+        assert.equal(current.evidence.output,'laser_on');
+        assert.ok(current.evidence.recent_event_labels.some(e => e.action === 'Blind applied:'));
+        const download = page.waitForEvent('download');
+        await page.click('#reportSave');
+        const zip = await (await download).path();
+        const unpacked = require('child_process').execFileSync('unzip',['-p',zip,'report.json'],{encoding:'utf8'});
+        assert.equal(unpacked,reviewed);
+        await page.selectOption('#reportWhen','previous');
+        assert.ok(await page.isHidden('#reportSave'));
+        await page.uncheck('#reportEvents');
+        await page.click('#reportReview');
+        const previous = JSON.parse(await page.textContent('#reportPreview'));
+        assert.equal(previous.evidence.exit,70);
+        assert.ok(!('recent_event_labels' in previous.evidence));
+        await page.click('#reportCancel');
+        assert.equal(await page.inputValue('#reportNote'),'');
+        await page.click('#btnDiagClose');
+        assert.equal((await state(page)).output_state,'laser_on');
+        check('Local ZIP matches reviewed Unicode report, previous exit and cancellation work while live',true);
+      }
       page.off('request', track);
       page.off('dialog', dismiss);
       check('Blind Apply changes the live cue without a dialog or re-arm',
@@ -864,7 +913,7 @@ async function goLive(page) {
     {
       const VPORT = PORT + 3;
       const srvV = spawn(BIN, ['serve', '--port', String(VPORT), '--osc-port', String(OSC_PORT + 3)], {
-        stdio: 'ignore', env: { ...process.env, RUST_LOG: 'warn' },
+        stdio: 'ignore', env: { ...process.env, RUST_LOG: 'warn', LL_PREVIOUS: JSON.stringify({exit:70,unix_time:1797778800,recent_event_labels:['Blind on:']}) },
       });
       await sleep(600);
       const vp = await browser.newPage({ viewport: { width: 1440, height: 900 } });

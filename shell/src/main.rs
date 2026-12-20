@@ -15,6 +15,7 @@
 #![cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 
 mod engine;
+mod previous;
 #[cfg(any(windows, target_os = "macos"))]
 mod gui;
 mod http;
