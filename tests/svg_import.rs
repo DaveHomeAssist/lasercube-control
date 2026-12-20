@@ -60,9 +60,12 @@ fn golden_line_art_is_bit_identical_to_the_old_importer() {
     let mut names: Vec<_> = std::fs::read_dir(dir.join("compat")).unwrap().map(|e| e.unwrap().path()).collect();
     names.sort();
     for path in names {
-        let svg = std::fs::read_to_string(&path).unwrap();
+        let svg = std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
         let stem = path.file_stem().unwrap().to_str().unwrap();
-        let golden = std::fs::read_to_string(dir.join("golden").join(format!("{stem}.golden"))).unwrap();
+        // Windows checkouts may turn LF into CRLF; the golden is about the numbers, not line ends.
+        let golden = std::fs::read_to_string(dir.join("golden").join(format!("{stem}.golden")))
+            .unwrap()
+            .replace("\r\n", "\n");
         let got = render_golden(&svg);
         if got != golden {
             let line = got.lines().zip(golden.lines()).position(|(a, b)| a != b);
