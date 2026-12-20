@@ -259,4 +259,7 @@ fn hostile_svgs_are_refused_or_warned_never_panic() {
         let r = parse_svg_polylines(svg, 0.5);
         assert_eq!(r.is_err(), want_err, "{svg}: {r:?}");
     }
+    let clipped = parse_svg(r##"<svg><circle cx="0" cy="0" r="10" stroke="#ff0000" clip-path="url(#c)"/><line x2="4" stroke="#00ff00"/></svg>"##).unwrap();
+    assert_eq!(clipped.polylines.len(), 1, "clip-path skips the circle rather than drawing it unclipped");
+    assert!(clipped.warnings.iter().any(|w| w.contains("clip-path is not supported")), "{:?}", clipped.warnings);
 }

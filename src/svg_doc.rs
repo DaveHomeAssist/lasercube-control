@@ -32,6 +32,11 @@ pub const MAX_CURVE_STEPS: usize = 1024;
 pub const MAX_DOC_POINTS: usize = 200_000;
 /// Deepest `use` chain.
 pub const MAX_USE_DEPTH: usize = 8;
+/// Most shapes after `use` expansion. Depth alone does not bound a branching
+/// `<use>` tree (10 references across 7 levels is 10 million shapes).
+pub const MAX_EXPANDED_SHAPES: usize = 20_000;
+/// Most `<use>` expansions while walking one document.
+pub const MAX_USE_EXPANSIONS: usize = 10_000;
 
 /// Result of reading one SVG document.
 #[derive(Clone, Debug, Default)]
@@ -917,6 +922,8 @@ struct Ctx<'a> {
     warn: Warnings,
     shapes: Vec<Shape>,
     use_stack: Vec<String>,
+    use_expansions: usize,
+    limit_err: Option<String>,
 }
 
 fn collect_ids<'a>(el: &'a XmlElement, ids: &mut HashMap<&'a str, &'a XmlElement>) {
@@ -1153,7 +1160,49 @@ impl<'a> Ctx<'a> {
         (st, opacity, display_none)
     }
 
+    fn over_budget(&self) -> bool {
+        self.limit_err.is_some()
+    }
+
+    fn note_limit(&mut self, msg: String) {
+        if self.limit_err.is_none() {
+            self.limit_err = Some(msg);
+        }
+    }
+
+    /// `clip-path` and `mask` are not implemented. Drawing the unclipped
+    /// geometry would silently change Show and Forge output.
+    fn clipped_or_masked(&mut self, el: &XmlElement) -> bool {
+        let mut hit = None;
+        for key in ["clip-path", "mask"] {
+            if let Some(v) = el.attr(key) {
+                let v = v.trim();
+                if !v.is_empty() && v != "none" {
+                    hit = Some(key);
+                    break;
+                }
+            }
+        }
+        if hit.is_none() {
+            for (k, v) in self.declarations(el) {
+                if (k == "clip-path" || k == "mask") && !v.is_empty() && v != "none" {
+                    hit = Some(if k == "clip-path" { "clip-path" } else { "mask" });
+                    break;
+                }
+            }
+        }
+        if let Some(key) = hit {
+            self.warn.add(format!("{key} is not supported; <{}> skipped", el.local()));
+            true
+        } else {
+            false
+        }
+    }
+
     fn walk(&mut self, el: &'a XmlElement, ctm: Affine, parent: &Style, parent_opacity: f64, root: bool) {
+        if self.over_budget() {
+            return;
+        }
         let name = el.local();
         if NOT_RENDERED.contains(&name) {
             return;
@@ -1161,6 +1210,9 @@ impl<'a> Ctx<'a> {
         if UNSUPPORTED.contains(&name) {
             let what = if name == "text" { "text (convert text to paths before import)".to_string() } else { name.to_string() };
             self.warn.add(format!("<{name}> is not supported: {what} skipped"));
+            return;
+        }
+        if self.clipped_or_masked(el) {
             return;
         }
         let (st, own_opacity, display_none) = self.style(el, parent);
@@ -1242,6 +1294,11 @@ impl<'a> Ctx<'a> {
                     self.warn.add(format!("<use> of '#{id}' is circular or nested too deep; skipped"));
                     return;
                 }
+                self.use_expansions += 1;
+                if self.use_expansions > MAX_USE_EXPANSIONS {
+                    self.note_limit(format!("SVG expands more than {MAX_USE_EXPANSIONS} <use> references"));
+                    return;
+                }
                 let Some(&target) = self.ids.get(id.as_str()) else {
                     self.warn.add(format!("<use> points to missing '#{id}'; skipped"));
                     return;
@@ -1298,6 +1355,10 @@ impl<'a> Ctx<'a> {
                 let mut subs = subs;
                 for sp in &mut subs {
                     sp.transform(&m);
+                }
+                if self.shapes.len() >= MAX_EXPANDED_SHAPES {
+                    self.note_limit(format!("SVG expands more than {MAX_EXPANDED_SHAPES} shapes"));
+                    return;
                 }
                 self.shapes.push(Shape { subpaths: subs, rgb });
             }
@@ -1511,8 +1572,19 @@ pub fn import_svg(src: &str) -> Result<SvgImport, String> {
         },
     };
 
-    let mut ctx = Ctx { ids, rules, warn, shapes: Vec::new(), use_stack: Vec::new() };
+    let mut ctx = Ctx {
+        ids,
+        rules,
+        warn,
+        shapes: Vec::new(),
+        use_stack: Vec::new(),
+        use_expansions: 0,
+        limit_err: None,
+    };
     ctx.walk(&root, Affine::ID, &Style::default(), 1.0, true);
+    if let Some(e) = ctx.limit_err {
+        return Err(e);
+    }
 
     // Tolerance from the drawing's extent (control points bound the curves).
     let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
@@ -1772,6 +1844,19 @@ mod tests {
     }
 
     #[test]
+    fn clip_path_and_mask_skip_with_a_warning() {
+        let r = import_svg(r##"<svg><circle cx="0" cy="0" r="10" stroke="#ff0000" clip-path="url(#c)"/><line x2="1" stroke="#00ff00"/></svg>"##).unwrap();
+        assert_eq!(r.polylines.len(), 1, "clipped circle is not drawn unclipped");
+        assert!(r.warnings.iter().any(|w| w.contains("clip-path is not supported")), "{:?}", r.warnings);
+        let r = import_svg(r##"<svg><g mask="url(#m)"><line x2="1" stroke="#00ff00"/></g><line x2="2" stroke="#0000ff"/></svg>"##).unwrap();
+        assert_eq!(r.polylines.len(), 1);
+        assert!(r.warnings.iter().any(|w| w.contains("mask is not supported")), "{:?}", r.warnings);
+        let r = import_svg(r##"<svg><line x2="1" style="clip-path:url(#c)" stroke="#ff0000"/><line x2="2" stroke="#00ff00"/></svg>"##).unwrap();
+        assert_eq!(r.polylines.len(), 1);
+        assert!(r.warnings.iter().any(|w| w.contains("clip-path is not supported")), "{:?}", r.warnings);
+    }
+
+    #[test]
     fn root_viewbox_and_size() {
         assert_eq!(import_svg(r##"<svg viewBox="0 0 100 50"><line x2="1"/></svg>"##).unwrap().viewbox, Some((0.0, 0.0, 100.0, 50.0)));
         assert_eq!(import_svg(r##"<svg width="2in" height="10"><line x2="1"/></svg>"##).unwrap().viewbox, Some((0.0, 0.0, 192.0, 10.0)));
@@ -1785,6 +1870,19 @@ mod tests {
         assert!(import_svg(&big).unwrap_err().contains("more than"));
         let huge = r##"<svg><line x1="-1e300" x2="1e300"/></svg>"##;
         assert!(import_svg(huge).is_err());
+        // Branching <use> stays inside MAX_USE_DEPTH but must still be refused
+        // before the expanded shapes exhaust memory.
+        let mut bomb = String::from("<svg><g id=\"g0\"><line x2=\"1\"/></g>");
+        for i in 1..=7 {
+            bomb.push_str(&format!("<g id=\"g{i}\">"));
+            for _ in 0..10 {
+                bomb.push_str(&format!("<use href=\"#g{}\"/>", i - 1));
+            }
+            bomb.push_str("</g>");
+        }
+        bomb.push_str("<use href=\"#g7\"/></svg>");
+        let err = import_svg(&bomb).unwrap_err();
+        assert!(err.contains("expands more than"), "{err}");
         // Never panics on mutated path data.
         let base = "M0 0C1 2 3 4 5 6S7 8 9 10Q1 1 2 2T3 3A5 5 30 1 0 10 10H5V5Z m1 1 l2 2 z";
         for i in 0..base.len() {
