@@ -160,10 +160,12 @@ impl EventLog {
         let id = self.next_id;
         self.next_id += 1;
         self.rev += 1;
+        let ms = unix_ms();
+        crate::sim_receipt::event(source, kind, &message, ms);
         self.events.push(SessionEvent {
             id,
             rev: self.rev,
-            unix_ms: unix_ms(),
+            unix_ms: ms,
             t_secs: now.duration_since(self.start).as_secs_f64(),
             source,
             kind,

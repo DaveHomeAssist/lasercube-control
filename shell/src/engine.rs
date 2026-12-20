@@ -131,8 +131,6 @@ impl Engine {
             .create(true)
             .append(true)
             .open(&log_file)?;
-        use std::io::Write;
-        writeln!(&log, "\nLL simulator session {session}")?;
         let mut cmd = Command::new(&exe);
         cmd.env("LL_PREVIOUS", previous.to_string()).env("LL_SESSION", session.to_string());
         cmd.args(serve_args(&opts))

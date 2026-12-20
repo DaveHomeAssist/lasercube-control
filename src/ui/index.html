@@ -167,7 +167,9 @@
             <label>Activity <select id="reportActivity"><option>Blind / Apply</option><option>Clips and SVG</option><option>Playback</option><option>Startup</option><option>Closing</option><option>Engine fault</option><option>Other</option></select></label>
             <label>What happened?<textarea id="reportNote" maxlength="3000" rows="4"></textarea></label>
             <label><input type="checkbox" checked id="reportEvents"> Include recent event labels</label>
-            <p>Only the text below goes into the ZIP. Check your description for private information. Nothing is sent automatically.</p>
+            <p>Optional screenshot — paste a PNG or JPEG into the description. Check the preview and text for private information. Nothing is sent automatically.</p>
+            <img id="reportImage" hidden alt="Screenshot to include" style="max-width:100%">
+            <button type="button" id="reportRemove" hidden>Remove screenshot</button>
             <button type="button" id="reportReview">Review</button>
             <button type="button" id="reportCancel">Cancel</button>
             <pre id="reportPreview" hidden></pre>

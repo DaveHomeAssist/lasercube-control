@@ -224,6 +224,23 @@ async function goLive(page) {
         const zip = await (await download).path();
         const unpacked = require('child_process').execFileSync('unzip',['-p',zip,'report.json'],{encoding:'utf8'});
         assert.equal(unpacked,reviewed);
+        await page.evaluate(async () => {
+          const dt = new DataTransfer();
+          const canvas = document.createElement('canvas');
+          const blob = await new Promise(resolve => canvas.toBlob(resolve));
+          dt.items.add(new File([blob], 'private.png', {type:'image/png'}));
+          document.querySelector('#reportNote').dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt}));
+        });
+        await page.waitForSelector('#reportImage:visible');
+        await page.click('#reportReview');
+        const imageDownload = page.waitForEvent('download');
+        await page.click('#reportSave');
+        const imageZip = await (await imageDownload).path();
+        const entries = require('child_process').execFileSync('unzip',['-Z1',imageZip],{encoding:'utf8'});
+        assert.deepEqual(entries.trim().split('\n'),['report.json','screenshot.png']);
+        require('child_process').execFileSync('unzip',['-t',imageZip]);
+        await page.click('#reportRemove');
+        assert.ok(await page.isHidden('#reportSave'));
         await page.selectOption('#reportWhen','previous');
         assert.ok(await page.isHidden('#reportSave'));
         await page.uncheck('#reportEvents');

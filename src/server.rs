@@ -1992,6 +1992,7 @@ pub fn start_supervisor_link(state: &Arc<AppState>) {
             }
         }
         state.supervisor_link_lost(&why);
+        crate::sim_receipt::flush();
         std::process::exit(crate::supervisor::EXIT_SUPERVISOR_LOST);
     };
     let s = state.clone();
@@ -2458,6 +2459,9 @@ pub fn run_server(
     }
     // T165: link to the supervisor first, so a parent that dies during startup
     // (USB connect included) still gets the blackout.
+    if child.supervised && !allow_usb {
+        crate::sim_receipt::start(&state.safety.config());
+    }
     if child.supervised {
         start_supervisor_link(&state);
     }
@@ -2521,6 +2525,7 @@ pub fn run_server(
             if let Ok(mut usb) = s.usb.lock() {
                 usb.disconnect();
             }
+            crate::sim_receipt::flush();
             std::process::exit(0);
         });
     }

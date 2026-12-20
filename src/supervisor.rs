@@ -985,7 +985,11 @@ pub fn run_supervised(allow_usb: bool) -> i32 {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        if let Err(e) = std::fs::write(&path, exit_record(&report, now) + "\n") {
+        let mut record: serde_json::Value = serde_json::from_str(&exit_record(&report, now)).expect("serialized exit record");
+        if !allow_usb {
+            crate::sim_receipt::finish(&mut record);
+        }
+        if let Err(e) = std::fs::write(&path, record.to_string() + "\n") {
             log::warn!("supervisor: could not write the exit record: {e}");
         }
     }

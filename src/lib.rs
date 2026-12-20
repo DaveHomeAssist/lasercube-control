@@ -27,6 +27,7 @@ pub mod reconnect;
 pub mod safety;
 pub mod server;
 pub mod showfile;
+mod sim_receipt;
 pub mod supervisor;
 pub mod svg_doc;
 pub mod svg_path;
