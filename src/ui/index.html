@@ -213,7 +213,7 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
         </div>
         <div class="row">
           <label for="clipPlayback">Playback</label>
-          <select id="clipPlayback" aria-describedby="clipPlaybackHint">
+          <select id="clipPlayback" aria-describedby="clipPlaybackHint" disabled>
             <option value="loop">Loop</option>
             <option value="once">Once, then blank</option>
             <option value="hold">Once, hold last frame</option>
@@ -1635,7 +1635,7 @@ function render() {
   document.getElementById('btnClipPlay').disabled = !clip;
   document.getElementById('clipFps').disabled = !clip;
   document.getElementById('clipFpsNum').disabled = !clip;
-  document.getElementById('clipPlayback').disabled = false;
+  document.getElementById('clipPlayback').disabled = !clip;
   document.getElementById('btnClipStop').disabled = !clip || e.pattern !== 'clip';
   if (clip) {
     if (dragging !== 'clipFps' && document.activeElement !== document.getElementById('clipFpsNum')) {

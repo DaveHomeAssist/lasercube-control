@@ -1001,6 +1001,11 @@ impl AppState {
                     return;
                 };
                 inner.clip = Some(Arc::new(clip.with_playback(mode)));
+                // Once ends when elapsed * fps >= n. A looping clip that has
+                // already run past that window would blank at once if the
+                // clock kept the old start time, so a mode change restarts
+                // playback from frame 0.
+                inner.clip_started_at = Instant::now();
                 format!("Clip playback {}", playback_label(mode))
             }
             "clear" => {
@@ -1915,10 +1920,16 @@ impl AppState {
             notes.push("Blind: Forge settings staged (not live)".to_string());
         }
         if let Some(svg) = req.svg.take() {
-            notes.push(match self.blind_edit(|b| b.set_svg(&svg)) {
-                Ok(n) => format!("Blind: SVG staged, {n} paths (not live)"),
-                Err(e) => format!("Blind: SVG rejected: {e}"),
-            });
+            match self.blind_edit(|b| b.set_svg(&svg)) {
+                Ok((n, warnings)) => {
+                    notes.push(format!("Blind: SVG staged, {n} paths (not live)"));
+                    // T197: Blind keeps the same import warnings Forge logs.
+                    for w in warnings {
+                        notes.push(format!("Blind: SVG warning: {w}"));
+                    }
+                }
+                Err(e) => notes.push(format!("Blind: SVG rejected: {e}")),
+            }
         }
         if req.gcode.is_some() {
             req.gcode = None;
@@ -5399,6 +5410,107 @@ mod tests {
                     && msg.contains("staged cue 3 not applied")
                     && msg.contains("Live scan rate 18000 pps kept")
                     && msg.contains("staged 12000 pps not applied")
+            }),
+            "{log:?}"
+        );
+    }
+
+    fn clip_b64(bytes: &[u8]) -> String {
+        const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut s = String::new();
+        for chunk in bytes.chunks(3) {
+            let n = chunk.iter().enumerate().fold(0u32, |acc, (i, &b)| acc | (b as u32) << (16 - 8 * i));
+            for i in 0..4 {
+                if i <= chunk.len() {
+                    s.push(A[((n >> (18 - 6 * i)) & 63) as usize] as char);
+                } else {
+                    s.push('=');
+                }
+            }
+        }
+        s
+    }
+
+    fn svg_clip_file(name: &str, svg: &str) -> ClipFile {
+        ClipFile { name: name.into(), data: clip_b64(svg.as_bytes()) }
+    }
+
+    /// Switching a looping clip that has already run past one play-through
+    /// to Once must restart from frame 0, not blank immediately.
+    #[test]
+    fn switching_a_looping_clip_to_once_restarts_from_frame_zero() {
+        let state = AppState::new(false, 0);
+        let files: Vec<_> = (1..=3)
+            .map(|i| {
+                svg_clip_file(
+                    &format!("seq_{i}.svg"),
+                    &format!(r##"<svg><line x1="0" y1="0" x2="{i}" y2="10" stroke="#00ff00"/></svg>"##),
+                )
+            })
+            .collect();
+        state.clip_request(
+            EventSource::Ui,
+            ClipRequest {
+                action: "load".into(),
+                files,
+                fps: Some(10.0),
+                playback: Some(Playback::Loop),
+                framing: None,
+            },
+        );
+        {
+            let mut inner = state.inner.lock().unwrap();
+            assert_eq!(inner.clip.as_ref().map(|c| c.frames.len()), Some(3));
+            // 2 s at 10 fps is well past the 3-frame Once window.
+            inner.clip_started_at = Instant::now() - Duration::from_secs(2);
+            let elapsed = inner.clip_started_at.elapsed().as_secs_f32();
+            assert!(
+                inner.clip.as_ref().unwrap().with_playback(Playback::Once).finished(elapsed),
+                "without a clock reset, Once would already be finished"
+            );
+        }
+        state.clip_request(
+            EventSource::Ui,
+            ClipRequest {
+                action: "playback".into(),
+                files: Vec::new(),
+                fps: None,
+                playback: Some(Playback::Once),
+                framing: None,
+            },
+        );
+        let view = build_state_response(&state);
+        assert_eq!(view.clip.as_ref().map(|c| c.playback), Some(Playback::Once));
+        assert!(!view.clip_done, "Once must play through from the start, not blank at once");
+        assert_eq!(view.clip_frame, 0, "restarted Once begins at frame 0");
+        let inner = state.inner.lock().unwrap();
+        let elapsed = inner.clip_started_at.elapsed().as_secs_f32();
+        let clip = inner.clip.as_ref().unwrap();
+        assert_eq!(clip.frame_slot(elapsed), Some(0));
+        assert!(clip.frame_at(elapsed).iter().any(is_lit), "frame 0 is still lit");
+    }
+
+    #[test]
+    fn blind_svg_import_logs_the_same_warnings_as_forge() {
+        let state = AppState::new(false, 0);
+        state.blind_enter_by(EventSource::Ui);
+        let mut req = BurnUpdate {
+            gate_confirmed: None,
+            action: None,
+            config: None,
+            svg: Some(r##"<svg><circle cx="5" cy="5" r="4" fill="#ff0000"/></svg>"##.into()),
+            gcode: None,
+        };
+        state.stage_burn_by(EventSource::Ui, &mut req);
+        assert!(req.svg.is_none(), "Blind takes the SVG off the live burn request");
+        let log = messages(&state);
+        assert!(
+            log.iter().any(|(_, kind, msg)| *kind == "blind" && msg.contains("SVG staged")),
+            "{log:?}"
+        );
+        assert!(
+            log.iter().any(|(_, kind, msg)| {
+                *kind == "blind" && msg.contains("SVG warning:") && msg.contains("filled shapes drawn as outlines")
             }),
             "{log:?}"
         );

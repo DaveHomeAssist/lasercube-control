@@ -25,7 +25,7 @@ use crate::clip::{load_clip_with, sanitize_fps, Clip, ClipFile, ClipOptions, Cli
 use crate::cues::CuePad;
 use crate::effects::{apply_effects, EffectLayer};
 use crate::patterns::{generate_pattern, PatternKind};
-use crate::svg_path::{burn_paths, parse_svg_polylines, Polyline};
+use crate::svg_path::{burn_paths, parse_svg_polylines_with_warnings, Polyline};
 use laser_dac::LaserPoint;
 use serde::Serialize;
 use std::sync::Arc;
@@ -183,14 +183,15 @@ impl BlindStage {
         self.note_edit();
     }
 
-    /// Stage new Forge artwork. Returns how many paths it holds.
-    pub fn set_svg(&mut self, svg: &str) -> Result<usize, String> {
-        let pls = parse_svg_polylines(svg, 0.35)?;
+    /// Stage new Forge artwork. Returns how many paths it holds and the
+    /// import warnings (same set Forge surfaces on a live SVG load).
+    pub fn set_svg(&mut self, svg: &str) -> Result<(usize, Vec<String>), String> {
+        let (pls, warnings) = parse_svg_polylines_with_warnings(svg, 0.35)?;
         let n = pls.len();
         self.burn_polylines = pls;
         self.svg_staged = true;
         self.note_edit();
-        Ok(n)
+        Ok((n, warnings))
     }
 
     /// Copy cue-pad content Blind actually edited onto the live pads.
@@ -412,12 +413,27 @@ mod tests {
     #[test]
     fn staged_forge_artwork_draws_in_the_forge_preview() {
         let mut s = stage();
-        let n = s
+        let (n, warnings) = s
             .set_svg(r##"<svg><rect x="0" y="0" width="10" height="10" stroke="#0000ff"/></svg>"##)
             .unwrap();
         assert_eq!(n, 1);
+        assert!(warnings.is_empty(), "{warnings:?}");
         assert!(s.svg_staged);
         assert!(s.preview_frame(true, 0.0, 0.0, 0.0).iter().any(is_lit));
+    }
+
+    #[test]
+    fn staged_forge_artwork_keeps_svg_import_warnings() {
+        let mut s = stage();
+        let (n, warnings) = s
+            .set_svg(r##"<svg><circle cx="5" cy="5" r="4" fill="#ff0000"/></svg>"##)
+            .unwrap();
+        assert_eq!(n, 1);
+        assert!(
+            warnings.iter().any(|w| w.contains("filled shapes drawn as outlines")),
+            "{warnings:?}"
+        );
+        assert!(s.svg_staged);
     }
 
     #[test]

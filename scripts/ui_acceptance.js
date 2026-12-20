@@ -202,6 +202,8 @@ async function goLive(page) {
 
     // ---- Gap 6: .ild / .svg clip player in Show mode ----
     {
+      await page.click('#tabClips');
+      check('Playback select disabled when no clip is loaded', await page.isDisabled('#clipPlayback'));
       const svg = n => Buffer.from(`<svg><path d="M ${n} 0 L ${n + 40} 80 L 0 80 Z" stroke="#00${n.toString(16).padStart(2, '0')}ff"/></svg>`);
       await page.setInputFiles('#clipFiles', [
         { name: 'seq_10.svg', mimeType: 'image/svg+xml', buffer: svg(10) },
@@ -227,6 +229,10 @@ async function goLive(page) {
       // T200: the Playback select is wired (was a disabled Loop checkbox).
       check('Playback select enabled once a clip is loaded', !(await page.isDisabled('#clipPlayback')));
       await page.selectOption('#clipPlayback', 'once');
+      s = await waitFor(page, s => s.clip && s.clip.playback === 'once', 3000);
+      check('Switching a looping clip to Once restarts rather than blanking',
+        s.clip.playback === 'once' && s.clip_done === false,
+        `playback=${s.clip.playback} done=${s.clip_done} frame=${s.clip_frame}`);
       s = await waitFor(page, s => s.clip.playback === 'once' && s.clip_done, 3000);
       check('Playback Once finishes and goes blank', s.clip.playback === 'once' && s.clip_done === true,
         `playback=${s.clip.playback} done=${s.clip_done} info=${await page.textContent('#clipInfo')}`);

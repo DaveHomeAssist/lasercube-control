@@ -222,6 +222,30 @@ fn svg_clip_frames_stay_under_the_dimmer_and_dwell_guard() {
 }
 
 #[test]
+fn hold_stalled_on_a_static_last_frame_is_blanked_by_the_dwell_guard() {
+    // T200: Hold keeps the last frame after the sequence ends. If that frame
+    // is a static spot, the Show dwell guard still blanks it.
+    let moving = r##"<svg viewBox="0 0 100 100"><line x1="10" y1="10" x2="90" y2="90" stroke="#00ff00"/></svg>"##;
+    let spot = r##"<svg viewBox="0 0 100 100"><path d="M50 50 L50 50" stroke="#ff0000"/></svg>"##;
+    let clip = load_clip_with(
+        vec![file("hold_1.svg", moving), file("hold_2.svg", spot)],
+        ClipOptions { fps: Some(10.0), playback: Playback::Hold, framing: Framing::Content },
+    )
+    .unwrap();
+    assert_eq!(clip.frame_slot(0.05), Some(0));
+    assert_eq!(clip.frame_slot(1.0), Some(1), "Hold stays on the last frame");
+    let stalled = clip.frame_at(1.0);
+    assert!(stalled.iter().any(is_lit), "Hold keeps the last frame lit before the filter");
+    assert_eq!(clip.frame_at(5.0), stalled, "Hold does not blank on its own");
+
+    let shared = SharedSafety::new(SafetyConfig { brightness_cap: 1.0, ..SafetyConfig::default() });
+    shared.set_output_state(OutputState::LaserOn);
+    let out = run_filter(&shared, &stalled, 1.0);
+    let lit = out.iter().filter(|p| is_lit(p)).count();
+    assert!(lit <= 250, "Hold stall on a static last frame gets at most the 10 ms dwell allowance: {lit} lit samples");
+}
+
+#[test]
 fn hostile_svgs_are_refused_or_warned_never_panic() {
     for (svg, want_err) in [
         ("<svg>", true),
