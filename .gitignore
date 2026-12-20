@@ -8,3 +8,7 @@ node_modules/
 # T195: atomic PAUSE.json writes (temp file, then rename)
 .PAUSE.json.tmp-*
 /shell/target
+
+# Python bytecode (roadmap tool scripts)
+__pycache__/
+*.pyc

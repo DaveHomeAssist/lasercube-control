@@ -1865,7 +1865,7 @@
   },
   "🚚": {
    "emoji": "🚚",
-   "evidence": false,
+   "evidence": true,
    "key": "delivered",
    "kind": "landed",
    "label": "Handed off or delivered"
@@ -1928,7 +1928,7 @@
   },
   "🧨": {
    "emoji": "🧨",
-   "evidence": false,
+   "evidence": true,
    "key": "incident",
    "kind": "blocked",
    "label": "Severe incident"

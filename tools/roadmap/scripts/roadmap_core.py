@@ -45,11 +45,11 @@ STATUSES = [
     ("🥷", "private", "Private", "open", False),
     ("⛔", "canceled", "Canceled", "dropped", False),
     ("🪦", "retired", "Retired", "dropped", False),
-    ("🧨", "incident", "Severe incident", "blocked", False),
+    ("🧨", "incident", "Severe incident", "blocked", True),
     ("⬆", "pushed", "Pushed to remote", "landed", True),
     ("🔀", "merged", "Merged to target branch", "landed", True),
     ("🌐", "live", "Live or deployed", "landed", True),
-    ("🚚", "delivered", "Handed off or delivered", "landed", False),
+    ("🚚", "delivered", "Handed off or delivered", "landed", True),
     ("🔘", "validating", "Post-release validation", "landed", True),
 ]
 _SKIN = re.compile("[\ufe0f\U0001F3FB-\U0001F3FF]")
@@ -63,6 +63,11 @@ STATUS = {e: {"emoji": e, "key": k, "label": l, "kind": kind, "evidence": ev}
           for e, k, l, kind, ev in STATUSES}
 LIFECYCLE = ["🎬", "🚧", "⬆", "🔀", "🌐", "🔘", "✅"]
 BLOCK_RANK = ["🟣", "🔴", "🧨"]
+# Markers that must say who or what they wait on (a named blocker, decision
+# owner, dependency or reason). Missing context is a warning, not an error.
+NEEDS_REASON = {"🔴", "🟣", "🏝", "⛔"}
+# Task-list checkboxes are accepted as plain markers: [ ] not met, [x] verified.
+CHECKBOX = {"": "🔵", "x": "✅"}
 
 
 # ── Config ────────────────────────────────────────────────────────────
@@ -72,14 +77,22 @@ class Config:
     data: dict
 
     def p(self, key: str) -> pathlib.Path:
-        return (self.path.parent / self.data[key]).resolve()
+        v = self.get(key)
+        if v is None:
+            raise KeyError(f"{self.path.name} has no '{key}'")
+        return (self.path.parent / v).resolve()
 
     @property
     def root(self) -> pathlib.Path:
         return self.p("repo_root")
 
+    # camelCase aliases accepted for configs written from other templates.
+    ALIASES = {"max_item_chars": "maxItemChars", "html_out": "output", "max_group_items": "maxGroupItems"}
+
     def get(self, key, default=None):
-        return self.data.get(key, default)
+        if key in self.data:
+            return self.data[key]
+        return self.data.get(self.ALIASES.get(key, ""), default)
 
 
 def load_config(path: str | None = None) -> Config:
@@ -154,8 +167,29 @@ class Inline:
         return re.sub(r"\*+", "", t).strip()
 
 
-def evidence_of(text: str, inline: Inline) -> list[dict]:
+EVID_RE = re.compile(r"<!--\s*evidence\s*:\s*(.*?)\s*-->", re.I | re.S)
+EVID_MARK = re.compile(r"\u2063EV\{([^}]*)\}\u2063")
+
+
+def _hidden_evidence(text: str, inline: Inline) -> tuple[str, list[dict]]:
+    """Pull `<!-- evidence: ... -->` refs (already turned into marks) out of text."""
     ev = []
+    for m in EVID_MARK.finditer(text):
+        for ref in re.split(r"[\s,]+", m.group(1).strip()):
+            ref = ref.strip("`<>")
+            if not ref:
+                continue
+            if HASH.match(ref):
+                ev.append({"kind": "commit", "ref": ref, "url": inline.commit_url(ref)})
+            elif re.match(r"^https?://", ref):
+                ev.append({"kind": "link", "ref": ref, "url": ref})
+            elif not re.match(r"^[a-z][a-z0-9+.-]*:", ref, re.I):
+                ev.append({"kind": "doc", "ref": ref, "url": inline.href(ref)})
+    return EVID_MARK.sub("", text).rstrip(), ev
+
+
+def evidence_of(text: str, inline: Inline) -> list[dict]:
+    text, ev = _hidden_evidence(text, inline)
     for m in LINK.finditer(text):
         tgt = m.group(2)
         kind = "link" if tgt.startswith("http") else "doc"
@@ -205,8 +239,14 @@ def _parse_list(lines, issues, start_line):
             if para:
                 paras.append(" ".join(para)); para = []
             n = Node(ln, m.group("st"), m.group("body").strip(), _indent(m.group("ind")))
+            if not stack and n.indent > 0 and not roots:
+                issues.append(Issue("error", "E_BAD_NESTING", ln,
+                                    "list starts indented; a child item needs a parent item above it"))
             while stack and stack[-1].indent >= n.indent:
-                stack.pop()
+                popped = stack.pop()
+                if stack and stack[-1].indent < n.indent < popped.indent:
+                    issues.append(Issue("error", "E_BAD_NESTING", ln,
+                                        "item indent matches no open level; indent children consistently"))
             (stack[-1].kids if stack else roots).append(n)
             stack.append(n)
             continue
@@ -243,6 +283,9 @@ def parse(text: str, cfg: Config | None = None):
     branch = cfg.get("branch", "main") if cfg else "main"
     inl = Inline(repo_url, branch)
     # HTML comments are author notes: drop them, keep line numbers stable.
+    # `<!-- evidence: ref ref -->` is hidden evidence and stays with its line.
+    text = EVID_RE.sub(lambda m: "\u2063EV{" + " ".join(m.group(1).split()).replace("}", "") + "}\u2063"
+                       + "\n" * m.group(0).count("\n"), text)
     text = re.sub(r"<!--.*?-->", lambda m: "\n" * m.group(0).count("\n"), text, flags=re.S)
     issues: list[Issue] = []
     E = lambda code, line, msg: issues.append(Issue("error", code, line, msg))
@@ -260,7 +303,7 @@ def parse(text: str, cfg: Config | None = None):
         else:
             m = META_RE.match(line.strip())
             if m:
-                model["meta"][m.group("k").strip()] = inl.html(m.group("v").strip())
+                model["meta"][m.group("k").strip()] = inl.html(_hidden_evidence(m.group("v").strip(), inl)[0])
     if not model["title"]:
         E("E_TITLE_MISSING", 1, "ROADMAP.md needs a '# Title' line")
 
@@ -277,16 +320,17 @@ def parse(text: str, cfg: Config | None = None):
         st = None
         if n.raw_status is not None:
             st = norm_emoji(n.raw_status)
+            st = CHECKBOX.get(st.lower(), st) if st.lower() in CHECKBOX else st
             if st not in STATUS:
                 E("E_STATUS_UNKNOWN", n.line, f"'[{n.raw_status}]' is not in the status vocabulary")
                 st = None
-        body = n.body
+        ev = evidence_of(n.body, inl)
+        body, _ = _hidden_evidence(n.body, inl)
         lead, rest = "", body
         m = re.match(r"^\*\*(.+?)\*\*\s*(?:[—–:-]\s*)?(.*)$", body)
         if m:
             lead, rest = m.group(1).rstrip(":"), m.group(2)
         kids = [item(k, in_log) for k in n.kids]
-        ev = evidence_of(body, inl)
         plain_len = len(Inline.plain(LINK.sub(lambda x: x.group(1), body)))
         it = {"line": n.line, "status": st, "explicit": st is not None, "title": Inline.plain(lead),
               "title_html": inl.html(lead) if lead else "", "body_html": inl.html(rest),
@@ -313,13 +357,14 @@ def parse(text: str, cfg: Config | None = None):
                         else:
                             rel["status"] = s
                     elif k == "goal":
+                        v = _hidden_evidence(v, inl)[0]
                         rel["goal"], rel["goal_html"] = Inline.plain(v), inl.html(v)
                     else:
                         rel[k] = Inline.plain(v)
                 else:
                     pre.append((ln, line))
             roots, paras = _parse_list(pre, issues, b["line"])
-            rel["notes_html"] = [inl.html(p) for p in paras]
+            rel["notes_html"] = [inl.html(_hidden_evidence(p, inl)[0]) for p in paras]
             if roots:
                 W("W_LOOSE_ITEMS", roots[0].line, "items before the first ### group are ignored")
             for sub in b["subs"]:
@@ -328,8 +373,9 @@ def parse(text: str, cfg: Config | None = None):
                 if re.match(r"^exit\s*gate", sh, re.I):
                     crit = [item(n, False) for n in roots]
                     crit += [{"line": sub["line"], "status": None, "explicit": False, "title": "",
-                              "title_html": "", "body_html": inl.html(p), "evidence": evidence_of(p, inl),
-                              "children": [], "length": len(p), "text": p} for p in paras]
+                              "title_html": "", "body_html": inl.html(_hidden_evidence(p, inl)[0]),
+                              "evidence": evidence_of(p, inl), "children": [],
+                              "length": len(_hidden_evidence(p, inl)[0]), "text": p} for p in paras]
                     rel["gate"] = crit
                     continue
                 log = bool(re.search(r"\[log\]\s*$", sh, re.I))
@@ -388,6 +434,7 @@ def finalize(model: dict, issues: list[Issue], cfg: Config | None = None, verify
     E = lambda code, line, msg: issues.append(Issue("error", code, line, msg))
     W = lambda code, line, msg: issues.append(Issue("warning", code, line, msg))
     max_len = (cfg.get("max_item_chars", 200) if cfg else 200)
+    max_group = (cfg.get("max_group_items", 12) if cfg else 12)
     root = cfg.root if cfg else None
 
     def check_refs(it):
@@ -427,11 +474,27 @@ def finalize(model: dict, issues: list[Issue], cfg: Config | None = None, verify
                   f"parent is [✅] but its children roll up to [{d}]; close every child first")
             elif STATUS[s]["kind"] == "landed" and d and STATUS[d]["kind"] not in ("landed", "closed"):
                 W("W_PARENT_AHEAD_OF_CHILDREN", it["line"], f"parent is [{s}] but children roll up to [{d}]")
+        if s in NEEDS_REASON and it["explicit"] and not it["evidence"] and len(
+                re.sub(r"\s+", " ", Inline.plain(re.sub(r"<[^>]+>", "", it["body_html"]))).split()) < 3:
+            W("W_REASON_MISSING", it["line"],
+              f"[{s}] {STATUS[s]['label']}: name the blocker, decision owner, dependency or reason")
         if it["length"] > max_len:
             W("W_ITEM_TOO_LONG", it["line"],
               f"item is {it['length']} chars (max {max_len}); keep one sentence and link the narrative")
         meta = STATUS[s]
         it["status_key"], it["status_label"], it["status_kind"] = meta["key"], meta["label"], meta["kind"]
+
+    seen, prev = {}, None
+    for rel in model["releases"]:
+        v = rel["version"]
+        if v in seen:
+            E("E_RELEASE_DUPLICATE", rel["line"], f"Release {v} is also defined on line {seen[v]}")
+        seen.setdefault(v, rel["line"])
+        key = _version_key(v)
+        if key and prev and key <= prev[0] and seen[v] == rel["line"]:
+            W("W_RELEASE_ORDER", rel["line"], f"Release {v} comes after Release {prev[1]}; list releases in ascending order")
+        if key:
+            prev = (key, v)
 
     for rel in model["releases"]:
         tag = f"Release {rel['version']}"
@@ -443,6 +506,9 @@ def finalize(model: dict, issues: list[Issue], cfg: Config | None = None, verify
         if not rel["gate"]:
             E("E_GATE_MISSING", rel["line"], f"{tag} needs a '### Exit gate' list")
         for g in rel["groups"]:
+            if not g["log"] and len(g["items"]) > max_group:
+                W("W_GROUP_TOO_BIG", g["line"],
+                  f"{tag} group '{g['title']}' has {len(g['items'])} items (max {max_group}); split it")
             for it in g["items"]:
                 walk(it, tag)
         for c in rel["gate"]:
@@ -483,12 +549,35 @@ def finalize(model: dict, issues: list[Issue], cfg: Config | None = None, verify
             it.setdefault(k, None)
 
 
-def load(cfg: Config, text: str | None = None, verify_refs: bool = False):
+def _version_key(v: str):
+    m = re.match(r"^v?(\d+(?:\.\d+)*)$", v)
+    return tuple(int(x) for x in m.group(1).split(".")) if m else None
+
+
+def check_last_updated(model: dict, issues: list[Issue], cfg: Config, source: pathlib.Path) -> None:
+    """Warn when 'Last updated' is older than the last commit that changed the source."""
+    raw = re.sub(r"<[^>]+>", "", model["meta"].get("Last updated", ""))
+    m = re.search(r"\d{4}-\d{2}-\d{2}", raw)
+    if not m:
+        return
+    r = subprocess.run(["git", "-C", str(cfg.root), "log", "-1", "--format=%cs", "--", str(source)],
+                       capture_output=True, text=True)
+    last = r.stdout.strip()
+    if r.returncode == 0 and re.match(r"^\d{4}-\d{2}-\d{2}$", last) and last > m.group(0):
+        issues.append(Issue("warning", "W_LAST_UPDATED_STALE", 1,
+                            f"'Last updated: {m.group(0)}' is older than the last commit to {source.name} ({last})"))
+
+
+def load(cfg: Config, text: str | None = None, verify_refs: bool = False, source: pathlib.Path | None = None):
     if text is None:
         text = cfg.p("source").read_text(encoding="utf-8")
     model, issues = parse(text, cfg)
     finalize(model, issues, cfg, verify_refs)
+    if verify_refs:
+        check_last_updated(model, issues, cfg, source or cfg.p("source"))
     model["source"] = cfg.data["source"].split("/")[-1]
+    if not any(i.level == "error" for i in issues):
+        check_schema(model, issues)  # shape check of the built model; catches builder drift
     return model, issues
 
 
@@ -505,3 +594,78 @@ def strip_internal(model: dict) -> dict:
 
 def model_json(model: dict) -> str:
     return json.dumps(strip_internal(model), ensure_ascii=False, indent=1, sort_keys=True) + "\n"
+
+
+# ── JSON Schema subset check (stdlib) ─────────────────────────────────
+# Covers the keywords roadmap.schema.json uses: $ref (#/$defs/…), type,
+# required, properties, additionalProperties, items, enum, const, oneOf,
+# anyOf, minItems, minLength, pattern, minimum. Unknown keywords are ignored.
+SCHEMA_PATH = TOOL_ROOT / "schema" / "roadmap.schema.json"
+_TYPES = {"object": dict, "array": list, "string": str, "boolean": bool, "null": type(None)}
+
+
+def _type_ok(v, t) -> bool:
+    if isinstance(t, list):
+        return any(_type_ok(v, x) for x in t)
+    if t == "integer":
+        return isinstance(v, int) and not isinstance(v, bool)
+    if t == "number":
+        return isinstance(v, (int, float)) and not isinstance(v, bool)
+    return isinstance(v, _TYPES[t]) if t in _TYPES else True
+
+
+def schema_errors(inst, schema: dict, root: dict | None = None, path: str = "$") -> list[str]:
+    root = root or schema
+    if "$ref" in schema:
+        ref = schema["$ref"]
+        if not ref.startswith("#/"):
+            return [f"{path}: unsupported $ref {ref}"]
+        node = root
+        for part in ref[2:].split("/"):
+            node = node[part]
+        return schema_errors(inst, node, root, path)
+    errs: list[str] = []
+    if "type" in schema and not _type_ok(inst, schema["type"]):
+        return [f"{path}: expected {schema['type']}, got {type(inst).__name__}"]
+    if "enum" in schema and inst not in schema["enum"]:
+        errs.append(f"{path}: {inst!r} not in enum")
+    if "const" in schema and inst != schema["const"]:
+        errs.append(f"{path}: expected {schema['const']!r}")
+    for key in ("oneOf", "anyOf"):
+        if key in schema:
+            hits = sum(not schema_errors(inst, s, root, path) for s in schema[key])
+            if (key == "oneOf" and hits != 1) or (key == "anyOf" and hits < 1):
+                errs.append(f"{path}: matches {hits} of {key}")
+    if isinstance(inst, str):
+        if len(inst) < schema.get("minLength", 0):
+            errs.append(f"{path}: shorter than {schema['minLength']}")
+        if "pattern" in schema and not re.search(schema["pattern"], inst):
+            errs.append(f"{path}: does not match {schema['pattern']}")
+    if isinstance(inst, (int, float)) and not isinstance(inst, bool) and "minimum" in schema and inst < schema["minimum"]:
+        errs.append(f"{path}: below {schema['minimum']}")
+    if isinstance(inst, list):
+        if len(inst) < schema.get("minItems", 0):
+            errs.append(f"{path}: fewer than {schema['minItems']} items")
+        if isinstance(schema.get("items"), dict):
+            for i, v in enumerate(inst):
+                errs += schema_errors(v, schema["items"], root, f"{path}[{i}]")
+    if isinstance(inst, dict):
+        props = schema.get("properties", {})
+        for k in schema.get("required", []):
+            if k not in inst:
+                errs.append(f"{path}: missing '{k}'")
+        for k, v in inst.items():
+            if k in props:
+                errs += schema_errors(v, props[k], root, f"{path}.{k}")
+            elif schema.get("additionalProperties") is False:
+                errs.append(f"{path}: unexpected '{k}'")
+            elif isinstance(schema.get("additionalProperties"), dict):
+                errs += schema_errors(v, schema["additionalProperties"], root, f"{path}.{k}")
+    return errs
+
+
+def check_schema(model: dict, issues: list[Issue], schema_path: pathlib.Path = SCHEMA_PATH) -> None:
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    data = json.loads(model_json(model))
+    for e in schema_errors(data, schema)[:20]:
+        issues.append(Issue("error", "E_SCHEMA", 0, f"model does not match {schema_path.name}: {e}"))
