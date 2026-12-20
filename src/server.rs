@@ -480,7 +480,7 @@ impl AppState {
                 Some(router) => match self.safety.output_state() {
                     OutputState::Disarmed => router.clear_fault(id),
                     other => Err(ClearFaultError::Refused(format!(
-                        "output is {}; BLACKOUT first (Clear Fault works only while DISARMED)",
+                        "output is {}; DISARM first (Clear Fault works only while DISARMED)",
                         state_label(other)
                     ))),
                 },
@@ -702,6 +702,51 @@ impl AppState {
         }
     }
 
+    /// Operator BLACKOUT (T235, Dave 2026-12-20): the laser goes dark at once
+    /// with the same hard cut as a fault blackout (`SET_OUTPUT(0)` with the
+    /// `0x81` read-back, multi-DAC hard cut, Burn job stopped or G-code
+    /// paused), but the output machine only drops LASER ON -> ARMED. It never
+    /// disarms and never arms: DISARMED stays DISARMED, ARMED stays ARMED.
+    /// Light comes back only through LASER ON, and the heartbeat watchdog still
+    /// covers the ARMED state. Used by the console button, Space / Esc, OSC
+    /// `/lasercube/blackout` and MIDI Blackout. Every fault path (watchdog,
+    /// heartbeat loss, USB drop, `PAUSE.json` lock, supervisor loss, shutdown)
+    /// keeps the full disarm in `blackout_by`. Returns true if it cut a lit
+    /// output.
+    pub fn operator_blackout_by(&self, source: EventSource, reason: Option<&str>) -> bool {
+        let was_on = self.hard_cut_quiet(false, reason);
+        let mut msg = match reason {
+            Some(r) => format!("Blackout: {r}"),
+            None => "Blackout".to_string(),
+        };
+        let now = self.safety.output_state();
+        if was_on {
+            msg.push_str(" · laser off, stays ARMED (LASER ON to relight) · was LASER ON");
+        } else {
+            msg.push_str(&format!(" · nothing lit, stays {}", state_label(now)));
+        }
+        self.log_event(source, "blackout", msg);
+        was_on
+    }
+
+    /// Operator DISARM (T235): the full safety stop, the same as a fault
+    /// blackout (`blackout_by`) but logged as a disarm. After it the console
+    /// needs ARM, then LASER ON. Used by the console Disarm button,
+    /// `POST /api/disarm` and OSC `/lasercube/disarm`.
+    pub fn disarm_by(&self, source: EventSource, reason: Option<&str>) {
+        let prior = self.safety.output_state();
+        self.blackout_quiet(reason);
+        let mut msg = match reason {
+            Some(r) => format!("Disarm: {r}"),
+            None => "Disarm".to_string(),
+        };
+        msg.push_str(" · DISARMED (ARM, then LASER ON, to relight)");
+        if prior != OutputState::Disarmed {
+            msg.push_str(&format!(" · was {}", state_label(prior)));
+        }
+        self.log_event(source, "disarm", msg);
+    }
+
     /// Soft blank (T59): LASER ON -> ARMED with blanked samples, output left
     /// ENABLED (no `SET_OUTPUT(0)`), so it can't re-arm a US cube's E-stop latch (suspected, not confirmed)
     /// between stages, cues or dimmer moves. Light comes back only through LASER
@@ -721,22 +766,54 @@ impl AppState {
         blanked
     }
 
-    /// Blackout without writing to the session log (the caller logs it).
+    /// Blackout and disarm without writing to the session log (the caller logs it).
     fn blackout_quiet(&self, reason: Option<&str>) {
-        self.safety.disarm();
+        self.hard_cut_quiet(true, reason);
+    }
+
+    /// The hard cut shared by every blackout. With `disarm` the output machine
+    /// goes to DISARMED (fault paths, operator Disarm, mode switch); without it
+    /// only LASER ON drops to ARMED (operator Blackout), so the filter blanks
+    /// from this instant either way. Returns true if the output was LASER ON.
+    fn hard_cut_quiet(&self, disarm: bool, reason: Option<&str>) -> bool {
+        let was_on = if disarm {
+            let prior = self.safety.output_state();
+            self.safety.disarm();
+            prior == OutputState::LaserOn
+        } else {
+            self.safety.transition(OutputState::LaserOn, OutputState::Armed)
+        };
         self.safety.set_burn_motion(None);
         if let Ok(router_guard) = self.multi_dac.lock() {
             if let Some(router) = router_guard.as_ref() {
                 router.blackout_all();
             }
         }
+        let mut relit = false;
         if let Ok(mut usb) = self.usb.lock() {
             // A hard blackout always sends SET_OUTPUT(0) to a live cube. Note it:
             // a US cube may re-latch and need the green RESET again.
             if self.allow_usb && usb.status().connected {
                 self.last_hard_off_ms.store(crate::live::now_ms(), Ordering::SeqCst);
             }
-            usb.disarm();
+            if disarm {
+                usb.disarm();
+            } else {
+                // A LASER ON that landed between the transition above and this
+                // lock (it arms USB under the same lock) loses: the blackout is
+                // the safe-direction request. Drop it back to ARMED before the
+                // hard cut; the multi-DAC plane is cut again below.
+                relit = self.safety.transition(OutputState::LaserOn, OutputState::Armed);
+                usb.output_off();
+            }
+        }
+        // Outside the USB lock, so the lock order stays the same as LASER ON's.
+        if relit {
+            if let Ok(router_guard) = self.multi_dac.lock() {
+                if let Some(router) = router_guard.as_ref() {
+                    router.blackout_all();
+                }
+            }
         }
         let mut inner = self.inner.lock().unwrap();
         let pause_gcode = inner.gcode.as_ref().is_some_and(|g| g.result.preflight.runnable)
@@ -755,6 +832,7 @@ impl AppState {
             inner.last_event = Some(r.to_string());
         }
         inner.crossfade = None;
+        was_on
     }
 
     pub fn set_operator_mode_by(&self, source: EventSource, mode: OperatorMode) {
@@ -2600,7 +2678,7 @@ pub fn run_server(
                                     s.log_event(
                                         EventSource::Osc,
                                         "osc",
-                                        format!("OSC rate limit: dropped {unlogged_drops} command(s) (blackout is never limited)"),
+                                        format!("OSC rate limit: dropped {unlogged_drops} command(s) (blackout and disarm are never limited)"),
                                     );
                                     last_drop_log = Some(Instant::now());
                                     unlogged_drops = 0;
@@ -2608,7 +2686,10 @@ pub fn run_server(
                                 continue;
                             }
                             match cmd {
-                                OscCommand::Blackout => s.blackout_by(EventSource::Osc, Some("OSC /lasercube/blackout")),
+                                OscCommand::Blackout => {
+                                    s.operator_blackout_by(EventSource::Osc, Some("OSC /lasercube/blackout"));
+                                }
+                                OscCommand::Disarm => s.disarm_by(EventSource::Osc, Some("OSC /lasercube/disarm")),
                                 OscCommand::Cue(n) => s.trigger_cue_by(EventSource::Osc, n),
                                 OscCommand::Dimmer(d) => {
                                     let before = s.config_before();
@@ -3052,8 +3133,14 @@ pub(crate) fn handle_connection(
             state.soft_blank_by(EventSource::Ui, None);
             send_json(&mut stream, &build_state_response(state))
         }
-        ("POST", "/api/blackout") | ("POST", "/api/disarm") => {
-            state.blackout_by(EventSource::Ui, None);
+        ("POST", "/api/blackout") => {
+            // Operator BLACKOUT (T235): laser off, stays ARMED. Never arms.
+            state.operator_blackout_by(EventSource::Ui, None);
+            send_json(&mut stream, &build_state_response(state))
+        }
+        ("POST", "/api/disarm") => {
+            // Operator DISARM: full stop, ARM then LASER ON to relight.
+            state.disarm_by(EventSource::Ui, None);
             send_json(&mut stream, &build_state_response(state))
         }
         ("POST", "/api/burn") => {

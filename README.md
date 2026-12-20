@@ -101,8 +101,8 @@ Hardware arming order. Nothing fires without it:
     - "Sending light, cam sees LIGHT" (CAM tile LIGHT): the cube is lasing.
     - "No light on camera: press the green RESET button once (after the white light flashes twice)": the cube is latched dark. Repeat steps 4 to 7.
     - With no camera, ARM asks you to confirm the E-stop check first.
-13. **Blackout**: BLACKOUT button, `Space` or `Esc`. The red E-stop is the hardware stop. The watchdog also disarms about 1.5 s after the page stops sending heartbeats.
-14. **Finish**: BLACKOUT, E-stop IN, key OFF, then Ctrl+C the server.
+13. **Blackout**: BLACKOUT button, `Space` or `Esc`. The laser goes off and the console stays ARMED: LASER ON relights it. **DISARM** (its own button, OSC `/lasercube/disarm`) also disarms, so ARM, then LASER ON, is needed again. The red E-stop is the hardware stop. The watchdog also disarms about 1.5 s after the page stops sending heartbeats.
+14. **Finish**: DISARM, E-stop IN, key OFF, then Ctrl+C the server.
 
 **Re-latches the cube** (dark until steps 4 to 7 again): DC power loss, or the interlock cycling (STOP pressed, E-stop cable or key off). USB unplug and replug, a software blackout (`SET_OUTPUT` 0 then 1), a server restart and an idle stream all re-light without GREEN (TASKS T6, Run 2, 2026-12-17). USB can't read the latch: trust the camera or your eyes, not the cube's output flag.
 

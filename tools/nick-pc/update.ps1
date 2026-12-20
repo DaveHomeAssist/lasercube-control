@@ -10,7 +10,7 @@
 
 .DESCRIPTION
   Simulator only. This script never arms the cube, never passes --allow-usb,
-  and only ever sends /api/blackout (before stopping the old simulator).
+  and only ever sends /api/disarm (before stopping the old simulator).
   It refuses to do anything if a live engine (--allow-usb) or a walkthrough
   is running, or if any other lasercube-control process would block the build.
 
@@ -148,7 +148,7 @@ $summary['Pulled'] = if ($before -eq $after) { "already up to date ($after)" } e
 
 # 3. Stop the old simulator (Windows locks the exe while it runs). Blackout first.
 if ($ours.Count -gt 0) {
-  try { Invoke-RestMethod -Method Post -Uri "$base/api/blackout" -ContentType 'application/json' -Body '{}' -TimeoutSec 2 | Out-Null; Say 'blackout sent to the old simulator' } catch { Say 'old simulator did not answer blackout (continuing)' }
+  try { Invoke-RestMethod -Method Post -Uri "$base/api/disarm" -ContentType 'application/json' -Body '{}' -TimeoutSec 2 | Out-Null; Say 'blackout sent to the old simulator' } catch { Say 'old simulator did not answer blackout (continuing)' }
   foreach ($p in $ours) { Say "stopping old simulator PID $($p.Id)"; Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
   Start-Sleep -Milliseconds 800
 }
@@ -195,7 +195,7 @@ if ($NoRestart) {
     $summary['Simulator'] = "NOT answering on $base (logs\serve-$Port-log.txt)"
     if (-not $failed) { $failed = 'restart' }
   } elseif ($st.allow_usb -or $st.output_state -ne 'disarmed') {
-    try { Invoke-RestMethod -Method Post -Uri "$base/api/blackout" -ContentType 'application/json' -Body '{}' -TimeoutSec 2 | Out-Null } catch {}
+    try { Invoke-RestMethod -Method Post -Uri "$base/api/disarm" -ContentType 'application/json' -Body '{}' -TimeoutSec 2 | Out-Null } catch {}
     Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
     $summary['Simulator'] = "STOPPED: came up with allow_usb=$($st.allow_usb) state=$($st.output_state)"
     $failed = 'restart'

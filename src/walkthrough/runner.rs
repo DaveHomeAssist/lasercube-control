@@ -783,7 +783,8 @@ impl Runner {
     fn blackout_check(&mut self, via: &str, within_ms: u64) -> Result<(), String> {
         let t = Instant::now();
         if via == "osc" {
-            self.send_osc("/lasercube/blackout", &[])?;
+            // The walkthrough's stop is the full DISARM (T235).
+            self.send_osc("/lasercube/disarm", &[])?;
         } else {
             self.api.blackout().map_err(|e| format!("blackout request failed: {e}"))?;
         }
@@ -1377,7 +1378,12 @@ pub fn plan_text(wt: &Walkthrough, mode: RunMode) -> String {
                     st["usb"]["connected"] = json!(mode.hardware);
                     st["output_state"] = json!("disarmed");
                 }
-                "/api/usb/disconnect" | "/api/blackout" | "/api/disarm" => {
+                "/api/blackout" => {
+                    if st["output_state"] == json!("laser_on") {
+                        st["output_state"] = json!("armed");
+                    }
+                }
+                "/api/usb/disconnect" | "/api/disarm" => {
                     if path == "/api/usb/disconnect" {
                         st["usb"]["connected"] = json!(false);
                     }
@@ -1419,7 +1425,13 @@ pub fn plan_text(wt: &Walkthrough, mode: RunMode) -> String {
                 st["safety"]["brightness_cap"] = json!(cap);
             }
             Op::Osc { address, args, .. } => match address.as_str() {
-                "/lasercube/blackout" => st["output_state"] = json!("disarmed"),
+                "/lasercube/disarm" => st["output_state"] = json!("disarmed"),
+                // T235: OSC blackout cuts the light and stays ARMED.
+                "/lasercube/blackout" => {
+                    if st["output_state"] == json!("laser_on") {
+                        st["output_state"] = json!("armed");
+                    }
+                }
                 "/lasercube/dimmer" => {
                     if let Some(v) = args.first().and_then(Value::as_f64) {
                         st["safety"]["brightness_cap"] = json!(if v > 1.0 { v / 100.0 } else { v });

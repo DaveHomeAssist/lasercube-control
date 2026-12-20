@@ -120,9 +120,11 @@ impl Api {
         }
     }
 
-    /// Blackout never needs headers (the server exempts it) and never fails loudly.
+    /// The walkthrough's safety stop is the full DISARM (T235: the console's
+    /// Blackout now stays ARMED). It never needs headers (the server exempts
+    /// it) and never fails loudly.
     pub fn blackout(&self) -> Result<Value, String> {
-        self.post("/api/blackout", &Value::Object(Default::default()))
+        self.post("/api/disarm", &Value::Object(Default::default()))
     }
 }
 

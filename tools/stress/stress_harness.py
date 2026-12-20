@@ -271,7 +271,7 @@ def main() -> int:
                 ev_resp = http_get_json(base, f"/api/events?since={last_rev}", timeout=2.0)
                 for ev in ev_resp.get("events", []):
                     last_rev = max(last_rev, int(ev.get("rev", last_rev)))
-                    if ev.get("kind") in ("blackout", "security", "usb", "state"):
+                    if ev.get("kind") in ("blackout", "disarm", "security", "usb", "state"):
                         stats["safety_events"].append(ev)
             except Exception as e:
                 stats["poll_errors"] += 1
@@ -282,9 +282,9 @@ def main() -> int:
         for th in threads:
             th.join(timeout=2.0)
 
-        # Clean operator blackout at end of run
+        # Clean full stop (DISARM, T235) at end of run
         try:
-            http_post_json(base, "/api/blackout", {}, timeout=2.0)
+            http_post_json(base, "/api/disarm", {}, timeout=2.0)
         except Exception:
             pass
 

@@ -191,10 +191,10 @@ fn self_test(opts: Options) -> i32 {
         "Host guard still refuses a foreign Host (403)",
         &mut failures,
     );
-    let bo = http::post_blackout(opts.port, Duration::from_secs(2));
+    let bo = http::post_disarm(opts.port, Duration::from_secs(2));
     check(
         matches!(&bo, Ok(r) if r.status == 200),
-        "POST /api/blackout accepted",
+        "POST /api/disarm accepted",
         &mut failures,
     );
     let after = http::get_state(opts.port, Duration::from_secs(2))
@@ -204,7 +204,7 @@ fn self_test(opts: Options) -> i32 {
         after
             .as_ref()
             .is_some_and(|s| s.output == policy::Output::Disarmed),
-        "still DISARMED after blackout",
+        "still DISARMED after disarm",
         &mut failures,
     );
 

@@ -2,7 +2,8 @@
 //! no extra crates. The shell may only say a few things to the engine
 //! (docs/plans/native-shell-plan.md, 4.3), so this module exposes exactly
 //! those calls and nothing generic: GET /api/state and the CSRF-exempt hard
-//! POST /api/blackout. It never sends /api/heartbeat, /api/arm,
+//! POST /api/disarm (T235: the console's /api/blackout now stays ARMED, so
+//! the shell's stop is the full disarm). It never sends /api/heartbeat, /api/arm,
 //! /api/laser_on, /api/blank or /api/usb/connect.
 
 use std::io::{self, Read, Write};
@@ -10,7 +11,7 @@ use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::time::Duration;
 
 /// The only POST paths this shell may send.
-pub const ALLOWED_POSTS: &[&str] = &["/api/blackout"];
+pub const ALLOWED_POSTS: &[&str] = &["/api/disarm"];
 
 /// Paths the shell must never send (checked by a test over every source file).
 #[cfg_attr(not(test), allow(dead_code))] // used by the source scan test
@@ -97,11 +98,11 @@ pub fn get_state_with_host(
     request(port, host_header, "GET", "/api/state", None, timeout)
 }
 
-/// Hard blackout: disarm, `SET_OUTPUT(0)`, abort a burn. Exempt from the
+/// Full stop: hard blackout and DISARM, `SET_OUTPUT(0)`, abort a burn. Exempt from the
 /// Origin check on purpose, so it works even when the page is frozen. Never
 /// the soft `/api/blank`.
-pub fn post_blackout(port: u16, timeout: Duration) -> io::Result<Response> {
-    post(port, "/api/blackout", timeout)
+pub fn post_disarm(port: u16, timeout: Duration) -> io::Result<Response> {
+    post(port, "/api/disarm", timeout)
 }
 
 fn post(port: u16, path: &str, timeout: Duration) -> io::Result<Response> {
@@ -130,7 +131,7 @@ mod tests {
 
     #[test]
     #[should_panic(expected = "shell may not POST")]
-    fn only_blackout_may_be_posted() {
+    fn only_disarm_may_be_posted() {
         let _ = post(1, "/api/arm", Duration::from_millis(10));
     }
 

@@ -307,7 +307,7 @@
 <script>
 // Walkthrough window for `lasercube-control walkthrough run --prompter window`.
 // The runner owns every safety rule. This page shows GET /view and answers on POST /answer.
-// NO / BLACKOUT (and Space / Esc) posts /api/blackout to the engine first, then tells the runner.
+// NO / BLACKOUT (and Space / Esc) posts /api/disarm (the full stop, T235) to the engine first, then tells the runner.
 // If the runner stops answering, the page shows RUNNER LOST and posts the engine blackout.
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -350,7 +350,7 @@ function play(cue) {
 // ---------- engine blackout (always accepted by the engine, no headers needed) ----------
 function engineBlackout() {
   if (!enginePort) return;
-  fetch(`http://127.0.0.1:${enginePort}/api/blackout`, { method: 'POST', mode: 'no-cors', body: '{}' })
+  fetch(`http://127.0.0.1:${enginePort}/api/disarm`, { method: 'POST', mode: 'no-cors', body: '{}' })
     .then(() => { $('note').textContent = `Blackout sent to the engine on :${enginePort}`; })
     .catch(() => { $('note').textContent = `Engine on :${enginePort} not reachable: hit the E-stop`; });
 }

@@ -75,11 +75,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\nickt\Code\lasercub
 |---|---|
 | Safety check | Refuses (exit 1, touches nothing) if any `--allow-usb` engine or walkthrough is running, any other lasercube-control process is open, or the engine on 8765 has USB allowed |
 | Pull | `main` only, clean tracked files only, `git merge --ff-only origin/main` |
-| Stop old simulator | `POST /api/blackout`, then stops the `serve` on 8765 (Windows locks the exe while it runs) |
+| Stop old simulator | `POST /api/disarm`, then stops the `serve` on 8765 (Windows locks the exe while it runs) |
 | Build + test | `cargo build --release`, `cargo test` (logs in `logs\update-build.txt`, `logs\update-tests.txt`) |
 | Restart | `target\release\lasercube-control.exe serve --port 8765 --osc-port 9000 --allow-host <this machine's tailnet IP>:8765`, hidden, logs in `logs\serve-8765-*.txt`; confirms `allow_usb=false` and DISARMED, otherwise blacks out and stops it |
 | Summary | Machine, commit, pull result, build, tests, simulator, and the hardware lock (`lasercube-control pause status`: local `PAUSE.json` and `origin/main`) |
 
-It never arms, never sends anything but `/api/blackout`, and never passes `--allow-usb`. If the build or tests fail, the simulator still comes back (on the old binary if the build failed) and the script exits 1 naming the step. Options: `-SkipTests`, `-NoRestart`, `-Port`, `-OscPort`, `-AllowHost`. It does not change the logon autostart item.
+It never arms, never sends anything but `/api/disarm`, and never passes `--allow-usb`. If the build or tests fail, the simulator still comes back (on the old binary if the build failed) and the script exits 1 naming the step. Options: `-SkipTests`, `-NoRestart`, `-Port`, `-OscPort`, `-AllowHost`. It does not change the logon autostart item.
 
 The default `-AllowHost` comes from `$env:COMPUTERNAME`: `DESKTOP-OAURU90` gives `100.123.118.113:<port>` and `ILLIXIR` gives `100.110.94.100:<port>`. On any other machine the simulator answers on `127.0.0.1` / `localhost` only, unless you pass `-AllowHost`. Pass `-AllowHost ''` to turn it off on a known machine. Add a new computer to `$KnownHosts` at the top of `update.ps1`.

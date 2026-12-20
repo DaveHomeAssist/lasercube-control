@@ -53,16 +53,20 @@ def main():
 
     for c in spec["commands"]:
         addr, ex = c["address"], c.get("example")
-        if addr == "/lasercube/blackout":
+        if addr in ("/lasercube/blackout", "/lasercube/disarm"):
             # Arm the simulator the way the console does (two steps), so the
-            # blackout has something to stop. OSC itself can never do this.
+            # stop has something to stop. OSC itself can never do this.
             for step in ("/api/arm_step", "/api/laser_on"):
                 req = urllib.request.Request(base + step, data=b"{}", method="POST",
                     headers={"Content-Type": "application/json", "Origin": base})
                 urllib.request.urlopen(req, timeout=3).read()
             lit = state()["output_state"]
             print(f"      simulator armed via the console API: output_state={lit}")
-            fire(addr, None, lambda s: s["output_state"] == "disarmed", "output disarmed")
+            if addr == "/lasercube/blackout":
+                # T235: blackout cuts the light but stays ARMED.
+                fire(addr, None, lambda s: s["output_state"] == "armed", "laser off, stays armed")
+            else:
+                fire(addr, None, lambda s: s["output_state"] == "disarmed", "output disarmed")
         elif addr.startswith("/lasercube/cue/"):
             n = int(addr.rsplit("/", 1)[1])
             fire(addr, None, lambda s, n=n: s["active_cue"] == n, f"active cue {n}")

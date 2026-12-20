@@ -28,9 +28,9 @@ All builds are unsigned (macOS ad-hoc signed). See [Signing](#signing-and-notari
 | You do | Laser Live does |
 |---|---|
 | Open the app | Starts the supervised engine in simulator mode, DISARMED, never `--allow-usb`. Shows a loading page until `/api/state` reports a DISARMED simulator. |
-| Close the window (X, Alt+F4, Cmd+W) | Hides it; the engine keeps running. If the output was not known to be DISARMED, it sends `POST /api/blackout` first and hides only once DISARMED is confirmed; otherwise the window stays and a warning explains why. |
-| Minimize while armed | Sends BLACKOUT within one 250 ms poll. |
-| Tray / menu-bar icon | Shows DISARMED (grey), ARMED (yellow), LASER ON (red) or NO ANSWER (purple). Menu: Show, Hide, **BLACKOUT**, Quit. |
+| Close the window (X, Alt+F4, Cmd+W) | Hides it; the engine keeps running. If the output was not known to be DISARMED, it sends `POST /api/disarm` first (since T235 `/api/blackout` stays ARMED) and hides only once DISARMED is confirmed; otherwise the window stays and a warning explains why. |
+| Minimize while armed | Sends DISARM within one 250 ms poll. |
+| Tray / menu-bar icon | Shows DISARMED (grey), ARMED (yellow), LASER ON (red) or NO ANSWER (purple). Menu: Show, Hide, **DISARM (laser off)**, Quit. |
 | Quit (tray, Cmd+Q) | Closes the supervisor's stdin and waits up to 15 s for a clean exit. Never kills it. |
 | Shell crashes or is force-killed | The OS closes the pipe; the supervisor sees stdin EOF and shuts down (USB mode would run `safe_off`). No orphan engine. |
 | Engine exits on its own | Laser Live shows why and closes. Exit 70 = fault, 99 = **PRESS E-STOP**. It never restarts the engine. |
@@ -44,7 +44,7 @@ logoff with no one to see it), the next launch shows that first.
 ### Safety rules kept
 
 - The shell never arms, never sends `/api/heartbeat`, never touches USB,
-  PAUSE.json or `/api/unlock`. Its only POST is `/api/blackout`; a unit test
+  PAUSE.json or `/api/unlock`. Its only POST is `/api/disarm` (it was `/api/blackout` until T235); a unit test
   scans the shell source for any other engine route.
 - Arm/disarm, the 1230 ms UI heartbeat watchdog, PAUSED, Host/Origin checks
   and PAUSE.json all stay in the engine and the console, unchanged.

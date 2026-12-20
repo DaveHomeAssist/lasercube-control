@@ -73,7 +73,7 @@
       <div id="keysHelp" role="dialog" aria-label="Keyboard shortcuts">
         <h3>Keyboard</h3>
         <dl>
-          <dt><span class="kbd">Space</span><span class="kbd">Esc</span></dt><dd>Blackout. All output off. Esc works everywhere. Space types normally inside a text field.</dd>
+          <dt><span class="kbd">Space</span><span class="kbd">Esc</span></dt><dd>Blackout. Laser off at once, the console stays armed: Laser on relights it. Esc works everywhere. Space types normally inside a text field. To disarm, click Disarm (no shortcut).</dd>
           <dt><span class="kbd">Tab</span><span class="kbd">Shift Tab</span></dt><dd>Move between controls. The focused control has a ring.</dd>
           <dt><span class="kbd">Enter</span></dt><dd>Press the focused button, or flip the focused toggle.</dd>
           <dt><span class="kbd">Left</span><span class="kbd">Right</span></dt><dd>Adjust the focused slider.</dd>
@@ -390,10 +390,11 @@
         </div>
       </div>
       <div class="arming">
-        <button id="btnArm" class="btn-arm" type="button">Arm</button>
-        <button id="btnLaserOn" class="btn-on" type="button" disabled>Laser on</button>
+        <button id="btnArm" class="btn-arm" type="button" title="Step 1: arm. Output stays dark until Laser on.">Arm</button>
+        <button id="btnLaserOn" class="btn-on" type="button" disabled title="Step 2: emit. Also relights after a Blackout.">Laser on</button>
+        <button id="btnDisarm" class="btn-disarm" type="button" disabled title="Laser off AND disarm. To relight: Arm, then Laser on.">Disarm<small>needs Arm again</small></button>
       </div>
-      <button id="btnBlackout" class="btn-blackout" type="button" aria-keyshortcuts="Space Escape">Blackout<small><kbd>Space</kbd><kbd>Esc</kbd></small></button>
+      <button id="btnBlackout" class="btn-blackout" type="button" aria-keyshortcuts="Space Escape" title="Laser off at once. Stays armed: Laser on relights. Does not disarm.">Blackout<small><span>Laser off · stays armed</span><kbd>Space</kbd><kbd>Esc</kbd></small></button>
     </div>
   </aside>
 </div>
@@ -759,8 +760,11 @@ document.getElementById('btnArm').onclick = async () => {
   state = await post('/api/arm_step'); render();
 };
 document.getElementById('btnLaserOn').onclick = async () => { state = await post('/api/laser_on'); render(); };
+// T235: Blackout cuts the light and stays ARMED (Laser on relights).
+// Disarm is the separate full stop (Arm, then Laser on, to relight).
 async function blackout() { state = await post('/api/blackout'); render(); }
 document.getElementById('btnBlackout').onclick = blackout;
+document.getElementById('btnDisarm').onclick = async () => { state = await post('/api/disarm'); render(); };
 // Blackout keys. Registered in the capture phase on window so no focused
 // element (textarea, select, slider, button) can swallow them first.
 // Esc ALWAYS blacks out, from every focus. Space blacks out everywhere except
@@ -811,7 +815,7 @@ window.addEventListener('keydown', e => {
 async function setOpMode(m) {
   if (!state || state.op_mode === m) return;
   const name = m === 'burn' ? 'Laser Forge' : 'Laser Live';
-  if (state.output_state === 'laser_on' && !confirm(`Switch to ${name}? The laser is ON: switching blacks out and disarms it.`)) return;
+  if (state.output_state === 'laser_on' && !confirm(`Switch to ${name}? The laser is ON: switching turns it off and DISARMS it.`)) return;
   state = await post('/api/mode', { op_mode: m }); render();
 }
 let rackTab = 'cues';
@@ -1035,7 +1039,7 @@ function renderDacs(s) {
       b.disabled = !disarmed;
       b.title = disarmed
         ? 'Clear the fault flag. The DAC stays DISARMED until ARM, then LASER ON.'
-        : 'BLACKOUT first: Clear Fault works only while DISARMED.';
+        : 'DISARM first: Clear Fault works only while DISARMED.';
       b.onclick = () => clearDacFault(d.id);
       li.append(b);
     }
@@ -1516,6 +1520,7 @@ function render() {
   sp.textContent = s.output_state === 'laser_on' ? 'Laser on' : s.output_state === 'armed' ? 'Armed' : 'Disarmed';
   sp.className = 'pill ' + (s.output_state === 'laser_on' ? 'pill-on' : s.output_state === 'armed' ? 'pill-armed' : 'pill-disarmed');
   document.getElementById('btnLaserOn').disabled = s.output_state !== 'armed';
+  document.getElementById('btnDisarm').disabled = s.output_state === 'disarmed';
   document.getElementById('wdStat').textContent = s.watchdog_ok ? 'OK'
     : `Late ${((Number(s.heartbeat_age_ms) || 0) / 1000).toFixed(1)} s`;
   const oscEl = document.getElementById('oscStat');

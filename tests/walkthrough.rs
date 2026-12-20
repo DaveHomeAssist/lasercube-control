@@ -388,8 +388,8 @@ fn window_blackout_stops_the_run() {
     }
     let (seq, _) = wait_prompt(win, 3);
     let port = window_engine_port(win, &ev);
-    // What the page's NO / BLACKOUT does: engine blackout first (no headers needed), then tell the runner.
-    let (code, body) = http(port, "POST", "/api/blackout", None, "{}").unwrap();
+    // What the page's NO / BLACKOUT does: engine DISARM (T235) first (no headers needed), then tell the runner.
+    let (code, body) = http(port, "POST", "/api/disarm", None, "{}").unwrap();
     assert_eq!(code, 200);
     assert!(body.contains(r#""output_state":"disarmed""#));
     let (code, _) = http(win, "POST", "/answer", Some(win), &format!(r#"{{"seq":{seq},"yes":false}}"#)).unwrap();
@@ -589,7 +589,7 @@ fn live_session_v1_dry_run_passes_in_simulator() {
     assert!(tl.contains("config brightness_cap=1.0 -> verified"), "{tl}");
     assert!(tl.contains("config brightness_cap=0.1 -> verified"), "{tl}");
     assert!(tl.contains("OSC /lasercube/dimmer"), "{tl}");
-    assert!(tl.contains("ok: OSC blackout disarmed"), "{tl}");
+    assert!(tl.contains("ok: OSC disarm disarmed"), "{tl}");
     assert!(tl.contains("ok: watchdog disarmed after"), "{tl}");
     assert_eq!(tl.matches("RELATCH ").count(), 6, "{tl}");
     // T54: nothing disarms or re-arms the cube between the lit stages (sample blanking only).

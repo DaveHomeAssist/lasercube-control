@@ -7,7 +7,8 @@ Every address here is listed in [`addresses.json`](addresses.json). The test `os
 - **OSC can never ARM or turn LASER ON.** No such address exists. Arming is the operator console's two steps only (1. ARM, 2. LASER ON), after the hardware order: keys ON, E-stop OUT, wait for the white light to flash twice, then GREEN once.
 - **Cues only pick the pattern.** Firing a cue while DISARMED changes what will draw, not whether light comes out.
 - **`/lasercube/mode` always disarms** before it switches Show and Burn.
-- **`/lasercube/blackout` always works**, from any state, and disarms.
+- **`/lasercube/blackout` always works**, from any state: the laser goes dark and the console stays ARMED, so LASER ON in the console relights it.
+- **`/lasercube/disarm` always works**, from any state: blackout plus DISARM, so the console needs ARM, then LASER ON.
 - **Status feedback is read-only.** Everything under `/lasercube/status/` is ignored as a command, so a feedback loop can't fire anything.
 - The engine listens on UDP port `9000` by default (`--osc-port`). Feedback is off unless you start the engine with `--osc-feedback HOST:PORT`.
 
@@ -15,7 +16,8 @@ Every address here is listed in [`addresses.json`](addresses.json). The test `os
 
 | Address | Argument | Effect |
 | --- | --- | --- |
-| `/lasercube/blackout` | none | Instant blackout and DISARM |
+| `/lasercube/blackout` | none | Instant blackout: laser off, stays ARMED |
+| `/lasercube/disarm` | none | Blackout and DISARM |
 | `/lasercube/cue/1` … `/lasercube/cue/11` | none | Select cue pad 1 to 11 (10 = Clip Player, 11 = ILDA Test) |
 | `/lasercube/dimmer` | float `0.0`–`1.0`, or int `0`–`100` | Master dimmer |
 | `/lasercube/mode` | string `show` or `burn` | Switch mode (disarms first) |
@@ -51,7 +53,7 @@ This page is a build sheet, not an importable `.companionconfig`: Companion's ex
 
 1. In **Workspace Settings → Network**, add a patch: destination `127.0.0.1`, port `9000`, type OSC.
 2. Add a **Network cue** for each command, set to that patch, with the OSC message typed in exactly, for example `/lasercube/cue/4`, `/lasercube/dimmer 0.25`, `/lasercube/mode "show"`, `/lasercube/blackout`.
-3. Put a `/lasercube/blackout` Network cue on a hotkey (for example Esc) in every workspace that drives the laser, and make it the last cue of the show.
+3. Put a `/lasercube/blackout` Network cue on a hotkey (for example Esc) in every workspace that drives the laser, and make `/lasercube/disarm` the last cue of the show.
 
 ## Millumin
 
@@ -66,4 +68,4 @@ cargo run -- serve --port 8799 --osc-port 9799
 python3 tools/osc-templates/osc_fire_check.py --port 8799 --osc-port 9799
 ```
 
-The script refuses the show ports and any engine with USB output enabled. It arms the simulator through the console API (OSC can't), then fires every command in `addresses.json` and checks each one through `/api/state`: blackout disarms, each cue becomes active, the dimmer reads back, mode switches and stays disarmed, and the engine is never left armed by OSC.
+The script refuses the show ports and any engine with USB output enabled. It arms the simulator through the console API (OSC can't), then fires every command in `addresses.json` and checks each one through `/api/state`: blackout leaves it ARMED and dark, disarm disarms, each cue becomes active, the dimmer reads back, mode switches and stays disarmed, and the engine is never left armed by OSC.

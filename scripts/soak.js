@@ -104,7 +104,7 @@ const SVG = Buffer.from('<svg viewBox="0 0 100 100"><path d="M 10 10 L 90 10 L 9
       await sleep(1000);
     }
     const st = await call('GET', '/api/state');
-    await call('POST', '/api/blackout');
+    await call('POST', '/api/disarm');
     await sleep(300);
     cycles++;
 

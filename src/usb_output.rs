@@ -1315,6 +1315,15 @@ impl UsbOutputManager {
 
     pub fn disarm(&mut self) {
         self.safety.disarm();
+        self.output_off();
+    }
+
+    /// The hardware half of `disarm` (T235): blank frame, then `SET_OUTPUT(0)`
+    /// with the `0x81` read-back, without touching the output state machine.
+    /// The operator BLACKOUT calls this after dropping LASER ON -> ARMED, so
+    /// the cube is hard off while the console stays ARMED. The caller must
+    /// already have left LASER ON (the filter blanks every state but LASER ON).
+    pub fn output_off(&mut self) {
         // The filter blanks from here on: clear the lit picture at once (T65).
         self.live.output_blanked();
         if let Some(active) = &self.session {
@@ -2846,6 +2855,59 @@ mod tests {
         assert!(!note.contains("Use Blank"), "stale T59 advice: {note}");
         assert!(note.contains("BLACKOUT stays the safety stop"), "{note}");
         state.usb.lock().unwrap().disconnect();
+    }
+
+    /// T235: the operator BLACKOUT is the same hard cut on the wire
+    /// (SET_OUTPUT(0), nothing lit after it) but leaves the console ARMED, and
+    /// LASER ON alone relights it. DISARM is the full stop.
+    #[test]
+    fn operator_blackout_cuts_the_cube_stays_armed_and_laser_on_relights() {
+        let state = AppState::new(true, 0);
+        let mock = connect_mock(&state);
+        live_on(&state);
+        assert!(tick_until(&state, WAIT, || lit_samples(&mock) > 0), "LASER ON never lit");
+        mock.lock().unwrap().ops.clear();
+
+        assert!(state.operator_blackout_by(crate::events::EventSource::Ui, None));
+        let cut_at = Instant::now();
+        assert_eq!(state.safety.output_state(), OutputState::Armed, "operator blackout must not disarm");
+        let sent = wait_until(WAIT, || mock.lock().unwrap().ops.contains(&MockOp::SetOutput(0)));
+        assert!(sent, "operator BLACKOUT never sent SET_OUTPUT(0)");
+        assert!(!mock.lock().unwrap().output_enabled);
+        // Nothing lit goes out after the cut (the chunk in flight at the cut
+        // may still be lit; every write that starts after it is dark).
+        run_feeder(&state, 10);
+        let lit_after = mock.lock().unwrap().writes.iter().filter(|w| w.at > cut_at && w.peak > 0).count();
+        assert!(lit_after <= 1, "operator blackout still wrote {lit_after} lit chunks");
+        let last = state.events.lock().unwrap().since(0).last().cloned().expect("logged");
+        assert!(last.message.contains("stays ARMED"), "{}", last.message);
+
+        // LASER ON alone relights: no ARM step, SET_OUTPUT(1) again.
+        mock.lock().unwrap().ops.clear();
+        mock.lock().unwrap().samples.clear();
+        laser_on_must_return(&state);
+        assert_eq!(state.safety.output_state(), OutputState::LaserOn);
+        assert!(tick_until(&state, WAIT, || lit_samples(&mock) > 0), "LASER ON after blackout never lit");
+        assert!(mock.lock().unwrap().output_enabled, "cube output not re-enabled: {:?}", mock.lock().unwrap().ops);
+
+        // DISARM is the full stop: SET_OUTPUT(0) and DISARMED; LASER ON is refused.
+        mock.lock().unwrap().ops.clear();
+        state.disarm_by(crate::events::EventSource::Ui, None);
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+        assert!(wait_until(WAIT, || mock.lock().unwrap().ops.contains(&MockOp::SetOutput(0))));
+        state.laser_on_by(crate::events::EventSource::Ui);
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed, "LASER ON must not skip ARM after DISARM");
+        state.usb.lock().unwrap().disconnect();
+    }
+
+    #[test]
+    fn operator_blackout_never_arms() {
+        let state = AppState::new(false, 0);
+        assert!(!state.operator_blackout_by(crate::events::EventSource::Ui, None));
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+        state.safety.set_output_state(OutputState::Armed);
+        assert!(!state.operator_blackout_by(crate::events::EventSource::Osc, None));
+        assert_eq!(state.safety.output_state(), OutputState::Armed);
     }
 
     #[test]

@@ -3,7 +3,7 @@
 Steps the `lasercube-control` server through a list of brightness caps via its HTTP API, holds each step while keeping the 1.5 s heartbeat watchdog alive (`POST /api/heartbeat` every `0.3 s`), samples `GET /api/live` every `0.5 s`, optionally checks a webcam via `../camwatch/camwatch.py --once`, and writes a CSV report.
 
 - **Python 3 stdlib only** (no third-party packages).
-- **Safety:** Always sends `POST /api/blackout` in a `finally` block and on `SIGINT` / `SIGTERM` or any error. Treat live hardware runs as Class 4 laser operation (OD4+ eyewear for 445/520/635 nm, hand on E-stop, matte wall).
+- **Safety:** Always sends `POST /api/disarm` in a `finally` block and on `SIGINT` / `SIGTERM` or any error. Treat live hardware runs as Class 4 laser operation (OD4+ eyewear for 445/520/635 nm, hand on E-stop, matte wall).
 - **Headers:** Every request includes `Host: 127.0.0.1:PORT`, `Origin: http://127.0.0.1:PORT`, and `Content-Type: application/json`.
 
 ## Arguments

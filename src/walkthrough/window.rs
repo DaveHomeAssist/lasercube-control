@@ -2,7 +2,7 @@
 //!
 //! The runner serves `window.html` on its own localhost port and the page polls
 //! `GET /view`. Answers come back on `POST /answer`. The page's NO / BLACKOUT
-//! (and Space / Esc) posts `/api/blackout` straight to the engine first, then
+//! (and Space / Esc) posts `/api/disarm` (the full stop, T235) straight to the engine first, then
 //! tells the runner, which blacks out again and ends the run. If the runner
 //! stops answering, the page shows RUNNER LOST and posts the engine blackout.
 //!

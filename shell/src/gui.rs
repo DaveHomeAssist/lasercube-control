@@ -5,7 +5,7 @@
 //! - The webview loads `http://127.0.0.1:{port}/` only after `/api/state`
 //!   reports a DISARMED simulator. Navigation away from that origin is refused.
 //! - Close / hide / Alt+F4 / Cmd+W hide the window and leave the engine up,
-//!   but only after a hard `POST /api/blackout` has confirmed DISARMED when the
+//!   but only after a hard `POST /api/disarm` has confirmed DISARMED when the
 //!   output was not already DISARMED.
 //! - Quit (tray, Cmd+Q) closes the supervisor's stdin and waits for it; it
 //!   never kills the supervisor and never restarts it.
@@ -73,9 +73,9 @@ fn icon(look: TrayLook) -> Option<Icon> {
     Icon::from_rgba(policy::tray_rgba(look), 32, 32).ok()
 }
 
-/// Hard blackout, then poll until DISARMED (or give up).
-fn blackout_and_confirm(port: u16) -> Result<(), String> {
-    let r = http::post_blackout(port, Duration::from_secs(2))
+/// Full stop (hard blackout + DISARM), then poll until DISARMED (or give up).
+fn disarm_and_confirm(port: u16) -> Result<(), String> {
+    let r = http::post_disarm(port, Duration::from_secs(2))
         .map_err(|e| format!("BLACKOUT request failed: {e}"))?;
     if r.status != 200 {
         return Err(format!("BLACKOUT refused (HTTP {})", r.status));
@@ -190,7 +190,7 @@ fn build_tray(ids: &mut Ids) -> Option<Tray> {
     let status = MenuItem::new(policy::tray_text(TrayLook::NoAnswer, false), false, None);
     let show = MenuItem::with_id("tray-show", "Show Laser Live", true, None);
     let hide = MenuItem::with_id("tray-hide", "Hide Window", true, None);
-    let blackout = MenuItem::with_id("tray-blackout", "BLACKOUT", true, None);
+    let blackout = MenuItem::with_id("tray-blackout", "DISARM (laser off)", true, None);
     let quit = MenuItem::with_id(
         "tray-quit",
         "Quit Laser Live (stops the engine)",
@@ -405,7 +405,7 @@ pub fn run(opts: Options) -> i32 {
                     *hiding = true;
                     let p = proxy.clone();
                     std::thread::spawn(move || {
-                        let _ = p.send_event(UserEvent::HideDone(blackout_and_confirm(port)));
+                        let _ = p.send_event(UserEvent::HideDone(disarm_and_confirm(port)));
                     });
                 }
             }
@@ -452,7 +452,7 @@ pub fn run(opts: Options) -> i32 {
                 {
                     last_min_blackout = Instant::now();
                     std::thread::spawn(move || {
-                        let _ = http::post_blackout(port, Duration::from_secs(2));
+                        let _ = http::post_disarm(port, Duration::from_secs(2));
                     });
                 }
                 last = state;
@@ -480,7 +480,7 @@ pub fn run(opts: Options) -> i32 {
                 } else if e.id == ids.blackout {
                     let p = proxy.clone();
                     std::thread::spawn(move || {
-                        let _ = p.send_event(UserEvent::BlackoutDone(blackout_and_confirm(port)));
+                        let _ = p.send_event(UserEvent::BlackoutDone(disarm_and_confirm(port)));
                     });
                 } else if ids.quit.contains(&e.id) {
                     begin_quit(&quitting, &window);

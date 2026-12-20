@@ -22,6 +22,16 @@ numbers (D1 to D6, P1, P2) to [docs/DECISIONS.md](docs/DECISIONS.md).
 On `main` after `v0.9.0-test.2`.
 
 ### Changed
+- **Blackout no longer disarms (T235, decision L30).** The console Blackout
+  button, `Space`, `Esc`, OSC `/lasercube/blackout`, MIDI Blackout and
+  `POST /api/blackout` turn the laser off with the same hard
+  `SET_OUTPUT(0)` cut but leave the console ARMED, so LASER ON alone
+  relights. A separate **Disarm** button (no shortcut), OSC
+  `/lasercube/disarm`, MIDI Disarm and `POST /api/disarm` are the full stop
+  (ARM, then LASER ON, to relight). Every fault path (watchdogs, USB drop,
+  `PAUSE.json` lock, supervisor loss, Ctrl+C, DMX) still disarms, and so do
+  a mode switch and a show load. The native shell, the walkthrough runner
+  and window, and the sweep, soak and update tools now post `/api/disarm`.
 - Console restyle from Dave's mockups, limited to controls the engine has
   ([mapping](docs/specs/console-mockup-mapping.md)). Layout: two columns
   down to tablet landscape, stacked on phones and in portrait, with readable

@@ -26,7 +26,7 @@ pub enum Answer {
 pub struct RunInfo {
     pub title: String,
     pub live: bool,
-    /// The engine's HTTP port (a window's BLACKOUT posts `/api/blackout` there directly);
+    /// The engine's HTTP port (a window's BLACKOUT posts `/api/disarm` there directly);
     /// 0 for a `--port 0` run until `Prompter::engine_port` passes the real one.
     pub engine_port: u16,
     /// Stage names in order with how many prompts each has.

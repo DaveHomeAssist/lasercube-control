@@ -752,8 +752,8 @@ body[data-blind="on"] .dock:has(#blindBar:not([hidden])) { height: auto; }
   background: var(--av-purple);
   color: var(--av-primary-ink);
 }
-.arming { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s2); height: var(--pad-h); }
-.shell .btn-arm, .shell .btn-on {
+.arming { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: var(--s2); height: var(--pad-h); }
+.shell .btn-arm, .shell .btn-on, .shell .btn-disarm {
   height: var(--pad-h);
   min-height: var(--pad-h);
   font-size: 15px;
@@ -762,7 +762,20 @@ body[data-blind="on"] .dock:has(#blindBar:not([hidden])) { height: auto; }
   border: 1px solid var(--av-line-strong);
   color: var(--av-text);
 }
-.shell .btn-arm:disabled, .shell .btn-on:disabled { opacity: 0.4; }
+.shell .btn-arm:disabled, .shell .btn-on:disabled, .shell .btn-disarm:disabled { opacity: 0.4; }
+/* T235: Disarm is the full stop, set apart from the red Blackout: dashed
+   outline, never filled, with its consequence spelled out under the label. */
+.shell .btn-disarm {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  border-style: dashed;
+  line-height: 1.1;
+}
+.shell .btn-disarm small { font-size: 11px; font-weight: 600; color: var(--av-text-2); }
+body:not([data-state="disarmed"]) .shell .btn-disarm:not(:disabled) { border-color: var(--av-text); }
 body[data-state="armed"] .shell .btn-arm,
 body[data-state="laser_on"] .shell .btn-arm {
   opacity: 1;
@@ -802,6 +815,7 @@ body[data-state="laser_on"] .shell .btn-on:disabled {
 }
 .shell .btn-blackout small {
   display: flex;
+  align-items: center;
   gap: 4px;
   font-size: 11px;
   font-weight: 650;

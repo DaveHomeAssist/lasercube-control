@@ -93,7 +93,7 @@ Nothing emits light until both the physical interlock and the software two-step 
 6. **Press GREEN once:** Press and release the **GREEN RESET** button once. Do not hold it or press it rapidly. If the cube is still dark after ~10 s, press GREEN once more.
 7. **Start server with `--allow-usb`:** Connect USB in the console. The engine always opens in **DISARMED** state, sends `SET_OUTPUT(0)`, and verifies `CMD_GET_OUTPUT (0x81) == 0` before proceeding (FW 3.7 boots at `output_enabled = 1`).
 8. **Software two-step:** Click **1. ARM**, then **2. LASER ON**. Start at 10% brightness on a moving pattern (such as Cue 1 Test Grid).
-9. **Stop:** Press **BLACKOUT** (`Space` or `Esc` in the console, or OSC `/lasercube/blackout`) for a hard `SET_OUTPUT(0)` stop. Use **Blank** (`POST /api/blank`) for a soft blank between cues/stages. Always press the red E-stop and turn keys OFF when finished.
+9. **Stop:** Press **BLACKOUT** (`Space` or `Esc` in the console, or OSC `/lasercube/blackout`) for a hard `SET_OUTPUT(0)` stop. The laser goes off and the console **stays ARMED**: **LASER ON** relights it. Press **DISARM** (button, OSC `/lasercube/disarm`) to also disarm; then the console needs **ARM**, then **LASER ON**. Use **Blank** (`POST /api/blank`) for a soft blank between cues/stages (also stays ARMED). Always press **DISARM**, then the red E-stop, and turn keys OFF when finished.
 
 ## 4. What Re-lights Without GREEN (Verified T6 Findings)
 
@@ -129,7 +129,8 @@ Every frame passes through the deterministic `SafetyFilter` before reaching USB 
 The engine listens for OSC over UDP on port `9000` by default (`--osc-port`). Read-only status feedback is off unless `--osc-feedback HOST:PORT` is passed.
 
 - **OSC can never ARM or turn LASER ON.** No such OSC address exists. Arming is only possible from the local operator console.
-- **`/lasercube/blackout` always works** from any state, disarms immediately, and is never rate-limited.
+- **`/lasercube/blackout` always works** from any state: laser off at once, the console stays ARMED (LASER ON in the console relights). Never rate-limited.
+- **`/lasercube/disarm` always works** from any state: laser off and DISARMED (ARM, then LASER ON, to relight). Never rate-limited.
 - **`/lasercube/mode` (`show` or `burn`) always disarms** before switching modes.
 - **`/lasercube/cue/<1..11>`** selects the active cue pad only; firing cues while DISARMED never emits light.
 - **`/lasercube/dimmer`** accepts a float (`0.0-1.0`) or int (`0-100`).
@@ -222,14 +223,14 @@ Pick the dialect yourself. The file is not sniffed.
 
 Field width and height are millimetres across the full scan field. `X 0, Y 0` is the lower left. `F` is millimetres per minute and becomes the burn speed, clamped to the same 0.02 to 2.0 units/s range as SVG burns. The vector speed slider does not rescale a G-code file.
 
-Framing and Start use the loaded file. Loading leaves the output disarmed. Blackout or a USB drop pauses a running G-code job and disarms; re-frame, then Start, to continue. Stop clears the run and leaves the file loaded. **Use SVG path** goes back to the SVG artwork.
+Framing and Start use the loaded file. Loading leaves the output disarmed. Blackout or a USB drop pauses a running G-code job (Blackout stays ARMED, a USB drop disarms); re-frame, then Start, to continue. Stop clears the run and leaves the file loaded. **Use SVG path** goes back to the SVG artwork.
 
 ## 11. Multi-DAC (`serve --multi-dac`, v2.0 groundwork)
 
 Off by default. With `--multi-dac` the engine drives the USB cube (with `--allow-usb`) plus two simulator DACs (`sim-1`, `sim-2`) through one router. One BLACKOUT trips every DAC at once, and a stalled or dropped DAC never stalls, dims or unblanks another (T147). The console shows a **DAC Outputs** panel with one row per DAC: `ARMED`, `DISARMED`, `OFFLINE` or `FAULTED`; hover a state for its last error.
 
 - **FAULTED:** the DAC's device-level hard cut failed during a blackout (T133), so the engine could not confirm its output was cut. A faulted DAC stays dark and refuses ARM, including the next LASER ON, while the other DACs re-arm normally. Find out why first (for the cube: keys, E-stop, USB) before clearing it.
-- **Clear fault (T157):** the **Clear fault** button next to a faulted DAC, or `POST /api/dac/<id>/clear_fault`. It works only while the output is **DISARMED**: press BLACKOUT first. It resets the fault flag and reason and logs `Fault cleared on DAC '<id>'` with its source. It never arms the DAC and never sends it light; the DAC stays DISARMED until the normal ARM, then LASER ON. A faulted Helios USB DAC is opened again on a successful clear: `STOP`, then the shutter closed, still DISARMED. If it is not plugged back in, the clear is refused and the fault stays.
+- **Clear fault (T157):** the **Clear fault** button next to a faulted DAC, or `POST /api/dac/<id>/clear_fault`. It works only while the output is **DISARMED**: press DISARM first. It resets the fault flag and reason and logs `Fault cleared on DAC '<id>'` with its source. It never arms the DAC and never sends it light; the DAC stays DISARMED until the normal ARM, then LASER ON. A faulted Helios USB DAC is opened again on a successful clear: `STOP`, then the shutter closed, still DISARMED. If it is not plugged back in, the clear is refused and the fault stays.
   - `200`: cleared (or the DAC was not faulted). `202`: queued behind a DAC busy in a write, or still opening a replugged Helios; its row updates when the clear lands.
   - `409 Conflict` (JSON `error`, `dac`): refused, fault kept. The output is ARMED or LASER ON, the DAC is armed or stuck, it faulted again after you asked, or a Helios DAC did not come back on USB.
   - `404 Not Found`: no DAC with that id, or `--multi-dac` is off.

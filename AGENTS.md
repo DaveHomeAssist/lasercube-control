@@ -46,7 +46,7 @@ Status: Gates 1 and 2 passed; first light with our software 2026-12-17 14:10 UTC
      - Diode selector: **Blue-only (445 nm, ~700 mW, sharpest kerf)** vs. **Full RGB (1.2 W max)**.
      - Hard job/dwell watchdog timer + instant cancel.
 4. **External Control (v1)**
-   - OSC UDP receiver (`:9000`: `/lasercube/cue/<n>`, `/lasercube/blackout`, `/lasercube/dimmer`, `/lasercube/mode`) for Stream Deck XL (Companion), Millumin, and QLab.
+   - OSC UDP receiver (`:9000`: `/lasercube/cue/<n>`, `/lasercube/blackout` (laser off, stays ARMED), `/lasercube/disarm`, `/lasercube/dimmer`, `/lasercube/mode`) for Stream Deck XL (Companion), Millumin, and QLab.
 5. **v1.5 and later (originally deferred from v1)**
    - Audio input, Art-Net/sACN DMX, MIDI and timecode are now on main behind flags (v1.5 simulator gate passed at `2f117a3`). Raster/hatch-fill engraving (T148) and extra v2.0 DACs (T126, T130, T137, T158) are queued in `TASKS.md`. Build them only from a `TASKS.md` row.
 

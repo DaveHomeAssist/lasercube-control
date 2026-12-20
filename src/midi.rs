@@ -2,7 +2,8 @@
 //!
 //! Safety invariants (T96 / T103):
 //! - Off by default behind `--midi-port <NAME>` (polls every 2 s for hotplug).
-//! - Learnable targets are strictly allow-listed: `Cue(n)`, `Blackout`, `Gain`, `TapTempo`.
+//! - Learnable targets are strictly allow-listed: `Cue(n)`, `Blackout`, `Disarm`, `Gain`, `TapTempo`.
+//!   `Blackout` cuts the light and stays ARMED; `Disarm` is the full stop (T235).
 //! - **Never arms, never turns LASER ON, never writes `SafetyConfig`.**
 //! - `Gain` is a down-only multiplier (`0.0..=1.0`) under the operator master dimmer,
 //!   with soft takeover so a fader left at the top cannot jump output level.
@@ -35,7 +36,10 @@ pub enum MidiMsgKind {
 #[serde(tag = "kind", content = "id", rename_all = "snake_case")]
 pub enum MidiTarget {
     Cue(usize),
+    /// Laser off, output stays ARMED (T235).
     Blackout,
+    /// Blackout and DISARM (T235).
+    Disarm,
     Gain,
     TapTempo,
 }
@@ -184,6 +188,7 @@ pub enum MidiLearnState {
 pub enum MidiAction {
     SelectCue(usize),
     Blackout(String),
+    Disarm(String),
     SetGain(f32),
     TempoBpm(f32),
 }
@@ -351,6 +356,10 @@ impl MidiEngine {
                 actions.push(MidiAction::SetGain(0.0));
                 actions.push(MidiAction::Blackout("MIDI blackout".to_string()));
             }
+            MidiTarget::Disarm => {
+                actions.push(MidiAction::SetGain(0.0));
+                actions.push(MidiAction::Disarm("MIDI disarm".to_string()));
+            }
             MidiTarget::Gain => {
                 self.current_gain = 1.0;
                 actions.push(MidiAction::SetGain(1.0));
@@ -399,7 +408,12 @@ pub fn apply_midi_actions(state: &AppState, actions: &[MidiAction]) {
             MidiAction::Blackout(reason) => {
                 state.safety.set_midi_gain(0.0);
                 state.inputs.lock().unwrap().midi_last_loss = Some(reason.clone());
-                state.blackout_by(EventSource::Midi, Some(reason));
+                state.operator_blackout_by(EventSource::Midi, Some(reason));
+            }
+            MidiAction::Disarm(reason) => {
+                state.safety.set_midi_gain(0.0);
+                state.inputs.lock().unwrap().midi_last_loss = Some(reason.clone());
+                state.disarm_by(EventSource::Midi, Some(reason));
             }
             MidiAction::SetGain(g) => state.safety.set_midi_gain(*g),
             MidiAction::TempoBpm(_) => {}
@@ -646,7 +660,7 @@ mod tests {
     }
 
     #[test]
-    fn midi_never_arms_and_blackout_always_disarms() {
+    fn midi_never_arms_blackout_stays_armed_and_disarm_disarms() {
         let state = AppState::new(false, 0);
         let cfg_before = state.safety.config();
         let mut eng = MidiEngine::new(vec![
@@ -675,11 +689,30 @@ mod tests {
         assert_eq!(state.inner.lock().unwrap().active_cue, 2);
         assert_eq!(state.safety.config(), cfg_before);
 
-        // Operator arms to LASER ON; MIDI blackout immediately disarms.
+        // Operator arms to LASER ON; MIDI blackout cuts the light, stays ARMED (T235).
         state.safety.set_output_state(OutputState::LaserOn);
         let bo_acts = eng.handle_bytes("Deck", &[0x90, 2, 127], 200.0);
         apply_midi_actions(&state, &bo_acts);
-        assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+        assert_eq!(state.safety.output_state(), OutputState::Armed);
+        assert!(!state.safety.is_laser_on());
         assert_eq!(state.safety.midi_gain(), 0.0);
+
+        // MIDI blackout never arms a DISARMED engine.
+        state.safety.set_output_state(OutputState::Disarmed);
+        apply_midi_actions(&state, &eng.handle_bytes("Deck", &[0x90, 2, 127], 300.0));
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+
+        // MIDI Disarm is the full stop.
+        let mut eng2 = MidiEngine::new(vec![MidiMapping {
+            port_name: "Deck".to_string(),
+            channel: 0,
+            kind: MidiMsgKind::Note,
+            number: 3,
+            target: MidiTarget::Disarm,
+            mode: MidiControlMode::Momentary,
+        }]);
+        state.safety.set_output_state(OutputState::LaserOn);
+        apply_midi_actions(&state, &eng2.handle_bytes("Deck", &[0x90, 3, 127], 400.0));
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed);
     }
 }

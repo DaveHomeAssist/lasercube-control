@@ -4,7 +4,7 @@ Step brightness through a list via the lasercube-control HTTP API and record
 live telemetry (peak R/G/B bytes, lit fraction, verdict, optional camwatch
 verdict) to CSV.
 
-Python 3 stdlib only. Always POSTs /api/blackout on exit, Ctrl-C, or error.
+Python 3 stdlib only. Always POSTs /api/disarm on exit, Ctrl-C, or error.
 """
 
 from __future__ import annotations
@@ -89,9 +89,9 @@ class ApiClient:
     def safe_blackout(self) -> None:
         """Best-effort blackout that never raises."""
         try:
-            self.post("/api/blackout", {})
+            self.post("/api/disarm", {})
         except Exception as exc:
-            print(f"[warn] POST /api/blackout failed: {exc}", file=sys.stderr)
+            print(f"[warn] POST /api/disarm failed: {exc}", file=sys.stderr)
 
 
 def resolve_endpoint(base: str | None, port: int | None) -> tuple[str, int]:
@@ -390,7 +390,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     finally:
         client.safe_blackout()
-        print("[done] POST /api/blackout sent")
+        print("[done] POST /api/disarm sent")
         if rows:
             out_path.parent.mkdir(parents=True, exist_ok=True)
             fieldnames = [

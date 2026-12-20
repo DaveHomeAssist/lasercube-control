@@ -544,18 +544,18 @@
     },
     {
       "do": "osc",
-      "address": "/lasercube/blackout"
+      "address": "/lasercube/disarm"
     },
     {
       "do": "expect",
-      "what": "OSC blackout disarmed",
+      "what": "OSC disarm disarmed",
       "state": {
         "output_state": "disarmed"
       }
     },
     {
       "do": "expect_cam",
-      "what": "dark after OSC blackout",
+      "what": "dark after OSC disarm",
       "light": false
     },
     {

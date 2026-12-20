@@ -164,7 +164,7 @@ async function goLive(page) {
       const maxAbs = Math.max(...lit.map(p => Math.max(Math.abs(p.x), Math.abs(p.y))));
       check('ILDA Test frame is lit, within budget and inside +/-0.45', lit.length > 150 && s.point_count <= 500 && maxAbs <= 0.4501,
         `points=${s.point_count} lit=${lit.length} max|xy|=${maxAbs.toFixed(3)}`);
-      await api(page, 'POST', '/api/blackout');
+      await api(page, 'POST', '/api/disarm');
       await api(page, 'POST', '/api/cue', { id: 1 });
     }
 
@@ -181,8 +181,8 @@ async function goLive(page) {
       await page.focus(sel);
       const t0 = Date.now();
       await page.keyboard.press('Escape');
-      const s1 = await waitFor(page, s => s.output_state === 'disarmed', 1000);
-      check(`Esc blacks out with ${label} focused`, s0.output_state === 'laser_on' && s1.output_state === 'disarmed',
+      const s1 = await waitFor(page, s => s.output_state === 'armed', 1000);
+      check(`Esc blacks out with ${label} focused`, s0.output_state === 'laser_on' && s1.output_state === 'armed',
         `${s0.output_state} -> ${s1.output_state} in ${Date.now() - t0} ms`);
     }
     {
@@ -195,8 +195,8 @@ async function goLive(page) {
       await page.fill('#burnSvg', '');
       await page.focus('#burnSpd');
       await page.keyboard.press('Space');
-      const s2 = await waitFor(page, s => s.output_state === 'disarmed', 1000);
-      check('Space blacks out with a slider focused', s2.output_state === 'disarmed');
+      const s2 = await waitFor(page, s => s.output_state === 'armed', 1000);
+      check('Space blacks out with a slider focused', s2.output_state === 'armed');
     }
     await api(page, 'POST', '/api/mode', { op_mode: 'show' });
 
@@ -228,7 +228,7 @@ async function goLive(page) {
       s = await waitFor(page, s => s.output_state === 'laser_on' && s.preview.some(p => p.lit), 2000);
       check('Clip frames reach the post-filter preview while LASER ON', s.preview.some(p => p.lit) && s.point_count > 50,
         `${s.preview.filter(p => p.lit).length} lit of ${s.point_count} state=${s.output_state}`);
-      await api(page, 'POST', '/api/blackout');
+      await api(page, 'POST', '/api/disarm');
 
       // ILDA: a 2-frame Format 5 file.
       const ild = [];
@@ -282,7 +282,7 @@ async function goLive(page) {
       });
       await p2.goto(BASE);
       await p2.waitForFunction(() => document.getElementById('statePill').textContent.length > 0);
-      await api(p2, 'POST', '/api/blackout');
+      await api(p2, 'POST', '/api/disarm');
       await sleep(300);
       await p2.click('#btnArm');
       await p2.waitForSelector('#estopDlg[open]', { timeout: 2000 }).catch(() => {});
@@ -297,7 +297,7 @@ async function goLive(page) {
       await p2.click('#estopOk');
       s = await waitFor(p2, s => s.output_state === 'armed', 1500);
       check('Done on the E-stop check ARMs', s.output_state === 'armed', s.output_state);
-      await api(p2, 'POST', '/api/blackout');
+      await api(p2, 'POST', '/api/disarm');
       camFresh = true;
       await sleep(300);
       await p2.click('#btnArm');
@@ -305,7 +305,7 @@ async function goLive(page) {
       const opened = await p2.evaluate(() => document.getElementById('estopDlg').open);
       s = await state(p2);
       check('Fresh camera: ARM skips the manual check', !opened && s.output_state === 'armed', `dialog=${opened} state=${s.output_state}`);
-      await api(p2, 'POST', '/api/blackout');
+      await api(p2, 'POST', '/api/disarm');
       await p2.waitForFunction(() => document.getElementById('live').classList.contains('latched'), null, { timeout: 2000 }).catch(() => {});
       const banner = await p2.evaluate(() => ({ cls: document.getElementById('live').classList.contains('latched'), text: document.getElementById('lvVerdict').textContent }));
       check('Latched cube shows the press-green banner', banner.cls && /press the green RESET button once/.test(banner.text), banner.text);
@@ -332,7 +332,7 @@ async function goLive(page) {
       const fresh = v => ({ verdict: v, detail: '', peak: v === 'DARK' ? 3 : 180, ts: new Date().toISOString(), age_s: 0.4, stale: false });
       const settle = () => sleep(700);
       const isRed = c => /rgb\(255, 31, 45\)|rgb\(196, 0, 15\)/.test(c);
-      await api(page, 'POST', '/api/blackout');
+      await api(page, 'POST', '/api/disarm');
       await settle();
       let u = await tile();
       check('CAM tile reads NO CAM without --camwatch-log', u.text === 'No cam' && u.visible, u.text);
@@ -363,7 +363,7 @@ async function goLive(page) {
         if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/cam-tile-${w}x${h}.png` });
       }
       await page.setViewportSize({ width: 1440, height: 900 });
-      await api(page, 'POST', '/api/blackout');
+      await api(page, 'POST', '/api/disarm');
       cam = null;
       await page.evaluate(() => { const d = document.getElementById('diagDrawer'); if (d && !d.hidden) document.getElementById('btnDiag').click(); });
       await page.unrouteAll({ behavior: 'ignoreErrors' });
@@ -371,7 +371,7 @@ async function goLive(page) {
 
     // ---- T25: keep-out mask editor and scale/offset controls ----
     {
-      await api(page, 'POST', '/api/blackout');
+      await api(page, 'POST', '/api/disarm');
       await page.evaluate(() => { document.getElementById('maskDetails').open = true; document.getElementById('geoDetails').open = true; });
       await page.click('#btnMaskAdd');
       let s = await waitFor(page, s => (s.safety.keep_out_masks || []).length === 1, 1500);
@@ -452,7 +452,7 @@ async function goLive(page) {
       s = await waitFor(page, s => s.safety.keystone === null, 1500);
       check('Reset Keystone clears to no warp', s.safety.keystone === null && (await page.textContent('#ksRead')).startsWith('off'));
       await page.uncheck('#ksEdit');
-      await api(page, 'POST', '/api/blackout');
+      await api(page, 'POST', '/api/disarm');
     }
 
     // ---- T20: colour balance presets ----
@@ -461,7 +461,7 @@ async function goLive(page) {
       await page.waitForFunction(() => document.querySelectorAll('#cbPreset option').length > 1, null, { timeout: 3000 });
       const opts = await page.$$eval('#cbPreset option', o => o.map(x => x.value));
       check('Colour presets load from /api/color_presets', opts.includes('default') && opts.includes('white_power'), opts.join(','));
-      await api(page, 'POST', '/api/blackout');
+      await api(page, 'POST', '/api/disarm');
       const dim0 = (await state(page)).safety.brightness_cap;
       await page.selectOption('#cbPreset', 'white_power');
       let s = await waitFor(page, s => Math.abs(s.safety.color_balance.g.max - 0.67) < 1e-3);
@@ -581,7 +581,7 @@ async function goLive(page) {
       });
       await patchJson(p3, '**/api/live', j => { Object.assign(j, { usb_allowed: true, usb_connected: false, paused }); });
       await p3.goto(BASE);
-      await api(p3, 'POST', '/api/blackout');
+      await api(p3, 'POST', '/api/disarm');
       await sleep(1200);
       const read = () => p3.evaluate(() => ({
         pps: document.getElementById('hudPps').textContent, fps: document.getElementById('hudFps').textContent,
@@ -622,7 +622,7 @@ async function goLive(page) {
     // ---- T69/T195: hardware lock banner keeps ARM disabled ----
     {
       const reason = 'Hardware locked by DAVE at 2026-12-18 09:00:00Z: maintenance window, nothing runs on the cube until it is cleared';
-      await api(page, 'POST', '/api/blackout');
+      await api(page, 'POST', '/api/disarm');
       await patchJson(page, '**/api/live', j => { j.paused = reason; return j; });
       await sleep(1200);
       const p1 = await page.evaluate(() => ({ cls: document.getElementById('live').classList.contains('paused'),
@@ -687,6 +687,63 @@ async function goLive(page) {
       await page.unroute('**/api/last_session');
     }
 
+    // ---- T235: Blackout stays ARMED, Disarm is its own button ----
+    {
+      await api(page, 'POST', '/api/disarm');
+      await waitFor(page, s => s.output_state === 'disarmed');
+      await sleep(300);
+      check('Disarm button is disabled while DISARMED', await page.isDisabled('#btnDisarm'));
+      const labels = await page.evaluate(() => ['btnBlackout', 'btnDisarm', 'btnLaserOn', 'btnArm']
+        .map(id => document.getElementById(id).textContent.replace(/\s+/g, ' ').trim()));
+      check('Blackout, Disarm, Laser on and Arm read differently, and say what they do',
+        new Set(labels.map(l => l.split(' ')[0].toLowerCase())).size === 4
+          && /stays armed/i.test(labels[0]) && /arm again/i.test(labels[1]), labels.join(' | '));
+      // Blackout from a DISARMED console never arms.
+      await page.click('#btnBlackout');
+      await sleep(200);
+      check('Blackout while DISARMED stays DISARMED', (await state(page)).output_state === 'disarmed');
+      // LASER ON -> Blackout: dark, ARMED, and Laser on relights with no Arm step.
+      await goLive(page);
+      await page.click('#btnBlackout');
+      let s = await waitFor(page, s => s.output_state === 'armed', 1000);
+      check('Blackout button: laser off, stays ARMED', s.output_state === 'armed' && !s.preview.some(p => p.lit), s.output_state);
+      await page.waitForFunction(() => !document.getElementById('btnLaserOn').disabled, null, { timeout: 2000 }).catch(() => {});
+      check('After Blackout, Laser on is enabled and Disarm is enabled',
+        !(await page.isDisabled('#btnLaserOn')) && !(await page.isDisabled('#btnDisarm')));
+      await page.click('#btnLaserOn');
+      s = await waitFor(page, s => s.output_state === 'laser_on', 1500);
+      check('Laser on relights after Blackout without Arm', s.output_state === 'laser_on', s.output_state);
+      // Disarm from LASER ON: full stop, Laser on disabled until Arm.
+      await page.click('#btnDisarm');
+      s = await waitFor(page, s => s.output_state === 'disarmed', 1000);
+      await page.waitForFunction(() => document.getElementById('btnLaserOn').disabled, null, { timeout: 2000 }).catch(() => {});
+      check('Disarm button: laser off and DISARMED, Laser on needs Arm again',
+        s.output_state === 'disarmed' && (await page.isDisabled('#btnLaserOn')), s.output_state);
+      const ev = await api(page, 'GET', '/api/events?since=0');
+      const msgs = (ev.events || ev || []).map(e => e.message || '').slice(-6).join(' | ');
+      check('The event log tells Blackout (stays ARMED) and Disarm apart',
+        /Blackout · laser off, stays ARMED/.test(msgs) && /Disarm · DISARMED/.test(msgs), msgs);
+      // Disarm from ARMED (dark) also disarms.
+      await api(page, 'POST', '/api/arm_step');
+      await page.click('#btnDisarm');
+      s = await waitFor(page, s => s.output_state === 'disarmed', 1000);
+      check('Disarm from ARMED disarms', s.output_state === 'disarmed');
+      for (const [w, h] of [[1440, 900], [375, 812], [2560, 720]]) {
+        await page.setViewportSize({ width: w, height: h });
+        await sleep(200);
+        const m = await page.evaluate(() => {
+          const r = id => document.getElementById(id).getBoundingClientRect();
+          const inV = q => q.width > 0 && q.top >= 0 && q.left >= 0 && q.bottom <= innerHeight && q.right <= innerWidth;
+          const d = r('btnDisarm'), b = r('btnBlackout'), o = r('btnLaserOn');
+          const overlap = (p, q) => !(p.right <= q.left || q.right <= p.left || p.bottom <= q.top || q.bottom <= p.top);
+          return { disarm: inV(d), blackout: inV(b), on: inV(o), apart: !overlap(d, b) && !overlap(d, o),
+            disarmH: Math.round(d.height), smallH: Math.round(b.height) };
+        });
+        check(`Disarm, Laser on and Blackout all on screen and apart at ${w}x${h}`, m.disarm && m.blackout && m.on && m.apart && m.disarmH >= 40, JSON.stringify(m));
+      }
+      await page.setViewportSize({ width: 1440, height: 900 });
+    }
+
     // ---- T48: keyboard shortcuts help ----
     {
       const shown = () => page.evaluate(() => getComputedStyle(document.getElementById('keysHelp')).display !== 'none');
@@ -699,9 +756,9 @@ async function goLive(page) {
       check('? opens the shortcuts list', await shown());
       const s0 = await goLive(page);
       await page.keyboard.press('Escape');
-      const s1 = await waitFor(page, s => s.output_state === 'disarmed', 1000);
+      const s1 = await waitFor(page, s => s.output_state === 'armed', 1000);
       check('Esc blacks out with the shortcuts list open, and closes it',
-        s0.output_state === 'laser_on' && s1.output_state === 'disarmed' && !(await shown()), `${s0.output_state} -> ${s1.output_state}`);
+        s0.output_state === 'laser_on' && s1.output_state === 'armed' && !(await shown()), `${s0.output_state} -> ${s1.output_state}`);
       await page.keyboard.press('Shift+Slash');
       for (const [w, h] of [[1440, 900], [375, 812], [2560, 720]]) {
         await page.setViewportSize({ width: w, height: h });
@@ -891,8 +948,8 @@ async function goLive(page) {
         if (how === 'click') await vp.click('#btnBlackout');
         else if (how === 'space') { await vp.locator('body').click({ position: { x: 8, y: 8 } }); await vp.keyboard.press('Space'); }
         else await vp.keyboard.press('Escape');
-        const s1 = await waitFor(vp, s => s.output_state === 'disarmed', 1500);
-        check(`Blackout via ${label}`, s0.output_state === 'laser_on' && s1.output_state === 'disarmed', `${s0.output_state} -> ${s1.output_state}`);
+        const s1 = await waitFor(vp, s => s.output_state === 'armed', 1500);
+        check(`Blackout via ${label} (laser off, stays ARMED)`, s0.output_state === 'laser_on' && s1.output_state === 'armed', `${s0.output_state} -> ${s1.output_state}`);
       };
       await blackoutFrom('click', 'click');
       await blackoutFrom('Space', 'space');

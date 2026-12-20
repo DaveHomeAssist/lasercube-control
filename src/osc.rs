@@ -2,7 +2,8 @@
 //!
 //! Supported addresses:
 //! - `/lasercube/cue/<n>`   -> fire cue pad `n` (1-indexed)
-//! - `/lasercube/blackout`  -> instant blackout & disarm
+//! - `/lasercube/blackout`  -> instant blackout: laser off, stays ARMED (LASER ON relights)
+//! - `/lasercube/disarm`    -> blackout and DISARM (ARM, then LASER ON, to relight)
 //! - `/lasercube/dimmer`    -> float `0.0..=1.0` master dimmer
 //! - `/lasercube/mode`      -> string `"show"` | `"burn"` (always auto-disarms on switch)
 //!
@@ -11,7 +12,10 @@
 #[derive(Clone, Debug, PartialEq)]
 pub enum OscCommand {
     Cue(usize),
+    /// Operator blackout: laser off, output stays ARMED (T235).
     Blackout,
+    /// Full stop: blackout and DISARM (T235).
+    Disarm,
     Dimmer(f32),
     Mode(String),
     /// Tap tempo (T107): timing only, never changes output.
@@ -26,6 +30,10 @@ pub fn decode_osc_packet(buf: &[u8]) -> Option<OscCommand> {
 
     if addr == "/lasercube/blackout" {
         return Some(OscCommand::Blackout);
+    }
+
+    if addr == "/lasercube/disarm" {
+        return Some(OscCommand::Disarm);
     }
 
     if let Some(rest) = addr.strip_prefix("/lasercube/cue/") {
@@ -59,7 +67,7 @@ pub fn decode_osc_packet(buf: &[u8]) -> Option<OscCommand> {
 
 /// Per-kind token buckets for incoming OSC (T44). A controller stuck in a loop,
 /// or a fader spamming at line rate, can't flood the engine. `/lasercube/blackout`
-/// is never limited.
+/// and `/lasercube/disarm` are never limited.
 #[derive(Debug)]
 pub struct OscLimiter {
     buckets: [Bucket; 4],
@@ -119,10 +127,10 @@ impl Default for OscLimiter {
 }
 
 impl OscLimiter {
-    /// True when `cmd` may run now. Blackout always passes.
+    /// True when `cmd` may run now. Blackout and Disarm always pass.
     pub fn allow(&mut self, cmd: &OscCommand, now_ms: u64) -> bool {
         let i = match cmd {
-            OscCommand::Blackout => return true,
+            OscCommand::Blackout | OscCommand::Disarm => return true,
             OscCommand::Cue(_) => 0,
             OscCommand::Dimmer(_) => 1,
             OscCommand::Mode(_) => 2,
@@ -205,6 +213,10 @@ mod tests {
         p2.extend(osc_str(","));
         assert_eq!(decode_osc_packet(&p2), Some(OscCommand::Blackout));
 
+        let mut pd = osc_str("/lasercube/disarm");
+        pd.extend(osc_str(","));
+        assert_eq!(decode_osc_packet(&pd), Some(OscCommand::Disarm));
+
         let mut p3 = osc_str("/lasercube/dimmer");
         p3.extend(osc_str(",f"));
         p3.extend_from_slice(&0.35f32.to_be_bytes());
@@ -277,6 +289,7 @@ mod tests {
             let got = decode_osc_packet(&pkt).unwrap_or_else(|| panic!("{addr} {ex} does not decode"));
             match got {
                 OscCommand::Blackout => assert_eq!(addr, "/lasercube/blackout"),
+                OscCommand::Disarm => assert_eq!(addr, "/lasercube/disarm"),
                 OscCommand::Cue(n) => assert_eq!(addr, format!("/lasercube/cue/{n}")),
                 OscCommand::Dimmer(d) => {
                     let want = ex.as_f64().map(|v| if ex.is_f64() { v } else { v / 100.0 }).unwrap() as f32;
@@ -328,6 +341,7 @@ mod tests {
         assert!(!lim.allow(&OscCommand::Mode("show".into()), 0));
         assert!(!lim.allow(&OscCommand::Dimmer(0.1), 0));
         assert!((0..10_000).all(|_| lim.allow(&OscCommand::Blackout, 0)));
+        assert!((0..10_000).all(|_| lim.allow(&OscCommand::Disarm, 0)));
         // Dimmer refills at 60/s: 100 ms later about 6 more pass.
         let passed = (0..100).filter(|_| lim.allow(&OscCommand::Dimmer(0.2), 100)).count();
         assert_eq!(passed, 6);
