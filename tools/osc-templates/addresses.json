@@ -19,7 +19,12 @@
     { "address": "/lasercube/dimmer", "args": "i 0..100", "example": 25, "effect": "Master dimmer as a percent integer" },
     { "address": "/lasercube/mode", "args": "s show|burn", "example": "show", "effect": "Switch mode; always disarms first" },
     { "address": "/lasercube/mode", "args": "s show|burn", "example": "burn", "effect": "Switch mode; always disarms first" },
-    { "address": "/lasercube/tap", "args": "", "effect": "Tap tempo (v1.5 groundwork): sets the BPM clock only, never changes output" }
+    { "address": "/lasercube/tap", "args": "", "effect": "Tap tempo (v1.5 groundwork): sets the BPM clock only, never changes output" },
+    { "address": "/lasercube/timeline/go", "args": "", "effect": "Show timeline: fire the next entry (or release a hold) and play on; never arms" },
+    { "address": "/lasercube/timeline/back", "args": "", "effect": "Show timeline: cut to the previous entry and pause" },
+    { "address": "/lasercube/timeline/play", "args": "", "effect": "Show timeline: play from the playhead (GO while holding)" },
+    { "address": "/lasercube/timeline/pause", "args": "", "effect": "Show timeline: freeze the playhead; the current look stays" },
+    { "address": "/lasercube/timeline/stop", "args": "", "effect": "Show timeline: rewind to 0; the current look stays (BLACKOUT is the only dark)" }
   ],
   "feedback": {
     "note": "Only sent when the engine runs with --osc-feedback HOST:PORT. Read-only: nothing under /lasercube/status/ is ever decoded as a command.",

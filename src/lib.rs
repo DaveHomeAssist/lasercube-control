@@ -30,5 +30,6 @@ pub mod supervisor;
 pub mod svg_path;
 pub mod tempo;
 pub mod timecode;
+pub mod timeline;
 pub mod usb_output;
 pub mod walkthrough;

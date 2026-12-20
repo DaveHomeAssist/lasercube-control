@@ -38,6 +38,8 @@ use std::time::{Duration, Instant};
 const INDEX_HTML: &str = include_str!("ui/index.html");
 const AV_THEME_CSS: &str = include_str!("ui/vendor/av-theme.css");
 const CONSOLE_CSS: &str = include_str!("ui/console.css");
+const TIMELINE_CSS: &str = include_str!("ui/timeline.css");
+const TIMELINE_JS: &str = include_str!("ui/timeline.js");
 const FONT_DM_SANS: &[u8] = include_bytes!("ui/vendor/fonts/dm-sans.woff2");
 const FONT_PLEX_REG: &[u8] = include_bytes!("ui/vendor/fonts/IBMPlexMono-Regular.woff2");
 const FONT_PLEX_MED: &[u8] = include_bytes!("ui/vendor/fonts/IBMPlexMono-Medium.woff2");
@@ -48,6 +50,8 @@ fn static_asset(path: &str) -> Option<(&'static str, &'static [u8])> {
     match path {
         "/av/css/av-theme.css" => Some(("text/css; charset=utf-8", AV_THEME_CSS.as_bytes())),
         "/av/css/console.css" => Some(("text/css; charset=utf-8", CONSOLE_CSS.as_bytes())),
+        "/av/css/timeline.css" => Some(("text/css; charset=utf-8", TIMELINE_CSS.as_bytes())),
+        "/av/js/timeline.js" => Some(("text/javascript; charset=utf-8", TIMELINE_JS.as_bytes())),
         "/av/fonts/dm-sans.woff2" => Some(("font/woff2", FONT_DM_SANS)),
         "/av/fonts/IBMPlexMono-Regular.woff2" => Some(("font/woff2", FONT_PLEX_REG)),
         "/av/fonts/IBMPlexMono-Medium.woff2" => Some(("font/woff2", FONT_PLEX_MED)),
@@ -132,6 +136,9 @@ pub struct AppState {
     pub multi_dac: Mutex<Option<crate::dac_router::DacRouter>>,
     /// T122 v2.0 timecode cue-stack engine (off by default unless `--timecode` is passed).
     pub timecode: Mutex<crate::timecode::TimecodeEngine>,
+    /// Show timeline: internal transport for the same cue list as `timecode`.
+    /// Lock order: never hold it while locking `timecode` or `inner`.
+    pub timeline: Mutex<crate::timeline::Timeline>,
     /// How long lit data has been flowing, for the E-stop latch check.
     pub lit_clock: LitClock,
     pub inner: Mutex<EngineInner>,
@@ -342,6 +349,7 @@ impl AppState {
             audio_cue_log: Mutex::new(AudioCueLogThrottle::default()),
             multi_dac: Mutex::new(None),
             timecode: Mutex::new(crate::timecode::TimecodeEngine::new(false, Vec::new())),
+            timeline: Mutex::new(crate::timeline::Timeline::default()),
             lit_clock: LitClock::default(),
             inner: Mutex::new(EngineInner {
                 op_mode: OperatorMode::Show,
@@ -546,6 +554,11 @@ impl AppState {
                 .lock()
                 .unwrap()
                 .set_cues(show.timecode_cues.clone());
+            // A new show rewinds the timeline (it never fires on load).
+            let cues = self.timecode.lock().unwrap().cues().to_vec();
+            let mut tl = self.timeline.lock().unwrap();
+            tl.stop();
+            tl.on_entries_changed(&cues, crate::live::now_ms());
         }
         self.log_config_change(source, before);
         let name = if show.name.is_empty() { "untitled".to_string() } else { show.name.clone() };
@@ -1098,6 +1111,193 @@ impl AppState {
             }
             Some(l) => self.log_event(source, "cue", format!("Cue {cue_id}: {l}")),
             None => self.log_event(source, "cue", format!("Cue {cue_id} ignored: no such pad")),
+        }
+    }
+
+    /// Why the timeline transport may not move the show right now, if so.
+    /// External timecode owns the cue list while `--timecode` is on, and the
+    /// timeline only plays in Show mode.
+    pub fn timeline_blocked(&self) -> Option<String> {
+        if self.timecode.lock().unwrap().enabled {
+            return Some("external timecode drives the cue stack (--timecode is on)".into());
+        }
+        if self.inner.lock().unwrap().op_mode != OperatorMode::Show {
+            return Some("the timeline plays in Show mode only".into());
+        }
+        None
+    }
+
+    fn timeline_cues(&self) -> Vec<crate::timecode::TimecodeCueEntry> {
+        self.timecode.lock().unwrap().cues().to_vec()
+    }
+
+    /// `/api/timeline` (full) or `/api/state.timeline` (without entries).
+    pub fn timeline_snapshot(&self, with_entries: bool) -> crate::timeline::TimelineSnapshot {
+        let blocked = self.timeline_blocked();
+        let external = self.timecode.lock().unwrap().enabled;
+        let cues = self.timeline_cues();
+        let mut snap = self.timeline.lock().unwrap().snapshot(&cues, crate::live::now_ms(), blocked, external);
+        if !with_entries {
+            snap.entries.clear();
+        }
+        snap
+    }
+
+    /// Run one operator transport command. Pause and Stop always work; the
+    /// rest are refused while `timeline_blocked()`. Never arms.
+    pub fn timeline_command(
+        &self,
+        source: EventSource,
+        cmd: crate::osc::TimelineOsc,
+    ) -> Result<(), String> {
+        use crate::osc::TimelineOsc as T;
+        let now = crate::live::now_ms();
+        if matches!(cmd, T::Play | T::Go | T::Back) {
+            if let Some(why) = self.timeline_blocked() {
+                let msg = format!("Timeline {cmd:?} refused: {why}");
+                self.log_event(source, "timeline", msg.clone());
+                return Err(msg);
+            }
+        }
+        let cues = self.timeline_cues();
+        let result = {
+            let mut tl = self.timeline.lock().unwrap();
+            match cmd {
+                T::Play => tl.play(&cues, now),
+                T::Go => tl.go(&cues, now),
+                T::Back => tl.back(&cues, now),
+                T::Pause => {
+                    tl.pause(now);
+                    Ok(Vec::new())
+                }
+                T::Stop => {
+                    tl.stop();
+                    Ok(Vec::new())
+                }
+            }
+        };
+        match result {
+            Ok(actions) => {
+                self.log_event(source, "timeline", format!("Timeline {cmd:?}"));
+                self.apply_timeline_actions(&cues, &actions);
+                Ok(())
+            }
+            Err(e) => {
+                self.log_event(source, "timeline", format!("Timeline: {e}"));
+                Err(e)
+            }
+        }
+    }
+
+    /// Move the playhead (cuts to the entry there). Refused while blocked.
+    pub fn timeline_seek(&self, source: EventSource, pos_ms: u64) -> Result<(), String> {
+        if let Some(why) = self.timeline_blocked() {
+            return Err(format!("Timeline seek refused: {why}"));
+        }
+        let cues = self.timeline_cues();
+        let actions = self.timeline.lock().unwrap().seek(&cues, pos_ms, crate::live::now_ms());
+        self.log_event(source, "timeline", format!("Timeline seek {}", fmt_tl_ms(pos_ms)));
+        self.apply_timeline_actions(&cues, &actions);
+        Ok(())
+    }
+
+    /// Loop and length (`length_ms: 0` = automatic). Settings only.
+    pub fn timeline_settings(&self, loop_enabled: Option<bool>, length_ms: Option<u64>) {
+        let mut tl = self.timeline.lock().unwrap();
+        if let Some(l) = loop_enabled {
+            tl.set_loop(l);
+        }
+        if let Some(len) = length_ms {
+            tl.set_length((len > 0).then_some(len), crate::live::now_ms());
+        }
+    }
+
+    /// Replace the timeline entries (the shared timecode cue list). Refused
+    /// while Blind is on, so an edit can't bypass Blind's staging.
+    pub fn set_timeline_entries(
+        &self,
+        source: EventSource,
+        entries: Vec<crate::timecode::TimecodeCueEntry>,
+    ) -> Result<(), String> {
+        if self.blind_on() {
+            return Err("leave Blind before editing the timeline".into());
+        }
+        let pad_ids: Vec<usize> = self.inner.lock().unwrap().cues.iter().map(|c| c.id).collect();
+        let entries = crate::timeline::validate_entries(entries, &pad_ids)?;
+        let n = entries.len();
+        self.timecode.lock().unwrap().set_cues(entries);
+        let cues = self.timeline_cues();
+        self.timeline.lock().unwrap().on_entries_changed(&cues, crate::live::now_ms());
+        self.log_event(source, "timeline", format!("Timeline entries set ({n})"));
+        Ok(())
+    }
+
+    /// Feeder tick: auto-pause on blackout, external clock or mode switch,
+    /// then advance the playhead and fire what it crosses.
+    pub fn tick_timeline(&self) {
+        let now = crate::live::now_ms();
+        let armed_or_on = self.safety.output_state() != OutputState::Disarmed;
+        // Cheap path every tick: the output edge detector, and nothing else
+        // unless the transport is running.
+        let (running, dropped) = {
+            let mut tl = self.timeline.lock().unwrap();
+            let a = tl.observe_output(armed_or_on, now);
+            (tl.is_running(), a)
+        };
+        if let Some(a) = dropped {
+            self.apply_timeline_actions(&[], &[a]);
+        }
+        if !running {
+            return;
+        }
+        let blocked = self.timeline_blocked();
+        let cues = self.timeline_cues();
+        let actions = {
+            let mut tl = self.timeline.lock().unwrap();
+            let mut out: Vec<crate::timeline::TimelineAction> = Vec::new();
+            if let Some(why) = &blocked {
+                out.extend(tl.auto_pause(now, why));
+            }
+            out.extend(tl.tick(&cues, now));
+            out
+        };
+        if !actions.is_empty() {
+            self.apply_timeline_actions(&cues, &actions);
+        }
+    }
+
+    /// Route timeline actions: cues go through `trigger_cue_with_fade`
+    /// (crossfade, effects, then SafetyFilter); the rest are logged.
+    fn apply_timeline_actions(
+        &self,
+        cues: &[crate::timecode::TimecodeCueEntry],
+        actions: &[crate::timeline::TimelineAction],
+    ) {
+        use crate::timeline::TimelineAction as A;
+        for a in actions {
+            match a {
+                A::FireCue { index, cue_id, fade_ms, reason, skipped } => {
+                    let e = &cues[*index];
+                    let label = if e.label.is_empty() { String::new() } else { format!(" \"{}\"", e.label) };
+                    let skip = if *skipped > 0 { format!(", skipped {skipped}") } else { String::new() };
+                    self.log_event(
+                        EventSource::Timeline,
+                        "timeline",
+                        format!("Timeline {reason:?} entry {}{label} at {}{skip}", index + 1, fmt_tl_ms(e.start_ms)),
+                    );
+                    self.trigger_cue_with_fade(EventSource::Timeline, *cue_id, *fade_ms);
+                }
+                A::Hold { index, cue_id } => self.log_event(
+                    EventSource::Timeline,
+                    "timeline",
+                    format!("Timeline holding at entry {} (cue {cue_id}): press GO", index + 1),
+                ),
+                A::Ended => self.log_event(EventSource::Timeline, "timeline", "Timeline reached the end"),
+                A::Looped => self.log_event(EventSource::Timeline, "timeline", "Timeline looped to 0"),
+                A::AutoPaused(why) => {
+                    self.log_event(EventSource::Timeline, "timeline", format!("Timeline paused: {why}"))
+                }
+            }
         }
     }
 
@@ -1824,6 +2024,9 @@ impl AppState {
             crate::timecode::apply_timecode_actions(self, &tc_loss_acts);
         }
 
+        // 4d. Show timeline transport (never arms; pauses itself on blackout).
+        self.tick_timeline();
+
         // 5. Output.
         let has_multi_dac = self.multi_dac.lock().unwrap().is_some();
         if has_multi_dac {
@@ -2281,6 +2484,33 @@ struct StateResponse {
     blind: Option<BlindSnapshot>,
     /// Blind preview: the staged look, never output (empty when Blind is off).
     blind_preview: Vec<PreviewPoint>,
+    /// Show timeline transport (entries only in `GET /api/timeline`).
+    timeline: crate::timeline::TimelineSnapshot,
+}
+
+/// `m:ss.t` for timeline log lines.
+fn fmt_tl_ms(ms: u64) -> String {
+    format!("{}:{:02}.{}", ms / 60_000, (ms / 1_000) % 60, (ms % 1_000) / 100)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TimelineRequest {
+    /// `play` | `pause` | `stop` | `go` | `back` | `seek` | `settings`.
+    action: String,
+    #[serde(default)]
+    position_ms: Option<u64>,
+    #[serde(default, rename = "loop")]
+    loop_enabled: Option<bool>,
+    /// `0` = automatic length.
+    #[serde(default)]
+    length_ms: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TimelineEntriesUpdate {
+    entries: Vec<crate::timecode::TimecodeCueEntry>,
 }
 
 #[derive(Serialize)]
@@ -2699,6 +2929,9 @@ pub fn run_server(
                                 OscCommand::Tap => {
                                     s.inner.lock().unwrap().tempo.tap(crate::live::now_ms());
                                 }
+                                OscCommand::Timeline(t) => {
+                                    let _ = s.timeline_command(EventSource::Osc, t);
+                                }
                                 OscCommand::Mode(m) => match m.as_str() {
                                     "burn" => s.set_operator_mode_by(EventSource::Osc, OperatorMode::Burn),
                                     _ => s.set_operator_mode_by(EventSource::Osc, OperatorMode::Show),
@@ -3023,6 +3256,50 @@ pub(crate) fn handle_connection(
                 state.set_operator_mode_by(EventSource::Ui, req.op_mode);
             }
             send_json(&mut stream, &build_state_response(state))
+        }
+        ("GET", "/api/timeline") => send_json(&mut stream, &state.timeline_snapshot(true)),
+        ("POST", "/api/timeline") => {
+            let result = serde_json::from_slice::<TimelineRequest>(&body)
+                .map_err(|e| format!("timeline: {e}"))
+                .and_then(|req| {
+                    use crate::osc::TimelineOsc as T;
+                    match req.action.as_str() {
+                        "play" => state.timeline_command(EventSource::Ui, T::Play),
+                        "pause" => state.timeline_command(EventSource::Ui, T::Pause),
+                        "stop" => state.timeline_command(EventSource::Ui, T::Stop),
+                        "go" => state.timeline_command(EventSource::Ui, T::Go),
+                        "back" => state.timeline_command(EventSource::Ui, T::Back),
+                        "seek" => match req.position_ms {
+                            Some(p) => state.timeline_seek(EventSource::Ui, p),
+                            None => Err("seek needs position_ms".into()),
+                        },
+                        "settings" => {
+                            state.timeline_settings(req.loop_enabled, req.length_ms);
+                            Ok(())
+                        }
+                        other => Err(format!("unknown timeline action '{other}'")),
+                    }
+                });
+            match result {
+                Ok(()) => send_json(&mut stream, &state.timeline_snapshot(true)),
+                Err(e) => {
+                    let msg = serde_json::to_vec(&serde_json::json!({ "error": e })).unwrap_or_default();
+                    send_response(&mut stream, "409 Conflict", "application/json", &msg)
+                }
+            }
+        }
+        ("POST", "/api/timeline/entries") => {
+            let result = serde_json::from_slice::<TimelineEntriesUpdate>(&body)
+                .map_err(|e| format!("timeline entries: {e}"))
+                .and_then(|req| state.set_timeline_entries(EventSource::Ui, req.entries));
+            match result {
+                Ok(()) => send_json(&mut stream, &state.timeline_snapshot(true)),
+                Err(e) => {
+                    state.log_event(EventSource::Ui, "timeline", format!("Timeline entries not set: {e}"));
+                    let msg = serde_json::to_vec(&serde_json::json!({ "error": e })).unwrap_or_default();
+                    send_response(&mut stream, "400 Bad Request", "application/json", &msg)
+                }
+            }
         }
         ("POST", "/api/cue") => {
             if let Ok(req) = serde_json::from_slice::<CueTrigger>(&body) {
@@ -3691,10 +3968,13 @@ fn build_state_response(state: &AppState) -> StateResponse {
     let usb = state.usb.lock().unwrap().status();
     let osc_feedback = state.osc_feedback.lock().unwrap().clone();
     let events_rev = state.events.lock().unwrap().rev();
+    // Before `inner` is held: the snapshot locks `inner` itself.
+    let timeline = state.timeline_snapshot(false);
     let inner = state.inner.lock().unwrap();
     let out_state = state.safety.output_state();
 
     StateResponse {
+        timeline,
         blind: inner.blind.as_ref().map(|b| b.snapshot()),
         blind_preview,
         mode: if state.allow_usb && usb.connected {

@@ -34,6 +34,8 @@ pub enum EventSource {
     Audio,
     /// Timecode cue stack (MTC or OSC timecode).
     Timecode,
+    /// The internal show timeline transport (Play / GO / BACK, holds).
+    Timeline,
     /// The engine itself (startup, USB, shutdown).
     Engine,
     /// A safety watchdog (UI heartbeat or burn job).

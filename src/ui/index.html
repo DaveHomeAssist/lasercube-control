@@ -8,6 +8,7 @@
 <link rel="icon" href="data:," />
 <link rel="stylesheet" href="/av/css/av-theme.css" />
 <link rel="stylesheet" href="/av/css/console.css" />
+<link rel="stylesheet" href="/av/css/timeline.css" />
 </head>
 <body data-state="disarmed" data-op="live" data-blind="off">
 <div class="shell">
@@ -167,6 +168,7 @@
     <div class="tabs" role="tablist" aria-label="Rack">
       <button id="tabShow" class="tab active" type="button">Cues</button>
       <button id="tabClips" class="tab" type="button">Clips</button>
+      <button id="tabTimeline" class="tab" type="button">Timeline</button>
       <button id="tabBurn" class="tab burn" type="button">Forge</button>
     </div>
     <div class="rack-pane">
@@ -195,6 +197,8 @@
         <label class="toggle"><input id="clipLoop" type="checkbox" checked disabled /> Loop <span class="hint">Sequences repeat until Stop</span></label>
         <div class="row"><span class="label">Clip</span><span class="burn-status" id="clipInfo">none loaded</span></div>
       </div>
+
+      <div id="panelTimeline" class="section" style="display:none"></div>
 
       <div id="panelBurn" class="section" style="display:none">
         <h2 class="pane-title">Forge</h2>
@@ -821,6 +825,7 @@ async function setOpMode(m) {
 let rackTab = 'cues';
 document.getElementById('tabShow').onclick = () => { rackTab = 'cues'; if (state && state.op_mode === 'burn') setOpMode('show'); else render(); };
 document.getElementById('tabClips').onclick = () => { rackTab = 'clips'; if (state && state.op_mode === 'burn') setOpMode('show'); else render(); };
+document.getElementById('tabTimeline').onclick = () => { rackTab = 'timeline'; if (state && state.op_mode === 'burn') setOpMode('show'); else render(); };
 document.getElementById('tabBurn').onclick = () => { rackTab = 'forge'; setOpMode('burn'); };
 document.getElementById('modeLive').onclick = () => { rackTab = 'cues'; if (state && state.op_mode === 'burn') setOpMode('show'); else render(); };
 document.getElementById('modeForge').onclick = () => { rackTab = 'forge'; setOpMode('burn'); };
@@ -1573,6 +1578,9 @@ function render() {
   document.getElementById('tabBurn').className = 'tab burn' + (rackTab === 'forge' ? ' active' : '');
   document.getElementById('panelShow').style.display = rackTab === 'cues' ? 'flex' : 'none';
   document.getElementById('panelClips').style.display = rackTab === 'clips' ? 'flex' : 'none';
+  document.getElementById('tabTimeline').className = 'tab' + (rackTab === 'timeline' ? ' active' : '');
+  document.getElementById('panelTimeline').style.display = rackTab === 'timeline' ? 'flex' : 'none';
+  if (window.LCTimeline) window.LCTimeline.render(s, rackTab === 'timeline');
   document.getElementById('panelBurn').style.display = rackTab === 'forge' ? 'flex' : 'none';
   document.getElementById('burnGate').checked = s.burn.gate_confirmed;
   document.getElementById('btnFramePrev').disabled = !s.burn.gate_confirmed;
@@ -1966,5 +1974,6 @@ loadLastSession();
 setInterval(() => { if (!document.hidden) loadLastSession(); }, 30000);
 
 </script>
+<script src="/av/js/timeline.js"></script>
 </body>
 </html>

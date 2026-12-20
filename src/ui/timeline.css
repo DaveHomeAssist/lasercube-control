@@ -1,0 +1,25 @@
+/* Show timeline panel (rack tab "Timeline"). Theme tokens only, so light and
+   dark both work. The page never scrolls: the entry table scrolls inside its
+   own box, and the rack pane already scrolls inside itself. */
+#panelTimeline { gap: var(--s2); }
+.tl-status { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; font-size: 13px; }
+.tl-state { font-weight: 650; color: var(--av-text); }
+.tl-state[data-state="playing"] { color: var(--av-success); }
+.tl-state[data-state="holding"] { color: var(--av-warning); }
+.tl-clock { margin-left: auto; font-size: 11px; color: var(--av-muted); border: 1px solid var(--av-line); border-radius: 999px; padding: 1px 8px; }
+.tl-strip { width: 100%; height: 76px; display: block; border: 1px solid var(--av-line); border-radius: var(--av-radius-control); cursor: col-resize; }
+.tl-transport { display: grid; grid-template-columns: 1fr 1fr 1fr 1.4fr; }
+.shell .section button.tl-go { font-weight: 750; letter-spacing: .04em; border-color: var(--mode); color: var(--av-text); background: color-mix(in srgb, var(--mode) 22%, transparent); }
+.tl-opts { display: flex; align-items: center; gap: var(--s2); }
+.tl-opts input[type="number"] { width: 90px; }
+.tl-inline { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--av-text-2); white-space: nowrap; }
+#tlNote[data-bad="1"] { color: var(--av-danger); }
+.tl-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 13px; font-weight: 650; color: var(--av-text); }
+.tl-table-wrap { max-height: 240px; overflow: auto; border: 1px solid var(--av-line); border-radius: var(--av-radius-control); }
+.tl-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.tl-table th { position: sticky; top: 0; background: var(--av-surface-2); color: var(--av-muted); font-weight: 600; text-align: left; padding: 4px; }
+.tl-table td { padding: 2px 4px; border-top: 1px solid var(--av-line); vertical-align: middle; }
+.tl-table input[type="number"] { width: 72px; min-height: 28px; font-size: 13px; }
+.tl-table input[type="text"], .tl-table select { min-height: 28px; font-size: 13px; }
+.tl-table select { max-width: 130px; }
+.shell .section button.tl-del { min-height: 28px; height: 28px; padding: 0 8px; font-size: 13px; }

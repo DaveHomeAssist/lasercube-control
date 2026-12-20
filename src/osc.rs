@@ -6,6 +6,8 @@
 //! - `/lasercube/disarm`    -> blackout and DISARM (ARM, then LASER ON, to relight)
 //! - `/lasercube/dimmer`    -> float `0.0..=1.0` master dimmer
 //! - `/lasercube/mode`      -> string `"show"` | `"burn"` (always auto-disarms on switch)
+//! - `/lasercube/timeline/<go|back|play|pause|stop>` -> show timeline transport
+//!   (never arms; refused while external timecode drives the cue stack)
 //!
 //! It also encodes outgoing messages for status feedback (see `osc_feedback.rs`).
 
@@ -20,6 +22,17 @@ pub enum OscCommand {
     Mode(String),
     /// Tap tempo (T107): timing only, never changes output.
     Tap,
+    /// Show timeline transport. Shares the cue bucket: GO is a cue press.
+    Timeline(TimelineOsc),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TimelineOsc {
+    Go,
+    Back,
+    Play,
+    Pause,
+    Stop,
 }
 
 /// Decode a single OSC 1.0 UDP message packet into a typed `OscCommand`.
@@ -51,6 +64,18 @@ pub fn decode_osc_packet(buf: &[u8]) -> Option<OscCommand> {
             let v = i32::from_be_bytes([buf[pos], buf[pos + 1], buf[pos + 2], buf[pos + 3]]);
             return Some(OscCommand::Dimmer((v as f32 / 100.0).clamp(0.0, 1.0)));
         }
+    }
+
+    if let Some(verb) = addr.strip_prefix("/lasercube/timeline/") {
+        let t = match verb {
+            "go" => TimelineOsc::Go,
+            "back" => TimelineOsc::Back,
+            "play" => TimelineOsc::Play,
+            "pause" => TimelineOsc::Pause,
+            "stop" => TimelineOsc::Stop,
+            _ => return None,
+        };
+        return Some(OscCommand::Timeline(t));
     }
 
     if addr == "/lasercube/tap" {
@@ -131,7 +156,7 @@ impl OscLimiter {
     pub fn allow(&mut self, cmd: &OscCommand, now_ms: u64) -> bool {
         let i = match cmd {
             OscCommand::Blackout | OscCommand::Disarm => return true,
-            OscCommand::Cue(_) => 0,
+            OscCommand::Cue(_) | OscCommand::Timeline(_) => 0,
             OscCommand::Dimmer(_) => 1,
             OscCommand::Mode(_) => 2,
             OscCommand::Tap => 3,
@@ -297,6 +322,7 @@ mod tests {
                 }
                 OscCommand::Mode(m) => assert_eq!(m, ex.as_str().unwrap()),
                 OscCommand::Tap => assert_eq!(addr, "/lasercube/tap"),
+                OscCommand::Timeline(_) => assert!(addr.starts_with("/lasercube/timeline/"), "{addr}"),
             }
         }
         for a in spec["feedback"]["addresses"].as_array().unwrap() {
@@ -306,6 +332,22 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn decodes_timeline_transport_and_rejects_unknown_verbs() {
+        for (verb, want) in [
+            ("go", TimelineOsc::Go),
+            ("back", TimelineOsc::Back),
+            ("play", TimelineOsc::Play),
+            ("pause", TimelineOsc::Pause),
+            ("stop", TimelineOsc::Stop),
+        ] {
+            let pkt = encode_osc_message(&format!("/lasercube/timeline/{verb}"), &[]);
+            assert_eq!(decode_osc_packet(&pkt), Some(OscCommand::Timeline(want)));
+        }
+        assert!(decode_osc_packet(&encode_osc_message("/lasercube/timeline/arm", &[])).is_none());
+        assert!(decode_osc_packet(&encode_osc_message("/lasercube/timeline/", &[])).is_none());
+    }
+
     #[test]
     fn limiter_caps_a_flood_and_refills() {
         let mut lim = OscLimiter::default();

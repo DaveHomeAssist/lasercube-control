@@ -45,11 +45,13 @@ fn mtc_30fps_stream_fires_cues_within_one_frame() {
             start_ms: 1_000, // 00:00:01:00
             cue_id: 2,
             crossfade_ms: 500,
+            ..Default::default()
         },
         TimecodeCueEntry {
             start_ms: 3_500, // 00:00:03:15
             cue_id: 5,
             crossfade_ms: 0,
+            ..Default::default()
         },
     ];
     let mut engine = TimecodeEngine::new(true, cues);
@@ -112,11 +114,13 @@ fn osc_timecode_fires_cues_and_never_arms() {
                 start_ms: 2_000,
                 cue_id: 3,
                 crossfade_ms: 200,
+                ..Default::default()
             },
             TimecodeCueEntry {
                 start_ms: 5_000,
                 cue_id: 7,
                 crossfade_ms: 0,
+                ..Default::default()
             },
         ],
     );
@@ -143,11 +147,13 @@ fn lost_timecode_holds_current_cue_and_logs_it() {
                 start_ms: 1_000,
                 cue_id: 4,
                 crossfade_ms: 0,
+                ..Default::default()
             },
             TimecodeCueEntry {
                 start_ms: 5_000,
                 cue_id: 6,
                 crossfade_ms: 0,
+                ..Default::default()
             },
         ],
     );
@@ -217,11 +223,13 @@ fn mtc_virtual_midir_port_fires_show_cues_and_loss_holds_cue() {
                 start_ms: 500, // 00:00:00:15
                 cue_id: 2,
                 crossfade_ms: 100,
+                ..Default::default()
             },
             TimecodeCueEntry {
                 start_ms: 1_000, // 00:00:01:00
                 cue_id: 5,
                 crossfade_ms: 0,
+                ..Default::default()
             },
         ],
     };

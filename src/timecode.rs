@@ -281,8 +281,10 @@ pub fn parse_osc_timecode(buf: &[u8], default_fps: TimecodeFps) -> Option<Timeco
     }
 }
 
-/// One entry in a timecode-synced cue stack.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+/// One entry in a timecode-synced cue stack. The same list is played by
+/// external timecode (MTC/OSC) or by the internal show timeline
+/// (`crate::timeline`), never both at once.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TimecodeCueEntry {
     /// Start position in milliseconds on the timecode timeline.
     pub start_ms: u64,
@@ -291,6 +293,14 @@ pub struct TimecodeCueEntry {
     /// Crossfade duration in milliseconds (`0` = instant cut).
     #[serde(default)]
     pub crossfade_ms: u32,
+    /// Show timeline: optional operator label (left out of the JSON when empty,
+    /// so show files without it stay byte-identical).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
+    /// Show timeline: park the internal playhead at this entry's start until
+    /// GO. External timecode ignores it (it chases the clock it is sent).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wait_for_go: bool,
 }
 
 /// Safe actions emitted by `TimecodeEngine`. Never includes ARM or LASER ON.
