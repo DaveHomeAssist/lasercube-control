@@ -13,6 +13,7 @@ pub mod events;
 pub mod gcode;
 pub mod helios;
 pub mod ilda;
+pub mod last_session;
 pub mod live;
 pub mod midi;
 pub mod modulation;

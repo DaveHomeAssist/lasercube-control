@@ -855,3 +855,14 @@ body[data-state="laser_on"] .shell .btn-on:disabled {
     transition: none !important;
   }
 }
+
+/* Last session (T73): newest walkthrough report.md. Pass reads green, problems amber; red stays BLACKOUT's. */
+.last-session { border: 1px solid var(--av-line); border-radius: var(--av-radius-control); padding: 6px 8px; background: var(--av-surface-2); }
+.last-head { display: flex; align-items: baseline; gap: var(--s2); }
+.last-res { font-size: 14px; font-weight: 650; color: var(--av-text); }
+.last-res.ok, .last-stages td.st.ok { color: var(--av-success); }
+.last-res.bad, .last-stages td.st.bad { color: var(--av-warning); }
+.last-meta { margin: 4px 0 6px; font-size: 12px; color: var(--av-muted); line-height: 1.4; overflow-wrap: anywhere; }
+.last-stages { width: 100%; border-collapse: collapse; font-size: 12px; }
+.last-stages td { padding: 3px 2px; border-top: 1px solid var(--av-line); color: var(--av-text); vertical-align: top; }
+.last-stages td.st { text-align: right; white-space: nowrap; font-weight: 650; }
