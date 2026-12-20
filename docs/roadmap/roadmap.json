@@ -1751,6 +1751,49 @@
     {
      "items": [
       {
+       "body_html": ". <a href=\"https://github.com/DaveHomeAssist/lasercube-control/blob/feat/video-to-laser-sim/docs/specs/video-to-laser-v2.md\">Phases 1 to 4</a> integrate import, six conversion modes, synchronized comparison, clip storage and export.",
+       "children": [],
+       "derived": null,
+       "evidence": [
+        {
+         "kind": "link",
+         "ref": "https://github.com/DaveHomeAssist/lasercube-control/blob/feat/video-to-laser-sim/docs/specs/video-to-laser-v2.md",
+         "url": "https://github.com/DaveHomeAssist/lasercube-control/blob/feat/video-to-laser-sim/docs/specs/video-to-laser-v2.md"
+        }
+       ],
+       "status": "🔵",
+       "status_key": "queued",
+       "status_kind": "open",
+       "status_label": "Planned or queued",
+       "title": "Converter V2",
+       "title_html": "Converter V2"
+      },
+      {
+       "body_html": ". <a href=\"https://github.com/DaveHomeAssist/lasercube-control/blob/feat/video-to-laser-sim/docs/specs/video-to-laser-v2.md\">Phase 5</a> adds batch jobs, four advanced modes, Lottie, keyframes, audio waveforms and extended clips.",
+       "children": [],
+       "derived": null,
+       "evidence": [
+        {
+         "kind": "link",
+         "ref": "https://github.com/DaveHomeAssist/lasercube-control/blob/feat/video-to-laser-sim/docs/specs/video-to-laser-v2.md",
+         "url": "https://github.com/DaveHomeAssist/lasercube-control/blob/feat/video-to-laser-sim/docs/specs/video-to-laser-v2.md"
+        }
+       ],
+       "status": "🟤",
+       "status_key": "deferred",
+       "status_kind": "open",
+       "status_label": "Deliberately deferred",
+       "title": "Converter V2.1",
+       "title_html": "Converter V2.1"
+      }
+     ],
+     "log": false,
+     "title": "Laser Live Converter",
+     "title_html": "Laser Live Converter"
+    },
+    {
+     "items": [
+      {
        "body_html": "webcam / MJPEG / WebRTC in the operator console to check alignment and blanking remotely (T127, T178).",
        "children": [],
        "derived": null,
@@ -1774,7 +1817,7 @@
    "progress": {
     "closed": 0,
     "landed": 6,
-    "total": 14
+    "total": 16
    },
    "status": "🚧",
    "status_key": "building",

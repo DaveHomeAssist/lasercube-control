@@ -178,6 +178,11 @@ goal: Scale from a single USB LaserCube to synchronized multi-projector theatric
   - [🔵] LTC input (T152)
   - [🔵] Live busking pages (T149)
 
+### Laser Live Converter
+
+- [🔵] **Converter V2**. [Phases 1 to 4](https://github.com/DaveHomeAssist/lasercube-control/blob/feat/video-to-laser-sim/docs/specs/video-to-laser-v2.md) integrate import, six conversion modes, synchronized comparison, clip storage and export.
+- [🟤] **Converter V2.1**. [Phase 5](https://github.com/DaveHomeAssist/lasercube-control/blob/feat/video-to-laser-sim/docs/specs/video-to-laser-v2.md) adds batch jobs, four advanced modes, Lottie, keyframes, audio waveforms and extended clips.
+
 ### Remote monitoring
 - [🔵] **Live camera tile** — webcam / MJPEG / WebRTC in the operator console to check alignment and blanking remotely (T127, T178).
 
