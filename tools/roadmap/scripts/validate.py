@@ -2,8 +2,9 @@
 """Validate ROADMAP.md against the roadmap-builder rules.
 
   python3 -I tools/roadmap/scripts/validate.py                 # repo roadmap
-  python3 -I tools/roadmap/scripts/validate.py --source F.md   # another file
-  --verify-refs  also check every cited commit exists (needs full git history)
+  python3 -I tools/roadmap/scripts/validate.py F.md            # another file (or --source F.md)
+  --verify-refs  also check every cited commit exists and that 'Last updated'
+                 is not older than the last commit to the file (needs full git history)
   --strict       warnings fail too
   --json         machine-readable result
 
@@ -23,6 +24,7 @@ _spec.loader.exec_module(core)
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("file", nargs="?", help="roadmap file (default: configured source)")
     ap.add_argument("--config")
     ap.add_argument("--source", help="validate this file instead of the configured source")
     ap.add_argument("--verify-refs", action="store_true")
@@ -30,13 +32,14 @@ def main(argv=None) -> int:
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     cfg = core.load_config(a.config)
-    path = pathlib.Path(a.source).resolve() if a.source else cfg.p("source")
+    src = a.file or a.source
+    path = pathlib.Path(src).resolve() if src else cfg.p("source")
     try:
         text = path.read_text(encoding="utf-8")
     except OSError as e:
         print(f"cannot read {path}: {e}", file=sys.stderr)
         return 2
-    model, issues = core.load(cfg, text, a.verify_refs)
+    model, issues = core.load(cfg, text, a.verify_refs, source=path)
     errors = [i for i in issues if i.level == "error"]
     warns = [i for i in issues if i.level == "warning"]
     ok = not errors and not (a.strict and warns)
