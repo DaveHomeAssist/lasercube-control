@@ -12,6 +12,7 @@ from tkinter import filedialog
 
 import engine as e
 
+COMPARISON_SHA = e.fingerprint(Path(__file__))
 BG = "#0c1017"
 PANEL = "#151c26"
 MUTED = "#a2b1c4"
@@ -29,6 +30,19 @@ class Clip:
     recipes: tuple
     frames: list
     digest: str
+    worker_sha256: str = ""
+    comparison_sha256: str = ""
+
+    def path_delta(self, index, panel):
+        # Frame one follows the last frame in loop playback.
+        return self.frames[index][panel]["kept"] - self.frames[index-1][panel]["kept"]
+
+    def next_change(self, index):
+        for offset in range(1, len(self.frames)+1):
+            candidate = (index+offset) % len(self.frames)
+            if any(self.path_delta(candidate, panel) for panel in (1, 2)):
+                return candidate
+        return None
 
     def timestamp(self, index):
         return self.start + round(index * 1_000_000 / self.rate)
@@ -43,6 +57,7 @@ def prepare(session, path, start, end, rate, settings, evolution=False):
                       rate, duration)
     modes = (("Colour Outline", 100), ("Stable Colour", 128)) if evolution else (("Silhouette", 128), ("Colour Outline", 100))
     recipes = tuple(dict(settings, look=name, threshold=value) for name, value in modes)
+    worker_sha = e.fingerprint(e.WORKER)
     left, right = (e.Converter(session, recipe) for recipe in recipes)
     decoder = e.decoder(session, path, recipes[0], start, rate, count)
     frames = []
@@ -70,17 +85,23 @@ def prepare(session, path, start, end, rate, settings, evolution=False):
     after = path.stat()
     if (before.st_dev, before.st_ino, before.st_mtime_ns) != (after.st_dev, after.st_ino, after.st_mtime_ns):
         raise ValueError("Source changed during comparison")
-    session.publish("ready", Clip(path, start, rate, recipes, frames, digest))
+    if e.fingerprint(e.WORKER) != worker_sha:
+        raise ValueError("Worker changed during comparison")
+    session.publish("ready", Clip(path, start, rate, recipes, frames, digest,
+                                  worker_sha, COMPARISON_SHA))
 
 
 def export(clip, file):
     writer = csv.writer(file)
-    writer.writerow(["sha256", "frame", "source_us", "fps", *e.DEFAULT, "points", *METRICS])
+    writer.writerow(["sha256", "frame", "source_us", "fps", *e.DEFAULT, "points", *METRICS,
+                     "path_delta", "loop_seam", "worker_sha256", "comparison_sha256"])
     for i, (_, *outputs) in enumerate(clip.frames):
-        for recipe, frame in zip(clip.recipes, outputs):
+        for panel, (recipe, frame) in enumerate(zip(clip.recipes, outputs), 1):
             writer.writerow([clip.digest, i+1, clip.timestamp(i), clip.rate,
                              *(recipe[key] for key in e.DEFAULT), len(frame["points"]),
-                             *(frame.get(key, "") for key in METRICS)])
+                             *(frame.get(key, "") for key in METRICS),
+                             clip.path_delta(i, panel), int(i == 0),
+                             clip.worker_sha256, clip.comparison_sha256])
 
 
 class Clock:
@@ -148,6 +169,8 @@ class Comparison:
         window.bind("<space>", self.toggle)
         window.bind("<Left>", lambda _: self.step(-1))
         window.bind("<Right>", lambda _: self.step(1))
+        window.bind("<Key-n>", self.next_change)
+        window.bind("<Key-N>", self.next_change)
         window.bind("<Home>", lambda _: self.seek(0))
         window.bind("<Key-d>", self.switch)
         window.bind("<Key-D>", self.switch)
@@ -186,6 +209,12 @@ class Comparison:
     def step(self, delta):
         if self.clip:
             self.seek(self.clock.index+delta)
+
+    def next_change(self, event=None):
+        if self.science and self.clip:
+            target = self.clip.next_change(self.clock.index)
+            self.status = "" if target is not None else "No retained path-count changes in either panel"
+            self.seek(self.clock.index if target is None else target)
 
     def switch(self, event=None):
         self.science = not self.science
@@ -300,7 +329,7 @@ class Comparison:
                 self.details(x,y+height+24,j,index)
         if self.science:
             self.button(w-304,17,112,"Export CSV",self.save)
-            self.label(26,h-96,self.status or "← / →   Step one frame      Home   First frame      Space   Play / pause",12,MUTED)
+            self.label(26,h-96,self.status or "← / →   Step one frame      Home   First frame      Space   Play / pause      N   Next path change",12,MUTED)
         self.button(26,h-59,91,"Pause" if self.clock.anchor is not None else "Play",self.toggle)
         self.label(136,h-44,f"{index+1:03} / {len(clip.frames):03}",13,WHITE,bold=True)
         left, right, cy = 237,w-210,h-44
@@ -318,13 +347,13 @@ class Comparison:
             lines = [f"{clip.path.name[:27]}   ·   {recipe['width']} px analysis",
                      f"Blur {recipe['blur']}    Tolerance {recipe['detail']}",
                      f"Stability {recipe['stability']}    ·    Frame {index+1}",
-                     f"Source SHA-256   {clip.digest[:12]}…"]
+                     f"Source {clip.digest[:8]}    Worker {clip.worker_sha256[:8]}"]
         else:
             frame = clip.frames[index][j]
             lines = [f"{len(frame['points'])} / 500 points    ·    {frame['kept']} paths",
                      f"Threshold {clip.recipes[j-1]['threshold']}    ·    Filtered {frame.get('filtered',0)}    ·    Specks {frame.get('specks',0)}",
                      f"Rank drops {frame.get('rank_drops',0)}    ·    Budget drops {frame.get('budget_drops',0)}",
-                     frame['warning'] or "No warning"]
+                     (frame['warning'] or "No warning") + f"    Δ paths {clip.path_delta(index,j):+d}"]
         for i, text in enumerate(lines):
             fill = GOLD if j and i == 3 and frame['warning'] else (WHITE if i == 0 else MUTED)
             self.label(x, y+i*23, text, 13, fill, bold=i==0)
