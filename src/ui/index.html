@@ -1597,11 +1597,14 @@ function render() {
   tick('hudPts', s.point_count, 0);
   // Cube mode with no cube: nothing is sent, so the header shows no rate.
   const dead = noCubeLink(s);
+  // Forge traces a path once per pass, so there is no repeating frame to rate.
+  const noFrame = dead || s.op_mode === 'burn';
   document.getElementById('outCell').classList.toggle('idle', dead);
-  document.getElementById('fpsCell').classList.toggle('idle', dead);
+  document.getElementById('fpsCell').classList.toggle('idle', noFrame);
   document.getElementById('outCell').title = dead ? 'No cube linked: nothing is being sent.' : `Scan rate ${s.pps} points per second`;
-  if (dead) { noTick('hudPps'); noTick('hudFps'); }
-  else { tick('hudPps', s.pps, 0); tick('hudFps', s.est_fps, 1); }
+  document.getElementById('fpsCell').title = s.op_mode === 'burn' && !dead ? 'Forge traces a path once per pass: no repeating frame.' : 'Frames per second, last 60 s';
+  if (dead) noTick('hudPps'); else tick('hudPps', s.pps, 0);
+  if (noFrame) noTick('hudFps'); else tick('hudFps', s.est_fps, 1);
   tick('hudClip', s.telemetry.zone_clipped_points, 0);
   tick('hudMask', s.telemetry.keep_out_blanked_points, 0);
   tick('hudDwell', s.telemetry.dwell_blanked_points, 0);

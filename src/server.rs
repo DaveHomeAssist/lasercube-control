@@ -760,7 +760,12 @@ impl AppState {
     pub fn set_operator_mode_by(&self, source: EventSource, mode: OperatorMode) {
         // Switching operator modes ALWAYS disarms first.
         let prior = self.safety.output_state();
-        self.blackout_quiet(Some(&format!("Switched to {:?} mode (auto-disarmed)", mode)));
+        // Operator-facing names: the console calls Show "Live" and Burn "Forge".
+        let name = match mode {
+            OperatorMode::Show => "Live",
+            OperatorMode::Burn => "Forge",
+        };
+        self.blackout_quiet(Some(&format!("Switched to {name} (auto-disarmed)")));
         {
             let mut inner = self.inner.lock().unwrap();
             inner.op_mode = mode;

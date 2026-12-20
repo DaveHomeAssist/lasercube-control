@@ -21,6 +21,17 @@ numbers (D1 to D6, P1, P2) to [docs/DECISIONS.md](docs/DECISIONS.md).
 
 On `main` after `v0.9.0-test.2`.
 
+### Changed
+- Console restyle from Dave's mockups, limited to controls the engine has
+  ([mapping](docs/specs/console-mockup-mapping.md)). Layout: two columns
+  down to tablet landscape, stacked on phones and in portrait, with readable
+  header chips, and a square beam preview that is never stretched or cropped.
+  Look: BLACKOUT uses one stop red in both themes, and the console now has
+  styled buttons, checkboxes, dropdowns and sliders, collapsible cards,
+  uppercase section labels and a smaller state pill. Fixes: Frame rate shows a
+  dash in Forge, there is no stage watermark over the Blind preview, the Blind
+  button label is legible, and mode-switch messages say Live and Forge.
+
 ### Added
 - Laser Forge imports a strict laser G-code subset (`.gcode`, `.nc`, `.gc`,
   GRBL 1.1 or Marlin inline dialect) as a burn job, compiled upstream of
