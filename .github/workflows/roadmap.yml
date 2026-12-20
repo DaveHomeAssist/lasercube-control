@@ -2,7 +2,7 @@ name: Roadmap
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'claude/**']
     paths:
       - 'ROADMAP.md'
       - 'docs/roadmap/**'

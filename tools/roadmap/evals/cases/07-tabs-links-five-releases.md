@@ -8,7 +8,7 @@ status: 🚧
 goal: Tabs and links.
 
 ### Work
-- **Tab-nested parent** — see [the spec](docs/specs/README.md)
+- **Tab-nested parent** — see [the spec](tools/roadmap/SKILL.md)
 	- [✅] Child one [pr](https://example.com/pr/2)
 	- [🔵] Child two
 		- [🔵] Grandchild
