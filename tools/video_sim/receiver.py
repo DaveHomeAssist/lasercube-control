@@ -70,6 +70,10 @@ def discover(lib):
         lib.NDIlib_find_destroy(finder)
 
 
+# Native 16-bit lookup for (channel, alpha) pairs.
+_ALPHA = bytes(a*v//255 for a in range(256) for v in range(256))
+
+
 def pixels(f, width):
     dimensions(f.w, f.h)
     fmt = f.fourcc.to_bytes(4, "little")
@@ -80,18 +84,25 @@ def pixels(f, width):
     if not 0.01 <= aspect <= 100:
         raise ValueError("Invalid aspect")
     height = width*9//16
-    w, h = min(width, round(height*aspect)), min(height, round(width/aspect))
+    w, h = max(1,min(width, round(height*aspect))), max(1,min(height, round(width/aspect)))
     x0, y0 = (width-w)//2, (height-h)//2
     result = bytearray(width*height*3)
-    xs = [4*(x*f.w//w) for x in range(w)]
+    step = 4*(f.w//w) if f.w % w == 0 else None
+    xs = range(0,4*f.w,step) if step else [4*(x*f.w//w) for x in range(w)]
+    pairs = bytearray(2*w)
     for y in range(h):
         row = c.string_at(f.data+(y*f.h//h)*f.stride, f.w*4)
         offset = ((y+y0)*width+x0)*3
+        def channel(k):
+            return row[k::step] if step else bytes(row[x+k] for x in xs)
+        alpha = channel(3) if fmt == b"BGRA" else None
+        if alpha:
+            pairs[1::2] = alpha
         for k in range(3):
-            if fmt == b"BGRX":
-                line = bytes(row[x+2-k] for x in xs)
-            else:
-                line = bytes(row[x+2-k]*row[x+3]//255 for x in xs)
+            line = channel(2-k)
+            if alpha:
+                pairs[::2] = line
+                line = bytes(map(_ALPHA.__getitem__, memoryview(pairs).cast("H")))
             result[offset+k:offset+w*3:3] = line
     return result
 

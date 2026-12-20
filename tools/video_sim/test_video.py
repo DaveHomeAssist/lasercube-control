@@ -1,4 +1,5 @@
 """Offline regression suite. All media and senders are synthetic."""
+import ast
 import ctypes
 import hashlib
 import io
@@ -222,15 +223,116 @@ class TestVideo(unittest.TestCase):
         self.assertEqual(len(payload),HEADER.size+320*180*3)
         self.assertEqual(payload[HEADER.size+480:HEADER.size+483],bytes((48,32,16)))
 
-    def test_stalled_clock(self):
+    def test_sender_clock_fallback_and_loss(self):
         t = [0.]
         stream = Stream(self.s,lambda:t[0])
-        stream.offer(0,(2,2),1,b"a")
-        t[0] = .20
-        stream.offer(.2,(2,2),1,b"a")
-        t[0] = .25
+        for i, pts in enumerate([2**63-1,2**63-1,100,100,1,2,None,3,4]):
+            t[0] = i*.04
+            stream.offer(t[0],(2,2),pts,b"a")
+            self.assertEqual(stream.take(),(t[0],b"a"))
+            stream.complete(t[0],b"a",{},1)
+        self.assertEqual((stream.received,stream.dropped,stream.fallbacks),(9,0,5))
+        t[0] += .251
         with self.assertRaises(PermissionError):
-            stream.take()
+            stream.poll()
+        self.assertIsNone(stream.output)
+
+    def test_source_area_and_reductions(self):
+        c = e.Converter(self.s,e.DEFAULT)
+        for side in (1,2,3):
+            body = bytearray(c.length)
+            for y in range(50,50+side):
+                start = (320*y+50)*3
+                body[start:start+3*side] = bytes([255])*3*side
+            frame = c.frame(body)
+            self.assertEqual(frame["specks"],int(side<3))
+            self.assertLess(len(frame["points"]),80)
+            if side<3:
+                self.assertFalse(any(p[-1] for p in frame["points"]))
+            self.assertEqual(frame["warning"],"")
+        grid = b"".join(bytes([255 if x%25<8 and y%25<8 else 0])*3
+                        for y in range(180) for x in range(320))
+        frame = c.frame(grid)
+        self.assertGreater(frame["filtered"],0)
+        self.assertGreater(frame["rank_drops"],0)
+        self.assertGreater(frame["budget_drops"],0)
+        self.assertEqual(frame["warning"],"reduced")
+        self.assertEqual(frame["input"],sum(frame[k] for k in
+                         ("filtered","rank_drops","budget_drops","kept")))
+        self.assertEqual(c.frame(pattern(second=True))["warning"],"")
+
+    def test_legacy_snapshot(self):
+        frame = dict(points=[],input=1,kept=0,warning="no path fits")
+        item = dict(version=1,recipe=e.DEFAULT,start=0,end=40000,rate=25,
+                    source="0"*64,frames=[frame])
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertEqual(e.load(e.save(Path(directory),item)),item)
+        frame["filtered"] = -1
+        with self.assertRaises(ValueError):
+            e.validate(item)
+
+    def test_anamorphic_and_decode_error(self):
+        with tempfile.TemporaryDirectory() as name:
+            path = Path(name)/"wide.mp4"
+            fixture(path,"color=white:size=160x160:duration=1",["-vf","setsar=2/1"])
+            p = e.decoder(self.s,path,e.DEFAULT,0,25,1)
+            rgb = p.stdout.read(320*180*3)
+            self.assertEqual(rgb[:960*8],bytes(960*8))
+            self.assertGreater(min(rgb[960*12:960*13]),240)
+            bad = Path(name)/"broken.mp4"
+            bad.write_bytes(b"not an mp4")
+            p = e.decoder(self.s,bad,e.DEFAULT,0,25,1)
+            self.assertFalse(p.stdout.read())
+            self.assertRegex(str(e.decode_error(p)),r"FFmpeg decode failed .*moov|Invalid data")
+
+    def test_local_bake_isolation(self):
+        for module in ("app","engine","receiver","live"):
+            tree = ast.parse(Path(__file__).with_name(module+".py").read_text())
+            for node in ast.walk(tree):
+                if isinstance(node,ast.ImportFrom):
+                    names = [node.module]
+                elif isinstance(node,ast.Import):
+                    names = [alias.name for alias in node.names]
+                else:
+                    continue
+                for name in names:
+                    root = name.split(".")[0]
+                    self.assertIn(root,sys.stdlib_module_names | {"engine","live","receiver"})
+                    self.assertNotIn(root,{"socket","http","urllib","socketserver"})
+        worker = (e.ROOT/"examples/video_sim.rs").read_text()
+        self.assertEqual(worker.count("lasercube_control"),1)
+        self.assertIn("use lasercube_control::{clip::svg_show_frame, svg_path::Polyline};",worker)
+        with tempfile.TemporaryDirectory() as name:
+            path = Path(name)/"offline.mp4"
+            fixture(path,"testsrc2=duration=1:size=160x90")
+            with patch("socket.socket",side_effect=AssertionError), \
+                 patch.object(subprocess,"Popen",wraps=subprocess.Popen) as spawn:
+                e.bake(self.s,path,e.DEFAULT,0,400000,10)
+                self.assertEqual([call.args[0][0] for call in spawn.call_args_list],
+                                 ["ffprobe",str(e.WORKER),"ffmpeg"])
+                self.assertEqual(self.s.events.get_nowait()[0],"progress")
+                self.assertEqual(self.s.events.get_nowait()[0],"progress")
+                self.assertEqual(self.s.events.get_nowait()[0],"ready")
+
+    def test_bounded_decoder_diagnostic(self):
+        p = self.s.spawn([sys.executable,"-c",
+            "import sys; sys.stderr.write('x'*100000+'invalid filter')"],diagnostics=True)
+        self.assertIn("invalid filter",str(e.decode_error(p)))
+        self.assertEqual(len(p.errors),4096)
+
+    def test_late_seek_matches_linear(self):
+        with tempfile.TemporaryDirectory() as name:
+            path = Path(name)/"late.mp4"
+            fixture(path,"testsrc2=duration=12:size=160x90:rate=10",["-g","20"])
+            n = 320*180*3
+            linear = e.decoder(self.s,path,e.DEFAULT,0,10,109)
+            for _ in range(107):
+                self.assertEqual(len(linear.stdout.read(n)),n)
+            expected = linear.stdout.read(2*n)
+            late = e.decoder(self.s,path,e.DEFAULT,10750000,10,2)
+            self.assertLess(late.args.index("-ss"),late.args.index("-i"))
+            self.assertNotIn("reset_sar",late.args[late.args.index("-vf")+1])
+            self.assertEqual(late.stdout.read(2*n),expected)
 
     def test_watchdog(self):
         conv = e.Converter(self.s,e.DEFAULT)
@@ -325,6 +427,14 @@ class TestVideo(unittest.TestCase):
         result = c.frame(pattern()*4)
         self.assertGreater(result["kept"],0)
         self.assertLessEqual(len(result["points"]),500)
+
+    def test_padded_noninteger_sampling(self):
+        buf = ctypes.create_string_buffer(b"".join(bytes((1,2,i,128)) for i in range(7))
+                                          + bytes(12))
+        f = Frame(w=7,h=1,stride=40,kind=1,data=ctypes.addressof(buf),
+                  fourcc=int.from_bytes(b"BGRA","little"))
+        row = pixels(f,320)[90*960:91*960]
+        self.assertEqual(row[::3],bytes((x*7//320)*128//255 for x in range(320)))
 
     def test_receiver_formats(self):
         buf = ctypes.create_string_buffer(b"\x00\x00\xff\x80"*4)

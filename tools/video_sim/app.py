@@ -59,7 +59,9 @@ class App:
         self.row()
         for key, options in (("look", ["Colour Outline","Outline","Silhouette"]),("width",[320,640])):
             var = self.controls[key] = tk.StringVar(value=str(e.DEFAULT[key]))
-            self.combo(var, options, 17 if key == "look" else 6)
+            box = self.combo(var, options, 17 if key == "look" else 6)
+            if key == "look":
+                box.bind("<<ComboboxSelected>>", self.look_changed)
         for key, title, lo, hi, step in (("threshold","Threshold",1,255,1),("blur","Blur",0,3,.25),
                                          ("detail","Tolerance",.25,8,.25),("stability","Stability",0,.5,.05)):
             var = self.controls[key] = tk.DoubleVar(value=e.DEFAULT[key])
@@ -107,7 +109,14 @@ class App:
                  font=("Helvetica", size), wraplength=950).pack(side="left", padx=5)
 
     def button(self, text, action):
-        ttk.Button(self.line, text=text, command=lambda: self.guard(action)).pack(side="left", padx=3)
+        button = ttk.Button(self.line, text=text, command=lambda: self.guard(action))
+        button.pack(side="left", padx=3)
+        button.bind("<space>", self.stop_key)
+        button.bind("<Return>", lambda _: button.invoke())
+
+    def stop_key(self, event):
+        self.stop()
+        return "break"
 
     def combo(self, var, values, width):
         box = ttk.Combobox(self.line, textvariable=var, values=values, width=width, state="readonly")
@@ -141,6 +150,9 @@ class App:
             self.scrub.configure(to=max(1, min(299, round(count)-1)))
         except ValueError:
             pass
+
+    def look_changed(self, event):
+        self.controls["threshold"].set(128 if self.controls["look"].get()=="Silhouette" else 100)
 
     def reset(self):
         for key, var in self.controls.items():
@@ -236,7 +248,11 @@ class App:
                 line = []
         if len(line) >= 4:
             self.vector.create_line(*line,fill=colour,width=1.5)
-        self.info.set(f"{len(frame['points'])} / 500 points     {frame['kept']} paths     {frame['warning']}")
+        counts = ""
+        if "filtered" in frame:
+            counts = (f"   filtered {frame['filtered']}   specks {frame['specks']}"
+                      f"   rank drops {frame['rank_drops']}   budget drops {frame['budget_drops']}")
+        self.info.set(f"{len(frame['points'])} / 500 points     {frame['kept']} paths{counts}     {frame['warning']}")
 
     def seek(self, value):
         if self.session or not self.item:

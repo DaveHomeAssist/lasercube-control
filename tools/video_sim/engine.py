@@ -57,11 +57,20 @@ class Session:
             self.timer.daemon = True
             self.timer.start()
 
-    def spawn(self, args, pipe=False):
+    def spawn(self, args, pipe=False, diagnostics=False):
         with self.lock:
             self.check()
             p = sp.Popen(args, stdin=sp.PIPE if pipe else sp.DEVNULL,
-                         stdout=sp.PIPE, stderr=sp.DEVNULL)
+                         stdout=sp.PIPE, stderr=sp.PIPE if diagnostics else sp.DEVNULL)
+            if diagnostics:
+                p.errors = bytearray()
+                def drain():
+                    with p.stderr:
+                        while block := p.stderr.read(4096):
+                            p.errors.extend(block)
+                            del p.errors[:-4096]
+                p.reader = threading.Thread(target=drain, daemon=True)
+                p.reader.start()
             self.children.add(p)
             return p
 
@@ -78,6 +87,8 @@ class Session:
         self.close()
         for p in self.children:
             p.wait(timeout=2)
+            if hasattr(p, "reader"):
+                p.reader.join(timeout=2)
             p.stdout.close()
             if p.stdin:
                 try:
@@ -155,14 +166,24 @@ def size(recipe):
 def decoder(s, path, recipe, start, rate, count):
     w, h = size(recipe)
     # Round incoming transition timestamps UP to the first affected sample.
-    # Offset timestamps before resampling so non-grid trims remain accurate.
-    filters = (f"settb=AVTB,setpts=PTS-STARTPTS-{start},fps={rate}:start_time=0:round=up,"
-               f"scale={w}:{h}:force_original_aspect_ratio=decrease:reset_sar=1,"
+    # Input seek rebases PTS relative to the trim. Preserve negative preroll
+    # so fps can choose the last frame at or before a non-grid start.
+    seek = ["-ss", f"{start//1000000}.{start%1000000:06}", "-noaccurate_seek"] if start else []
+    filters = (f"settb=AVTB,fps={rate}:start_time=0:round=up,"
+               f"scale=w='min({w},max(1,round({h}*dar)))':"
+               f"h='min({h},max(1,round({w}/dar)))',setsar=1,"
                f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,format=rgb24")
     return s.spawn(["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-threads", "2",
-                    "-max_pixels", "2073600", *INPUT, "-codec:v", "h264", "-i", str(path),
+                    "-max_pixels", "2073600", *INPUT, *seek, "-codec:v", "h264", "-i", str(path),
                     "-map", "0:v:0", "-an", "-sn", "-dn", "-filter_threads", "1",
-                    "-vf", filters, "-frames:v", str(count), "-f", "rawvideo", "pipe:1"])
+                    "-vf", filters, "-frames:v", str(count), "-f", "rawvideo", "pipe:1"], diagnostics=True)
+
+
+def decode_error(p):
+    p.wait(timeout=2)
+    p.reader.join(timeout=2)
+    detail = p.errors.decode(errors="replace").strip()
+    return ValueError("FFmpeg decode failed — "+(detail or "unexpected end of video"))
 
 
 class Converter:
@@ -223,6 +244,9 @@ def bake(s, path, recipe, start, end, rate, draft=False):
     frames = []
     for i in range(count):
         rgb = p.stdout.read(conv.length)
+        if len(rgb) != conv.length:
+            s.check()
+            raise decode_error(p)
         result = conv.frame(rgb)
         frames.append(result)
         if not draft:
@@ -230,7 +254,7 @@ def bake(s, path, recipe, start, end, rate, draft=False):
         if draft or i % 10 == 0 or i == count-1:
             s.publish("progress", i+1, count, rgb, result)
     if p.wait(timeout=2):
-        raise ValueError("Decode failed")
+        raise decode_error(p)
     if draft:
         s.publish("draft")
         return
@@ -261,6 +285,11 @@ def validate(item):
                 or type(frame["kept"]) is not int or not 0 <= frame["kept"] <= 32
                 or frame["warning"] not in ("", "complexity limit", "reduced", "no path fits")):
             raise ValueError("Invalid frame")
+        counts = ("specks","filtered","rank_drops","budget_drops")
+        if any(key in frame for key in counts):
+            if any(type(frame.get(key)) is not int or not 0 <= frame[key] <= 640*360
+                   for key in counts):
+                raise ValueError("Invalid diagnostics")
         for point in frame["points"]:
             if len(point) != 6 or not all(type(x) is int for x in point):
                 raise ValueError("Invalid point")

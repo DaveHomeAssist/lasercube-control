@@ -4,7 +4,7 @@ Convert a local movie to vector outlines or inspect a moving source. This compan
 
 ## Start from the repository root
 
-Requires an existing Rust toolchain and cached dependencies, Python 3.11+ with Tk, and FFmpeg and FFprobe on PATH for file work. The tested filter graph requires scale reset_sar support. No installer, web service, media upload or automatic runtime download.
+Requires an existing Rust toolchain and cached dependencies, Python 3.11+ with Tk, and FFmpeg and FFprobe on PATH for file work. The filter graph fits display aspect before setting square pixels with setsar. No installer, web service, media upload or automatic runtime download.
 
 ```sh
 cargo build --offline --locked --release --example video_sim -j 2
@@ -15,13 +15,15 @@ Use a normal desktop session. On Windows use the equivalent Python launcher. Win
 
 1. Choose MP4. Use trusted local 8-bit H.264 4:2:0 SDR footage, up to 512 MiB, 1920 × 1080 or portrait equivalent. Unknown transfer defaults to SDR. Other transfer tags outside the allowlist are rejected. The decoder reads only the first selected video stream. Audio is ignored.
 2. Enter the start and exclusive end in seconds, up to ten seconds apart. Start with Colour Outline on a dark background. Try Silhouette for a bright subject on black. Lower Threshold for weaker edges. Raise Blur to suppress speckles or Tolerance to simplify curves. Stability blends nearby matched points. Changing settings cancels work.
-3. Drag the timeline and choose Draft at cursor for a single stateless sample. Convert builds up to 300 frames in the background. Long seeks can hit the 60-second deadline because decoding starts at the beginning to preserve presentation timing.
-4. Review the source proxy and result with Play, the scrubber and Next warning. A warning may mean tiny edge fragments were discarded, even if the subject remains intact. Once ends blank. Hold retains the last frame. Ping-pong skips repeated endpoints. Play restarts after pause. Escape, Space or Stop clear this preview. A cancelled job leaves the last successful bake available.
+3. Drag the timeline and choose Draft at cursor for a single stateless sample. Convert builds up to 300 frames in the background. Trims seek with keyframe preroll. Full source hashing and long GOPs still count toward the 60-second deadline.
+4. Review the source proxy and result with Play, the scrubber and Next warning. New bakes warn on rank or point-budget reductions and complexity limits. Older previews also warned on discarded fragments. Once ends blank. Hold retains the last frame. Ping-pong skips repeated endpoints. Play restarts after pause. Escape, Space or Stop clear this preview. Use Return to activate a focused button. A cancelled job leaves the last successful bake available.
 5. Save preview writes the last successful bake to a content-addressed .preview file in ~/.laser-live-video-preview. Open preview works with the movie offline. Relink verifies identical source bytes before re-editing. The low-resolution source proxy lives in memory only. No ordinary show or media pad can load a preview here.
+
+The private v1 preview is frozen as an offline snapshot. The original required fields remain unchanged. Optional diagnostic counts carry no playback state. No shared index, media ID or assignment is created. When T198/T199/T201 are available, an explicit importer should validate each snapshot, deduplicate by digest, preserve resolved settings and frames, and leave originals intact. Require fingerprint verification before editing. T217 stays blocked until that integration is tested.
 
 ## Live preview
 
-Start live preview defaults to a generated moving square. No discovery occurs until requested. Select the look first. After signal loss, format change or timeout, choose a source and start again. The receiver uses one in-flight frame and one replaceable pending frame. Source age uses a monotonic clock. A repeated source timestamp does not refresh it. An identical picture with fresh timestamps can be a legitimate still.
+Start live preview defaults to a generated moving square. No discovery occurs until requested. Select the look first. After signal loss, format change or timeout, choose a source and start again. The receiver uses one in-flight frame and one replaceable pending frame. Source age uses a monotonic clock. The PTS fallback counter tracks undefined, repeated or reset sender timestamps. Fresh arrivals still count, including identical pictures.
 
 **Experimental [NDI®](https://ndi.video/) input. NDI® is a registered trademark of Vizrt NDI AB.** No runtime or tools are bundled. Discovery runs a child process and can use the network. This adapter has been tested with a local mock only.
 
@@ -39,6 +41,7 @@ Run the release build above first. Fixture generation needs the installed libx26
 ```sh
 python3 -B tools/video_sim/test_video.py
 python3 -B tools/video_sim/check_receiver.py
+python3 -B tools/video_sim/bench_pixels.py
 python3 -B tools/video_sim/fixtures.py target/video-fixtures
 ffmpeg -nostdin -n -v error -f lavfi -i testsrc2=duration=10:size=320x180:rate=25 -threads 2 -pix_fmt yuv420p -c:v libx264 target/video-test.mp4
 python3 -B tools/video_sim/check_window.py target/video-test.mp4

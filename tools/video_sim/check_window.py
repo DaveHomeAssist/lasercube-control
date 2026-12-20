@@ -24,6 +24,20 @@ window.withdraw()
 ui = App(window)
 ui.path = Path(sys.argv[1]).resolve()
 try:
+    buttons = [child for row in window.winfo_children() for child in row.winfo_children()
+               if isinstance(child, app.ttk.Button)]
+    button = next(b for b in buttons if b.cget("text")=="Convert")
+    with patch.object(ui,"guard") as action, patch.object(ui,"stop") as stop:
+        # A withdrawn window cannot take OS focus. Check tag priority and callback.
+        assert button.bindtags()[0] == button._w and "stop_key" in button.bind("<space>")
+        assert ui.stop_key(None) == "break"
+        stop.assert_called_once()
+        action.assert_not_called()
+    ui.controls["look"].set("Silhouette")
+    ui.look_changed(None)
+    assert ui.recipe()["threshold"] == 128
+    ui.reset()
+    assert ui.recipe() == app.e.DEFAULT
     ui.convert(True)
     pump(lambda: ui.session is None)
     assert "Draft" in ui.message.get(), ui.message.get()

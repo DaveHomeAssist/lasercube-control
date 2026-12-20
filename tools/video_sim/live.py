@@ -26,7 +26,7 @@ class Stream:
         self.start = clock()
         self.last = self.shown = self.output = self.shape = self.pts = None
         self.pending = None
-        self.processed = self.dropped = self.received = 0
+        self.fallbacks = self.processed = self.dropped = self.received = 0
         self.timings = deque(maxlen=250)
         self.signal = threading.Event()
         self.error = ""
@@ -55,9 +55,12 @@ class Stream:
             if self.clock()-stamp >= TTL or (self.last is not None and stamp <= self.last):
                 self.dropped += 1
                 return
-            if self.pts is not None and pts <= self.pts:
-                self.dropped += 1
-                return
+            # Arrival time governs freshness even across sender restarts.
+            if pts in (None, 2**63-1):
+                pts = None
+                self.fallbacks += 1
+            elif self.pts is not None and pts <= self.pts:
+                self.fallbacks += 1
             self.last, self.shape, self.pts = stamp, shape, pts
             self.received += 1
             self.dropped += self.pending is not None
@@ -96,7 +99,7 @@ class Stream:
             age = (self.clock()-self.last)*1000 if self.last is not None else 0
             return (f"{self.shape}   in {self.received/seconds:.1f} fps   "
                     f"converted {self.processed/seconds:.1f} fps   dropped {self.dropped}   "
-                    f"p95 {p95:.1f} ms   age {age:.0f} ms")
+                    f"PTS fallback {self.fallbacks}   p95 {p95:.1f} ms   age {age:.0f} ms")
 
     def read(self, recipe, sender):
         try:

@@ -203,13 +203,46 @@ struct Trace {
 impl Trace {
     fn frame(&mut self, r: &Recipe, rgb: &[u8]) -> serde_json::Value {
         let w = r.width;
-        let gray: Vec<_> = rgb
+        let mut gray: Vec<_> = rgb
             .as_chunks::<3>()
             .0
             .iter()
             .map(|c| luminance(c))
             .collect();
         let n = gray.len();
+        // Reject isolated source specks before blur can inflate their edge walks.
+        let mut seen = vec![false; n];
+        let mut component = Vec::new();
+        let mut specks = 0;
+        for seed in 0..n {
+            if seen[seed] || gray[seed] == 0 {
+                continue;
+            }
+            component.clear();
+            component.push(seed);
+            seen[seed] = true;
+            let mut cursor = 0;
+            while cursor < component.len() {
+                let i = component[cursor];
+                cursor += 1;
+                let (x, y) = (i % w, i / w);
+                for row in y.saturating_sub(1)..=(y + 1).min(n / w - 1) {
+                    for col in x.saturating_sub(1)..=(x + 1).min(w - 1) {
+                        let j = row * w + col;
+                        if !seen[j] && gray[j] != 0 {
+                            seen[j] = true;
+                            component.push(j);
+                        }
+                    }
+                }
+            }
+            if component.len() < 6 {
+                specks += 1;
+                for &i in &component {
+                    gray[i] = 0;
+                }
+            }
+        }
         // Luma-only Sobel misses saturated blue against black at the default threshold.
         let mut m = if r.look == "Colour Outline" {
             let signal: Vec<_> = rgb
@@ -217,7 +250,13 @@ impl Trace {
                 .0
                 .iter()
                 .zip(&gray)
-                .map(|(c, y)| (*y + i32::from(c[0].max(c[1]).max(c[2]))) / 2)
+                .map(|(c, y)| {
+                    if *y == 0 {
+                        0
+                    } else {
+                        (*y + i32::from(c[0].max(c[1]).max(c[2]))) / 2
+                    }
+                })
                 .collect();
             mask(&signal, r)
         } else {
@@ -312,7 +351,9 @@ impl Trace {
             }
         }
         paths.sort_by(|a, b| b.len.total_cmp(&a.len));
+        let eligible = paths.len();
         paths.truncate(32);
+        let ranked = paths.len();
         let mut lines = vec![];
         for path in &mut paths {
             if let Some((id, _)) = self
@@ -356,18 +397,24 @@ impl Trace {
                 color: path.color,
             });
         }
-        let mut budget = 500;
+        // Avoid stretching short contours to fill the entire frame.
+        let cap = (paths
+            .iter()
+            .map(|p| p.len.ceil() as usize * 3)
+            .sum::<usize>())
+        .clamp(32, 500);
+        let mut budget = cap;
         let pts = loop {
             let frame = svg_show_frame(&lines, budget);
             if frame.len() <= 500 {
                 break frame;
             }
             // Allow rounding slack before sacrificing a whole contour.
-            if budget == 500 {
-                budget = 470
+            if budget == cap {
+                budget = cap - 30
             } else {
                 lines.pop();
-                budget = 500
+                budget = cap
             }
         };
         paths.truncate(lines.len());
@@ -385,7 +432,7 @@ impl Trace {
                 ]
             })
             .collect();
-        serde_json::json!({"points":points,"input":count,"kept":lines.len(),"warning":if count>0&&lines.is_empty(){"no path fits"}else if count>lines.len(){"reduced"}else{""}})
+        serde_json::json!({"points":points,"input":count,"kept":lines.len(),"specks":specks,"filtered":count-eligible,"rank_drops":eligible-ranked,"budget_drops":ranked-lines.len(),"warning":if eligible>0&&lines.is_empty(){"no path fits"}else if eligible>lines.len(){"reduced"}else{""}})
     }
 }
 fn main() -> io::Result<()> {

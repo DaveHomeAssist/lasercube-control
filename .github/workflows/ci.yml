@@ -22,6 +22,22 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  video-simulator:
+    name: Offline video simulator (FFmpeg 6.1)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Runner dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg libasound2-dev libudev-dev libusb-1.0-0-dev
+          ffmpeg -version | grep '^ffmpeg version 6[.]1'
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --locked --release --example video_sim
+      - run: python3 -B tools/video_sim/test_video.py
+      - run: python3 -B tools/video_sim/check_receiver.py
+
   build:
     name: Build & Test (${{ matrix.label }})
     runs-on: ${{ matrix.os }}
