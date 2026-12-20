@@ -39,6 +39,7 @@ class App:
         self.label("LASER LIVE     /     CLIPS     /     VIDEO", 16)
         self.label("     SIMULATOR ONLY   ·   PRE-FILTER", 11, ACCENT)
         self.button("Stop / clear", self.stop)
+        self.button("Compare…", self.compare)
         self.row()
         self.button("Choose MP4…", self.choose)
         self.button("Relink…", self.relink)
@@ -193,6 +194,16 @@ class App:
             finally:
                 s.reap()
         threading.Thread(target=work, daemon=True).start()
+
+    def compare(self):
+        if not self.path:
+            raise ValueError("Choose an MP4 first")
+        from compare import Comparison
+        start, end = [round(float(v.get())*1e6) for v in (self.start, self.end)]
+        self.stop()
+        view = tk.Toplevel(self.root)
+        Comparison(view, self.path, start, end, int(self.fps.get()), self.recipe())
+        view.focus_set()
 
     def convert(self, draft):
         if not self.path:

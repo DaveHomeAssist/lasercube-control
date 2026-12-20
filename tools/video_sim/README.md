@@ -59,3 +59,19 @@ See [implementation decisions and remaining gates](../../docs/specs/video-to-las
 - File trims use the source timeline normalized to zero. Seek to the previous whole second with keyframe preroll, then subtract the exact trim in FFmpeg's microsecond time base before rounding transitions up to the output grid. This avoids a seek rounded forward onto the next keyframe. It can decode an extra second plus GOP preroll. Sub-microsecond distinctions are lost.
 - Uneven receiver widths reuse an integer index map across rows through Python's operator.itemgetter. This trades temporary channel slices and tuples for fewer Python operations per pixel. Sampling still floors the source coordinate, skips stride padding and composites straight alpha over black with integer truncation. Thin lines can alias. A buffer benchmark cannot establish a full preview deadline.
 - Before blur, pixels with all RGB channels at or below 12 (about 5% of code range) cannot join bright components. Their image values remain intact. This keeps dark backgrounds from connecting noise while protecting saturated colours. Eight-connected components smaller than six qualifying pixels are suppressed. Tiny intentional highlights and fine ends linked only by shadows can disappear. Brighter backgrounds can still connect specks. This is a dark-background heuristic.
+
+## Comparison Mode
+
+Choose an MP4 in the editor, set the trim and fps, then choose **Compare…**. Alternatively run the comparison directly from the repository root with a local file (first ten seconds at most).
+
+```sh
+python3 -B tools/video_sim/compare.py target/video-fixtures/figure.mp4
+```
+
+The three panels start looping together. One decoded sample drives both independent converters. Original shows the normalized input at 320 × 180 even for 640-wide analysis. The comparison uses Silhouette threshold 128 and Colour Outline threshold 100, sharing width, blur, tolerance and stability. Adjust shared settings before opening the comparison.
+
+- **D** toggles clean and diagnostics views without resetting playback. Clean hides the filename and measurements. Both retain simulator identification.
+- **Space** pauses or resumes. **Left / Right** pause and step one frame. **Home** parks on frame 1. Drag the timeline to match all panels. **Escape** closes the comparison.
+- **Export CSV** in Diagnostics pauses at the current frame. Save two rows per frame with input hash, source timestamp in microseconds, rate, actual recipes, point and path counts, reductions and warnings. The frame number starts at 1. These are baked geometry measurements, not recorder or receiver timing.
+
+Test with `python3 -B tools/video_sim/test_compare.py` and, in a display session, `python3 -B tools/video_sim/check_compare.py target/video-fixtures/figure.mp4`.
