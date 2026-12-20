@@ -888,10 +888,25 @@ document.getElementById('modeForge').onclick = () => { rackTab = 'forge'; setOpM
 // Blind (Eos-style): enter stages edits; leaving is an explicit Apply or Discard.
 // None of these ever arms: the output state is the engine's alone.
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+// A delayed state poll must not restore an old Blind bar after an action.
+// Ignore duplicate Apply presses until the first response is rendered.
+let blindBusy = false;
+async function blindAction(action) {
+  if (blindBusy) return;
+  blindBusy = true;
+  configDone++;
+  try {
+    state = await post('/api/blind', { action });
+    render();
+  } finally {
+    configDone++;
+    blindBusy = false;
+  }
+}
 document.getElementById('btnBlind').onclick = async () => {
   if (!state) return;
-  if (!state.blind) { state = await post('/api/blind', { action: 'enter' }); render(); return; }
-  if (state.blind.edits === 0) { state = await post('/api/blind', { action: 'discard' }); render(); return; }
+  if (!state.blind) { await blindAction('enter'); return; }
+  if (state.blind.edits === 0) { await blindAction('discard'); return; }
   const bar = document.getElementById('blindBar');
   bar.classList.remove('flash'); void bar.offsetWidth; bar.classList.add('flash');
   document.getElementById('btnBlindApply').focus();
@@ -899,12 +914,11 @@ document.getElementById('btnBlind').onclick = async () => {
 document.getElementById('btnBlindApply').onclick = async () => {
   if (!state || !state.blind) return;
   // Apply to live is the explicit action. A blocking dialog stalls the UI heartbeat.
-  state = await post('/api/blind', { action: 'apply' }); render();
+  await blindAction('apply');
 };
 document.getElementById('btnBlindDiscard').onclick = async () => {
   if (!state || !state.blind) return;
-  if (state.blind.edits > 0 && !confirm(`Discard ${plural(state.blind.edits, 'staged edit')}?`)) return;
-  state = await post('/api/blind', { action: 'discard' }); render();
+  await blindAction('discard');
 };
 
 document.getElementById('burnGate').onchange = async () => {
@@ -1575,7 +1589,11 @@ function render() {
           name.textContent += ' · FX';
           b.title = 'Effect layers: ' + fx.map(ef => ef.kind + (ef.axis ? ' ' + ef.axis : '')).join(', ');
         }
-        b.onclick = async () => { state = await post('/api/cue', { id: c.id }); render(); };
+        b.onclick = async () => {
+          state = await post('/api/cue', { id: c.id });
+          configDone++;
+          render();
+        };
       }
       grid.appendChild(b);
     }
@@ -1825,7 +1843,9 @@ document.getElementById('showFileInput').onchange = async (ev) => {
   }
 };
 
+let pollTicket = 0, paintedTicket = 0;
 async function poll() {
+  const ticket = ++pollTicket;
   const seq = editSeq;
   const done0 = configDone;
   try {
@@ -1833,7 +1853,8 @@ async function poll() {
     const next = await res.json();
     // A poll answered while a config edit is still on its way would paint the
     // old values back over the operator's edit (e.g. a checkbox flipping back).
-    if (seq !== editSeq || configPending > 0 || done0 !== configDone) return;
+    if (ticket < paintedTicket || seq !== editSeq || configPending > 0 || done0 !== configDone) return;
+    paintedTicket = ticket;
     state = next;
     render();
   } catch (_) {}

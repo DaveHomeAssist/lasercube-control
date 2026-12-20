@@ -194,10 +194,15 @@ async function goLive(page) {
         assert.equal(live.mode, 'simulator');
         for (let n = 0; n < 20; n++) {
           const id = n % 2 ? 4 : 1;
+          await page.waitForSelector('body[data-blind="off"]');
+          const entered = page.waitForResponse(r => r.url() === BASE + '/api/blind' && r.request().method() === 'POST');
           await page.click('#btnBlind');
+          assert.ok((await (await entered).json()).blind, 'enter failed at '+n);
           await page.waitForSelector('body[data-blind="on"]');
+          const stagedResponse = page.waitForResponse(r => r.url() === BASE + '/api/cue' && r.request().method() === 'POST');
           await page.click('#cue-' + id);
-          await page.waitForSelector('#btnBlindApply:enabled');
+          assert.ok((await (await stagedResponse).json()).blind?.edits, 'no staged cue at '+n);
+          await page.waitForSelector('#blindBar:not([hidden]) #btnBlindApply:enabled');
           if (!n) await sleep(30000);
           const before = await state(page);
           assert.equal(before.output_state,'laser_on');
@@ -207,6 +212,13 @@ async function goLive(page) {
           assert.equal(after.active_cue,id);
           assert.equal(after.output_state,'laser_on');
         }
+        await page.waitForSelector('body[data-blind="off"]');
+        await page.click('#btnBlind');
+        await page.waitForSelector('body[data-blind="on"]');
+        await page.click('#cue-1');
+        await page.click('#btnBlindDiscard');
+        await page.waitForSelector('body[data-blind="off"]');
+        assert.equal((await state(page)).active_cue,4);
         check('20 uninterrupted Blind transitions including 30s staging', !dialogs && !transitions.length);
         await page.click('#btnDiag');
         await page.click('#reportForm summary');
@@ -1050,6 +1062,7 @@ async function goLive(page) {
 
     exitCode = results.every(r => r.ok) ? 0 : 1;
   } catch (e) {
+    check('UI suite ran to completion', false, String(e));
     console.error(e);
   } finally {
     await browser.close();
