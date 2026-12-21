@@ -4,7 +4,7 @@ Custom local control interface for Dave's **LaserCube 1.2W (Gen 1 USB)** (`LC207
 
 ## Video conversion simulator
 
-[Open the standalone Clips / Video guide](tools/video_sim/README.md) for MP4 conversion, private playback, synthetic live input and the experimental Resolume receiver. It never attaches to an operator session.
+[Open the standalone Clips / Video guide](tools/video_sim/README.md) for MP4 conversion, private playback, synthetic live input and the experimental Resolume receiver. The converter never attaches to an operator session. After Convert, **Export for Laser Live** writes a `.llvclip` that Laser Live can import from the Clips tab ([import spec](docs/specs/video-clip-import-v1.md)).
 
 ## Architecture
 - **Backend:** Rust engine built on [`laser-dac`](https://github.com/ModulaserApp/laser-dac-rs) (MIT) with `lasercube-usb` (`rusb` + vendored `libusb 1.0.27` to avoid the macOS 26+/27 Homebrew `libusb 1.0.29` `IOUSBHostFamily` kernel panic).

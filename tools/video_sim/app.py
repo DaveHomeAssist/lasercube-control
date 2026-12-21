@@ -34,6 +34,7 @@ class App:
         self.start = tk.StringVar(value="0")
         self.end = tk.StringVar(value="10")
         self.file = tk.StringVar(value="No file selected")
+        self.clip_name = tk.StringVar(value="")
         self.position = tk.IntVar()
         self.row()
         self.label("LASER LIVE     /     CLIPS     /     VIDEO", 16)
@@ -78,6 +79,9 @@ class App:
         self.combo(self.mode, ["Loop","Once","Hold","Ping-pong"], 11)
         self.button("Save preview", self.save)
         self.button("Open preview…", self.open)
+        self.label("Clip name")
+        ttk.Entry(self.line, textvariable=self.clip_name, width=18).pack(side="left")
+        self.button("Export for Laser Live", self.export)
         self.button("Next warning", self.warning)
         self.row()
         self.scrub = ttk.Scale(self.line, from_=0, to=249, variable=self.position,
@@ -169,6 +173,8 @@ class App:
         if path:
             self.path = e.local(path)
             self.file.set(self.path.name[:25])
+            if not self.clip_name.get().strip():
+                self.clip_name.set(self.path.stem[:40])
             self.position.set(0)
             self.start.set("0")
             self.begin(lambda s: s.publish("duration", e.probe(s,self.path)))
@@ -306,6 +312,17 @@ class App:
     def save(self):
         if self.item and not self.session:
             self.message.set("Saved previous successful bake · "+e.save(HOME,self.item).name[:16])
+
+    def export(self):
+        if not self.item or self.session:
+            raise ValueError("Convert or open a preview first")
+        name = self.clip_name.get().strip() or (self.path.stem if self.path else "video clip")
+        dest = filedialog.asksaveasfilename(defaultextension=".llvclip",
+                                            filetypes=[("Laser Live clip","*.llvclip")],
+                                            initialfile=e.sanitize_name(name)+".llvclip")
+        if dest:
+            saved = e.export_clip(dest, self.item, name, self.mode.get())
+            self.message.set("Exported for Laser Live · "+saved.name)
 
     def open(self):
         self.stop()

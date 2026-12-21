@@ -22,6 +22,15 @@ numbers (D1 to D6, P1, P2) to [docs/DECISIONS.md](docs/DECISIONS.md).
 On `main` after `v0.9.0-test.2`.
 
 ### Added
+- **Video clip import (T244, L33).** The standalone converter can export a
+  `.llvclip` (`lasercube-video-clip` v1). Laser Live imports that file, or an
+  older `.preview` snapshot, into the Clip Player. Frames play through the
+  existing effects and SafetyFilter path. Import never arms. Spec:
+  `docs/specs/video-clip-import-v1.md`.
+- **Empty timeline no longer errors, and Output Filter clears the footer.**
+  An empty cue list omitted `entries`, so the timeline UI called `.map` on
+  `undefined`. The Output Filter pane now keeps padding above Arm / Laser on
+  / Disarm so Camera keep-out is not clipped.
 - **Resizable, dockable panels (T240, T241, T242).** Drag the side panel's
   edge to resize it. The timeline is no longer a rack tab: it has its own
   deck under the preview, with a drag handle and a Collapse button, and stays

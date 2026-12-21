@@ -85,6 +85,10 @@ enum Command {
         /// With --allow-usb a missing or unreadable PAUSE.json counts as locked.
         #[arg(long = "lock-dir", value_name = "DIR")]
         lock_dir: Option<PathBuf>,
+        /// Folder for the converted video clip library (default: $LASERCUBE_MEDIA_DIR, else the
+        /// per-user app data folder). Import never arms and never writes PAUSE.json.
+        #[arg(long = "media-dir", value_name = "DIR")]
+        media_dir: Option<PathBuf>,
         /// Internal: added by --supervised to the server it starts. Not for operators.
         #[arg(long = "supervisor-child", hide = true, default_value_t = false)]
         supervisor_child: bool,
@@ -155,6 +159,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             timecode_port,
             supervised,
             lock_dir,
+            media_dir,
             supervisor_child,
             test_hang_safety_loop_after_ms,
         } => {
@@ -204,6 +209,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     hang_safety_loop_after: test_hang_safety_loop_after_ms.map(std::time::Duration::from_millis),
                 },
                 lock_dir,
+                media_dir,
             )
         }
         Command::Walkthrough { cmd } => std::process::exit(walkthrough::run_cli(cmd)),

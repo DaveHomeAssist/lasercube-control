@@ -627,6 +627,9 @@ body[data-state="laser_on"] .c-cam[data-cam="dark"] { box-shadow: inset 0 -2px 0
 .formats { margin: 0; font-size: 11px; color: var(--av-muted); }
 .clip-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .clip-list li { font-size: 13px; color: var(--av-text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.video-lib-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); white-space: normal; }
+.video-lib-row span { flex: 1 1 8rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.video-lib-row button { flex: 0 0 auto; }
 .field, .row { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .row { flex-direction: row; align-items: center; justify-content: space-between; gap: var(--s2); min-height: 32px; }
 .row label, .field label { font-size: 13px; color: var(--av-text-2); }
@@ -682,7 +685,8 @@ body[data-blind="on"] .forge-body { opacity: 0.4; pointer-events: none; }
   flex: 0 1 40%;
   min-height: 0;
   overflow: auto;
-  padding: var(--s2) var(--s3) var(--s3);
+  padding: var(--s2) var(--s3) var(--s5);
+  scroll-padding-bottom: var(--s5);
   border-top: 1px solid var(--av-line);
   display: flex;
   flex-direction: column;

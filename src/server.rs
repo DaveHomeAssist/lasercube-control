@@ -35,6 +35,23 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+/// Tests keep media libraries in unique temp folders so they never write `$HOME`.
+fn test_or_default_media_dir() -> PathBuf {
+    #[cfg(test)]
+    {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static N: AtomicU64 = AtomicU64::new(0);
+        let n = N.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("lc-media-test-{}-{}", std::process::id(), n));
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    }
+    #[cfg(not(test))]
+    {
+        crate::media::resolve_dir(None)
+    }
+}
+
 const INDEX_HTML: &str = include_str!("ui/index.html");
 const AV_THEME_CSS: &str = include_str!("ui/vendor/av-theme.css");
 const CONSOLE_CSS: &str = include_str!("ui/console.css");
@@ -141,6 +158,10 @@ pub struct AppState {
     /// Show timeline: internal transport for the same cue list as `timecode`.
     /// Lock order: never hold it while locking `timecode` or `inner`.
     pub timeline: Mutex<crate::timeline::Timeline>,
+    /// Converted video clip library (T198 disk layout, video items).
+    pub media: Mutex<crate::media::MediaLibrary>,
+    /// Library id of the video clip currently loaded, if any.
+    loaded_video_id: Mutex<Option<String>>,
     /// How long lit data has been flowing, for the E-stop latch check.
     pub lit_clock: LitClock,
     pub inner: Mutex<EngineInner>,
@@ -352,6 +373,8 @@ impl AppState {
             multi_dac: Mutex::new(None),
             timecode: Mutex::new(crate::timecode::TimecodeEngine::new(false, Vec::new())),
             timeline: Mutex::new(crate::timeline::Timeline::default()),
+            media: Mutex::new(crate::media::MediaLibrary::open(test_or_default_media_dir())),
+            loaded_video_id: Mutex::new(None),
             lit_clock: LitClock::default(),
             inner: Mutex::new(EngineInner {
                 op_mode: OperatorMode::Show,
@@ -943,9 +966,10 @@ impl AppState {
             .find(|c| c.pattern == PatternKind::Clip)
             .map(|c| c.id);
         let msg = match req.action.as_str() {
-            "load" => match load_clip(req.files, req.fps) {
+            "load" => match load_clip(req.files.clone(), req.fps) {
                 Ok(clip) => {
                     let snap = clip.snapshot();
+                    self.persist_video_if_needed(&req.files);
                     let mut inner = self.inner.lock().unwrap();
                     inner.clip = Some(Arc::new(clip));
                     inner.clip_started_at = Instant::now();
@@ -997,11 +1021,100 @@ impl AppState {
             "clear" => {
                 let mut inner = self.inner.lock().unwrap();
                 inner.clip = None;
+                *self.loaded_video_id.lock().unwrap() = None;
                 "Clip cleared".to_string()
             }
             other => format!("Clip action '{other}' ignored"),
         };
         self.log_event(source, "clip", msg);
+    }
+
+    /// Point the video library at `dir` (from `--media-dir` or the default).
+    pub fn set_media_dir(&self, dir: PathBuf) {
+        *self.media.lock().unwrap() = crate::media::MediaLibrary::open(dir);
+    }
+
+    fn persist_video_if_needed(&self, files: &[ClipFile]) {
+        let video = files.len() == 1 && crate::video_clip::is_video_clip_name(&files[0].name);
+        if !video {
+            *self.loaded_video_id.lock().unwrap() = None;
+            return;
+        }
+        let Ok(bytes) = crate::clip::decode_base64(&files[0].data) else {
+            return;
+        };
+        match self
+            .media
+            .lock()
+            .unwrap()
+            .import_video(&files[0].name, &bytes)
+        {
+            Ok(item) => *self.loaded_video_id.lock().unwrap() = Some(item.id),
+            Err(e) => self.log_event(
+                EventSource::Engine,
+                "media",
+                format!("Video clip loaded but not stored: {e}"),
+            ),
+        }
+    }
+
+    pub fn media_list(&self) -> Result<crate::media::MediaList, String> {
+        self.media.lock().unwrap().list()
+    }
+
+    /// Load, assign or delete a stored video clip. Never arms.
+    pub fn media_action(&self, source: EventSource, req: MediaRequest) -> Result<String, String> {
+        match req.action.as_str() {
+            "load" => {
+                let id = req.id.ok_or_else(|| "missing media id".to_string())?;
+                let (item, clip) = self.media.lock().unwrap().load_clip(&id)?;
+                let snap = clip.snapshot();
+                {
+                    let mut inner = self.inner.lock().unwrap();
+                    inner.clip = Some(Arc::new(clip));
+                    inner.clip_started_at = Instant::now();
+                }
+                *self.loaded_video_id.lock().unwrap() = Some(item.id);
+                let msg = format!(
+                    "Video clip loaded: {} · {} frames · {:.0} fps",
+                    snap.name, snap.frames, snap.fps
+                );
+                self.log_event(source, "media", msg.clone());
+                Ok(msg)
+            }
+            "assign" => {
+                let id = req.id.clone().ok_or_else(|| "missing media id".to_string())?;
+                self.media_action(
+                    source,
+                    MediaRequest {
+                        action: "load".into(),
+                        id: Some(id),
+                    },
+                )?;
+                let clip_cue = self
+                    .inner
+                    .lock()
+                    .unwrap()
+                    .cues
+                    .iter()
+                    .find(|c| c.pattern == PatternKind::Clip)
+                    .map(|c| c.id)
+                    .ok_or_else(|| "no Clip Player pad".to_string())?;
+                self.trigger_cue_by(source, clip_cue);
+                Ok("Video clip assigned to Clip Player".into())
+            }
+            "delete" => {
+                let id = req.id.ok_or_else(|| "missing media id".to_string())?;
+                if self.loaded_video_id.lock().unwrap().as_deref() == Some(id.as_str()) {
+                    return Err("clip is loaded; clear it before deleting".into());
+                }
+                let item = self.media.lock().unwrap().delete(&id)?;
+                let msg = format!("Video clip deleted: {}", item.name);
+                self.log_event(source, "media", msg.clone());
+                Ok(msg)
+            }
+            other => Err(format!("media action '{other}' ignored")),
+        }
     }
 
     /// T115: Advance cue from audio beat without flooding the event log.
@@ -2595,6 +2708,13 @@ struct ClipRequest {
     fps: Option<f32>,
 }
 
+#[derive(Deserialize)]
+pub struct MediaRequest {
+    /// "load", "assign" or "delete".
+    pub action: String,
+    pub id: Option<String>,
+}
+
 #[derive(Deserialize, Default)]
 struct TempoUpdate {
     action: Option<String>,
@@ -2738,6 +2858,7 @@ pub fn run_server(
     timecode_port: Option<String>,
     child: crate::supervisor::ChildOptions,
     lock_dir: Option<PathBuf>,
+    media_dir: Option<PathBuf>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if child.hang_safety_loop_after.is_some() && allow_usb {
         return Err("--test-hang-safety-loop-after-ms is a simulator-only test hook; refused with --allow-usb".into());
@@ -2759,6 +2880,7 @@ pub fn run_server(
         Box::new(NoCamera)
     };
     let state = AppState::with_camera(allow_usb, osc_port, camera);
+    state.set_media_dir(crate::media::resolve_dir(media_dir.as_deref()));
     // T195: resolve the hardware lock folder once, so a later working-directory
     // change can't move it, and start the origin/main watcher (USB only).
     let lock_root = crate::pause::resolve_dir(lock_dir.as_deref());
@@ -3281,7 +3403,23 @@ pub(crate) fn handle_connection(
             }
             send_json(&mut stream, &build_state_response(state))
         }
-        ("GET", "/api/timeline") => send_json(&mut stream, &state.timeline_snapshot(true)),
+        ("GET", "/api/timeline") => {
+            // Empty lists skip `entries` on the compact /api/state block. The
+            // full timeline endpoint always includes the array so the UI can map it.
+            let snap = state.timeline_snapshot(true);
+            let mut value = serde_json::to_value(&snap).unwrap_or_else(|_| serde_json::json!({}));
+            if let Some(obj) = value.as_object_mut() {
+                obj.entry("entries").or_insert_with(|| serde_json::json!([]));
+            }
+            send_json(&mut stream, &value)
+        }
+        ("GET", "/api/media") => match state.media_list() {
+            Ok(list) => send_json(&mut stream, &list),
+            Err(e) => {
+                let msg = serde_json::to_vec(&serde_json::json!({ "error": e })).unwrap_or_default();
+                send_response(&mut stream, "500 Internal Server Error", "application/json", &msg)
+            }
+        },
         ("POST", "/api/timeline") => {
             let result = serde_json::from_slice::<TimelineRequest>(&body)
                 .map_err(|e| format!("timeline: {e}"))
@@ -3317,7 +3455,14 @@ pub(crate) fn handle_connection(
                 .map_err(|e| format!("timeline entries: {e}"))
                 .and_then(|req| state.set_timeline_entries(EventSource::Ui, req.entries));
             match result {
-                Ok(()) => send_json(&mut stream, &state.timeline_snapshot(true)),
+                Ok(()) => {
+                    let snap = state.timeline_snapshot(true);
+                    let mut value = serde_json::to_value(&snap).unwrap_or_else(|_| serde_json::json!({}));
+                    if let Some(obj) = value.as_object_mut() {
+                        obj.entry("entries").or_insert_with(|| serde_json::json!([]));
+                    }
+                    send_json(&mut stream, &value)
+                }
                 Err(e) => {
                     state.log_event(EventSource::Ui, "timeline", format!("Timeline entries not set: {e}"));
                     let msg = serde_json::to_vec(&serde_json::json!({ "error": e })).unwrap_or_default();
@@ -3362,6 +3507,23 @@ pub(crate) fn handle_connection(
                 Err(e) => {
                     state.log_event(EventSource::Ui, "cue", format!("Cue effects not set: {e}"));
                     let msg = serde_json::to_vec(&serde_json::json!({ "error": e })).unwrap_or_default();
+                    send_response(&mut stream, "400 Bad Request", "application/json", &msg)
+                }
+            }
+        }
+        ("POST", "/api/media") => {
+            match serde_json::from_slice::<MediaRequest>(&body) {
+                Ok(req) => match state.media_action(EventSource::Ui, req) {
+                    Ok(_) => send_json(&mut stream, &build_state_response(state)),
+                    Err(e) => {
+                        state.log_event(EventSource::Ui, "media", format!("Media refused: {e}"));
+                        let msg = serde_json::to_vec(&serde_json::json!({ "error": e })).unwrap_or_default();
+                        send_response(&mut stream, "400 Bad Request", "application/json", &msg)
+                    }
+                },
+                Err(_) => {
+                    let msg = serde_json::to_vec(&serde_json::json!({ "error": "invalid media request" }))
+                        .unwrap_or_default();
                     send_response(&mut stream, "400 Bad Request", "application/json", &msg)
                 }
             }
@@ -4293,7 +4455,7 @@ mod tests {
 
     #[test]
     fn operator_ui_posts_are_allowed() {
-        for path in ["/api/config", "/api/unlock", "/api/arm", "/api/heartbeat", "/api/usb/connect"] {
+        for path in ["/api/config", "/api/unlock", "/api/arm", "/api/heartbeat", "/api/usb/connect", "/api/media", "/api/clip"] {
             assert!(check_request("POST", path, &ui_post(), PORT, &[]).is_ok(), "{path}");
         }
         let localhost = headers(
@@ -4453,7 +4615,7 @@ mod tests {
     #[test]
     fn run_server_refuses_allow_host_with_allow_usb_before_binding() {
         // Fails during argument validation: no USB connect, no socket bind.
-        let err = run_server(0, 0, true, &[], &["100.123.118.113:8765".to_string()], None, None, None, None, false, None, true, false, None, None, Default::default(), None).unwrap_err();
+        let err = run_server(0, 0, true, &[], &["100.123.118.113:8765".to_string()], None, None, None, None, false, None, true, false, None, None, Default::default(), None, None).unwrap_err();
         assert!(err.to_string().contains("cannot be combined with --allow-usb"), "{err}");
     }
 
@@ -4588,6 +4750,53 @@ mod tests {
     fn show_names_decode_from_the_query() {
         assert_eq!(percent_decode("Club+night%20%231"), "Club night #1");
         assert_eq!(percent_decode("50%"), "50%");
+    }
+
+    #[test]
+    fn video_clip_load_stays_disarmed_and_stores_the_item() {
+        let state = AppState::new(false, 0);
+        let bytes = crate::video_clip::fixture_llvclip();
+        let data = {
+            const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            let mut s = String::new();
+            for chunk in bytes.chunks(3) {
+                let n = chunk.iter().enumerate().fold(0u32, |acc, (i, &b)| acc | (b as u32) << (16 - 8 * i));
+                for i in 0..4 {
+                    if i <= chunk.len() {
+                        s.push(A[((n >> (18 - 6 * i)) & 63) as usize] as char);
+                    } else {
+                        s.push('=');
+                    }
+                }
+            }
+            s
+        };
+        let before = state.safety.output_state();
+        let dimmer = state.safety.brightness_cap();
+        state.clip_request(
+            EventSource::Ui,
+            ClipRequest {
+                action: "load".into(),
+                files: vec![ClipFile { name: "logo.llvclip".into(), data }],
+                fps: Some(25.0),
+            },
+        );
+        let inner = state.inner.lock().unwrap();
+        let clip = inner.clip.as_ref().expect("video clip loaded");
+        assert_eq!(clip.frames.len(), 2);
+        assert_eq!(clip.fps, 10.0);
+        drop(inner);
+        assert_eq!(state.safety.output_state(), before);
+        assert_eq!(state.safety.brightness_cap(), dimmer);
+        let list = state.media_list().unwrap();
+        assert_eq!(list.items.len(), 1);
+        assert_eq!(list.items[0].kind, "Video");
+        state.clip_request(
+            EventSource::Ui,
+            ClipRequest { action: "play".into(), files: vec![], fps: None },
+        );
+        assert_eq!(state.inner.lock().unwrap().pattern, PatternKind::Clip);
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed);
     }
 
     #[test]
@@ -4946,7 +5155,7 @@ mod tests {
             supervised: false,
             hang_safety_loop_after: Some(Duration::from_millis(100)),
         };
-        let err = run_server(0, 0, true, &[], &[], None, None, None, None, false, None, true, false, None, None, child, None)
+        let err = run_server(0, 0, true, &[], &[], None, None, None, None, false, None, true, false, None, None, child, None, None)
             .unwrap_err();
         assert!(err.to_string().contains("simulator-only test hook"), "{err}");
     }

@@ -95,6 +95,15 @@ async function noPageScroll(page) {
     let s = await state(page);
     check('/api/state carries a compact timeline block', s.timeline && s.timeline.state === 'stopped' && !('entries' in s.timeline),
       JSON.stringify(s.timeline && Object.keys(s.timeline)));
+    await sleep(400);
+    const emptyNote = (await page.textContent('#tlNote')) || '';
+    const emptyTl = await timeline(page);
+    check('Empty timeline loads without a map error', !/reading 'map'|undefined/.test(emptyNote) && Array.isArray(emptyTl.entries) && emptyTl.entries.length === 0,
+      `note="${emptyNote}" entries=${JSON.stringify(emptyTl.entries)}`);
+    check('Empty timeline strip still shows the add hint', await page.evaluate(() => {
+      const note = document.getElementById('tlNote');
+      return !note || !note.textContent || note.dataset.bad !== '1';
+    }));
 
     // 2. Build entries in the UI: Add x3, set starts / pads / hold, Save.
     for (let i = 0; i < 3; i++) await page.click('#tlAdd');

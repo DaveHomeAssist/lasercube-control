@@ -4,7 +4,8 @@
 //! - one `.ild` file (one or many frames),
 //! - several `.ild` files (their frames are concatenated in numbered order),
 //! - one `.svg` file (a single still frame),
-//! - a numbered `.svg` sequence (`logo_001.svg`, `logo_002.svg`, ...).
+//! - a numbered `.svg` sequence (`logo_001.svg`, `logo_002.svg`, ...),
+//! - one converted video clip (`.llvclip` or `.preview` from `tools/video_sim/`).
 //!
 //! Files are sorted by the last number in their name, so `f2.svg` plays
 //! before `f10.svg`. SVG frames are rendered for the 25 kpps scanners with a
@@ -101,6 +102,14 @@ pub fn load_clip(mut files: Vec<ClipFile>, fps: Option<f32>) -> Result<Clip, Str
     let mut warnings = Vec::new();
     // First non-empty ILDA frame name, shown next to the file name.
     let mut title: Option<String> = None;
+    if files.iter().any(|f| crate::video_clip::is_video_clip_name(&f.name)) {
+        if files.len() != 1 {
+            return Err("Import one video clip file at a time".into());
+        }
+        // Video clips keep the converter frame rate; the request fps is ignored.
+        let _ = fps;
+        return crate::video_clip::load_video_clip(&files[0]);
+    }
     for f in &files {
         let lower = f.name.to_ascii_lowercase();
         let bytes = decode_base64(&f.data).map_err(|e| format!("{}: {e}", f.name))?;
@@ -117,7 +126,10 @@ pub fn load_clip(mut files: Vec<ClipFile>, fps: Option<f32>) -> Result<Clip, Str
             let polylines = parse_svg_polylines(&text, 0.5).map_err(|e| format!("{}: {e}", f.name))?;
             frames.push(svg_show_frame(&polylines, SVG_FRAME_POINTS));
         } else {
-            return Err(format!("{}: only .ild and .svg files are supported", f.name));
+            return Err(format!(
+                "{}: only .ild, .svg, .llvclip and .preview files are supported",
+                f.name
+            ));
         }
         if frames.len() > MAX_CLIP_FRAMES {
             return Err(format!("Clip has more than {MAX_CLIP_FRAMES} frames"));

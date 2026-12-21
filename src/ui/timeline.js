@@ -58,13 +58,20 @@
     }
   }
 
+  function entryList(full) {
+    // GET /api/timeline omits `entries` when the list is empty
+    // (`skip_serializing_if = "Vec::is_empty"`). Treat that as no rows.
+    return Array.isArray(full && full.entries) ? full.entries : [];
+  }
+
   async function loadEntries() {
     try {
       const full = await call('/api/timeline');
-      draft = full.entries.map(e => Object.assign({ label: '', wait_for_go: false, crossfade_ms: 0 }, e));
+      draft = entryList(full).map(e => Object.assign({ label: '', wait_for_go: false, crossfade_ms: 0 }, e));
       loadedRev = full.entries_rev;
       dirty = false;
       renderRows();
+      note('');
     } catch (e) {
       note(e.message, true);
     }
@@ -136,7 +143,7 @@
     $('tlSave').onclick = async () => {
       try {
         const full = await call('/api/timeline/entries', { entries: draft });
-        draft = full.entries.map(e => Object.assign({ label: '', wait_for_go: false }, e));
+        draft = entryList(full).map(e => Object.assign({ label: '', wait_for_go: false }, e));
         loadedRev = full.entries_rev;
         setDirty(false);
         renderRows();
