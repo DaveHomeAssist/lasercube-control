@@ -139,6 +139,7 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
               <button id="btnUsbDisc" type="button">Disconnect</button>
             </div>
           </div>
+          <p id="usbHelp" class="usb-help" role="status" hidden></p>
           <label class="row hint" title="Auto-reconnect USB after a drop (always disarmed; flap limit 3 in 10 min)">
             <input type="checkbox" id="usbAutoReconn">
             <span>Auto-reconnect (disarmed)</span>
@@ -473,6 +474,14 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
   </aside>
 </div>
 
+<!-- In-page questions. A browser confirm() freezes the page, which stops the
+     UI heartbeat: the watchdog reads late, and an armed cube blacks out. -->
+<dialog id="askDlg" aria-labelledby="askTitle" aria-describedby="askBody">
+  <h2 id="askTitle"></h2>
+  <p id="askBody"></p>
+  <div class="row" id="askBtns"></div>
+</dialog>
+
 <dialog id="estopDlg" aria-labelledby="estopDlgTitle">
   <h2 id="estopDlgTitle">E-stop check before arm</h2>
   <ol>
@@ -799,10 +808,20 @@ let pausedReason = null;
 // Cube mode with no cube on USB: nothing can light, so ARM is not offered.
 // Simulator mode always has a link.
 function noCubeLink(s) { return !!(s && s.allow_usb && !(s.usb && s.usb.connected)); }
+// Why there is no link and what to do. The console never opens USB by itself:
+// Connect in Diagnostics (or auto-reconnect) does, and the cube comes up DISARMED.
+function noCubeHelp(s) {
+  const err = (s && s.usb && s.usb.last_error) || (s && s.live && s.live.last_usb_error) || '';
+  const pending = s && s.usb_reconnect_pending;
+  return 'No LaserCube on USB' + (err ? ` (${err})` : '') + '. '
+    + 'Plug the cube\'s USB cable into this computer and power the cube on, then press Connect in Diagnostics. '
+    + (s && s.usb_auto_reconnect ? (pending ? 'Auto-reconnect is trying now. ' : 'Auto-reconnect is on. ') : '')
+    + 'It always comes up DISARMED.';
+}
 function armBlockReason() {
   if (state && state.output_state !== 'disarmed') return '';
   if (pausedReason) return pausedReason + '. ARM stays disabled until the lock is cleared (lasercube-control pause clear).';
-  if (noCubeLink(state)) return 'No cube linked over USB. ARM stays disabled until the cube connects.';
+  if (noCubeLink(state)) return 'No cube linked over USB. ARM stays disabled until the cube connects: plug in its USB, then press Connect in Diagnostics.';
   return '';
 }
 function syncPauseArm() {
@@ -886,10 +905,42 @@ window.addEventListener('keydown', e => {
 
 // Live / Forge switch. The engine disarms on every mode switch; while lit,
 // ask first so a stray click doesn't black out a running show.
+// Questions use an in-page dialog, never confirm(): a blocking browser dialog
+// stops the UI heartbeat, so the watchdog reads late (and blacks out an armed
+// cube) while the question is open. Resolves with the chosen value, or null.
+let askDone = null;
+function ask(title, body, buttons) {
+  const dlg = document.getElementById('askDlg');
+  if (askDone) askDone(null);
+  document.getElementById('askTitle').textContent = title;
+  document.getElementById('askBody').textContent = body;
+  const row = document.getElementById('askBtns');
+  row.textContent = '';
+  return new Promise(resolve => {
+    const done = v => { askDone = null; dlg.onclose = null; if (dlg.open) dlg.close(); resolve(v); };
+    askDone = done;
+    let first = null;
+    for (const b of buttons) {
+      const el = document.createElement('button');
+      el.type = 'button'; el.textContent = b.label; el.dataset.v = b.value;
+      if (b.cls) el.className = b.cls;
+      el.onclick = () => done(b.value);
+      row.append(el);
+      if (b.focus) first = el;
+    }
+    dlg.onclose = () => done(null);
+    dlg.showModal();
+    (first || row.firstElementChild).focus();
+  });
+}
 async function setOpMode(m) {
   if (!state || state.op_mode === m) return;
   const name = m === 'burn' ? 'Laser Forge' : 'Laser Live';
-  if (state.output_state === 'laser_on' && !confirm(`Switch to ${name}? The laser is ON: switching turns it off and DISARMS it.`)) return;
+  if (state.output_state === 'laser_on') {
+    const go = await ask(`Switch to ${name}?`, 'The laser is ON: switching turns it off and DISARMS it.',
+      [{ value: 'stay', label: 'Stay', focus: true }, { value: 'go', label: `Switch to ${m === 'burn' ? 'Forge' : 'Live'}`, cls: 'go' }]);
+    if (go !== 'go' || !state || state.op_mode === m) return;
+  }
   state = await post('/api/mode', { op_mode: m }); render();
 }
 let rackTab = 'cues';
@@ -897,8 +948,19 @@ document.getElementById('tabShow').onclick = () => { rackTab = 'cues'; if (state
 document.getElementById('tabClips').onclick = () => { rackTab = 'clips'; refreshVideoLibrary(); if (state && state.op_mode === 'burn') setOpMode('show'); else render(); };
 document.getElementById('tabTimeline').onclick = () => { rackTab = 'timeline'; if (state && state.op_mode === 'burn') setOpMode('show'); else render(); };
 document.getElementById('tabBurn').onclick = () => { rackTab = 'forge'; setOpMode('burn'); };
-document.getElementById('modeLive').onclick = () => { rackTab = 'cues'; if (state && state.op_mode === 'burn') setOpMode('show'); else render(); };
-document.getElementById('modeForge').onclick = () => { rackTab = 'forge'; setOpMode('burn'); };
+// Live, Forge and Blind are one segmented control (UI spec v4): pressing the
+// mode you are already in while Blind is on leaves Blind. Switching between
+// Live and Forge keeps Blind and its staged edits (the engine says so too).
+document.getElementById('modeLive').onclick = () => {
+  rackTab = 'cues';
+  if (state && state.op_mode === 'burn') setOpMode('show');
+  else if (state && state.blind) leaveBlind();
+  else render();
+};
+document.getElementById('modeForge').onclick = () => {
+  rackTab = 'forge';
+  if (state && state.op_mode === 'burn' && state.blind) leaveBlind(); else setOpMode('burn');
+};
 // Blind (Eos-style): enter stages edits; leaving is an explicit Apply or Discard.
 // None of these ever arms: the output state is the engine's alone.
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -910,15 +972,37 @@ document.getElementById('btnBlind').onclick = async () => {
   bar.classList.remove('flash'); void bar.offsetWidth; bar.classList.add('flash');
   document.getElementById('btnBlindApply').focus();
 };
+// Leaving Blind with staged edits always asks: Apply, Discard or keep
+// editing. A staged edit is never dropped without the operator choosing it.
+async function leaveBlind() {
+  if (!state || !state.blind) return;
+  if (state.blind.edits === 0) { state = await post('/api/blind', { action: 'discard' }); render(); return; }
+  const n = plural(state.blind.edits, 'staged edit');
+  const lit = state.output_state === 'laser_on';
+  const pick = await ask('Leave Blind?', `${n} ${state.blind.edits === 1 ? 'is' : 'are'} not on the laser yet.`
+    + (lit ? ' The laser is ON: Apply changes the live output now.' : ' Apply never arms.'),
+    [{ value: 'keep', label: 'Keep editing', focus: true }, { value: 'discard', label: 'Discard' },
+     { value: 'apply', label: 'Apply to live', cls: 'apply' }]);
+  if ((pick !== 'apply' && pick !== 'discard') || !state || !state.blind) return;
+  state = await post('/api/blind', { action: pick }); render();
+}
 document.getElementById('btnBlindApply').onclick = async () => {
   if (!state || !state.blind) return;
   const n = plural(state.blind.edits, 'staged edit');
-  if (state.output_state === 'laser_on' && !confirm(`The laser is ON. Apply ${n} to the live output now?`)) return;
+  if (state.output_state === 'laser_on') {
+    const go = await ask(`Apply ${n}?`, 'The laser is ON: this changes the live output now.',
+      [{ value: 'no', label: 'Cancel', focus: true }, { value: 'apply', label: 'Apply to live', cls: 'apply' }]);
+    if (go !== 'apply' || !state || !state.blind) return;
+  }
   state = await post('/api/blind', { action: 'apply' }); render();
 };
 document.getElementById('btnBlindDiscard').onclick = async () => {
   if (!state || !state.blind) return;
-  if (state.blind.edits > 0 && !confirm(`Discard ${plural(state.blind.edits, 'staged edit')}?`)) return;
+  if (state.blind.edits > 0) {
+    const go = await ask(`Discard ${plural(state.blind.edits, 'staged edit')}?`, 'Staged edits are dropped. The live output does not change.',
+      [{ value: 'no', label: 'Keep them', focus: true }, { value: 'discard', label: 'Discard' }]);
+    if (go !== 'discard' || !state || !state.blind) return;
+  }
   state = await post('/api/blind', { action: 'discard' }); render();
 };
 
@@ -1473,7 +1557,7 @@ function decorate(s) {
   const sub = document.getElementById('stageMsgSub');
   if (st === 'armed') { head.textContent = 'Armed'; sub.textContent = 'Output blanked · Laser On ready'; }
   else if (pausedReason) { head.textContent = 'Hardware locked'; sub.textContent = 'ARM disabled'; }
-  else if (noCubeLink(s)) { head.textContent = 'No cube linked'; sub.textContent = 'ARM disabled · nothing is being sent'; }
+  else if (noCubeLink(s)) { head.textContent = 'No cube linked'; sub.textContent = 'ARM disabled · plug in the cube\'s USB, then Connect in Diagnostics'; }
   else { head.textContent = 'Disarmed'; sub.textContent = 'Output blanked'; }
   syncPauseArm();
 
@@ -1481,7 +1565,8 @@ function decorate(s) {
   const linkCell = document.getElementById('linkCell');
   if (!s.allow_usb) { linkEl.textContent = 'Sim'; linkCell.className = 'cell sim'; }
   else if (s.usb && s.usb.connected) { linkEl.textContent = 'USB'; linkCell.className = 'cell ok'; }
-  else { linkEl.textContent = 'None'; linkCell.className = 'cell fault'; }
+  else { linkEl.textContent = 'No cube'; linkCell.className = 'cell fault'; }
+  linkCell.title = noCubeLink(s) ? noCubeHelp(s) : !s.allow_usb ? 'Simulator: no hardware link is needed.' : 'Cube linked over USB.';
   // Watchdog: say why it is late. Disarmed, a late heartbeat trips nothing
   // (amber); armed, the engine blacks out at the limit (red).
   const wdCell = document.getElementById('wdCell');
@@ -1508,8 +1593,15 @@ function decorate(s) {
   const ptsCell = meter.closest('.cell');
   if (ptsCell) ptsCell.classList.toggle('warn', frac > 1);
 
-  document.getElementById('hbDot').classList.toggle('tripped', !s.watchdog_ok);
-  document.getElementById('wdStat').classList.toggle('tripped', !s.watchdog_ok);
+  // Red only when a late heartbeat trips something (armed or lit); disarmed it is amber.
+  {
+    const late = !s.watchdog_ok, armedNow = s.output_state !== 'disarmed';
+    for (const id of ['hbDot', 'wdStat']) {
+      const el = document.getElementById(id);
+      el.classList.toggle('tripped', late && armedNow);
+      el.classList.toggle('late', late && !armedNow);
+    }
+  }
   document.getElementById('zoneRead').textContent =
     `X ${s.safety.x_min.toFixed(2)}..${s.safety.x_max.toFixed(2)}  Y ${s.safety.y_min.toFixed(2)}..${s.safety.y_max.toFixed(2)}`;
   {
@@ -1772,6 +1864,9 @@ function render() {
     const cb = document.getElementById('usbAutoReconn');
     if (cb) cb.checked = !!s.usb_auto_reconnect;
   }
+  const usbHelp = document.getElementById('usbHelp');
+  usbHelp.hidden = !noCubeLink(s);
+  if (noCubeLink(s)) usbHelp.textContent = noCubeHelp(s);
   renderDacs(s);
 
   decorate(s);

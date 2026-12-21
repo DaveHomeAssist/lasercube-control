@@ -921,7 +921,15 @@ impl AppState {
             OperatorMode::Show => "Live",
             OperatorMode::Burn => "Forge",
         };
-        self.blackout_quiet(Some(&format!("Switched to {name} (auto-disarmed)")));
+        // Blind is not a mode of its own: its staged edits ride along with a
+        // Live/Forge switch and stay off the laser. Say so, so a staged edit
+        // never looks lost after the switch (L35).
+        let blind_note = match self.inner.lock().unwrap().blind.as_ref().map(|b| b.edits) {
+            Some(0) => " · Blind still on".to_string(),
+            Some(n) => format!(" · Blind still on, {n} staged edit{} kept", if n == 1 { "" } else { "s" }),
+            None => String::new(),
+        };
+        self.blackout_quiet(Some(&format!("Switched to {name} (auto-disarmed){blind_note}")));
         {
             let mut inner = self.inner.lock().unwrap();
             inner.op_mode = mode;
@@ -933,6 +941,7 @@ impl AppState {
         if prior != OutputState::Disarmed {
             msg.push_str(&format!(" · was {}", state_label(prior)));
         }
+        msg.push_str(&blind_note);
         self.log_event(source, "mode", msg);
     }
 
@@ -5547,6 +5556,28 @@ mod tests {
         state.touch_heartbeat();
         state.safety.set_output_state(OutputState::LaserOn);
         state
+    }
+
+    /// Dave 2026-12-21: a staged Horizon Fan edit looked lost after a
+    /// Live/Forge switch. The switch disarms but keeps Blind and its edits,
+    /// and the event line says so.
+    #[test]
+    fn mode_switch_keeps_blind_edits_and_says_so() {
+        let state = AppState::new(false, 0);
+        state.blind_enter_by(EventSource::Ui);
+        state.blind_edit(|b| b.trigger_cue(3)).unwrap();
+        state.set_operator_mode_by(EventSource::Ui, OperatorMode::Burn);
+        state.set_operator_mode_by(EventSource::Ui, OperatorMode::Show);
+        let st = build_state_response(&state);
+        let blind = st.blind.as_ref().expect("Blind stays on across a mode switch");
+        assert_eq!(blind.edits, 1, "the staged edit is kept");
+        assert_eq!(blind.active_cue, 3);
+        assert_eq!(st.active_cue, 1, "nothing reached the live show");
+        assert_eq!(st.output_state, OutputState::Disarmed);
+        let last = st.last_event.clone().unwrap_or_default();
+        assert!(last.contains("Blind still on, 1 staged edit kept"), "{last}");
+        let log = messages(&state);
+        assert!(log.iter().any(|(_, k, m)| *k == "mode" && m.contains("1 staged edit kept")), "{log:?}");
     }
 
     #[test]

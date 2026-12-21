@@ -21,6 +21,30 @@ numbers (D1 to D6, P1, P2) to [docs/DECISIONS.md](docs/DECISIONS.md).
 
 On `main` after `v0.9.0-test.2`.
 
+### Fixed
+- **Watchdog no longer reads Fault while a Blind question is open (L36).**
+  Discard, Apply and the lit mode switch asked with the browser's own
+  `confirm()`, which freezes the page and its UI heartbeat. With the question
+  open for more than 1.23 s the watchdog read late in red, and on a lit cube
+  it would have blacked out. These questions are now an in-page dialog, and a
+  late heartbeat while DISARMED reads amber (it trips nothing), red only when
+  armed or lit. Simulator-verified only.
+- **A staged Blind edit is never dropped without a choice (L35).** The engine
+  always kept Blind and its staged edits across a Live/Forge switch; the
+  switch's event line now says so ("Blind still on, 1 staged edit kept").
+  Pressing the mode you are already in while Blind is on (Live in Live) now
+  leaves Blind, as the one segmented control in the spec says, and asks Apply
+  to live, Discard or Keep editing when edits are staged.
+- **Cube mode with no cube says why and what to do.** The Link readout says
+  "No cube" (was "None") with a tooltip naming the USB error and the next step
+  (plug in the cube's USB, press Connect in Diagnostics; it comes up
+  DISARMED). The stage message, the ARM tooltip and the Diagnostics USB
+  section say the same. The console still never opens USB by itself.
+- **Camera keep-out stays in view in Blind.** The Blind strip made the output
+  bar taller and squeezed the Output filter dock, pushing Camera keep-out out
+  of view. The rack pane above now gives up that space instead, so the Output
+  filter shows the same in Blind as in Live.
+
 ### Added
 - **Video clip import (T244, L34).** The standalone converter can export a
   `.llvclip` (`lasercube-video-clip` v1). Laser Live imports that file, or an

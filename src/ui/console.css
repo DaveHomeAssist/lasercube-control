@@ -275,6 +275,9 @@ header.status {
 }
 .hb.tripped { background: var(--av-danger); }
 #wdStat.tripped { color: var(--av-danger); }
+/* Late heartbeat while DISARMED trips nothing: amber, not red. */
+.hb.late { background: var(--av-warning); }
+#wdStat.late { color: var(--av-warning); }
 .header-end {
   display: flex;
   align-items: center;
@@ -579,8 +582,12 @@ body[data-state="laser_on"] .c-cam[data-cam="dark"] { box-shadow: inset 0 -2px 0
   font-weight: 650;
 }
 .shell .tab.active { color: var(--av-text); border-bottom-color: var(--mode); }
+/* Basis 0: the rack pane takes only the space left over, so when the Blind
+   strip grows the output bar the rack pane gives it up, not the settings dock.
+   Camera keep-out and the other Output filter toggles show the same in Blind
+   as in Live. Only a very short window shrinks the dock, never the output bar. */
 .rack-pane {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-height: 0;
   overflow: auto;
   padding: var(--s3);
@@ -832,7 +839,7 @@ body[data-state="laser_on"] .shell .btn-on:disabled {
 }
 
 /* Dialog */
-#estopDlg {
+#estopDlg, #askDlg {
   margin: auto;
   max-width: min(460px, 92vw);
   padding: var(--s5);
@@ -841,12 +848,20 @@ body[data-state="laser_on"] .shell .btn-on:disabled {
   border: 1px solid var(--av-warning);
   border-radius: var(--av-radius-card);
 }
-#estopDlg::backdrop { background: var(--av-overlay); }
+#estopDlg::backdrop, #askDlg::backdrop { background: var(--av-overlay); }
+#askDlg { border-color: var(--av-line-strong); }
+#askDlg h2 { margin: 0 0 10px; font-size: 20px; letter-spacing: 0; text-transform: none; color: var(--av-text); }
+#askDlg p { margin: 0; font-size: 15px; color: var(--av-text-2); }
+#askDlg .row { display: flex; gap: 10px; justify-content: flex-end; margin-top: 14px; }
+body[data-blind="on"] #askDlg { border-color: var(--av-purple); }
+#askDlg button.apply { border-color: var(--av-purple); background: var(--av-purple); color: var(--av-primary-ink); }
+#askDlg button.go { border-color: var(--av-warning); background: var(--av-warning); color: var(--av-primary-ink); }
+.usb-help { margin: 0; font-size: 13px; color: var(--av-text); }
 #estopDlg h2 { margin: 0 0 10px; font-size: 20px; letter-spacing: 0; text-transform: none; color: var(--av-warning); }
 #estopDlg ol { margin: 0; padding-left: 20px; display: grid; gap: 6px; font-size: 15px; }
 #estopDlg .why { color: var(--av-muted); font-size: 13px; }
 #estopDlg .row { display: flex; gap: 10px; justify-content: flex-end; margin-top: 14px; }
-.shell #estopDlg button, #estopDlg button {
+.shell #estopDlg button, #estopDlg button, #askDlg button {
   min-height: var(--control-md);
   font-size: 15px;
   border-radius: var(--av-radius-control);
@@ -1126,6 +1141,7 @@ body[data-blind="on"] .watermark { opacity: 0; }
   .header-end { margin-left: auto; }
   .rack { border-left: 0; border-top: 1px solid var(--av-line); }
   .safety-dock { flex-basis: 45%; }
+  .rack-pane { flex-basis: auto; } /* stacked: the cue grid keeps its share on a phone */
   .drawer { width: calc(100% - 16px); top: var(--s2); right: var(--s2); bottom: var(--s2); }
   .shell .btn-blackout { font-size: 24px; }
 }

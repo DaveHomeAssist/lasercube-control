@@ -648,6 +648,16 @@ async function goLive(page) {
       await p3.evaluate(() => document.getElementById('btnArm').click());
       await sleep(300);
       check('No cube linked: clicking ARM does not arm', (await state(p3)).output_state === 'disarmed');
+      // Dave 2026-12-21: Link read "None" with a red Diagnostics dot and nothing said why or what to do.
+      const help = await p3.evaluate(() => ({
+        link: document.getElementById('tLink').textContent, linkTitle: document.getElementById('linkCell').title,
+        sub: document.getElementById('stageMsgSub').textContent,
+        usbHelp: document.getElementById('usbHelp').hidden ? '' : document.getElementById('usbHelp').textContent }));
+      check('No cube linked: Link says No cube and its tooltip says why and what to do',
+        help.link === 'No cube' && /No LaserCube on USB/.test(help.linkTitle) && /Connect in Diagnostics/.test(help.linkTitle) && /DISARMED/.test(help.linkTitle),
+        `${help.link} · ${help.linkTitle}`);
+      check('No cube linked: stage message and Diagnostics give the next step',
+        /Connect in Diagnostics/.test(help.sub) && /plug the cube's USB cable/i.test(help.usbHelp), `${help.sub} · ${help.usbHelp}`);
       check('Top bar shows the hardware lock as Clear in cube mode', r.lock === 'Clear', r.lock);
       paused = 'Hardware locked by DAVE at 2026-12-18 09:00:00Z: maintenance';
       await sleep(1200);
@@ -866,6 +876,76 @@ async function goLive(page) {
       });
       check('Camera keep-out sits fully above the Arm footer with breathing room', m.ok, JSON.stringify(m));
       await page.setViewportSize({ width: 1440, height: 900 });
+    }
+
+    // ---- Blind questions, Live leaves Blind, watchdog colour, Output filter in Blind (Dave 2026-12-21) ----
+    {
+      const pb = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      await pb.goto(BASE);
+      await pb.waitForFunction(() => document.getElementById('statePill').textContent.length > 0);
+      await api(pb, 'POST', '/api/disarm');
+      await api(pb, 'POST', '/api/mode', { op_mode: 'show' });
+      const filterBox = () => pb.evaluate(() => {
+        const dock = document.querySelector('.safety-dock');
+        dock.scrollTop = 0;
+        const d = dock.getBoundingClientRect(), c = document.getElementById('camMask').getBoundingClientRect();
+        return { h: Math.round(d.height), camShown: c.bottom <= d.bottom && c.top >= d.top };
+      });
+      const liveBox = await filterBox();
+      const liveCue = (await state(pb)).active_cue;
+      await api(pb, 'POST', '/api/blind', { action: 'enter' });
+      await api(pb, 'POST', '/api/cue', { id: 3 }); // stage Horizon Fan
+      await pb.waitForFunction(() => !document.getElementById('blindBar').hidden, null, { timeout: 3000 }).catch(() => {});
+      const blindBox = await filterBox();
+      check('Output filter keeps its height in Blind with a staged edit (Camera keep-out shows as in Live)',
+        Math.abs(blindBox.h - liveBox.h) <= 1 && blindBox.camShown === liveBox.camShown, `live ${JSON.stringify(liveBox)} blind ${JSON.stringify(blindBox)}`);
+
+      // Live/Forge switch keeps Blind and its staged edit, and says so.
+      await api(pb, 'POST', '/api/mode', { op_mode: 'burn' });
+      let sb = await api(pb, 'POST', '/api/mode', { op_mode: 'show' });
+      await sleep(300);
+      const barShown = await pb.evaluate(() => !document.getElementById('blindBar').hidden);
+      check('Live/Forge switch keeps the staged Blind edit and the event line says so',
+        sb.blind && sb.blind.edits === 1 && /1 staged edit kept/.test(sb.last_event || '') && barShown, `${sb.blind && sb.blind.edits} · ${sb.last_event} · bar=${barShown}`);
+
+      // Live while Blind is on asks before it leaves Blind; nothing is dropped silently.
+      await pb.click('#modeLive');
+      await pb.waitForSelector('#askDlg[open]', { timeout: 2000 }).catch(() => {});
+      const askText = await pb.evaluate(() => { const d = document.getElementById('askDlg'); return d.open ? d.textContent : ''; });
+      sb = await state(pb);
+      check('Live in Blind with a staged edit asks Apply, Discard or Keep editing', /Leave Blind/.test(askText) && /Apply to live/.test(askText) && /Discard/.test(askText) && /Keep editing/.test(askText) && sb.blind && sb.blind.edits === 1, askText.replace(/\s+/g, ' '));
+      await pb.click('#askBtns button[data-v="keep"]');
+      await sleep(200);
+      sb = await state(pb);
+      check('Keep editing stays in Blind with the edit', !!sb.blind && sb.blind.edits === 1);
+
+      // A question open while the laser is ON must not stall the heartbeat (a confirm() did).
+      await goLive(pb);
+      await pb.click('#btnBlindDiscard');
+      await pb.waitForSelector('#askDlg[open]', { timeout: 2000 }).catch(() => {});
+      let beats = 0;
+      const onReq = r => { if (r.url().endsWith('/api/heartbeat')) beats++; };
+      pb.on('request', onReq);
+      await sleep(1800); // longer than the 1.23 s watchdog
+      pb.off('request', onReq);
+      sb = await state(pb);
+      const stillOpen = await pb.evaluate(() => document.getElementById('askDlg').open);
+      check('Discard question open for 1.8 s: this tab keeps its heartbeat, laser stays ON',
+        stillOpen && beats >= 5 && sb.output_state === 'laser_on' && sb.watchdog_ok, `open=${stillOpen} beats=${beats} ${sb.output_state} hb=${sb.heartbeat_age_ms} ms`);
+      await pb.click('#askBtns button[data-v="discard"]');
+      sb = await waitFor(pb, s => !s.blind, 1500);
+      check('Discard answered: Blind closes, live output untouched', !sb.blind && sb.output_state === 'laser_on' && sb.active_cue === liveCue, `${sb.output_state} cue=${sb.active_cue} was ${liveCue}`);
+      await api(pb, 'POST', '/api/disarm');
+      await pb.close();
+
+      // Late heartbeat while DISARMED reads amber, not red.
+      const pw = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      await patchJson(pw, '**/api/state', j => { j.watchdog_ok = false; j.heartbeat_age_ms = 1600; j.output_state = 'disarmed'; });
+      await pw.goto(BASE);
+      await sleep(600);
+      const wd = await pw.evaluate(() => ({ stat: document.getElementById('wdStat').className, dot: document.getElementById('hbDot').className, cell: document.getElementById('wdCell').className, text: document.getElementById('wdStat').textContent }));
+      check('Late heartbeat while disarmed is amber, not red', /late/.test(wd.stat) && !/tripped/.test(wd.stat) && !/tripped/.test(wd.dot) && /warn/.test(wd.cell), JSON.stringify(wd));
+      await pw.close();
     }
 
     // ---- Viewport lock (no page scroll) with the new controls ----
