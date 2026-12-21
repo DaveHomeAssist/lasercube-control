@@ -196,14 +196,20 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
 
       <div id="panelClips" class="section" style="display:none">
         <h2 class="pane-title">Clips</h2>
-        <input id="clipFiles" type="file" accept=".ild,.svg" multiple aria-label="Choose .ild or .svg files" style="display:none" />
+        <input id="clipFiles" type="file" accept=".ild,.svg,.llvclip,.preview" multiple aria-label="Choose .ild, .svg or converted video clip files" style="display:none" />
+        <input id="videoClipFiles" type="file" accept=".llvclip,.preview" aria-label="Choose a converted video clip" style="display:none" />
         <div class="btn-row">
           <button id="btnClipChoose" type="button">Load files</button>
+          <button id="btnVideoImport" type="button">Import video clip</button>
           <button id="btnClipPlay" type="button" disabled>Play</button>
           <button id="btnClipStop" type="button">Stop</button>
         </div>
-        <p class="formats">.ild and .svg, stills and numbered sequences</p>
+        <p class="formats">.ild and .svg, stills and numbered sequences. Converted clips: .llvclip or .preview</p>
         <ul id="clipList" class="clip-list" aria-label="Loaded files"></ul>
+        <div class="field">
+          <div class="row"><span class="label">Saved video clips</span></div>
+          <ul id="videoClipLibrary" class="clip-list" aria-label="Saved video clips"></ul>
+        </div>
         <div class="field">
           <div class="row"><label for="clipFps">Clip rate</label><span class="mono" id="clipFpsVal">25</span></div>
           <div class="num-row">
@@ -858,7 +864,7 @@ async function setOpMode(m) {
 }
 let rackTab = 'cues';
 document.getElementById('tabShow').onclick = () => { rackTab = 'cues'; if (state && state.op_mode === 'burn') setOpMode('show'); else render(); };
-document.getElementById('tabClips').onclick = () => { rackTab = 'clips'; if (state && state.op_mode === 'burn') setOpMode('show'); else render(); };
+document.getElementById('tabClips').onclick = () => { rackTab = 'clips'; refreshVideoLibrary(); if (state && state.op_mode === 'burn') setOpMode('show'); else render(); };
 document.getElementById('tabTimeline').onclick = () => { rackTab = 'timeline'; if (state && state.op_mode === 'burn') setOpMode('show'); else render(); };
 document.getElementById('tabBurn').onclick = () => { rackTab = 'forge'; setOpMode('burn'); };
 document.getElementById('modeLive').onclick = () => { rackTab = 'cues'; if (state && state.op_mode === 'burn') setOpMode('show'); else render(); };
@@ -1003,8 +1009,8 @@ function fileToBase64(file) {
   });
 }
 document.getElementById('btnClipChoose').onclick = () => document.getElementById('clipFiles').click();
-document.getElementById('clipFiles').onchange = async (e) => {
-  const list = Array.from(e.target.files || []);
+document.getElementById('btnVideoImport').onclick = () => document.getElementById('videoClipFiles').click();
+async function loadClipFiles(list, input) {
   if (!list.length) return;
   clipNames = list.map(f => f.name);
   renderClipList();
@@ -1017,10 +1023,68 @@ document.getElementById('clipFiles').onchange = async (e) => {
     playback: document.getElementById('clipPlayback').value,
     framing: document.getElementById('clipFraming').value,
   });
-  e.target.value = '';
+  if (input) input.value = '';
   clipNote = state.clip ? 'none loaded' : (state.last_event || 'Clip rejected');
+  await refreshVideoLibrary();
   render();
+}
+document.getElementById('clipFiles').onchange = async (e) => {
+  await loadClipFiles(Array.from(e.target.files || []), e.target);
 };
+document.getElementById('videoClipFiles').onchange = async (e) => {
+  await loadClipFiles(Array.from(e.target.files || []), e.target);
+};
+async function refreshVideoLibrary() {
+  const ul = document.getElementById('videoClipLibrary');
+  if (!ul) return;
+  let list;
+  try {
+    const res = await fetch('/api/media');
+    list = await res.json();
+  } catch (e) {
+    return;
+  }
+  ul.replaceChildren();
+  (list.items || []).forEach(item => {
+    const li = document.createElement('li');
+    li.className = 'video-lib-row';
+    const label = document.createElement('span');
+    label.textContent = `${item.name} · ${item.frames} fr · ${Math.round(item.fps)} fps`;
+    const load = document.createElement('button');
+    load.type = 'button';
+    load.textContent = 'Load';
+    load.onclick = async () => {
+      try { state = await post('/api/media', { action: 'load', id: item.id }); }
+      catch (err) { clipNote = String(err); }
+      render();
+    };
+    const assign = document.createElement('button');
+    assign.type = 'button';
+    assign.textContent = 'Assign to Clip Player';
+    assign.onclick = async () => {
+      try { state = await post('/api/media', { action: 'assign', id: item.id }); }
+      catch (err) { clipNote = String(err); }
+      render();
+    };
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.textContent = 'Delete';
+    del.onclick = async () => {
+      const res = await fetch('/api/media', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'delete', id: item.id }) });
+      const body = await res.json();
+      if (body && body.error) {
+        clipNote = body.error;
+        document.getElementById('clipInfo').textContent = clipNote;
+      } else {
+        state = body;
+      }
+      await refreshVideoLibrary();
+      render();
+    };
+    li.append(label, load, assign, del);
+    ul.appendChild(li);
+  });
+}
 document.getElementById('btnClipPlay').onclick = async () => { state = await post('/api/clip', { action: 'play' }); render(); };
 document.getElementById('btnClipStop').onclick = async () => {
   if (!state) return;

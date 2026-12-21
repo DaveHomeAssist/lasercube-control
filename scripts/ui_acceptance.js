@@ -7,6 +7,8 @@
 // Env: LC_PORT (default 28765), LC_OSC_PORT (default 29000), CHROMIUM_PATH (optional).
 
 const { spawn } = require('child_process');
+const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { chromium } = require('playwright');
 
@@ -68,9 +70,10 @@ async function goLive(page) {
 }
 
 (async () => {
-  const server = spawn(BIN, ['serve', '--port', String(PORT), '--osc-port', String(OSC_PORT)], {
+  const mediaDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lc-ui-media-'));
+  const server = spawn(BIN, ['serve', '--port', String(PORT), '--osc-port', String(OSC_PORT), '--media-dir', mediaDir], {
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, RUST_LOG: 'warn' },
+    env: { ...process.env, RUST_LOG: 'warn', LASERCUBE_MEDIA_DIR: mediaDir },
   });
   let exitCode = 1;
   let serverExited = false;
@@ -278,6 +281,42 @@ async function goLive(page) {
       s = await waitFor(page, s => s.active_cue === 10, 1000);
       check('OSC /lasercube/cue/10 plays the clip', s.active_cue === 10 && s.pattern === 'clip', `cue=${s.active_cue}`);
       void info;
+    }
+
+    // ---- Converted video clip import (.llvclip) ----
+    {
+      const clip = {
+        format: 'lasercube-video-clip', version: 1, name: 'ui logo', fps: 10, playback: 'loop',
+        converter: 'video_sim', source: '0'.repeat(64), start: 0, end: 200000,
+        recipe: { width: 320, look: 'Colour Outline', threshold: 100, blur: 1.0, detail: 1.25, stability: 0.25 },
+        frames: [
+          { points: [[0, 0, 255, 0, 0, 1], [0, 400, 0, 0, 0, 0]], kept: 1, warning: '' },
+          { points: [[200, 0, 0, 255, 0, 1], [200, 400, 0, 0, 0, 0]], kept: 1, warning: '' },
+        ],
+      };
+      await page.click('#tabClips');
+      await page.setInputFiles('#videoClipFiles', [{
+        name: 'ui-logo.llvclip', mimeType: 'application/json',
+        buffer: Buffer.from(JSON.stringify(clip)),
+      }]);
+      let s = await waitFor(page, st => st.clip && st.clip.name === 'ui logo' && st.clip.frames === 2);
+      check('Converted .llvclip imports as a 2-frame clip', !!s.clip && s.clip.frames === 2 && s.clip.fps === 10,
+        s.clip ? `${s.clip.name} ${s.clip.fps} fps` : String(s.last_event));
+      check('Video import leaves the console DISARMED', s.output_state === 'disarmed', s.output_state);
+      await page.waitForFunction(() => document.querySelectorAll('#videoClipLibrary button').length >= 1, null, { timeout: 3000 }).catch(() => {});
+      const assign = page.locator('#videoClipLibrary button', { hasText: 'Assign to Clip Player' });
+      check('Saved video clip lists Assign to Clip Player', await assign.count() === 1);
+      await assign.click();
+      s = await waitFor(page, st => st.pattern === 'clip' && st.active_cue === 10);
+      check('Assign to Clip Player selects pad 10 without arming', s.pattern === 'clip' && s.active_cue === 10 && s.output_state === 'disarmed',
+        `pattern=${s.pattern} cue=${s.active_cue} out=${s.output_state}`);
+      await page.click('#clipFpsNum');
+      await page.keyboard.press('Escape');
+      s = await waitFor(page, st => st.output_state === 'disarmed' || st.output_state === 'armed', 1000);
+      check('Esc blacks out with focus in the clip rate field', s.output_state !== 'laser_on');
+      const scroll = await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1);
+      check('Clips tab with a video clip does not page-scroll', scroll);
+      await api(page, 'POST', '/api/cue', { id: 1 });
     }
 
     // ---- E-stop latch: manual check at ARM without a camera, banner with one ----
@@ -801,6 +840,34 @@ async function goLive(page) {
       await page.keyboard.press('Shift+Slash');
     }
 
+    // ---- Output filter scrolls clear of the Arm / Laser on / Disarm footer ----
+    {
+      await page.setViewportSize({ width: 1440, height: 820 });
+      await sleep(200);
+      const m = await page.evaluate(() => {
+        const dock = document.querySelector('.safety-dock');
+        const cam = document.getElementById('camMask');
+        const footer = document.querySelector('.dock');
+        if (!dock || !cam || !footer) return { ok: false, reason: 'missing nodes' };
+        cam.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        const camBox = cam.getBoundingClientRect();
+        const dockBox = dock.getBoundingClientRect();
+        const footBox = footer.getBoundingClientRect();
+        const pageScroll = document.documentElement.scrollHeight <= window.innerHeight + 1;
+        return {
+          ok: camBox.top >= dockBox.top && camBox.bottom <= dockBox.bottom - 8 && camBox.bottom <= footBox.top - 8 && pageScroll,
+          camBottom: Math.round(camBox.bottom),
+          dockBottom: Math.round(dockBox.bottom),
+          footTop: Math.round(footBox.top),
+          gapDock: Math.round(dockBox.bottom - camBox.bottom),
+          gapFoot: Math.round(footBox.top - camBox.bottom),
+          pageScroll,
+        };
+      });
+      check('Camera keep-out sits fully above the Arm footer with breathing room', m.ok, JSON.stringify(m));
+      await page.setViewportSize({ width: 1440, height: 900 });
+    }
+
     // ---- Viewport lock (no page scroll) with the new controls ----
     for (const [w, h] of [[1440, 900], [375, 812], [2560, 720]]) {
       await page.setViewportSize({ width: w, height: h });
@@ -1023,6 +1090,7 @@ async function goLive(page) {
   } finally {
     await browser.close();
     server.kill('SIGINT');
+    try { fs.rmSync(mediaDir, { recursive: true, force: true }); } catch (e) {}
   }
   console.log(`\n${results.filter(r => r.ok).length}/${results.length} UI checks passed`);
   process.exit(exitCode);

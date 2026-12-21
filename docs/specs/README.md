@@ -48,3 +48,11 @@ logged in `docs/DECISIONS.md` L26 to L29.
 |---|---|---|---|---|
 | v2 | 2026-12-20 | current | [media-picker-and-svg-motion-spec-v2.md](media-picker-and-svg-motion-spec-v2.md) | Dave's M1 to M4 decisions (L26 to L29); Pending badge says what the next fire plays and clears on reassign; `.lccz` pull-forward left open. |
 | v1 | 2026-12-20 | superseded by v2 | [media-picker-and-svg-motion-spec-v1.md](media-picker-and-svg-motion-spec-v1.md) | Media library any pad can play, picker in the Clips tab, SVG motion converter (recipe tracks + SMIL subset) baked to 25 kpps frames through effects then SafetyFilter; SVG import gaps G1 to G6 found and queued first. |
+
+## Video clip import spec
+
+Written in the repo. Build row T244. Decision L34.
+
+| Version | Date | Status | File | Summary |
+|---|---|---|---|---|
+| v1 | 2026-12-21 | current | [video-clip-import-v1.md](video-clip-import-v1.md) | Converter `.llvclip` export, Laser Live Clip Player import, T198-layout video library. T217 private `.preview` snapshots stay frozen. T198/T199/T201 remain the shared picker. |

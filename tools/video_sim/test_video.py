@@ -261,6 +261,29 @@ class TestVideo(unittest.TestCase):
                          ("filtered","rank_drops","budget_drops","kept")))
         self.assertEqual(c.frame(pattern(second=True))["warning"],"")
 
+    def test_export_for_laser_live(self):
+        frame = dict(points=[[0,0,255,0,0,1],[100,0,0,0,0,0]], input=1, kept=1, warning="")
+        item = dict(version=1, recipe=e.DEFAULT, start=0, end=40000, rate=25,
+                    source="0"*64, frames=[frame])
+        with tempfile.TemporaryDirectory() as directory:
+            preview = e.save(Path(directory), item)
+            dest = Path(directory)/"logo.llvclip"
+            saved = e.export_clip(dest, item, "logo", "Loop")
+            self.assertEqual(saved, dest)
+            clip = e.load_export(saved)
+            self.assertEqual(clip["format"], "lasercube-video-clip")
+            self.assertEqual(clip["name"], "logo")
+            self.assertEqual(clip["fps"], 25)
+            self.assertEqual(clip["playback"], "loop")
+            self.assertEqual(clip["frames"], item["frames"])
+            self.assertEqual(e.load(preview), item)
+            with self.assertRaises(ValueError):
+                e.export_clip(dest, item, "", "Loop")
+            with patch("engine.os.replace", side_effect=OSError("interrupted")):
+                with self.assertRaises(OSError):
+                    e.export_clip(Path(directory)/"other.llvclip", item, "logo", "Once")
+            self.assertFalse((Path(directory)/"other.llvclip").exists())
+
     def test_legacy_snapshot(self):
         frame = dict(points=[],input=1,kept=0,warning="no path fits")
         item = dict(version=1,recipe=e.DEFAULT,start=0,end=40000,rate=25,

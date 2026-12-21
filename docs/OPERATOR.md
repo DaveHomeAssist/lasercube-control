@@ -68,6 +68,8 @@ cargo run -- walkthrough plan tools/walkthrough/checklist-b-first-light.json | h
 
 Open `http://127.0.0.1:8799`. The console boots **DISARMED** at 10% brightness. Click **1. ARM**, then **2. LASER ON**, pick a cue, and test **BLACKOUT** (`Space` or `Esc`).
 
+Converted video clips: in the standalone converter (`tools/video_sim/`), Convert, then **Export for Laser Live**. In Laser Live open **Clips**, choose **Import video clip**, then **Play** or **Assign to Clip Player**. Import never arms. Details: [video clip import v1](specs/video-clip-import-v1.md).
+
 ### Console modes: Live, Forge and Blind
 
 The header holds a **LIVE / FORGE** switch and a **BLIND** key. Each mode has its own colour on the header band, the brand name and the view label, and is always named in text too. The frame around the view shows the laser state on its own: amber for ARMED, red for LASER ON. Red stays reserved for LASER ON and BLACKOUT.

@@ -18,6 +18,11 @@ RATES = (10, 15, 20, 25, 30)
 MAX = 16 << 20
 DEFAULT = dict(width=320, look="Colour Outline", threshold=100, blur=1., detail=1.25, stability=.25)
 MODE = "isolated-preview-v1"
+CLIP_FORMAT = "lasercube-video-clip"
+CLIP_VERSION = 1
+MAX_IMPORT = 5 << 20
+PLAYBACK = {"Loop": "loop", "Once": "once", "Hold": "once_hold", "Ping-pong": "ping_pong",
+            "loop": "loop", "once": "once", "once_hold": "once_hold", "ping_pong": "ping_pong"}
 
 
 def encode(obj):
@@ -324,6 +329,61 @@ def load(path):
     item = json.loads(data)
     validate(item)
     return item
+
+
+def sanitize_name(name):
+    cleaned = "".join(ch for ch in str(name) if ch.isprintable()).strip()
+    if not cleaned:
+        raise ValueError("Clip name is empty")
+    if len(cleaned) > 40:
+        raise ValueError("Clip name is longer than 40 characters")
+    return cleaned
+
+
+def export_clip(path, item, name, playback="loop"):
+    """Write a Laser Live .llvclip. Does not change the private .preview snapshot."""
+    validate(item)
+    playback = PLAYBACK.get(playback)
+    if playback is None:
+        raise ValueError("Invalid playback")
+    clip = dict(format=CLIP_FORMAT, version=CLIP_VERSION, name=sanitize_name(name),
+                fps=item["rate"], playback=playback, converter="video_sim",
+                source=item["source"], start=item["start"], end=item["end"],
+                recipe=item["recipe"], frames=item["frames"])
+    data = encode(clip)
+    if len(data) > MAX_IMPORT:
+        raise ValueError("Clip is too large for Laser Live import (5 MiB)")
+    path = Path(path)
+    if path.suffix.lower() != ".llvclip":
+        path = path.with_suffix(".llvclip")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, suffix=".partial") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+        tmp = f.name
+    os.replace(tmp, path)
+    return path
+
+
+def load_export(path):
+    path = Path(path)
+    with path.open("rb") as f:
+        data = f.read(MAX_IMPORT+1)
+    if len(data) > MAX_IMPORT:
+        raise ValueError("Clip is too large for Laser Live import (5 MiB)")
+    clip = json.loads(data)
+    if clip.get("format") != CLIP_FORMAT or clip.get("version") != CLIP_VERSION:
+        raise ValueError("Unsupported Laser Live clip")
+    item = dict(version=1, recipe=clip["recipe"], start=clip["start"], end=clip["end"],
+                rate=clip["fps"], source=clip["source"], frames=clip["frames"])
+    validate(item)
+    sanitize_name(clip["name"])
+    if clip.get("playback") not in ("loop", "once", "once_hold", "ping_pong"):
+        raise ValueError("Invalid playback")
+    if clip.get("converter") != "video_sim" or clip.get("fps") != item["rate"]:
+        raise ValueError("Invalid clip metadata")
+    return clip
 
 
 def slot(i, n, mode):
