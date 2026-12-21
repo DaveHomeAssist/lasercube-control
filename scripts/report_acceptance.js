@@ -1,0 +1,179 @@
+#!/usr/bin/env node
+// Headless acceptance for bug reporting and the /report recovery page.
+// Simulator only: never passes --allow-usb.
+//
+// Usage: cargo build && node scripts/report_acceptance.js [screenshot dir]
+
+const { spawn } = require('child_process');
+const path = require('path');
+const fs = require('fs');
+const { chromium } = require('playwright');
+
+const PORT = Number(process.env.LC_REPORT_PORT || 28865);
+const OSC_PORT = Number(process.env.LC_REPORT_OSC_PORT || 29165);
+const BASE = `http://127.0.0.1:${PORT}`;
+const BIN = path.join(__dirname, '..', 'target', 'debug', 'lasercube-control');
+const SHOTS = process.argv[2] || '';
+const REPORT_DIR = fs.mkdtempSync(path.join(require('os').tmpdir(), 'lc-report-acc-'));
+
+const results = [];
+function check(name, ok, detail = '') {
+  results.push({ name, ok, detail });
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  (' + detail + ')' : ''}`);
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function api(page, method, url, body) {
+  return page.evaluate(async ([m, u, b]) => {
+    const res = await fetch(u, {
+      method: m,
+      headers: m === 'POST' ? { 'Content-Type': 'application/json' } : {},
+      body: m === 'POST' ? JSON.stringify(b || {}) : undefined,
+    });
+    const text = await res.text();
+    let json = null;
+    try { json = JSON.parse(text); } catch (_) {}
+    return { status: res.status, json, text };
+  }, [method, url, body]);
+}
+
+function startServer() {
+  return spawn(BIN, ['serve', '--port', String(PORT), '--osc-port', String(OSC_PORT), '--report-dir', REPORT_DIR, '--host-alias', 'booth'], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, RUST_LOG: 'warn' },
+  });
+}
+
+async function waitUp() {
+  for (let i = 0; i < 50; i++) {
+    try {
+      const r = await fetch(BASE + '/api/state');
+      if (r.ok) return;
+    } catch (_) {}
+    await sleep(100);
+  }
+  throw new Error('server did not start');
+}
+
+(async () => {
+  let server = startServer();
+  let exitCode = 1;
+  const kill = () => { try { server.kill('SIGINT'); } catch (_) {} };
+  process.on('exit', kill);
+  try {
+    await waitUp();
+    const browser = await chromium.launch({
+      headless: true,
+      executablePath: process.env.CHROMIUM_PATH || undefined,
+    });
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await page.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
+    await page.click('#btnDiag');
+    await page.waitForSelector('#reportPanel');
+    check('Diagnostics drawer has the bug report panel', await page.isVisible('#reportPanel'));
+    const scroll = await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1);
+    check('Console stays viewport-locked with Diagnostics open', scroll);
+
+    await page.fill('#reportTitle', 'Acceptance report');
+    await page.fill('#reportDesc', 'Simulator playback check');
+    await page.fill('#physObs', 'no beam seen');
+    await page.click('#btnPhys');
+    await sleep(200);
+    const phys = await page.textContent('#physRead');
+    check('Physical observation records source, observation and age', /operator/.test(phys) && /no beam seen/.test(phys) && /age/.test(phys), phys);
+
+    await page.click('#btnSaveReport');
+    await sleep(300);
+    const note = await page.textContent('#reportNote');
+    check('Saving a report from Diagnostics succeeds', /Saved booth-/.test(note), note);
+
+    const listed = await api(page, 'GET', '/api/reports');
+    check('Saved report appears in history', Array.isArray(listed.json) && listed.json.length >= 1);
+    const id = listed.json[0].id;
+
+    await page.click('#reportList button');
+    await sleep(150);
+    const pinned = await api(page, 'GET', '/api/reports');
+    check('Pin toggles on the saved report', pinned.json.some(r => r.id === id && r.pinned));
+
+    const support = await api(page, 'GET', '/api/reports/' + id + '/support');
+    check('Copy for Support returns pasteable text', support.json && /Laser Live bug report/.test(support.json.text) && /Nothing was uploaded/.test(support.json.text));
+
+    await page.evaluate(() => {
+      navigator.clipboard.writeText = () => Promise.reject(new Error('denied'));
+    });
+    await page.click('text=Copy for Support');
+    await sleep(200);
+    const fallbackHidden = await page.evaluate(() => document.getElementById('reportFallback').hidden);
+    const fallbackVal = await page.inputValue('#reportFallback');
+    check('Clipboard fallback shows the support summary when the API is restricted', !fallbackHidden && /Laser Live bug report/.test(fallbackVal));
+
+    if (SHOTS) {
+      fs.mkdirSync(SHOTS, { recursive: true });
+      await page.evaluate(() => document.getElementById('reportPanel').scrollIntoView({ block: 'start' }));
+      await page.screenshot({ path: path.join(SHOTS, 'diagnostics-dark-1440x900.png') });
+      await page.evaluate(() => {
+        document.documentElement.dataset.avTheme = 'light';
+        document.documentElement.dataset.theme = 'light';
+      });
+      await sleep(100);
+      await page.screenshot({ path: path.join(SHOTS, 'diagnostics-light-1440x900.png') });
+    }
+
+    // Persistence across engine restart.
+    kill();
+    await sleep(400);
+    server = startServer();
+    await waitUp();
+    const page2 = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await page2.goto(BASE + '/report', { waitUntil: 'domcontentloaded' });
+    const rec = await api(page2, 'GET', '/api/reports');
+    check('Saved reports survive an engine restart', rec.json.some(r => r.id === id && r.pinned));
+
+    // Recovery page still works if the console document is broken.
+    const broken = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await broken.route(BASE + '/', route => route.fulfill({ status: 200, contentType: 'text/html', body: '<html><body>broken console</body></html>' }));
+    await broken.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
+    check('Main console can be broken for the recovery check', (await broken.textContent('body')).includes('broken console'));
+    await broken.goto(BASE + '/report', { waitUntil: 'domcontentloaded' });
+    check('/report loads independently of the console', await broken.isVisible('#btnSaveReport'));
+    await broken.fill('#reportTitle', 'Recovery report');
+    await broken.fill('#reportDesc', 'Console failed to load');
+    await broken.click('#btnSaveReport');
+    await sleep(300);
+    const recNote = await broken.textContent('#reportNote');
+    check('/report can save a report after the console fails', /Saved booth-/.test(recNote), recNote);
+
+    if (SHOTS) {
+      await broken.screenshot({ path: path.join(SHOTS, 'report-recovery-dark-1440x900.png') });
+      await broken.evaluate(() => { localStorage.setItem('lc-theme', 'light'); });
+      await broken.reload({ waitUntil: 'domcontentloaded' });
+      await broken.screenshot({ path: path.join(SHOTS, 'report-recovery-light-1440x900.png') });
+    }
+
+    // Space/Esc still blackout on the recovery page when not typing.
+    await broken.click('#btnReportBlackout');
+    const st = await api(broken, 'GET', '/api/state');
+    check('Recovery page Blackout leaves the simulator disarmed or armed, never laser on', st.json.output_state !== 'laser_on');
+
+    // Frame budget during simulator playback.
+    await api(page2, 'POST', '/api/arm_step');
+    await api(page2, 'POST', '/api/laser_on');
+    await sleep(800);
+    const live = await api(page2, 'GET', '/api/state');
+    const maxUs = live.json.frame_build_us && live.json.frame_build_us.max;
+    check('Frame build stays inside the 4 ms budget during simulator playback', maxUs <= 4000, String(maxUs));
+    await api(page2, 'POST', '/api/blackout');
+
+    await browser.close();
+    const failed = results.filter(r => !r.ok);
+    console.log(`\n${results.length - failed.length}/${results.length} passed`);
+    exitCode = failed.length ? 1 : 0;
+  } catch (e) {
+    console.error(e);
+    exitCode = 1;
+  } finally {
+    kill();
+    process.exit(exitCode);
+  }
+})();

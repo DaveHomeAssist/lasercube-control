@@ -91,6 +91,12 @@ enum Command {
         /// Test hook (simulator only, refused with --allow-usb): the safety loop stops after N ms.
         #[arg(long = "test-hang-safety-loop-after-ms", hide = true, value_name = "MS")]
         test_hang_safety_loop_after_ms: Option<u64>,
+        /// Folder for saved bug reports (default: $LASERCUBE_REPORT_DIR, else the per-user app data dir).
+        #[arg(long = "report-dir", value_name = "DIR")]
+        report_dir: Option<PathBuf>,
+        /// Privacy-safe host alias used in report IDs (default: $LASERCUBE_HOST_ALIAS, else a generated alias).
+        #[arg(long = "host-alias", value_name = "ALIAS")]
+        host_alias: Option<String>,
     },
     /// Hardware lock: set, clear or show PAUSE.json, the one switch that stops every path to
     /// real laser light (the simulator is never locked). Commit and push PAUSE.json to share it.
@@ -157,6 +163,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             lock_dir,
             supervisor_child,
             test_hang_safety_loop_after_ms,
+            report_dir,
+            host_alias,
         } => {
             if supervised {
                 if supervisor_child {
@@ -204,6 +212,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     hang_safety_loop_after: test_hang_safety_loop_after_ms.map(std::time::Duration::from_millis),
                 },
                 lock_dir,
+                report_dir,
+                host_alias,
             )
         }
         Command::Walkthrough { cmd } => std::process::exit(walkthrough::run_cli(cmd)),

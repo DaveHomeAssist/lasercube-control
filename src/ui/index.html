@@ -11,6 +11,7 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
 <link rel="stylesheet" href="/av/css/av-theme.css" />
 <link rel="stylesheet" href="/av/css/console.css" />
 <link rel="stylesheet" href="/av/css/timeline.css" />
+<link rel="stylesheet" href="/av/css/report.css" />
 </head>
 <body data-state="disarmed" data-op="live" data-blind="off">
 <div class="shell">
@@ -161,6 +162,35 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
           <div class="last-head"><span class="label">Walkthrough</span> <b id="lastResult" class="last-res">None yet</b></div>
           <div class="last-meta" id="lastMeta">No walkthrough report in this engine's verification folder.</div>
           <table class="last-stages" id="lastStages" aria-label="Stages of the last walkthrough session"><tbody></tbody></table>
+        </div>
+
+        <h3>Bug reports</h3>
+        <div class="report-panel" id="reportPanel">
+          <p class="report-note">Reports stay on this machine. Nothing is uploaded. Physical safety is never inferred from software or USB state. If this console fails, open <a href="/report">/report</a>.</p>
+          <p class="report-meta" id="flightStat">Flight recorder</p>
+          <label>Title <input id="reportTitle" type="text" maxlength="120" value="Bug report" /></label>
+          <label>What happened <textarea id="reportDesc" maxlength="4000"></textarea></label>
+          <label>Physical source <input id="physSource" type="text" value="operator" /></label>
+          <label>Physical observation <input id="physObs" type="text" placeholder="What you saw, not what USB reported" /></label>
+          <div class="report-actions">
+            <button id="btnPhys" type="button">Record observation</button>
+          </div>
+          <p class="report-meta" id="physRead">source none · observation not recorded · stale</p>
+          <label><input id="reportIncludeShow" type="checkbox" /> Include show or media payloads</label>
+          <div class="report-actions">
+            <button id="btnCaptureShot" type="button">Capture screenshot</button>
+            <button id="btnApproveShot" type="button" hidden>Approve screenshot</button>
+          </div>
+          <img id="reportShot" class="report-shot" alt="Screenshot preview" hidden />
+          <label><input id="reportShotApproved" type="checkbox" /> I reviewed this screenshot</label>
+          <div class="report-actions">
+            <button id="btnSaveReport" type="button">Save report</button>
+            <button id="btnSaveFault" type="button">Save from last fault snapshot</button>
+            <button id="btnReportRefresh" type="button">Refresh history</button>
+          </div>
+          <p class="report-note" id="reportNote"></p>
+          <textarea id="reportFallback" class="report-fallback" hidden readonly></textarea>
+          <ul class="report-list" id="reportList"></ul>
         </div>
       </div>
     </aside>
@@ -1995,6 +2025,7 @@ loadLastSession();
 setInterval(() => { if (!document.hidden) loadLastSession(); }, 30000);
 
 </script>
+<script src="/av/js/report.js"></script>
 <script src="/av/js/timeline.js"></script>
 <script src="/av/js/panels.js"></script>
 </body>

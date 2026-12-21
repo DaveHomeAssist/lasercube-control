@@ -235,3 +235,7 @@ Off by default. With `--multi-dac` the engine drives the USB cube (with `--allow
   - `409 Conflict` (JSON `error`, `dac`): refused, fault kept. The output is ARMED or LASER ON, the DAC is armed or stuck, it faulted again after you asked, or a Helios DAC did not come back on USB.
   - `404 Not Found`: no DAC with that id, or `--multi-dac` is off.
   - **While hardware locked** Clear Fault still works (it lights nothing); ARM and LASER ON stay `423 Locked`.
+
+## 12. Bug reports
+
+Open **Diagnostics** and use **Bug reports**, or open `/report` if the console fails to load. Save a report, then **Copy for Support**. Reports stay on this machine. Record what you physically saw; the engine never treats USB or software state as proof of physical safety. Space and Esc still Blackout.

@@ -48,3 +48,11 @@ logged in `docs/DECISIONS.md` L26 to L29.
 |---|---|---|---|---|
 | v2 | 2026-12-20 | current | [media-picker-and-svg-motion-spec-v2.md](media-picker-and-svg-motion-spec-v2.md) | Dave's M1 to M4 decisions (L26 to L29); Pending badge says what the next fire plays and clears on reassign; `.lccz` pull-forward left open. |
 | v1 | 2026-12-20 | superseded by v2 | [media-picker-and-svg-motion-spec-v1.md](media-picker-and-svg-motion-spec-v1.md) | Media library any pad can play, picker in the Clips tab, SVG motion converter (recipe tracks + SMIL subset) baked to 25 kpps frames through effects then SafetyFilter; SVG import gaps G1 to G6 found and queued first. |
+
+## Bug reporting, diagnostics and flight recorder
+
+Written in the repo for the v1 review branch. Decision L33.
+
+| Version | Date | Status | File | Summary |
+|---|---|---|---|---|
+| v1 | 2026-12-21 | current | [bug-reporting-flight-recorder-v1.md](bug-reporting-flight-recorder-v1.md) | 60-second flight recorder, frozen fault snapshots, disk-backed report history, Diagnostics panel and independent `/report` recovery page. Offline only. |
