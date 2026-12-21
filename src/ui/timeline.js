@@ -1,4 +1,5 @@
-// Show timeline panel (rack tab "Timeline").
+// Show timeline panel: the deck under the preview, its own window when popped
+// out, or a rack tab on narrow screens (panels.js decides).
 //
 // Plays the engine's one cue list (the timecode cue stack saved in .lcc as
 // timecode_cues) with an internal clock: Play / Pause / Stop, GO / BACK,
@@ -43,6 +44,8 @@
   }
 
   async function transport(action, extra) {
+    // A double press is dropped, but a setting must never be: it waits its turn.
+    while (busy && action === 'settings') await new Promise(r => setTimeout(r, 20));
     if (busy) return;
     busy = true;
     try {
@@ -69,38 +72,43 @@
 
   function build(panel) {
     panel.innerHTML = `
-      <h2 class="pane-title">Timeline</h2>
-      <div class="tl-status">
-        <span class="tl-state" id="tlState">Stopped</span>
-        <span class="mono" id="tlPos">0:00.0 / 0:10.0</span>
-        <span class="tl-clock" id="tlClock">internal clock</span>
-      </div>
-      <canvas id="tlStrip" class="tl-strip" height="76" aria-label="Timeline strip: click to move the playhead"></canvas>
-      <div class="btn-row tl-transport">
-        <button id="tlBack" type="button" title="Cut to the previous entry and pause">BACK</button>
-        <button id="tlPlay" type="button">Play</button>
-        <button id="tlStop" type="button" title="Rewind to 0 and fire the Blank pad (9). Pause keeps the current look.">Stop</button>
-        <button id="tlGo" class="tl-go" type="button" title="Fire the next entry (or release a hold) and play on">GO</button>
-      </div>
-      <div class="tl-opts">
-        <label class="tl-inline"><input id="tlLoop" type="checkbox" /> Loop</label>
-        <label class="tl-inline" for="tlLen">Length (s)</label>
-        <input id="tlLen" type="number" min="1" step="0.5" placeholder="auto" aria-label="Timeline length in seconds, empty for automatic" />
+      <div class="tl-bar">
+        <div class="btn-row tl-transport">
+          <button id="tlBack" type="button" title="Cut to the previous entry and pause">BACK</button>
+          <button id="tlPlay" type="button">Play</button>
+          <button id="tlStop" type="button" title="Rewind to 0 and fire the Blank pad (9). Pause keeps the current look.">Stop</button>
+          <button id="tlGo" class="tl-go" type="button" title="Fire the next entry (or release a hold) and play on">GO</button>
+        </div>
+        <div class="tl-status">
+          <span class="tl-state" id="tlState">Stopped</span>
+          <span class="mono" id="tlPos">0:00.0 / 0:10.0</span>
+          <span class="tl-clock" id="tlClock">internal clock</span>
+        </div>
+        <div class="tl-opts">
+          <label class="tl-inline"><input id="tlLoop" type="checkbox" /> Loop</label>
+          <label class="tl-inline" for="tlLen">Length (s)</label>
+          <input id="tlLen" type="number" min="1" step="0.5" placeholder="auto" aria-label="Timeline length in seconds, empty for automatic" />
+        </div>
       </div>
       <p class="hint" id="tlNote" role="status"></p>
-      <div class="tl-head"><span>Entries</span><span class="hint" id="tlDirty"></span></div>
-      <div class="tl-table-wrap">
-        <table class="tl-table" aria-label="Timeline entries">
-          <thead><tr><th>#</th><th>Start s</th><th>Cue</th><th>Fade ms</th><th title="Hold for GO">Hold</th><th>Label</th><th></th></tr></thead>
-          <tbody id="tlRows"></tbody>
-        </table>
-      </div>
-      <div class="btn-row">
-        <button id="tlAdd" type="button">Add at playhead</button>
-        <button id="tlSave" type="button" disabled>Save entries</button>
-        <button id="tlRevert" type="button" disabled>Revert</button>
-      </div>
-      <p class="hint">Entries, loop and length are saved in the .lcc show file. External timecode (--timecode) and this clock never run at once. Blackout keeps the timeline running dark (LASER ON relights in sync); Disarm pauses it. The timeline never arms.</p>`;
+      <canvas id="tlStrip" class="tl-strip" aria-label="Timeline strip: click to move the playhead"></canvas>
+      <div class="tl-entries">
+        <div class="tl-head">
+          <span>Entries</span><span class="hint" id="tlDirty"></span>
+          <div class="tl-edit">
+            <button id="tlAdd" type="button">Add at playhead</button>
+            <button id="tlSave" type="button" disabled>Save entries</button>
+            <button id="tlRevert" type="button" disabled>Revert</button>
+          </div>
+        </div>
+        <div class="tl-table-wrap">
+          <table class="tl-table" aria-label="Timeline entries">
+            <thead><tr><th>#</th><th>Start s</th><th>Cue</th><th>Fade ms</th><th title="Hold for GO">Hold</th><th>Label</th><th></th></tr></thead>
+            <tbody id="tlRows"></tbody>
+          </table>
+          <p class="hint">Entries, loop and length are saved in the .lcc show file. External timecode (--timecode) and this clock never run at once. Blackout keeps the timeline running dark (LASER ON relights in sync); Disarm pauses it. The timeline never arms.</p>
+        </div>
+      </div>`;
 
     $('tlBack').onclick = () => transport('back');
     $('tlPlay').onclick = () => transport(lastSnap && lastSnap.state === 'playing' ? 'pause' : 'play');
@@ -193,8 +201,9 @@
     const cv = $('tlStrip');
     if (!cv || !lastSnap) return;
     const dpr = window.devicePixelRatio || 1;
-    const w = Math.max(1, cv.clientWidth), h = 76;
-    if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+    const w = Math.max(1, cv.clientWidth), h = Math.max(1, cv.clientHeight);
+    const top = 18, bh = Math.max(20, h - 26), bot = top + bh; // entry blocks
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
     const g = cv.getContext('2d');
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, h);
@@ -223,23 +232,23 @@
       const active = !dirty && lastSnap.active_index === i;
       g.globalAlpha = active ? 0.55 : 0.22;
       g.fillStyle = active ? accent : css('--av-info');
-      g.fillRect(x0, 18, Math.max(2, x1 - x0), 38);
+      g.fillRect(x0, top, Math.max(2, x1 - x0), bh);
       g.globalAlpha = 1;
       if (e.crossfade_ms > 0) {
         g.strokeStyle = css('--av-text-2');
-        g.beginPath(); g.moveTo(x0, 56); g.lineTo(Math.min(x1, X(e.start_ms + e.crossfade_ms)), 18); g.stroke();
+        g.beginPath(); g.moveTo(x0, bot); g.lineTo(Math.min(x1, X(e.start_ms + e.crossfade_ms)), top); g.stroke();
       }
       g.fillStyle = css('--av-text');
-      g.fillRect(x0, 18, 2, 38);
+      g.fillRect(x0, top, 2, bh);
       const pad = pads.find(p => p.id === e.cue_id);
       g.font = '11px ' + (css('--av-font-ui') || 'sans-serif');
       g.fillText(e.label || (pad ? pad.label : `Cue ${e.cue_id}`), x0 + 5, 34, Math.max(0, x1 - x0 - 8));
       if (e.wait_for_go) {
         g.fillStyle = css('--av-warning');
-        g.fillRect(x0 + 3, 40, 22, 12);
+        g.fillRect(x0 + 5, 40, 22, 12);
         g.fillStyle = css('--av-surface');
         g.font = 'bold 9px ' + (css('--av-font-ui') || 'sans-serif');
-        g.fillText('GO', x0 + 7, 49);
+        g.fillText('GO', x0 + 9, 49);
       }
     });
     // Playhead.
@@ -280,5 +289,5 @@
     paintStrip();
   }
 
-  window.LCTimeline = { render };
+  window.LCTimeline = { render, note: (m, bad) => { if (built) note(m, bad); }, dirty: () => dirty };
 })();

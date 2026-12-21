@@ -40,6 +40,7 @@ const AV_THEME_CSS: &str = include_str!("ui/vendor/av-theme.css");
 const CONSOLE_CSS: &str = include_str!("ui/console.css");
 const TIMELINE_CSS: &str = include_str!("ui/timeline.css");
 const TIMELINE_JS: &str = include_str!("ui/timeline.js");
+const PANELS_JS: &str = include_str!("ui/panels.js");
 const FONT_DM_SANS: &[u8] = include_bytes!("ui/vendor/fonts/dm-sans.woff2");
 const FONT_PLEX_REG: &[u8] = include_bytes!("ui/vendor/fonts/IBMPlexMono-Regular.woff2");
 const FONT_PLEX_MED: &[u8] = include_bytes!("ui/vendor/fonts/IBMPlexMono-Medium.woff2");
@@ -51,6 +52,7 @@ fn static_asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/av/css/av-theme.css" => Some(("text/css; charset=utf-8", AV_THEME_CSS.as_bytes())),
         "/av/css/console.css" => Some(("text/css; charset=utf-8", CONSOLE_CSS.as_bytes())),
         "/av/css/timeline.css" => Some(("text/css; charset=utf-8", TIMELINE_CSS.as_bytes())),
+        "/av/js/panels.js" => Some(("text/javascript; charset=utf-8", PANELS_JS.as_bytes())),
         "/av/js/timeline.js" => Some(("text/javascript; charset=utf-8", TIMELINE_JS.as_bytes())),
         "/av/fonts/dm-sans.woff2" => Some(("font/woff2", FONT_DM_SANS)),
         "/av/fonts/IBMPlexMono-Regular.woff2" => Some(("font/woff2", FONT_PLEX_REG)),

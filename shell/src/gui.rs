@@ -14,7 +14,7 @@
 
 use crate::engine::{self, Engine, Options};
 use crate::http;
-use crate::policy::{self, EngineState, HideAction, Output, TrayLook};
+use crate::policy::{self, EngineState, HideAction, Output, PanelAsk, TrayLook};
 use crate::session_end::{self, Shared};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -42,9 +42,79 @@ enum UserEvent {
     Ready(Result<(), String>),
     Poll(Option<EngineState>),
     Menu(MenuEvent),
+    /// The page asked to pop a panel out, or to put it back.
+    Panel(PanelAsk),
     HideDone(Result<(), String>),
     BlackoutDone(Result<(), String>),
     Stopped(Option<i32>),
+}
+
+/// A panel popped out into its own window (console T242). It shows one panel of
+/// the same page and sends no heartbeat; the safety bar stays in the main
+/// window. The webview is declared first so it drops before its window.
+struct PopOut {
+    panel: &'static str,
+    _webview: WebView,
+    window: Window,
+}
+
+/// Only the console's own origin may load in any of our webviews.
+fn allowed_url(origin: &str, url: &str) -> bool {
+    url == origin
+        || url.starts_with(&format!("{origin}/"))
+        || url.starts_with("about:")
+        || url.starts_with("data:")
+}
+
+fn panel_ipc(proxy: &EventLoopProxy<UserEvent>) -> impl Fn(wry::http::Request<String>) + 'static {
+    let proxy = proxy.clone();
+    move |req| {
+        if let Some(ask) = policy::panel_ask(req.body()) {
+            let _ = proxy.send_event(UserEvent::Panel(ask));
+        }
+    }
+}
+
+fn open_panel(
+    panel: &'static str,
+    origin: &str,
+    context: &mut WebContext,
+    target: &EventLoopWindowTarget<UserEvent>,
+    proxy: &EventLoopProxy<UserEvent>,
+) -> Result<PopOut, String> {
+    let (title, size, min) = if panel == "side" {
+        ("Side panel - Laser Live", (460.0, 860.0), (340.0, 420.0))
+    } else {
+        ("Timeline - Laser Live", (1200.0, 460.0), (560.0, 300.0))
+    };
+    let window = WindowBuilder::new()
+        .with_title(title)
+        .with_inner_size(LogicalSize::new(size.0, size.1))
+        .with_min_inner_size(LogicalSize::new(min.0, min.1))
+        .build(target)
+        .map_err(|e| e.to_string())?;
+    let nav_origin = origin.to_string();
+    let webview = WebViewBuilder::new_with_web_context(context)
+        .with_url(format!("{origin}/#pop={panel}"))
+        .with_hotkeys_zoom(false)
+        .with_devtools(cfg!(debug_assertions))
+        .with_navigation_handler(move |url: String| allowed_url(&nav_origin, &url))
+        .with_new_window_req_handler(|_url, _features| NewWindowResponse::Deny)
+        .with_ipc_handler(panel_ipc(proxy))
+        .build(&window)
+        .map_err(|e| e.to_string())?;
+    Ok(PopOut {
+        panel,
+        _webview: webview,
+        window,
+    })
+}
+
+/// Tell the main page which panels are out, so it frees or refills the space.
+fn tell_page(webview: &WebView, panel: &str, out: bool) {
+    let _ = webview.evaluate_script(&format!(
+        "window.LCPanels && LCPanels.setOut('{panel}', {out})"
+    ));
 }
 
 struct Ids {
@@ -340,13 +410,9 @@ pub fn run(opts: Options) -> i32 {
         .with_html(LOADING_HTML)
         .with_hotkeys_zoom(false)
         .with_devtools(cfg!(debug_assertions))
-        .with_navigation_handler(move |url: String| {
-            url == nav_origin
-                || url.starts_with(&format!("{nav_origin}/"))
-                || url.starts_with("about:")
-                || url.starts_with("data:")
-        })
+        .with_navigation_handler(move |url: String| allowed_url(&nav_origin, &url))
         .with_new_window_req_handler(|_url, _features| NewWindowResponse::Deny)
+        .with_ipc_handler(panel_ipc(&proxy))
         .build(&window)
         .expect("webview");
 
@@ -373,6 +439,7 @@ pub fn run(opts: Options) -> i32 {
     let mut hiding = false;
     let mut last_min_blackout = Instant::now() - Duration::from_secs(10);
     let mut exit_code = 0;
+    let mut pops: Vec<PopOut> = Vec::new();
     let port = opts.port;
 
     event_loop.run(move |event, target, control_flow| {
@@ -457,6 +524,28 @@ pub fn run(opts: Options) -> i32 {
                 }
                 last = state;
             }
+            Event::UserEvent(UserEvent::Panel(ask)) => match ask {
+                // Only beside a visible main window: that is where BLACKOUT and Disarm are.
+                PanelAsk::Pop(panel) if window.is_visible() && !quitting.load(Ordering::SeqCst) => {
+                    if let Some(p) = pops.iter().find(|p| p.panel == panel) {
+                        p.window.set_minimized(false);
+                        p.window.set_focus();
+                    } else {
+                        match open_panel(panel, &origin, &mut web_context, target, &proxy) {
+                            Ok(p) => {
+                                pops.push(p);
+                                tell_page(&webview, panel, true);
+                            }
+                            Err(e) => dialog(rfd::MessageLevel::Warning, "Could not open the panel window", &e),
+                        }
+                    }
+                }
+                PanelAsk::Pop(_) => {}
+                PanelAsk::Dock(panel) => {
+                    pops.retain(|p| p.panel != panel);
+                    tell_page(&webview, panel, false);
+                }
+            },
             Event::UserEvent(UserEvent::HideDone(res)) => {
                 hiding = false;
                 match res {
@@ -498,6 +587,13 @@ pub fn run(opts: Options) -> i32 {
                 }
                 *control_flow = ControlFlow::ExitWithCode(exit_code);
             }
+            Event::WindowEvent { window_id, event: WindowEvent::CloseRequested, .. } if window_id != window.id() => {
+                // A popped-out panel: closing it docks it. The output is untouched.
+                if let Some(i) = pops.iter().position(|p| p.window.id() == window_id) {
+                    let p = pops.remove(i);
+                    tell_page(&webview, p.panel, false);
+                }
+            }
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
                 begin_hide(&mut hiding, &last, &window, target);
             }
@@ -508,6 +604,12 @@ pub fn run(opts: Options) -> i32 {
                 let _ = session_end::stop_fast();
             }
             _ => {}
+        }
+        // No panel window outlives a hidden main window: the safety bar is there.
+        if !pops.is_empty() && !window.is_visible() {
+            for p in pops.drain(..) {
+                tell_page(&webview, p.panel, false);
+            }
         }
     })
 }

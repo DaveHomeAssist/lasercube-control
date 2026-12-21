@@ -3,7 +3,9 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<script>try { var light = localStorage.getItem('lc-theme') === 'light'; document.documentElement.dataset.avTheme = light ? 'light' : 'dark'; if (light) document.documentElement.dataset.theme = 'light'; } catch (e) {}</script>
+<script>try { var light = localStorage.getItem('lc-theme') === 'light'; document.documentElement.dataset.avTheme = light ? 'light' : 'dark'; if (light) document.documentElement.dataset.theme = 'light'; } catch (e) {}
+// A popped-out panel is this page with #pop=side or #pop=timeline (panels.js).
+var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.documentElement.dataset.pop = pop[1];</script>
 <title>Laser Live</title>
 <link rel="icon" href="data:," />
 <link rel="stylesheet" href="/av/css/av-theme.css" />
@@ -164,12 +166,27 @@
     </aside>
   </section>
 
+  <section class="deck" id="deck" aria-label="Show timeline">
+    <div id="deckSizer" class="sizer sizer-h" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="Timeline height" title="Drag to resize. Double-click to reset."></div>
+    <div class="deck-head">
+      <h2>Timeline</h2>
+      <span id="deckOut" class="hint" hidden>Open in its own window <button id="btnDockTimeline" type="button">Bring back</button></span>
+      <div class="deck-tools">
+        <button id="btnPopTimeline" type="button">Pop out</button>
+        <button id="deckToggle" type="button" aria-expanded="true" aria-controls="deckBody">Collapse</button>
+      </div>
+    </div>
+    <div id="deckBody" class="deck-body"></div>
+  </section>
+
   <aside class="rack" aria-label="Controls">
+    <div id="rackSizer" class="sizer sizer-v" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Side panel width" title="Drag to resize. Double-click to reset."></div>
     <div class="tabs" role="tablist" aria-label="Rack">
       <button id="tabShow" class="tab active" type="button">Cues</button>
       <button id="tabClips" class="tab" type="button">Clips</button>
       <button id="tabTimeline" class="tab" type="button">Timeline</button>
       <button id="tabBurn" class="tab burn" type="button">Forge</button>
+      <button id="btnPopSide" class="pop-btn" type="button">Pop out</button>
     </div>
     <div class="rack-pane">
       <div id="panelShow" class="section">
@@ -386,6 +403,7 @@
     </div>
 
     <div class="dock">
+      <div id="sideOut" class="side-out" hidden><span>Side panel is in its own window</span><button id="btnDockSide" type="button">Bring back</button></div>
       <div id="blindBar" class="blind-bar" hidden role="region" aria-label="Blind staged edits">
         <p><span id="blindEdits">0 staged edits</span>. Staged edits stay off the laser until you apply them.</p>
         <div class="btn-row">
@@ -1573,14 +1591,16 @@ function render() {
   const isBurn = s.op_mode === 'burn';
   if (isBurn) rackTab = 'forge';
   else if (rackTab === 'forge') rackTab = 'cues';
+  const inDeck = !!window.LCPanels && LCPanels.deckActive();
+  if (rackTab === 'timeline' && document.getElementById('tabTimeline').hidden) rackTab = 'cues';
   document.getElementById('tabShow').className = 'tab' + (rackTab === 'cues' ? ' active' : '');
   document.getElementById('tabClips').className = 'tab' + (rackTab === 'clips' ? ' active' : '');
   document.getElementById('tabBurn').className = 'tab burn' + (rackTab === 'forge' ? ' active' : '');
   document.getElementById('panelShow').style.display = rackTab === 'cues' ? 'flex' : 'none';
   document.getElementById('panelClips').style.display = rackTab === 'clips' ? 'flex' : 'none';
   document.getElementById('tabTimeline').className = 'tab' + (rackTab === 'timeline' ? ' active' : '');
-  document.getElementById('panelTimeline').style.display = rackTab === 'timeline' ? 'flex' : 'none';
-  if (window.LCTimeline) window.LCTimeline.render(s, rackTab === 'timeline');
+  document.getElementById('panelTimeline').style.display = inDeck || rackTab === 'timeline' ? 'flex' : 'none';
+  if (window.LCTimeline) window.LCTimeline.render(s, inDeck || rackTab === 'timeline');
   document.getElementById('panelBurn').style.display = rackTab === 'forge' ? 'flex' : 'none';
   document.getElementById('burnGate').checked = s.burn.gate_confirmed;
   document.getElementById('btnFramePrev').disabled = !s.burn.gate_confirmed;
@@ -1907,7 +1927,8 @@ async function pollLive() {
 }
 setInterval(pollLive, 500);
 pollLive();
-setInterval(() => { post('/api/heartbeat').catch(() => {}); }, 250);
+// Main window only: a popped-out panel must never keep the output alive on its own.
+if (!document.documentElement.dataset.pop) setInterval(() => { post('/api/heartbeat').catch(() => {}); }, 250);
 setInterval(poll, 50);
 poll();
 pollEvents();
@@ -1975,5 +1996,6 @@ setInterval(() => { if (!document.hidden) loadLastSession(); }, 30000);
 
 </script>
 <script src="/av/js/timeline.js"></script>
+<script src="/av/js/panels.js"></script>
 </body>
 </html>

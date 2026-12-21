@@ -22,6 +22,16 @@ numbers (D1 to D6, P1, P2) to [docs/DECISIONS.md](docs/DECISIONS.md).
 On `main` after `v0.9.0-test.2`.
 
 ### Added
+- **Resizable, dockable panels (T240, T241, T242).** Drag the side panel's
+  edge to resize it. The timeline is no longer a rack tab: it has its own
+  deck under the preview, with a drag handle and a Collapse button, and stays
+  visible beside the cues. Sizes are remembered. Both panels pop out into
+  their own window, in the browser and in the native app, and dock again when
+  that window closes. Arm, Laser on, Disarm and Blackout always stay in the
+  main window; Space and Esc black out from every window; a popped-out window
+  never sends the watchdog heartbeat. On narrow screens the timeline is still
+  a rack tab. Also fixed: a timeline Loop or Length change made while another
+  timeline command was in flight was dropped.
 - **Show timeline (T236, decision L31).** A Timeline rack tab plays the
   show's timecode cue list with an internal clock: Play, Pause, Stop, click
   to seek, loop and length, GO and BACK, and Hold for GO on any entry. Stop

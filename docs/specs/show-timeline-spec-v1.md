@@ -27,6 +27,8 @@ A transport for the show's existing timecode cue stack, so an operator can run a
 | Separate from the T205 motion timeline | T205 (Codex lane) is a per-clip keyframe timeline inside the motion editor. This one sequences cue pads across a show. Different tab, module and data |
 | UI in its own files | `src/ui/timeline.js` and `timeline.css`, served as embedded assets. `index.html` only gains a tab button, an empty panel and two tags, to keep merge conflicts with the restyle and T205 lanes small |
 
+**Placement (2026-12-21, T240 to T242).** The panel is a resizable, collapsible deck under the preview, and it can pop out into its own window. It is a rack tab only on narrow screens, and it is hidden in Forge. `src/ui/panels.js` owns placement; `timeline.js` only draws the panel. A popped-out window sends no heartbeat and has no safety bar: Arm, Laser on, Disarm and Blackout stay in the main window.
+
 ## 3. Safety invariants (tested)
 
 - Never arms, never LASER ON, never writes `SafetyConfig`. The only output is a cue change through the existing cue path.

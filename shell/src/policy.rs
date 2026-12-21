@@ -136,6 +136,24 @@ pub fn exit_message(code: Option<i32>) -> Option<(&'static str, String)> {
     }
 }
 
+/// What the page may ask of the shell over IPC: move a panel, nothing else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PanelAsk {
+    Pop(&'static str),
+    Dock(&'static str),
+}
+
+/// Exact messages only; anything else is ignored.
+pub fn panel_ask(msg: &str) -> Option<PanelAsk> {
+    match msg {
+        "pop:side" => Some(PanelAsk::Pop("side")),
+        "pop:timeline" => Some(PanelAsk::Pop("timeline")),
+        "dock:side" => Some(PanelAsk::Dock("side")),
+        "dock:timeline" => Some(PanelAsk::Dock("timeline")),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,5 +241,14 @@ mod tests {
             .1
             .contains("Nothing restarts"));
         assert!(exit_message(None).is_some());
+    }
+
+    #[test]
+    fn the_page_can_only_ask_to_move_a_known_panel() {
+        assert_eq!(panel_ask("pop:side"), Some(PanelAsk::Pop("side")));
+        assert_eq!(panel_ask("dock:timeline"), Some(PanelAsk::Dock("timeline")));
+        for bad in ["", "pop:", "pop:dock", "arm", "pop:side;arm", "POP:side"] {
+            assert_eq!(panel_ask(bad), None, "{bad}");
+        }
     }
 }
