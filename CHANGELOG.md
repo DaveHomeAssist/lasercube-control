@@ -21,6 +21,18 @@ numbers (D1 to D6, P1, P2) to [docs/DECISIONS.md](docs/DECISIONS.md).
 
 On `main` after `v0.9.0-test.2`.
 
+### Added
+- **Show timeline (T236, decision L31).** A Timeline rack tab plays the
+  show's timecode cue list with an internal clock: Play, Pause, Stop, click
+  to seek, loop and length, GO and BACK, and Hold for GO on any entry. Stop
+  fires the Blank pad; Pause keeps the look. Blackout keeps the timeline
+  running dark so LASER ON relights in sync; Disarm and fault disarms pause
+  it. Loop and length save in the `.lcc` file (an optional `timeline`
+  block, left out when default). `GET/POST /api/timeline`,
+  `POST /api/timeline/entries` and OSC `/lasercube/timeline/go|back|play|pause|stop`.
+  It never arms, is refused while `--timecode` drives the list, and plays
+  in Show mode only. Simulator-verified only.
+
 ### Changed
 - **Blackout no longer disarms (T235, decision L30).** The console Blackout
   button, `Space`, `Esc`, OSC `/lasercube/blackout`, MIDI Blackout and

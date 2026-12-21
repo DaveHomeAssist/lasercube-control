@@ -79,7 +79,7 @@
       <div class="btn-row tl-transport">
         <button id="tlBack" type="button" title="Cut to the previous entry and pause">BACK</button>
         <button id="tlPlay" type="button">Play</button>
-        <button id="tlStop" type="button" title="Rewind to 0. The current look stays; BLACKOUT is the only dark.">Stop</button>
+        <button id="tlStop" type="button" title="Rewind to 0 and fire the Blank pad (9). Pause keeps the current look.">Stop</button>
         <button id="tlGo" class="tl-go" type="button" title="Fire the next entry (or release a hold) and play on">GO</button>
       </div>
       <div class="tl-opts">
@@ -100,7 +100,7 @@
         <button id="tlSave" type="button" disabled>Save entries</button>
         <button id="tlRevert" type="button" disabled>Revert</button>
       </div>
-      <p class="hint">Entries are the show's timecode cue stack, saved in the .lcc show file. External timecode (--timecode) and this clock never run at once. Blackout pauses the timeline; it never arms.</p>`;
+      <p class="hint">Entries, loop and length are saved in the .lcc show file. External timecode (--timecode) and this clock never run at once. Blackout keeps the timeline running dark (LASER ON relights in sync); Disarm pauses it. The timeline never arms.</p>`;
 
     $('tlBack').onclick = () => transport('back');
     $('tlPlay').onclick = () => transport(lastSnap && lastSnap.state === 'playing' ? 'pause' : 'play');

@@ -512,6 +512,7 @@ impl AppState {
     /// The current show (cues, scan rate, full safety config) as a `.lcc` document.
     pub fn export_show(&self, name: &str, saved_utc: &str) -> ShowFile {
         let safety = self.safety.config();
+        let timeline = self.timeline.lock().unwrap().settings();
         let inner = self.inner.lock().unwrap();
         ShowFile {
             format: crate::showfile::FORMAT.into(),
@@ -524,6 +525,7 @@ impl AppState {
             safety,
             midi_mappings: self.midi.lock().unwrap().mappings.clone(),
             timecode_cues: self.timecode.lock().unwrap().cues().to_vec(),
+            timeline,
         }
     }
 
@@ -556,9 +558,11 @@ impl AppState {
                 .set_cues(show.timecode_cues.clone());
             // A new show rewinds the timeline (it never fires on load).
             let cues = self.timecode.lock().unwrap().cues().to_vec();
+            let now = crate::live::now_ms();
             let mut tl = self.timeline.lock().unwrap();
             tl.stop();
-            tl.on_entries_changed(&cues, crate::live::now_ms());
+            tl.apply_settings(&show.timeline, now);
+            tl.on_entries_changed(&cues, now);
         }
         self.log_config_change(source, before);
         let name = if show.name.is_empty() { "untitled".to_string() } else { show.name.clone() };
@@ -1176,10 +1180,28 @@ impl AppState {
                 }
             }
         };
+        // A4 (Dave, 2026-12-21): Stop fires the show's Blank pad as a cut.
+        // Pause is the control that keeps the current look.
+        let blank_pad = if matches!(cmd, T::Stop) && result.is_ok() {
+            let inner = self.inner.lock().unwrap();
+            inner.cues.iter().find(|c| c.pattern == PatternKind::Blank).map(|c| c.id)
+        } else {
+            None
+        };
         match result {
             Ok(actions) => {
                 self.log_event(source, "timeline", format!("Timeline {cmd:?}"));
                 self.apply_timeline_actions(&cues, &actions);
+                if matches!(cmd, T::Stop) {
+                    match blank_pad {
+                        Some(id) => self.trigger_cue_with_fade(EventSource::Timeline, id, 0),
+                        None => self.log_event(
+                            EventSource::Timeline,
+                            "timeline",
+                            "Timeline Stop: the show has no Blank pad, current look stays",
+                        ),
+                    }
+                }
                 Ok(())
             }
             Err(e) => {

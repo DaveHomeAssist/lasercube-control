@@ -21,5 +21,5 @@
 .tl-table td { padding: 2px 4px; border-top: 1px solid var(--av-line); vertical-align: middle; }
 .tl-table input[type="number"] { width: 72px; min-height: 28px; font-size: 13px; }
 .tl-table input[type="text"], .tl-table select { min-height: 28px; font-size: 13px; }
-.tl-table select { max-width: 130px; }
+.tl-table select { min-width: 84px; max-width: 130px; }
 .shell .section button.tl-del { min-height: 28px; height: 28px; padding: 0 8px; font-size: 13px; }

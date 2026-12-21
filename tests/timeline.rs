@@ -110,19 +110,18 @@ fn holds_for_go_then_plays_on() {
 }
 
 #[test]
-fn blackout_pauses_a_running_timeline_and_keeps_its_place() {
+fn disarm_and_faults_pause_a_running_timeline_and_keep_its_place() {
+    // A5 (Dave, 2026-12-21): Disarm and every fault disarm pause the timeline.
     let s = sim();
     s.set_timeline_entries(EventSource::Ui, vec![entry(0, 1, 0), entry(5_000, 2, 0)])
         .unwrap();
     assert!(
-        s.safety
-            .transition(OutputState::Disarmed, OutputState::Armed),
+        s.safety.transition(OutputState::Disarmed, OutputState::Armed),
         "simulator arm for the test"
     );
-    s.timeline_command(EventSource::Ui, TimelineOsc::Play)
-        .unwrap();
+    s.timeline_command(EventSource::Ui, TimelineOsc::Play).unwrap();
     run_for(&s, 100);
-    s.blackout_by(EventSource::Ui, None);
+    s.disarm_by(EventSource::Ui, None);
     s.tick_timeline();
     let snap = s.timeline_snapshot(false);
     assert_eq!(snap.state, TransportState::Paused);
@@ -137,9 +136,57 @@ fn blackout_pauses_a_running_timeline_and_keeps_its_place() {
         OutputState::Disarmed,
         "and resuming never re-arms"
     );
-    s.timeline_command(EventSource::Ui, TimelineOsc::Play)
-        .unwrap();
+    s.timeline_command(EventSource::Ui, TimelineOsc::Play).unwrap();
     assert_eq!(s.safety.output_state(), OutputState::Disarmed);
+
+    // A fault blackout (watchdog, USB, lock) disarms too, so it pauses as well.
+    assert!(s.safety.transition(OutputState::Disarmed, OutputState::Armed));
+    s.tick_timeline();
+    s.blackout_by(EventSource::Watchdog, Some("test fault"));
+    s.tick_timeline();
+    assert_eq!(s.timeline_snapshot(false).state, TransportState::Paused);
+}
+
+#[test]
+fn operator_blackout_keeps_the_timeline_running_dark() {
+    // A5: Blackout stays ARMED (T235), so the show keeps time in the dark and
+    // LASER ON relights in sync.
+    let s = sim();
+    s.set_timeline_entries(
+        EventSource::Ui,
+        vec![entry(0, 1, 0), entry(150, 2, 0), entry(300, 3, 0)],
+    )
+    .unwrap();
+    assert!(s.safety.transition(OutputState::Disarmed, OutputState::Armed));
+    assert!(s.safety.transition(OutputState::Armed, OutputState::LaserOn));
+    s.timeline_command(EventSource::Ui, TimelineOsc::Play).unwrap();
+    run_for(&s, 50);
+    s.operator_blackout_by(EventSource::Ui, None);
+    assert_eq!(s.safety.output_state(), OutputState::Armed);
+    run_for(&s, 350);
+    let snap = s.timeline_snapshot(false);
+    assert_eq!(snap.state, TransportState::Playing, "keeps running dark");
+    assert_eq!(active_cue(&s), 3, "cues kept advancing while dark");
+    assert!(!log_has(&s, "Timeline paused"));
+    assert!(s.safety.transition(OutputState::Armed, OutputState::LaserOn));
+    assert!(snap.position_ms >= 300, "relights in sync at {}", snap.position_ms);
+}
+
+#[test]
+fn stop_fires_the_blank_pad_and_pause_keeps_the_look() {
+    // A4 (Dave, 2026-12-21).
+    let s = sim();
+    s.set_timeline_entries(EventSource::Ui, vec![entry(0, 4, 0), entry(5_000, 2, 0)])
+        .unwrap();
+    s.timeline_command(EventSource::Ui, TimelineOsc::Play).unwrap();
+    assert_eq!(active_cue(&s), 4);
+    s.timeline_command(EventSource::Ui, TimelineOsc::Pause).unwrap();
+    assert_eq!(active_cue(&s), 4, "Pause keeps the current look");
+    s.timeline_command(EventSource::Osc, TimelineOsc::Stop).unwrap();
+    assert_eq!(active_cue(&s), 9, "Stop fires Blank (pad 9)");
+    let snap = s.timeline_snapshot(false);
+    assert_eq!((snap.state, snap.position_ms), (TransportState::Stopped, 0));
+    assert_eq!(s.safety.output_state(), OutputState::Disarmed, "never arms");
 }
 
 #[test]
@@ -217,6 +264,24 @@ fn show_file_round_trip_keeps_labels_and_holds_and_old_files_load() {
     old["timecode_cues"] = serde_json::json!([{ "start_ms": 0, "cue_id": 2, "crossfade_ms": 0 }]);
     let parsed = ShowFile::parse(&serde_json::to_vec(&old).unwrap()).unwrap();
     assert_eq!(parsed.timecode_cues[0], entry(0, 2, 0));
+
+    // A7: loop and length are saved; defaults are left out of the file.
+    assert!(doc.get("timeline").is_none(), "default settings not written");
+    s.timeline_settings(Some(true), Some(42_000));
+    let doc2 = serde_json::to_value(s.export_show("tl", "2026-12-21T00:00:00Z")).unwrap();
+    assert_eq!(doc2["timeline"], serde_json::json!({ "loop": true, "length_ms": 42_000 }));
+    s.timeline_settings(Some(false), Some(0));
+    let saved = ShowFile::parse(&serde_json::to_vec(&doc2).unwrap()).unwrap();
+    s.load_show(EventSource::Ui, saved).unwrap();
+    let snap = s.timeline_snapshot(false);
+    assert!(snap.loop_enabled && snap.length_ms == 42_000 && !snap.length_auto);
+    let mut bad = doc2.clone();
+    bad["timeline"]["length_ms"] = serde_json::json!(5);
+    assert_eq!(
+        ShowFile::parse(&serde_json::to_vec(&bad).unwrap()).unwrap().timeline.length_ms,
+        Some(1_000),
+        "length clamped like a UI edit"
+    );
 
     // Loading a show rewinds the timeline and bumps the entries revision.
     s.timeline_command(EventSource::Ui, TimelineOsc::Play)

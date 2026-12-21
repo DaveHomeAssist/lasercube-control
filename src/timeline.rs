@@ -18,7 +18,7 @@
 //! only way to make the beam go dark.
 
 use crate::timecode::TimecodeCueEntry;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Tail after the last entry when no explicit length is set.
 pub const DEFAULT_TAIL_MS: u64 = 10_000;
@@ -28,6 +28,33 @@ pub const MIN_LENGTH_MS: u64 = 1_000;
 pub const MAX_LENGTH_MS: u64 = 24 * 3_600 * 1_000;
 /// Longest entry label kept.
 pub const MAX_ENTRY_LABEL: usize = 40;
+
+/// Loop and length as saved in a `.lcc` show file (`"timeline"`). Left out
+/// of the file when both are default, so shows without them stay readable
+/// by builds from before this block existed.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct TimelineSettings {
+    #[serde(default, rename = "loop", skip_serializing_if = "std::ops::Not::not")]
+    pub loop_enabled: bool,
+    /// `None` = automatic (last start + `DEFAULT_TAIL_MS`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length_ms: Option<u64>,
+}
+
+impl TimelineSettings {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Clamp an explicit length to 1 s .. 24 h (0 means automatic).
+    pub fn sanitized(self) -> Self {
+        Self {
+            loop_enabled: self.loop_enabled,
+            length_ms: self.length_ms.filter(|&l| l > 0).map(|l| l.clamp(MIN_LENGTH_MS, MAX_LENGTH_MS)),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -201,6 +228,17 @@ impl Timeline {
         self.length_ms.unwrap_or_else(|| auto_length(cues))
     }
 
+    pub fn settings(&self) -> TimelineSettings {
+        TimelineSettings { loop_enabled: self.loop_enabled, length_ms: self.length_ms }
+    }
+
+    /// Apply saved settings (show load). Does not move the playhead.
+    pub fn apply_settings(&mut self, s: &TimelineSettings, now_ms: u64) {
+        let s = s.clone().sanitized();
+        self.loop_enabled = s.loop_enabled;
+        self.set_length(s.length_ms, now_ms);
+    }
+
     pub fn set_loop(&mut self, on: bool) {
         self.loop_enabled = on;
     }
@@ -280,7 +318,9 @@ impl Timeline {
         self.state = TransportState::Paused;
     }
 
-    /// Back to 0. Does not change the output: the current look stays.
+    /// Back to 0 and forget the active entry. The server then fires the
+    /// show's Blank pad (pad 9 by default; Dave A4, 2026-12-21). Pause is the
+    /// control that keeps the current look.
     pub fn stop(&mut self) {
         let loop_enabled = self.loop_enabled;
         let length_ms = self.length_ms;
@@ -427,10 +467,11 @@ impl Timeline {
         out
     }
 
-    /// Watch the output state. A drop from ARMED / LASER ON to DISARMED
-    /// (blackout, watchdog, USB loss, mode switch) pauses a running timeline,
-    /// so cues don't keep advancing in the dark and re-arming resumes where
-    /// the show stopped. Never changes the output itself.
+    /// Watch the output state (A5, Dave 2026-12-21). A drop to DISARMED
+    /// (Disarm, watchdog, USB loss, lock, mode switch, show load) pauses a
+    /// running timeline, and ARM + LASER ON does not resume it. An operator
+    /// BLACKOUT (T235) only drops LASER ON -> ARMED, so the timeline keeps
+    /// running dark and LASER ON relights in sync. Never changes the output.
     pub fn observe_output(&mut self, armed_or_on: bool, now_ms: u64) -> Option<TimelineAction> {
         let dropped = self.was_armed && !armed_or_on;
         self.was_armed = armed_or_on;

@@ -45,6 +45,9 @@ pub struct ShowFile {
     /// Optional v2.0 timecode cue stack saved alongside the show.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub timecode_cues: Vec<TimecodeCueEntry>,
+    /// Optional show timeline loop and length (left out when default).
+    #[serde(default, skip_serializing_if = "crate::timeline::TimelineSettings::is_default")]
+    pub timeline: crate::timeline::TimelineSettings,
 }
 
 impl ShowFile {
@@ -107,6 +110,7 @@ impl ShowFile {
             }
         }
         self.timecode_cues.sort_by_key(|c| c.start_ms);
+        self.timeline = std::mem::take(&mut self.timeline).sanitized();
         Ok(self)
     }
 
@@ -142,6 +146,7 @@ mod tests {
             safety: SafetyConfig::default(),
             midi_mappings: Vec::new(),
             timecode_cues: Vec::new(),
+            timeline: Default::default(),
         }
     }
 

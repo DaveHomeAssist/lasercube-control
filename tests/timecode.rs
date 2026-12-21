@@ -232,6 +232,7 @@ fn mtc_virtual_midir_port_fires_show_cues_and_loss_holds_cue() {
                 ..Default::default()
             },
         ],
+        timeline: Default::default(),
     };
     state.load_show(EventSource::Ui, show).expect("load show with timecode_cues");
     assert_eq!(state.inputs_snapshot().timecode.cue_count, 2);

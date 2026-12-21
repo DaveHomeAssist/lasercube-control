@@ -592,6 +592,7 @@ mod tests {
             safety: SafetyConfig::default(),
             midi_mappings: eng.mappings.clone(),
             timecode_cues: Vec::new(),
+            timeline: Default::default(),
         };
         let bytes = serde_json::to_vec(&show).expect("serialize showfile");
         let parsed = ShowFile::parse(&bytes).expect("parse showfile");

@@ -158,8 +158,9 @@ async function noPageScroll(page) {
     s = await waitFor(page, s => s.active_cue === 6, 1000);
     check('OSC /lasercube/timeline/go fires the next entry', s.active_cue === 6);
     await sendOsc('/lasercube/timeline/stop');
-    s = await waitFor(page, s => s.timeline.state === 'stopped', 1000);
-    check('OSC stop rewinds and keeps the look', s.timeline.position_ms === 0 && s.active_cue === 6);
+    s = await waitFor(page, s => s.timeline.state === 'stopped' && s.active_cue === 9, 1000);
+    check('OSC stop rewinds and fires Blank (pad 9)', s.timeline.position_ms === 0 && s.active_cue === 9,
+      `${s.timeline.position_ms} cue ${s.active_cue}`);
 
     // 7. Click on the strip seeks (cut to the entry there).
     const box = await page.locator('#tlStrip').boundingBox();
@@ -169,14 +170,20 @@ async function noPageScroll(page) {
     check('Clicking the strip seeks and cuts to that entry', s.active_cue === 4 && Math.abs(s.timeline.position_ms - 500) < 0.02 * len,
       `${s.active_cue} @ ${s.timeline.position_ms}`);
 
-    // 8. Blackout while ARMED pauses a running timeline (simulator ARMED, blanked).
+    // 8. A5: Blackout (Esc) keeps the timeline running dark and the console
+    // ARMED; Disarm pauses it. Simulator ARMED (blanked) only, never LASER ON.
     await api(page, 'POST', '/api/timeline', { action: 'seek', position_ms: 0 });
     await api(page, 'POST', '/api/arm_step');
     await page.click('#tlPlay');
     await sleep(150);
     await page.keyboard.press('Escape');
+    await sleep(250);
+    s = await state(page);
+    check('Blackout keeps the timeline running and the console ARMED', s.timeline.state === 'playing' && s.output_state === 'armed',
+      `${s.timeline.state} ${s.output_state}`);
+    await page.click('#btnDisarm');
     s = await waitFor(page, s => s.timeline.state === 'paused', 1000);
-    check('Blackout pauses the timeline and stays DISARMED', s.timeline.state === 'paused' && s.output_state === 'disarmed',
+    check('Disarm pauses the timeline', s.timeline.state === 'paused' && s.output_state === 'disarmed',
       `${s.timeline.state} ${s.output_state}`);
 
     // 9. Loop + length settings.
@@ -211,6 +218,8 @@ async function noPageScroll(page) {
     // 12. Burn mode blocks the transport; the show file carries the entries.
     const show = await api(page, 'GET', '/api/show?name=tl');
     check('GET /api/show includes labels and holds', show.json.timecode_cues.length === 3 && show.json.timecode_cues[2].wait_for_go === true);
+    check('GET /api/show saves loop and length', show.json.timeline && show.json.timeline.loop === true && show.json.timeline.length_ms === 2000,
+      JSON.stringify(show.json.timeline));
     await api(page, 'POST', '/api/mode', { op_mode: 'burn' });
     const r = await api(page, 'POST', '/api/timeline', { action: 'play' });
     check('Play is refused in Burn mode', r.status === 409 && /Show mode/.test(r.json.error), `${r.status} ${r.json && r.json.error}`);
