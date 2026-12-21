@@ -5,7 +5,7 @@ use lasercube_control::flight::{FlightRecorder, MAX_REPORTS};
 use lasercube_control::live::NoCamera;
 use lasercube_control::server::{serve_http, AppState};
 use serde_json::{json, Value};
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -47,11 +47,61 @@ fn request(port: u16, method: &str, path: &str, body: Option<&str>) -> (u16, Str
         format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n")
     };
     stream.write_all(req.as_bytes()).unwrap();
-    let mut buf = String::new();
-    stream.read_to_string(&mut buf).unwrap();
+    let buf = read_http_response(&mut stream);
     let status = buf.split_whitespace().nth(1).and_then(|s| s.parse().ok()).unwrap_or(0);
     let body = buf.split("\r\n\r\n").nth(1).unwrap_or("").to_string();
     (status, body)
+}
+
+/// Read one HTTP response. Windows can raise WSAECONNRESET after the server
+/// sends `Connection: close` and drops the socket, even when the body already
+/// arrived, so a reset after bytes is treated as EOF. Prefer Content-Length
+/// so the client does not have to wait for the close.
+fn read_http_response(stream: &mut TcpStream) -> String {
+    stream.set_read_timeout(Some(Duration::from_secs(5))).ok();
+    let mut raw = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        if response_complete(&raw) {
+            break;
+        }
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => raw.extend_from_slice(&chunk[..n]),
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted | ErrorKind::UnexpectedEof
+                ) =>
+            {
+                if raw.is_empty() {
+                    panic!("HTTP read failed before any response bytes: {e}");
+                }
+                break;
+            }
+            Err(e) => panic!("HTTP read failed: {e}"),
+        }
+    }
+    String::from_utf8_lossy(&raw).into_owned()
+}
+
+fn response_complete(raw: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(raw) else {
+        return false;
+    };
+    let Some((head, body)) = text.split_once("\r\n\r\n") else {
+        return false;
+    };
+    let Some(len) = head.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.eq_ignore_ascii_case("content-length")
+            .then(|| value.trim().parse::<usize>().ok())
+            .flatten()
+    }) else {
+        return false;
+    };
+    body.len() >= len
 }
 
 fn freeze(port: u16) -> String {
@@ -85,8 +135,7 @@ fn post_report_requires_origin_and_json() {
         "POST /api/report HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
     );
     stream.write_all(req.as_bytes()).unwrap();
-    let mut buf = String::new();
-    stream.read_to_string(&mut buf).unwrap();
+    let buf = read_http_response(&mut stream);
     assert!(buf.starts_with("HTTP/1.1 403"), "{buf}");
 }
 
