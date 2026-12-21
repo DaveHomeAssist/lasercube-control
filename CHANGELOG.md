@@ -36,6 +36,10 @@ On `main` after `v0.9.0-test.2`.
   report history. Diagnostics and the independent `/report` page can save,
   pin, mark sent and Copy for Support. Reports stay local. Physical safety is
   never inferred from software or USB state.
+- **Flight recorder review fixes.** Report Bug freezes the 60-second snapshot
+  on open. Screenshot consent resets when the image changes. Full pinned
+  history refuses a new save and keeps the draft. `/report` no longer issues
+  Blackout. Report IDs use `LL-BUG-YYYYMMDD-HOST-NNN`.
 - **Resizable, dockable panels (T240, T241, T242).** Drag the side panel's
   edge to resize it. The timeline is no longer a rack tab: it has its own
   deck under the preview, with a drag handle and a Collapse button, and stays

@@ -13,7 +13,7 @@ const PORT = Number(process.env.LC_REPORT_PORT || 28865);
 const OSC_PORT = Number(process.env.LC_REPORT_OSC_PORT || 29165);
 const BASE = `http://127.0.0.1:${PORT}`;
 const BIN = path.join(__dirname, '..', 'target', 'debug', 'lasercube-control');
-const SHOTS = process.argv[2] || '';
+const SHOTS = process.argv[2] || process.env.SHOTS || '';
 const REPORT_DIR = fs.mkdtempSync(path.join(require('os').tmpdir(), 'lc-report-acc-'));
 
 const results = [];
@@ -64,32 +64,113 @@ async function waitUp() {
     await waitUp();
     const browser = await chromium.launch({
       headless: true,
-      executablePath: process.env.CHROMIUM_PATH || undefined,
+      executablePath: process.env.CHROMIUM_PATH || '/usr/local/bin/google-chrome',
     });
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const blackoutPosts = [];
+    page.on('request', req => {
+      if (req.method() === 'POST' && /\/api\/(blackout|disarm|laser_on|arm)/.test(req.url())) {
+        blackoutPosts.push(req.url());
+      }
+    });
     await page.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
     await page.click('#btnDiag');
     await page.waitForSelector('#reportPanel');
+    await sleep(250);
     check('Diagnostics drawer has the bug report panel', await page.isVisible('#reportPanel'));
     const scroll = await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1);
     check('Console stays viewport-locked with Diagnostics open', scroll);
+    check('Recent Incidents list is present', await page.isVisible('#incidentList'));
+    check('Expected, frequency and impact fields are present', await page.isVisible('#reportExpected') && await page.isVisible('#reportFrequency') && await page.isVisible('#reportImpact'));
+    check('Storage usage indicator is present', /reports/.test(await page.textContent('#storageStat')));
+    check('Copy for Support preview is present', await page.isVisible('#supportPreview'));
+    check('Show payload include option is gone', !(await page.$('#reportIncludeShow')));
+
+    const draft = await api(page, 'POST', '/api/flight/draft', { reason: 'acceptance freeze' });
+    check('Opening Report Bug freezes a snapshot token', draft.status === 200 && !!draft.json.token, draft.text);
+    await api(page, 'POST', '/api/flight/event', { kind: 'action', message: 'after-open-event', source: 'ui' });
 
     await page.fill('#reportTitle', 'Acceptance report');
     await page.fill('#reportDesc', 'Simulator playback check');
-    await page.fill('#physObs', 'no beam seen');
+    await page.fill('#reportExpected', 'Preview should follow the active cue.');
+    await page.selectOption('#physObs', 'no_beam');
+    await page.fill('#physNote', 'no beam seen');
     await page.click('#btnPhys');
     await sleep(200);
     const phys = await page.textContent('#physRead');
-    check('Physical observation records source, observation and age', /operator/.test(phys) && /no beam seen/.test(phys) && /age/.test(phys), phys);
+    check('Physical observation records source, observation and age', /operator/.test(phys) && /no_beam/.test(phys) && /age/.test(phys), phys);
 
+    await page.evaluate(() => {
+      window.__stoppedTracks = 0;
+      if (navigator.mediaDevices) {
+        navigator.mediaDevices.getDisplayMedia = () => Promise.resolve({
+          getTracks: () => [{ stop: () => { window.__stoppedTracks += 1; } }],
+          getVideoTracks: () => [{ stop: () => { window.__stoppedTracks += 1; } }],
+        });
+      }
+      window.ImageCapture = function () {
+        this.grabFrame = () => Promise.reject(new Error('grab failed'));
+      };
+    });
+    await page.click('#btnCaptureShot');
+    await page.waitForFunction(() => {
+      const note = document.getElementById('reportNote').textContent || '';
+      return /Preview the screenshot|cancelled/.test(note);
+    }, { timeout: 8000 }).catch(() => {});
+    const stopped = await page.evaluate(() => window.__stoppedTracks);
+    check('Capture failure stops MediaStream tracks', stopped >= 1, String(stopped));
+    await page.evaluate(() => {
+      if (navigator.mediaDevices) {
+        navigator.mediaDevices.getDisplayMedia = () => Promise.reject(new Error('denied'));
+      }
+    });
+    await page.click('#btnCaptureShot');
+    await page.waitForFunction(() => {
+      const note = document.getElementById('reportNote').textContent || '';
+      return /Preview the screenshot|cancelled/.test(note);
+    }, { timeout: 8000 }).catch(() => {});
+    const approvedAfterCapture = await page.isChecked('#reportShotApproved');
+    check('Screenshot capture resets the approval checkbox', approvedAfterCapture === false);
+
+    const shotVisible = await page.evaluate(() => !document.getElementById('reportShot').hidden);
+    if (shotVisible) {
+      await page.locator('#btnApproveShot').scrollIntoViewIfNeeded();
+      await page.click('#btnApproveShot');
+      check('Approving a screenshot checks consent', await page.isChecked('#reportShotApproved'));
+      await page.click('#btnCaptureShot');
+      await page.waitForFunction(() => {
+        const note = document.getElementById('reportNote').textContent || '';
+        return /Preview the screenshot|cancelled/.test(note);
+      }, { timeout: 8000 }).catch(() => {});
+      check('Replacing a screenshot resets consent', !(await page.isChecked('#reportShotApproved')));
+    } else {
+      check('Approving a screenshot checks consent', false, 'no screenshot preview');
+      check('Replacing a screenshot resets consent', false, 'no screenshot preview');
+    }
+    await page.locator('#btnRemoveShot').scrollIntoViewIfNeeded();
+    await page.click('#btnRemoveShot');
+    check('Removing a screenshot resets consent', !(await page.isChecked('#reportShotApproved')));
+    await page.evaluate(() => {
+      const box = document.getElementById('reportShotApproved');
+      box.checked = true;
+    });
+    await page.locator('#btnSaveReport').scrollIntoViewIfNeeded();
     await page.click('#btnSaveReport');
-    await sleep(300);
+    await page.waitForFunction(() => /Saved LL-BUG-|Draft kept|frozen|pinned/.test(document.getElementById('reportNote').textContent || ''), { timeout: 8000 }).catch(() => {});
     const note = await page.textContent('#reportNote');
-    check('Saving a report from Diagnostics succeeds', /Saved booth-/.test(note), note);
+    check('Saving a report from Diagnostics succeeds', /Saved LL-BUG-/.test(note), note);
+    check('Saving a report resets screenshot consent', !(await page.isChecked('#reportShotApproved')));
 
     const listed = await api(page, 'GET', '/api/reports');
     check('Saved report appears in history', Array.isArray(listed.json) && listed.json.length >= 1);
     const id = listed.json[0].id;
+    check('Report ID uses LL-BUG-YYYYMMDD-HOST-NNN', /^LL-BUG-\d{8}-BOOTH-\d{3}$/.test(id), id);
+
+    const saved = await api(page, 'GET', '/api/reports/' + id);
+    const events = (saved.json.snapshot && saved.json.snapshot.events) || [];
+    check('Saved snapshot is the freeze from composer open, not later events', events.every(e => e.message !== 'after-open-event'));
+    check('Saved report includes expected, impact, build and platform', !!saved.json.expected && !!saved.json.impact && !!saved.json.app_version && !!saved.json.platform);
+    check('Default export omits show payloads option', saved.json.include_show_payloads === undefined);
 
     await page.click('#reportList button');
     await sleep(150);
@@ -97,19 +178,28 @@ async function waitUp() {
     check('Pin toggles on the saved report', pinned.json.some(r => r.id === id && r.pinned));
 
     const support = await api(page, 'GET', '/api/reports/' + id + '/support');
-    check('Copy for Support returns pasteable text', support.json && /Laser Live bug report/.test(support.json.text) && /Nothing was uploaded/.test(support.json.text));
+    check('Copy for Support returns the scannable layout', support.json && /LASER LIVE \| BUG REPORT/.test(support.json.text) && /RECENT ACTIVITY/.test(support.json.text) && /-00.0s/.test(support.json.text));
+
+    await page.fill('#reportSearch', 'Acceptance');
+    await sleep(100);
+    check('History search keeps the matching report', /Acceptance report/.test(await page.textContent('#reportList')));
 
     await page.evaluate(() => {
       navigator.clipboard.writeText = () => Promise.reject(new Error('denied'));
     });
-    await page.click('text=Copy for Support');
+    await page.locator('#reportList button', { hasText: 'Copy for Support' }).click();
     await sleep(200);
     const fallbackHidden = await page.evaluate(() => document.getElementById('reportFallback').hidden);
     const fallbackVal = await page.inputValue('#reportFallback');
-    check('Clipboard fallback shows the support summary when the API is restricted', !fallbackHidden && /Laser Live bug report/.test(fallbackVal));
+    check('Clipboard fallback shows the support summary when the API is restricted', !fallbackHidden && /LASER LIVE \| BUG REPORT/.test(fallbackVal));
 
     if (SHOTS) {
       fs.mkdirSync(SHOTS, { recursive: true });
+      for (let i = 0; i < 5; i++) {
+        await api(page, 'POST', '/api/flight/event', { kind: 'error', message: 'Timeline exception', source: 'ui' });
+      }
+      await page.click('#btnReportRefresh');
+      await sleep(200);
       await page.evaluate(() => document.getElementById('reportPanel').scrollIntoView({ block: 'start' }));
       await page.screenshot({ path: path.join(SHOTS, 'diagnostics-dark-1440x900.png') });
       await page.evaluate(() => {
@@ -120,7 +210,6 @@ async function waitUp() {
       await page.screenshot({ path: path.join(SHOTS, 'diagnostics-light-1440x900.png') });
     }
 
-    // Persistence across engine restart.
     kill();
     await sleep(400);
     server = startServer();
@@ -130,19 +219,33 @@ async function waitUp() {
     const rec = await api(page2, 'GET', '/api/reports');
     check('Saved reports survive an engine restart', rec.json.some(r => r.id === id && r.pinned));
 
-    // Recovery page still works if the console document is broken.
     const broken = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const recoveryPosts = [];
+    broken.on('request', req => {
+      if (req.method() === 'POST') recoveryPosts.push(req.url());
+    });
     await broken.route(BASE + '/', route => route.fulfill({ status: 200, contentType: 'text/html', body: '<html><body>broken console</body></html>' }));
     await broken.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
     check('Main console can be broken for the recovery check', (await broken.textContent('body')).includes('broken console'));
     await broken.goto(BASE + '/report', { waitUntil: 'domcontentloaded' });
+    await broken.evaluate(() => {
+      if (navigator.mediaDevices) {
+        navigator.mediaDevices.getDisplayMedia = () => Promise.reject(new Error('denied'));
+      }
+    });
     check('/report loads independently of the console', await broken.isVisible('#btnSaveReport'));
+    check('/report has no Blackout button', !(await broken.$('#btnReportBlackout')) && !(await broken.$('button.blackout')));
+    await broken.keyboard.press('Escape');
+    await broken.keyboard.press('Space');
+    await sleep(200);
+    const operational = recoveryPosts.filter(u => /\/api\/(blackout|disarm|laser_on|arm_step|arm)/.test(u));
+    check('/report Escape and Space do not POST operational commands', operational.length === 0, operational.join(','));
     await broken.fill('#reportTitle', 'Recovery report');
     await broken.fill('#reportDesc', 'Console failed to load');
     await broken.click('#btnSaveReport');
-    await sleep(300);
+    await sleep(400);
     const recNote = await broken.textContent('#reportNote');
-    check('/report can save a report after the console fails', /Saved booth-/.test(recNote), recNote);
+    check('/report can save a report after the console fails', /Saved LL-BUG-/.test(recNote), recNote);
 
     if (SHOTS) {
       await broken.screenshot({ path: path.join(SHOTS, 'report-recovery-dark-1440x900.png') });
@@ -151,12 +254,27 @@ async function waitUp() {
       await broken.screenshot({ path: path.join(SHOTS, 'report-recovery-light-1440x900.png') });
     }
 
-    // Space/Esc still blackout on the recovery page when not typing.
-    await broken.click('#btnReportBlackout');
-    const st = await api(broken, 'GET', '/api/state');
-    check('Recovery page Blackout leaves the simulator disarmed or armed, never laser on', st.json.output_state !== 'laser_on');
+    // All-pinned retention: fill remaining slots, pin all, then save must fail and keep the draft.
+    const existing = (await api(page2, 'GET', '/api/reports')).json || [];
+    for (const row of existing) {
+      await api(page2, 'POST', '/api/reports/' + row.id + '/pin', { pinned: true });
+    }
+    for (let i = existing.length; i < 50; i++) {
+      const d = await api(page2, 'POST', '/api/flight/draft', {});
+      await api(page2, 'POST', '/api/report', { title: 'pin' + i, description: 'fill', snapshot_token: d.json.token });
+      const latest = (await api(page2, 'GET', '/api/reports')).json.slice(-1)[0];
+      await api(page2, 'POST', '/api/reports/' + latest.id + '/pin', { pinned: true });
+    }
+    await page2.fill('#reportTitle', 'Should stay draft');
+    await page2.fill('#reportDesc', 'All pinned');
+    await page2.click('#btnSaveReport');
+    await sleep(400);
+    const fullNote = await page2.textContent('#reportNote');
+    const stillTitle = await page2.inputValue('#reportTitle');
+    check('All-pinned storage rejects save and keeps the composer draft', /pinned|full|Export JSON/.test(fullNote) && stillTitle === 'Should stay draft', fullNote);
+    const afterFull = await api(page2, 'GET', '/api/reports');
+    check('All-pinned storage does not persist the incoming report', afterFull.json.length === 50 && !afterFull.json.some(r => r.title === 'Should stay draft'));
 
-    // Frame budget during simulator playback.
     await api(page2, 'POST', '/api/arm_step');
     await api(page2, 'POST', '/api/laser_on');
     await sleep(800);

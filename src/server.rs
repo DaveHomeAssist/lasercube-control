@@ -494,6 +494,7 @@ impl AppState {
             source: format!("{source:?}").to_ascii_lowercase(),
             kind: kind.to_string(),
             message: crate::flight::redact_text(&message),
+            slider: None,
         });
         let lower = message.to_ascii_lowercase();
         let trigger = if kind == "watchdog" || lower.contains("watchdog") {
@@ -2966,6 +2967,7 @@ pub fn run_server(
     state.set_media_dir(crate::media::resolve_dir(media_dir.as_deref()));
     let reports = report_dir.unwrap_or_else(crate::flight::default_report_dir);
     state.flight.configure(reports, host_alias, true);
+    state.flight.set_enabled(crate::flight::flight_enabled_from_env());
     // T195: resolve the hardware lock folder once, so a later working-directory
     // change can't move it, and start the origin/main watcher (USB only).
     let lock_root = crate::pause::resolve_dir(lock_dir.as_deref());
@@ -3188,7 +3190,9 @@ pub fn run_server(
 
     spawn_watchdog(state.clone());
     spawn_feeder_with_hang(state.clone(), child.hang_safety_loop_after);
-    spawn_flight_sampler(state.clone());
+    if state.flight.enabled() {
+        spawn_flight_sampler(state.clone());
+    }
 
     let listener = TcpListener::bind(format!("127.0.0.1:{port}"))?;
     // `--port 0` takes a free port from the OS; everything below (and
@@ -3417,10 +3421,13 @@ pub(crate) fn handle_connection(
         }
         ("GET", "/api/flight") => send_json(&mut stream, &state.flight.status()),
         ("GET", "/api/reports") => send_json(&mut stream, &state.flight.list_reports()),
+        ("GET", "/api/reports/storage") => send_json(&mut stream, &state.flight.storage_status()),
         ("GET", p) if p.starts_with("/api/reports/") => handle_report_get(&mut stream, state, p),
         ("POST", "/api/flight/event") => handle_flight_event(&mut stream, state, &body),
         ("POST", "/api/flight/physical") => handle_flight_physical(&mut stream, state, &body),
+        ("POST", "/api/flight/draft") => handle_flight_draft(&mut stream, state, &body),
         ("POST", "/api/report") => handle_report_save(&mut stream, state, &body),
+        ("POST", "/api/report/preview") => handle_report_preview(&mut stream, state, &body),
         ("POST", p) if p.starts_with("/api/reports/") => handle_report_post(&mut stream, state, p, &body),
         ("GET", p) if static_asset(p).is_some() => {
             let (content_type, body) = static_asset(p).unwrap();
@@ -4376,7 +4383,7 @@ fn preview_points(frame: &[LaserPoint]) -> Vec<PreviewPoint> {
         .collect()
 }
 
-fn flight_engine_context(state: &AppState, include_show_payloads: bool) -> serde_json::Value {
+fn flight_engine_context(state: &AppState) -> serde_json::Value {
     let live = state.live_snapshot();
     let events: Vec<serde_json::Value> = state
         .events
@@ -4398,21 +4405,21 @@ fn flight_engine_context(state: &AppState, include_show_payloads: bool) -> serde
                 .collect()
         })
         .unwrap_or_default();
-    crate::flight::redact_value(
-        serde_json::json!({
-            "allow_usb": state.allow_usb,
-            "output_state": format!("{:?}", state.safety.output_state()),
-            "frame_build_us": {
-                "last": state.frame_build_us_last.load(Ordering::Relaxed),
-                "max": state.frame_build_us_max.load(Ordering::Relaxed),
-            },
-            "live": live,
-            "events": events,
-            "physical": state.flight.physical(),
-            "note": "Physical safety is never inferred from software or USB state.",
-        }),
-        include_show_payloads,
-    )
+    crate::flight::redact_value(serde_json::json!({
+        "allow_usb": state.allow_usb,
+        "output_state": format!("{:?}", state.safety.output_state()),
+        "frame_build_us": {
+            "last": state.frame_build_us_last.load(Ordering::Relaxed),
+            "max": state.frame_build_us_max.load(Ordering::Relaxed),
+        },
+        "live": live,
+        "events": events,
+        "physical": state.flight.physical(),
+        "app_version": crate::flight::app_version(),
+        "build_sha": crate::flight::build_sha(),
+        "platform": crate::flight::platform_label(),
+        "note": "Physical safety is never inferred from software or USB state.",
+    }))
 }
 
 fn spawn_flight_sampler(state: Arc<AppState>) {
@@ -4470,16 +4477,65 @@ fn handle_flight_event(stream: &mut TcpStream, state: &AppState, body: &[u8]) ->
     let kind = v.get("kind").and_then(|x| x.as_str()).unwrap_or("ui");
     let message = v.get("message").and_then(|x| x.as_str()).unwrap_or("");
     let source = v.get("source").and_then(|x| x.as_str()).unwrap_or("ui");
+    let slider = if kind == "slider" {
+        let control = v
+            .get("control")
+            .and_then(|x| x.as_str())
+            .unwrap_or(message)
+            .to_string();
+        let value = v.get("value").and_then(|x| x.as_f64()).unwrap_or(0.0);
+        Some(crate::flight::SliderAgg {
+            control,
+            start: value,
+            end: value,
+            min: value,
+            max: value,
+            duration_ms: 0,
+        })
+    } else {
+        None
+    };
     let accepted = state.flight.try_push_event(crate::flight::FlightEvent {
         unix_ms: crate::flight::now_ms(),
         source: crate::flight::redact_text(source),
         kind: crate::flight::redact_text(kind),
         message: crate::flight::redact_text(message),
+        slider,
     });
     if (kind == "error" || kind == "crash") && state.flight.note_frontend_error() {
-        state.flight.capture_fault("frontend", message, flight_engine_context(state, false));
+        state.flight.capture_fault("frontend", message, flight_engine_context(state));
     }
     send_json(stream, &serde_json::json!({ "accepted": accepted, "status": state.flight.status() }))
+}
+
+fn handle_flight_draft(stream: &mut TcpStream, state: &AppState, body: &[u8]) -> std::io::Result<()> {
+    let v = serde_json::from_slice::<serde_json::Value>(body).unwrap_or(serde_json::json!({}));
+    let reason = v.get("reason").and_then(|x| x.as_str()).unwrap_or("operator report");
+    let trigger = v.get("trigger").and_then(|x| x.as_str()).unwrap_or("operator");
+    if let Some(fault_id) = v.get("fault_snapshot_id").and_then(|x| x.as_str()) {
+        let Some(snap) = state.flight.fault_by_id(fault_id) else {
+            return json_error(stream, "404 Not Found", "unknown fault snapshot");
+        };
+        let (token, _) = state.flight.open_draft("selected incident", &snap.trigger, snap.engine.clone());
+        state.flight.replace_draft(&token, snap.clone());
+        return send_json(
+            stream,
+            &serde_json::json!({
+                "token": token,
+                "snapshot": snap,
+                "frozen_at_unix_ms": snap.frozen_at_unix_ms,
+            }),
+        );
+    }
+    let (token, snap) = state.flight.open_draft(reason, trigger, flight_engine_context(state));
+    send_json(
+        stream,
+        &serde_json::json!({
+            "token": token,
+            "snapshot": snap,
+            "frozen_at_unix_ms": snap.frozen_at_unix_ms,
+        }),
+    )
 }
 
 fn handle_flight_physical(stream: &mut TcpStream, state: &AppState, body: &[u8]) -> std::io::Result<()> {
@@ -4488,11 +4544,12 @@ fn handle_flight_physical(stream: &mut TcpStream, state: &AppState, body: &[u8])
     };
     let source = v.get("source").and_then(|x| x.as_str()).unwrap_or("operator").to_string();
     let observation = v.get("observation").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let note = v.get("note").and_then(|x| x.as_str()).map(|s| s.to_string());
     let timestamp = v.get("timestamp_unix_ms").and_then(|x| x.as_u64());
-    if observation.trim().is_empty() {
+    if observation.trim().is_empty() && note.as_deref().unwrap_or("").trim().is_empty() {
         return json_error(stream, "400 Bad Request", "observation is required");
     }
-    state.flight.set_physical(source, observation, timestamp);
+    state.flight.set_physical_full(source, observation, note, timestamp);
     send_json(stream, &state.flight.physical())
 }
 
@@ -4500,24 +4557,52 @@ fn handle_report_save(stream: &mut TcpStream, state: &AppState, body: &[u8]) -> 
     let Ok(v) = serde_json::from_slice::<serde_json::Value>(body) else {
         return json_error(stream, "400 Bad Request", "invalid JSON");
     };
-    let title = v.get("title").and_then(|x| x.as_str()).unwrap_or("Bug report");
-    let description = v.get("description").and_then(|x| x.as_str()).unwrap_or("");
-    let include = v.get("include_show_payloads").and_then(|x| x.as_bool()).unwrap_or(false);
-    let approved = v.get("screenshot_approved").and_then(|x| x.as_bool()).unwrap_or(false);
-    let use_fault = v.get("use_fault_snapshot").and_then(|x| x.as_bool()).unwrap_or(false);
-    let shot = v.get("screenshot_b64").and_then(|x| x.as_str()).map(|s| s.to_string());
-    let mime = v.get("screenshot_mime").and_then(|x| x.as_str()).map(|s| s.to_string());
-    match state.flight.save_report(
-        title,
-        description,
-        include,
-        shot,
-        mime,
-        approved,
-        use_fault,
-        flight_engine_context(state, include),
-    ) {
+    let req = save_request_from_json(&v);
+    match state.flight.save_request(req, flight_engine_context(state)) {
         Ok(report) => send_json(stream, &report),
+        Err(e) => {
+            let status = if e.contains("pinned") || e.contains("full") {
+                "507 Insufficient Storage"
+            } else {
+                "400 Bad Request"
+            };
+            json_error(stream, status, &e)
+        }
+    }
+}
+
+fn save_request_from_json(v: &serde_json::Value) -> crate::flight::SaveRequest {
+    crate::flight::SaveRequest {
+        title: v.get("title").and_then(|x| x.as_str()).unwrap_or("Bug report").to_string(),
+        description: v.get("description").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+        expected: v.get("expected").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+        frequency: v.get("frequency").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+        impact: v.get("impact").and_then(|x| x.as_str()).unwrap_or("minor").to_string(),
+        screenshot_approved: v.get("screenshot_approved").and_then(|x| x.as_bool()).unwrap_or(false),
+        snapshot_token: v.get("snapshot_token").and_then(|x| x.as_str()).map(|s| s.to_string()),
+        fault_snapshot_id: v
+            .get("fault_snapshot_id")
+            .and_then(|x| x.as_str())
+            .map(|s| s.to_string())
+            .or_else(|| {
+                if v.get("use_fault_snapshot").and_then(|x| x.as_bool()).unwrap_or(false) {
+                    Some(String::new())
+                } else {
+                    None
+                }
+            }),
+        screenshot_b64: v.get("screenshot_b64").and_then(|x| x.as_str()).map(|s| s.to_string()),
+        screenshot_mime: v.get("screenshot_mime").and_then(|x| x.as_str()).map(|s| s.to_string()),
+    }
+}
+
+fn handle_report_preview(stream: &mut TcpStream, state: &AppState, body: &[u8]) -> std::io::Result<()> {
+    let Ok(v) = serde_json::from_slice::<serde_json::Value>(body) else {
+        return json_error(stream, "400 Bad Request", "invalid JSON");
+    };
+    let req = save_request_from_json(&v);
+    match state.flight.preview_support(&req, flight_engine_context(state)) {
+        Ok(text) => send_json(stream, &serde_json::json!({ "text": text })),
         Err(e) => json_error(stream, "400 Bad Request", &e),
     }
 }
@@ -4571,6 +4656,10 @@ fn handle_report_post(stream: &mut TcpStream, state: &AppState, path: &str, body
                 Err(e) => json_error(stream, "400 Bad Request", &e),
             }
         }
+        Some("delete") => match state.flight.delete_report(&id) {
+            Ok(()) => send_json(stream, &serde_json::json!({ "deleted": id })),
+            Err(e) => json_error(stream, "400 Bad Request", &e),
+        },
         _ => json_error(stream, "404 Not Found", "unknown report action"),
     }
 }

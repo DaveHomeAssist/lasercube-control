@@ -39,6 +39,26 @@
 .report-shot { max-width: 100%; border: 1px solid var(--av-line); border-radius: 10px; }
 .report-note { font-size: 12px; color: var(--av-muted); }
 .report-fallback { width: 100%; min-height: 96px; }
+.support-preview {
+  white-space: pre-wrap;
+  font: 12px "IBM Plex Mono", ui-monospace, monospace;
+  background: var(--av-surface-2);
+  border: 1px solid var(--av-line);
+  border-radius: 10px;
+  padding: 8px;
+  max-height: 240px;
+  overflow: auto;
+}
+.report-list li.selected { outline: 2px solid var(--av-accent, #6ea8fe); }
+.report-panel select, .report-page select {
+  width: 100%;
+  min-height: 32px;
+  padding: 6px 8px;
+  border: 1px solid var(--av-input-border);
+  border-radius: 10px;
+  background: var(--av-control);
+  color: var(--av-text);
+}
 
 .report-page {
   min-height: 100dvh;

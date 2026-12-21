@@ -104,6 +104,9 @@ enum Command {
         /// Privacy-safe host alias used in report IDs (default: $LASERCUBE_HOST_ALIAS, else a generated alias).
         #[arg(long = "host-alias", value_name = "ALIAS")]
         host_alias: Option<String>,
+        /// Disable the flight recorder sampler and event capture (simulator measurement only).
+        #[arg(long = "no-flight", default_value_t = false)]
+        no_flight: bool,
     },
     /// Hardware lock: set, clear or show PAUSE.json, the one switch that stops every path to
     /// real laser light (the simulator is never locked). Commit and push PAUSE.json to share it.
@@ -173,7 +176,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             test_hang_safety_loop_after_ms,
             report_dir,
             host_alias,
+            no_flight,
         } => {
+            if no_flight {
+                std::env::set_var("LASERCUBE_NO_FLIGHT", "1");
+            }
             if supervised {
                 if supervisor_child {
                     eprintln!("--supervised and --supervisor-child cannot be combined");

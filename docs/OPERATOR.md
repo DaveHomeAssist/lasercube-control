@@ -252,4 +252,4 @@ Both the Clips tab and Forge read SVG through the same importer (`src/svg_doc.rs
 
 ## 13. Bug reports
 
-Open **Diagnostics** and use **Bug reports**, or open `/report` if the console fails to load. Save a report, then **Copy for Support**. Reports stay on this machine. Record what you physically saw; the engine never treats USB or software state as proof of physical safety. Space and Esc still Blackout.
+Open **Diagnostics** and use **Bug reports**, or open `/report` if the console fails to load. Opening the composer freezes the last 60 seconds immediately. Save a report, then **Copy for Support**. Reports stay on this machine. Record what you physically saw; the engine never treats USB or software state as proof of physical safety. Space and Esc still Blackout on the live console. The `/report` recovery page does not send laser or engine commands.

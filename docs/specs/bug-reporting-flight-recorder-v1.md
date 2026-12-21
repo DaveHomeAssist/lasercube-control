@@ -1,6 +1,6 @@
 # Bug reporting, diagnostics and flight recorder (v1, 2026-12-21)
 
-Status: built on branch `cursor/bug-reporting-flight-recorder-c5d1` for review. Simulator-verified only. Never run on hardware.
+Status: review fixes on branch `cursor/flight-recorder-review-fixes-065d`. Simulator-verified only. Never run on hardware.
 
 ## 1. What it is
 
@@ -22,20 +22,22 @@ Default folder: the per-user app data dir (`--report-dir` or `$LASERCUBE_REPORT_
 - `src/safety.rs` is unchanged.
 - Every POST still passes `check_request()`.
 - Physical verification records `source`, `observation`, `timestamp` and `age`. Software and USB state never fill those fields.
-- Report IDs use a privacy-safe host alias (`--host-alias` or `$LASERCUBE_HOST_ALIAS`). The raw hostname and username are not used by default.
-- Redaction strips usernames, home paths, tokens and env-looking secrets. Show and media payloads stay out unless the operator ticks Include.
-- Screenshots are optional. The operator previews and approves before attach. There is no silent capture.
+- Report IDs use `LL-BUG-YYYYMMDD-HOST-NNN` with a privacy-safe uppercase host alias (`--host-alias` or `$LASERCUBE_HOST_ALIAS`). The raw hostname and username are not used by default.
+- Redaction strips usernames, home paths, tokens, network addresses, URL query strings and env-looking secrets. Show and media payloads stay out of v1 exports.
+- Screenshots are optional. The operator previews and approves before attach. Consent resets when the image changes, is removed, capture is cancelled, or a report is saved. There is no silent capture.
+- Opening Report Bug freezes the 60-second snapshot immediately. Save uses that frozen token.
 - CPU and memory are sampled on a background thread, never on the feeder.
 - Frontend telemetry uses a bounded queue that drops or coalesces under pressure.
 
 ## 4. Operator surfaces
 
-- Diagnostics drawer: file a report, record a physical observation, pin, mark sent, Copy for Support.
-- Independent `/report` recovery page: same actions if the console fails.
-- Retention: 50 reports or 50 MB, oldest unpinned first. Pinned reports stay.
+- Diagnostics drawer: file a report, pick a Recent Incident or capture current state, record a physical observation, pin, mark sent, search history, export JSON, Copy for Support.
+- Independent `/report` recovery page: same reporting actions if the console fails. It does not Blackout or send operational commands.
+- Retention: 50 reports or 50 MB, oldest unpinned first. Capacity is checked before write. If every report is pinned, save fails, the draft stays, and the operator can export JSON.
 
 ## 5. Change log
 
 | Version | Date | Summary |
 |---|---|---|
 | v1 | 2026-12-21 | First build of the approved v1 requirements and amendments. |
+| v1 review | 2026-12-21 | Freeze on open, screenshot consent lifecycle, all-pinned retention, recovery-page isolation, slider aggregation, monotonic window, incident picker, Windows CPU/RSS, report metadata, history UI, support preview, stronger redaction, LL-BUG IDs. |
