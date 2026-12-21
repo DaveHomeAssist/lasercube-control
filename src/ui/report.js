@@ -10,6 +10,7 @@
   let approvedGen = 0;
   let captureStream = null;
   let draftToken = null;
+  let draftSnapshot = null;
   let selectedIncident = null;
   let historyRows = [];
 
@@ -322,6 +323,7 @@
       : { reason: 'operator report', trigger: 'operator' };
     const data = await post('/api/flight/draft', body);
     draftToken = data.token;
+    draftSnapshot = data.snapshot || null;
     refreshPreview();
     return draftToken;
   }
@@ -377,6 +379,7 @@
       setNote('Saved ' + saved.id);
       enqueue('action', 'saved report ' + saved.id, 'ui');
       draftToken = null;
+      draftSnapshot = null;
       clearShot();
       refreshHistory();
     } catch (e) {
@@ -389,6 +392,7 @@
     downloadJson('ll-bug-draft.json', {
       draft: body,
       snapshot_token: draftToken,
+      snapshot: draftSnapshot,
       note: 'Unsaved local draft. Nothing was uploaded.',
     });
     setNote('Exported the unsaved draft as JSON.');

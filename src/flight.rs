@@ -277,6 +277,7 @@ pub struct FlightRecorder {
     dir: Mutex<PathBuf>,
     alias: Mutex<String>,
     persist: Mutex<bool>,
+    persist_io: Mutex<()>,
     enabled: AtomicBool,
     started: Instant,
     #[cfg(test)]
@@ -310,6 +311,7 @@ impl FlightRecorder {
             dir: Mutex::new(dir),
             alias: Mutex::new(alias),
             persist: Mutex::new(persist),
+            persist_io: Mutex::new(()),
             enabled: AtomicBool::new(flight_enabled_from_env()),
             started: Instant::now(),
             #[cfg(test)]
@@ -468,21 +470,31 @@ impl FlightRecorder {
             .unwrap_or_else(|| event.message.clone());
         let value = event.slider.as_ref().map(|s| s.end).unwrap_or(0.0);
         let now = Instant::now();
-        if let Some((agg, started, unix)) = g.slider_open.as_mut() {
-            if agg.control == control {
-                agg.end = value;
-                agg.min = agg.min.min(value);
-                agg.max = agg.max.max(value);
-                agg.duration_ms = now.duration_since(*started).as_millis() as u64;
-                if let Some(last) = g.events.back_mut() {
-                    if last.event.kind == "slider" {
+        self.prune_locked(g);
+        let last_matches = g.events.back().is_some_and(|held| {
+            held.event.kind == "slider"
+                && held
+                    .event
+                    .slider
+                    .as_ref()
+                    .is_some_and(|s| s.control == control)
+        });
+        if last_matches {
+            if let Some((agg, started, unix)) = g.slider_open.as_mut() {
+                if agg.control == control {
+                    agg.end = value;
+                    agg.min = agg.min.min(value);
+                    agg.max = agg.max.max(value);
+                    agg.duration_ms = now.duration_since(*started).as_millis() as u64;
+                    if let Some(last) = g.events.back_mut() {
+                        last.at = self.mono_now();
                         last.event.slider = Some(agg.clone());
                         last.event.message = slider_message(agg);
                         last.event.unix_ms = event.unix_ms;
                     }
+                    let _ = unix;
+                    return;
                 }
-                let _ = unix;
-                return;
             }
         }
         self.flush_slider(g);
@@ -790,7 +802,16 @@ impl FlightRecorder {
                 e
             })
             .collect();
+        // Keep the frozen telemetry window, but attach a physical observation
+        // recorded while the composer was open.
+        let current_physical = self.physical();
+        if current_physical.timestamp_unix_ms > snapshot.physical.timestamp_unix_ms
+            || (snapshot.physical.source == "none" && current_physical.source != "none")
+        {
+            snapshot.physical = current_physical;
+        }
         let created = now_ms();
+        let _persist = self.persist_io.lock().unwrap();
         let id = self.next_id(created);
         let report = BugReport {
             format: "lasercube-bug-report".into(),
@@ -838,6 +859,13 @@ impl FlightRecorder {
         } else {
             self.freeze("preview", "operator", engine)
         };
+        let mut snapshot = snapshot;
+        let current_physical = self.physical();
+        if current_physical.timestamp_unix_ms > snapshot.physical.timestamp_unix_ms
+            || (snapshot.physical.source == "none" && current_physical.source != "none")
+        {
+            snapshot.physical = current_physical;
+        }
         let created = now_ms();
         let report = BugReport {
             format: "lasercube-bug-report".into(),
@@ -2140,6 +2168,44 @@ mod tests {
         let (dropped, coalesced) = rec.queue_stats();
         assert!(dropped > 0 || rec.status()["events"].as_u64().unwrap() <= MAX_WINDOW_EVENTS as u64);
         assert!(coalesced >= 1);
+    }
+
+    #[test]
+    fn slider_aggregation_restarts_after_the_event_expires() {
+        let rec = FlightRecorder::new(temp_dir("slider-expire"), Some("booth".into()), false);
+        rec.try_push_event(FlightEvent {
+            unix_ms: now_ms(),
+            source: "ui".into(),
+            kind: "slider".into(),
+            message: "dimmer".into(),
+            slider: Some(SliderAgg {
+                control: "dimmer".into(),
+                start: 10.0,
+                end: 10.0,
+                min: 10.0,
+                max: 10.0,
+                duration_ms: 0,
+            }),
+        });
+        rec.advance_mono(Duration::from_secs(61));
+        rec.try_push_event(FlightEvent {
+            unix_ms: now_ms(),
+            source: "ui".into(),
+            kind: "slider".into(),
+            message: "dimmer".into(),
+            slider: Some(SliderAgg {
+                control: "dimmer".into(),
+                start: 40.0,
+                end: 40.0,
+                min: 40.0,
+                max: 40.0,
+                duration_ms: 0,
+            }),
+        });
+        let snap = rec.freeze("t", "operator", json!({}));
+        let sliders: Vec<_> = snap.events.iter().filter(|e| e.kind == "slider").collect();
+        assert_eq!(sliders.len(), 1);
+        assert_eq!(sliders[0].slider.as_ref().unwrap().end, 40.0);
     }
 
     #[test]

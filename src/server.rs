@@ -4709,6 +4709,57 @@ mod tests {
 
     const PORT: u16 = 8765;
 
+    /// Read one HTTP response. Windows can raise WSAECONNRESET after the server
+    /// sends `Connection: close` and drops the socket, even when the body already
+    /// arrived, so a reset after bytes is treated as EOF.
+    fn read_http_response(stream: &mut TcpStream) -> String {
+        use std::io::{ErrorKind, Read};
+        stream.set_read_timeout(Some(Duration::from_secs(5))).ok();
+        let mut raw = Vec::new();
+        let mut chunk = [0u8; 4096];
+        loop {
+            if http_response_complete(&raw) {
+                break;
+            }
+            match stream.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => raw.extend_from_slice(&chunk[..n]),
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted | ErrorKind::UnexpectedEof
+                    ) =>
+                {
+                    if raw.is_empty() {
+                        panic!("HTTP read failed before any response bytes: {e}");
+                    }
+                    break;
+                }
+                Err(e) => panic!("HTTP read failed: {e}"),
+            }
+        }
+        String::from_utf8_lossy(&raw).into_owned()
+    }
+
+    fn http_response_complete(raw: &[u8]) -> bool {
+        let Ok(text) = std::str::from_utf8(raw) else {
+            return false;
+        };
+        let Some((head, body)) = text.split_once("\r\n\r\n") else {
+            return false;
+        };
+        let Some(len) = head.lines().find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.eq_ignore_ascii_case("content-length")
+                .then(|| value.trim().parse::<usize>().ok())
+                .flatten()
+        }) else {
+            return false;
+        };
+        body.len() >= len
+    }
+
     fn lit_fraction_of_burn_job(state: &AppState, speed: f32) -> f32 {
         {
             let mut inner = state.inner.lock().unwrap();
@@ -5246,8 +5297,7 @@ mod tests {
                 ),
             };
             s.write_all(raw.as_bytes()).unwrap();
-            let mut out = String::new();
-            std::io::Read::read_to_string(&mut s, &mut out).unwrap();
+            let out = read_http_response(&mut s);
             let json_part = out.split("\r\n\r\n").nth(1).unwrap();
             serde_json::from_str(json_part).unwrap()
         };
@@ -5448,8 +5498,7 @@ mod tests {
                 None => format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"),
             };
             s.write_all(raw.as_bytes()).unwrap();
-            let mut out = String::new();
-            std::io::Read::read_to_string(&mut s, &mut out).unwrap();
+            let out = read_http_response(&mut s);
             let (head, json) = out.split_once("\r\n\r\n").unwrap();
             (head.lines().next().unwrap_or("").to_string(), serde_json::from_str(json).unwrap())
         };
@@ -5840,8 +5889,7 @@ mod tests {
                 body.len()
             );
             s.write_all(raw.as_bytes()).unwrap();
-            let mut out = String::new();
-            std::io::Read::read_to_string(&mut s, &mut out).unwrap();
+            let out = read_http_response(&mut s);
             let (head, json) = out.split_once("\r\n\r\n").unwrap();
             (head.lines().next().unwrap_or("").to_string(), serde_json::from_str(json).unwrap())
         };
