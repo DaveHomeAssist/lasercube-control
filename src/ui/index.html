@@ -169,29 +169,67 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
         <div class="report-panel" id="reportPanel">
           <p class="report-note">Reports stay on this machine. Nothing is uploaded. Physical safety is never inferred from software or USB state. If this console fails, open <a href="/report">/report</a>.</p>
           <p class="report-meta" id="flightStat">Flight recorder</p>
+          <p class="report-meta" id="storageStat">Storage</p>
+          <div id="incidentBox">
+            <h4>Recent Incidents</h4>
+            <ul class="report-list" id="incidentList"></ul>
+            <div class="report-actions">
+              <button id="btnReportIncident" type="button">Report selected incident</button>
+              <button id="btnCaptureCurrent" type="button">Capture current state</button>
+            </div>
+          </div>
           <label>Title <input id="reportTitle" type="text" maxlength="120" value="Bug report" /></label>
           <label>What happened <textarea id="reportDesc" maxlength="4000"></textarea></label>
+          <label>Expected behavior <textarea id="reportExpected" maxlength="2000"></textarea></label>
+          <label>Frequency
+            <select id="reportFrequency">
+              <option value="once">Once</option>
+              <option value="sometimes" selected>Sometimes</option>
+              <option value="always">Always</option>
+            </select>
+          </label>
+          <label>Impact
+            <select id="reportImpact">
+              <option value="show_stopping">Show stopping</option>
+              <option value="major">Major</option>
+              <option value="minor" selected>Minor</option>
+              <option value="cosmetic">Cosmetic</option>
+            </select>
+          </label>
+          <p class="report-meta" id="buildMeta">Build</p>
           <label>Physical source <input id="physSource" type="text" value="operator" /></label>
-          <label>Physical observation <input id="physObs" type="text" placeholder="What you saw, not what USB reported" /></label>
+          <label>Physical observation
+            <select id="physObs">
+              <option value="not_recorded">Not recorded</option>
+              <option value="no_beam">No beam seen</option>
+              <option value="beam_seen">Beam seen</option>
+              <option value="other">Other</option>
+            </select>
+          </label>
+          <label>Physical note <input id="physNote" type="text" placeholder="Optional note. Never inferred from USB." /></label>
           <div class="report-actions">
             <button id="btnPhys" type="button">Record observation</button>
           </div>
           <p class="report-meta" id="physRead">source none · observation not recorded · stale</p>
-          <label><input id="reportIncludeShow" type="checkbox" /> Include show or media payloads</label>
           <div class="report-actions">
             <button id="btnCaptureShot" type="button">Capture screenshot</button>
+            <button id="btnRemoveShot" type="button">Remove screenshot</button>
             <button id="btnApproveShot" type="button" hidden>Approve screenshot</button>
           </div>
           <img id="reportShot" class="report-shot" alt="Screenshot preview" hidden />
           <label><input id="reportShotApproved" type="checkbox" /> I reviewed this screenshot</label>
           <div class="report-actions">
             <button id="btnSaveReport" type="button">Save report</button>
-            <button id="btnSaveFault" type="button">Save from last fault snapshot</button>
+            <button id="btnExportDraft" type="button">Export JSON</button>
             <button id="btnReportRefresh" type="button">Refresh history</button>
           </div>
           <p class="report-note" id="reportNote"></p>
+          <h4>Copy for Support preview</h4>
+          <pre id="supportPreview" class="support-preview"></pre>
           <textarea id="reportFallback" class="report-fallback" hidden readonly></textarea>
+          <label>Search reports <input id="reportSearch" type="text" placeholder="Filter by title or ID" /></label>
           <ul class="report-list" id="reportList"></ul>
+          <pre id="reportDetail" class="support-preview" hidden></pre>
         </div>
       </div>
     </aside>

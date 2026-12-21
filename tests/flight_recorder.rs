@@ -54,6 +54,13 @@ fn request(port: u16, method: &str, path: &str, body: Option<&str>) -> (u16, Str
     (status, body)
 }
 
+fn freeze(port: u16) -> String {
+    let (st, body) = request(port, "POST", "/api/flight/draft", Some(r#"{"reason":"operator report"}"#));
+    assert_eq!(st, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    v["token"].as_str().unwrap().to_string()
+}
+
 #[test]
 fn report_page_and_api_work_without_the_console() {
     let (port, _dir, _state) = start();
@@ -61,6 +68,8 @@ fn report_page_and_api_work_without_the_console() {
     assert_eq!(st, 200);
     assert!(html.contains("Laser Live report"));
     assert!(html.contains("Nothing is uploaded"));
+    assert!(!html.contains("btnReportBlackout"));
+    assert!(!html.contains("Blackout"));
     let (st, body) = request(port, "GET", "/api/flight", None);
     assert_eq!(st, 200);
     let v: Value = serde_json::from_str(&body).unwrap();
@@ -88,27 +97,29 @@ fn save_pin_sent_and_support_round_trip() {
         port,
         "POST",
         "/api/flight/physical",
-        Some(r#"{"source":"operator","observation":"no beam on the wall"}"#),
+        Some(r#"{"source":"operator","observation":"no_beam","note":"no beam on the wall"}"#),
     );
     assert_eq!(st, 200, "{body}");
     let phys: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(phys["source"], "operator");
-    assert_eq!(phys["observation"], "no beam on the wall");
+    assert_eq!(phys["observation"], "no_beam");
     assert!(phys["timestamp_unix_ms"].as_u64().is_some());
     assert!(phys["age_ms"].as_u64().is_some());
 
-    let (st, body) = request(
-        port,
-        "POST",
-        "/api/report",
-        Some(r#"{"title":"Preview froze","description":"Scope stopped updating"}"#),
+    let token = freeze(port);
+    let payload = format!(
+        r#"{{"title":"Preview froze","description":"Scope stopped updating","expected":"Preview follows the cue","impact":"major","snapshot_token":"{token}"}}"#
     );
+    let (st, body) = request(port, "POST", "/api/report", Some(&payload));
     assert_eq!(st, 200, "{body}");
     let saved: Value = serde_json::from_str(&body).unwrap();
     let id = saved["id"].as_str().unwrap().to_string();
-    assert!(id.starts_with("booth-"));
+    assert!(id.starts_with("LL-BUG-"));
+    assert!(id.contains("-BOOTH-"));
     assert_eq!(saved["physical"]["source"], "operator");
     assert_eq!(saved["redacted"], true);
+    assert_eq!(saved["expected"], "Preview follows the cue");
+    assert!(saved.get("include_show_payloads").is_none());
     assert!(dir.join(format!("{id}.json")).exists());
 
     let (st, _) = request(port, "POST", &format!("/api/reports/{id}/pin"), Some(r#"{"pinned":true}"#));
@@ -117,10 +128,9 @@ fn save_pin_sent_and_support_round_trip() {
     assert_eq!(st, 200);
     let (st, support) = request(port, "GET", &format!("/api/reports/{id}/support"), None);
     assert_eq!(st, 200);
-    assert!(support.contains("Laser Live bug report"));
-    assert!(support.contains("Nothing was uploaded"));
+    assert!(support.contains("LASER LIVE | BUG REPORT"));
+    assert!(support.contains("Full diagnostic report available locally."));
 
-    // Restart: a new recorder on the same folder reloads history.
     let rec = FlightRecorder::new(dir, Some("booth".into()), true);
     assert!(rec.list_reports().iter().any(|r| r.id == id && r.pinned && r.sent));
 }
@@ -138,11 +148,25 @@ fn frontend_event_queue_accepts_and_fault_snapshot_can_be_saved() {
         assert_eq!(st, 200);
     }
     assert!(state.flight.fault_count() >= 1);
+    let incidents = state.flight.incidents();
+    assert!(!incidents.is_empty());
+    let fault_id = incidents.last().unwrap().id.clone();
+    let (st, body) = request(
+        port,
+        "POST",
+        "/api/flight/draft",
+        Some(&format!(r#"{{"fault_snapshot_id":"{fault_id}"}}"#)),
+    );
+    assert_eq!(st, 200, "{body}");
+    let draft: Value = serde_json::from_str(&body).unwrap();
+    let token = draft["token"].as_str().unwrap();
     let (st, body) = request(
         port,
         "POST",
         "/api/report",
-        Some(r#"{"title":"After fault","description":"window expired","use_fault_snapshot":true}"#),
+        Some(&format!(
+            r#"{{"title":"After fault","description":"window expired","snapshot_token":"{token}"}}"#
+        )),
     );
     assert_eq!(st, 200, "{body}");
     let saved: Value = serde_json::from_str(&body).unwrap();
@@ -153,12 +177,58 @@ fn frontend_event_queue_accepts_and_fault_snapshot_can_be_saved() {
 fn fifty_report_cap_keeps_pinned() {
     let dir = temp_dir("cap");
     let rec = FlightRecorder::new(dir, Some("booth".into()), true);
-    let first = rec.save_report("keep", "d", false, None, None, false, false, json!({})).unwrap();
+    let first = rec.save_report("keep", "d", None, None, false, false, json!({})).unwrap();
     rec.set_pinned(&first.id, true).unwrap();
     for i in 0..MAX_REPORTS {
-        rec.save_report(&format!("n{i}"), "d", false, None, None, false, false, json!({})).unwrap();
+        rec.save_report(&format!("n{i}"), "d", None, None, false, false, json!({})).unwrap();
     }
     let list = rec.list_reports();
     assert!(list.len() <= MAX_REPORTS);
     assert!(list.iter().any(|r| r.id == first.id && r.pinned));
+}
+
+#[test]
+fn frozen_draft_http_survives_later_events() {
+    let (port, _dir, state) = start();
+    state.flight.try_push_event(lasercube_control::flight::FlightEvent {
+        unix_ms: lasercube_control::flight::now_ms(),
+        source: "engine".into(),
+        kind: "action".into(),
+        message: "before-open".into(),
+        slider: None,
+    });
+    let token = freeze(port);
+    state.flight.try_push_event(lasercube_control::flight::FlightEvent {
+        unix_ms: lasercube_control::flight::now_ms(),
+        source: "engine".into(),
+        kind: "action".into(),
+        message: "after-open".into(),
+        slider: None,
+    });
+    let (st, body) = request(
+        port,
+        "POST",
+        "/api/report",
+        Some(&format!(
+            r#"{{"title":"held","description":"open","snapshot_token":"{token}"}}"#
+        )),
+    );
+    assert_eq!(st, 200, "{body}");
+    let saved: Value = serde_json::from_str(&body).unwrap();
+    let events = saved["snapshot"]["events"].as_array().unwrap();
+    assert!(events.iter().any(|e| e["message"] == "before-open"));
+    assert!(events.iter().all(|e| e["message"] != "after-open"));
+}
+
+#[test]
+fn report_save_without_token_is_rejected() {
+    let (port, _dir, _state) = start();
+    let (st, body) = request(
+        port,
+        "POST",
+        "/api/report",
+        Some(r#"{"title":"no freeze","description":"should fail"}"#),
+    );
+    assert_eq!(st, 400, "{body}");
+    assert!(body.contains("frozen") || body.contains("Report Bug"));
 }
