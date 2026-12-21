@@ -56,3 +56,11 @@ Written in the repo. Build row T244. Decision L34.
 | Version | Date | Status | File | Summary |
 |---|---|---|---|---|
 | v1 | 2026-12-21 | current | [video-clip-import-v1.md](video-clip-import-v1.md) | Converter `.llvclip` export, Laser Live Clip Player import, T198-layout video library. T217 private `.preview` snapshots stay frozen. T198/T199/T201 remain the shared picker. |
+
+## Bug reporting, diagnostics and flight recorder
+
+Written in the repo for the v1 review branch. Decision L33.
+
+| Version | Date | Status | File | Summary |
+|---|---|---|---|---|
+| v1 | 2026-12-21 | current | [bug-reporting-flight-recorder-v1.md](bug-reporting-flight-recorder-v1.md) | 60-second flight recorder, frozen fault snapshots, disk-backed report history, Diagnostics panel and independent `/report` recovery page. Offline only. |

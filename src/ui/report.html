@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en" data-av-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<script>try { var light = localStorage.getItem('lc-theme') === 'light'; document.documentElement.dataset.avTheme = light ? 'light' : 'dark'; if (light) document.documentElement.dataset.theme = 'light'; } catch (e) {}</script>
+<title>Laser Live report</title>
+<link rel="icon" href="data:," />
+<link rel="stylesheet" href="/av/css/av-theme.css" />
+<link rel="stylesheet" href="/av/css/console.css" />
+<link rel="stylesheet" href="/av/css/report.css" />
+</head>
+<body class="report-page" data-state="disarmed">
+<div class="wrap">
+  <header>
+    <h1>Laser Live report</h1>
+    <p class="report-note">This recovery page works if the main console fails to load. Reports stay on this machine. Nothing is uploaded. Physical safety is never inferred from software or USB state.</p>
+  </header>
+  <section class="card">
+    <h2>Safety</h2>
+    <p class="report-note">Blackout turns the laser off and stays armed. Esc always blackouts. Space blackouts unless you are typing.</p>
+    <button id="btnReportBlackout" class="blackout" type="button">Blackout</button>
+  </section>
+  <section class="card">
+    <h2>File a report</h2>
+    <p class="report-meta" id="flightStat">Flight recorder</p>
+    <label>Title <input id="reportTitle" type="text" maxlength="120" value="Bug report" /></label>
+    <label>What happened <textarea id="reportDesc" maxlength="4000"></textarea></label>
+    <label>Physical source <input id="physSource" type="text" value="operator" /></label>
+    <label>Physical observation <input id="physObs" type="text" placeholder="What you saw, not what USB reported" /></label>
+    <div class="report-actions">
+      <button id="btnPhys" type="button">Record observation</button>
+    </div>
+    <p class="report-meta" id="physRead">source none · observation not recorded · stale</p>
+    <label><input id="reportIncludeShow" type="checkbox" /> Include show or media payloads</label>
+    <div class="report-actions">
+      <button id="btnCaptureShot" type="button">Capture screenshot</button>
+      <button id="btnApproveShot" type="button" hidden>Approve screenshot</button>
+    </div>
+    <img id="reportShot" class="report-shot" alt="Screenshot preview" hidden />
+    <label><input id="reportShotApproved" type="checkbox" /> I reviewed this screenshot</label>
+    <div class="report-actions">
+      <button id="btnSaveReport" type="button">Save report</button>
+      <button id="btnSaveFault" type="button">Save from last fault snapshot</button>
+      <button id="btnReportRefresh" type="button">Refresh history</button>
+    </div>
+    <p class="report-note" id="reportNote"></p>
+    <textarea id="reportFallback" class="report-fallback" hidden readonly></textarea>
+  </section>
+  <section class="card">
+    <h2>Saved reports</h2>
+    <ul class="report-list" id="reportList"></ul>
+  </section>
+</div>
+<script src="/av/js/report.js"></script>
+</body>
+</html>

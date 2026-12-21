@@ -53,11 +53,14 @@ fn test_or_default_media_dir() -> PathBuf {
 }
 
 const INDEX_HTML: &str = include_str!("ui/index.html");
+const REPORT_HTML: &str = include_str!("ui/report.html");
 const AV_THEME_CSS: &str = include_str!("ui/vendor/av-theme.css");
 const CONSOLE_CSS: &str = include_str!("ui/console.css");
 const TIMELINE_CSS: &str = include_str!("ui/timeline.css");
 const TIMELINE_JS: &str = include_str!("ui/timeline.js");
 const PANELS_JS: &str = include_str!("ui/panels.js");
+const REPORT_JS: &str = include_str!("ui/report.js");
+const REPORT_CSS: &str = include_str!("ui/report.css");
 const FONT_DM_SANS: &[u8] = include_bytes!("ui/vendor/fonts/dm-sans.woff2");
 const FONT_PLEX_REG: &[u8] = include_bytes!("ui/vendor/fonts/IBMPlexMono-Regular.woff2");
 const FONT_PLEX_MED: &[u8] = include_bytes!("ui/vendor/fonts/IBMPlexMono-Medium.woff2");
@@ -71,6 +74,8 @@ fn static_asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/av/css/timeline.css" => Some(("text/css; charset=utf-8", TIMELINE_CSS.as_bytes())),
         "/av/js/panels.js" => Some(("text/javascript; charset=utf-8", PANELS_JS.as_bytes())),
         "/av/js/timeline.js" => Some(("text/javascript; charset=utf-8", TIMELINE_JS.as_bytes())),
+        "/av/js/report.js" => Some(("text/javascript; charset=utf-8", REPORT_JS.as_bytes())),
+        "/av/css/report.css" => Some(("text/css; charset=utf-8", REPORT_CSS.as_bytes())),
         "/av/fonts/dm-sans.woff2" => Some(("font/woff2", FONT_DM_SANS)),
         "/av/fonts/IBMPlexMono-Regular.woff2" => Some(("font/woff2", FONT_PLEX_REG)),
         "/av/fonts/IBMPlexMono-Medium.woff2" => Some(("font/woff2", FONT_PLEX_MED)),
@@ -167,6 +172,8 @@ pub struct AppState {
     pub inner: Mutex<EngineInner>,
     /// Session event log. Lock it on its own, never while holding another lock.
     pub events: Mutex<EventLog>,
+    /// 60-second flight recorder, frozen snapshots and saved bug reports.
+    pub flight: crate::flight::FlightRecorder,
     /// Where the current config-change log entry started, so a slider drag logs
     /// one line from its first value to its last.
     config_trail: Mutex<Option<ConfigTrail>>,
@@ -401,6 +408,7 @@ impl AppState {
             }),
             last_output: Mutex::new(None),
             events: Mutex::new(EventLog::new()),
+            flight: crate::flight::FlightRecorder::default(),
             config_trail: Mutex::new(None),
             osc_feedback: Mutex::new(Vec::new()),
             osc_dropped: AtomicU64::new(0),
@@ -479,7 +487,35 @@ impl AppState {
 
     /// Record one entry in the session event log.
     pub fn log_event(&self, source: EventSource, kind: &'static str, message: impl Into<String>) {
-        self.events.lock().unwrap().push(source, kind, message);
+        let message = message.into();
+        self.events.lock().unwrap().push(source, kind, message.clone());
+        let _ = self.flight.try_push_event(crate::flight::FlightEvent {
+            unix_ms: crate::flight::now_ms(),
+            source: format!("{source:?}").to_ascii_lowercase(),
+            kind: kind.to_string(),
+            message: crate::flight::redact_text(&message),
+        });
+        let lower = message.to_ascii_lowercase();
+        let trigger = if kind == "watchdog" || lower.contains("watchdog") {
+            Some("watchdog")
+        } else if kind == "usb" && (lower.contains("drop") || lower.contains("error") || lower.contains("fail") || lower.contains("disconnect") || lower.contains("unplug")) {
+            Some("usb")
+        } else if lower.contains("fault") || kind == "safety" {
+            Some("safety")
+        } else {
+            None
+        };
+        if let Some(trigger) = trigger {
+            self.flight.capture_fault(
+                trigger,
+                &message,
+                serde_json::json!({
+                    "output_state": format!("{:?}", self.safety.output_state()),
+                    "allow_usb": self.allow_usb,
+                    "note": "Physical safety is never inferred from software or USB state.",
+                }),
+            );
+        }
     }
 
     /// T157: operator Clear Fault on one `--multi-dac` output (a DAC whose
@@ -2904,6 +2940,8 @@ pub fn run_server(
     child: crate::supervisor::ChildOptions,
     lock_dir: Option<PathBuf>,
     media_dir: Option<PathBuf>,
+    report_dir: Option<PathBuf>,
+    host_alias: Option<String>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if child.hang_safety_loop_after.is_some() && allow_usb {
         return Err("--test-hang-safety-loop-after-ms is a simulator-only test hook; refused with --allow-usb".into());
@@ -2926,6 +2964,8 @@ pub fn run_server(
     };
     let state = AppState::with_camera(allow_usb, osc_port, camera);
     state.set_media_dir(crate::media::resolve_dir(media_dir.as_deref()));
+    let reports = report_dir.unwrap_or_else(crate::flight::default_report_dir);
+    state.flight.configure(reports, host_alias, true);
     // T195: resolve the hardware lock folder once, so a later working-directory
     // change can't move it, and start the origin/main watcher (USB only).
     let lock_root = crate::pause::resolve_dir(lock_dir.as_deref());
@@ -3148,6 +3188,7 @@ pub fn run_server(
 
     spawn_watchdog(state.clone());
     spawn_feeder_with_hang(state.clone(), child.hang_safety_loop_after);
+    spawn_flight_sampler(state.clone());
 
     let listener = TcpListener::bind(format!("127.0.0.1:{port}"))?;
     // `--port 0` takes a free port from the OS; everything below (and
@@ -3371,6 +3412,16 @@ pub(crate) fn handle_connection(
 
     match (method, path) {
         ("GET", "/") => send_response(&mut stream, "200 OK", "text/html; charset=utf-8", INDEX_HTML.as_bytes()),
+        ("GET", "/report") | ("GET", "/report/") => {
+            send_response(&mut stream, "200 OK", "text/html; charset=utf-8", REPORT_HTML.as_bytes())
+        }
+        ("GET", "/api/flight") => send_json(&mut stream, &state.flight.status()),
+        ("GET", "/api/reports") => send_json(&mut stream, &state.flight.list_reports()),
+        ("GET", p) if p.starts_with("/api/reports/") => handle_report_get(&mut stream, state, p),
+        ("POST", "/api/flight/event") => handle_flight_event(&mut stream, state, &body),
+        ("POST", "/api/flight/physical") => handle_flight_physical(&mut stream, state, &body),
+        ("POST", "/api/report") => handle_report_save(&mut stream, state, &body),
+        ("POST", p) if p.starts_with("/api/reports/") => handle_report_post(&mut stream, state, p, &body),
         ("GET", p) if static_asset(p).is_some() => {
             let (content_type, body) = static_asset(p).unwrap();
             send_response(&mut stream, "200 OK", content_type, body)
@@ -4325,6 +4376,205 @@ fn preview_points(frame: &[LaserPoint]) -> Vec<PreviewPoint> {
         .collect()
 }
 
+fn flight_engine_context(state: &AppState, include_show_payloads: bool) -> serde_json::Value {
+    let live = state.live_snapshot();
+    let events: Vec<serde_json::Value> = state
+        .events
+        .try_lock()
+        .ok()
+        .map(|log| {
+            log.since(0)
+                .into_iter()
+                .rev()
+                .take(40)
+                .map(|e| {
+                    serde_json::json!({
+                        "unix_ms": e.unix_ms,
+                        "source": format!("{:?}", e.source),
+                        "kind": e.kind,
+                        "message": e.message,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    crate::flight::redact_value(
+        serde_json::json!({
+            "allow_usb": state.allow_usb,
+            "output_state": format!("{:?}", state.safety.output_state()),
+            "frame_build_us": {
+                "last": state.frame_build_us_last.load(Ordering::Relaxed),
+                "max": state.frame_build_us_max.load(Ordering::Relaxed),
+            },
+            "live": live,
+            "events": events,
+            "physical": state.flight.physical(),
+            "note": "Physical safety is never inferred from software or USB state.",
+        }),
+        include_show_payloads,
+    )
+}
+
+fn spawn_flight_sampler(state: Arc<AppState>) {
+    std::thread::Builder::new()
+        .name("flight-sampler".into())
+        .spawn(move || {
+            let mut prev = None;
+            loop {
+                std::thread::sleep(Duration::from_secs(1));
+                let (cpu, rss) = crate::flight::sample_process(&mut prev);
+                state.flight.set_system_sample(cpu, rss);
+                let output_state = match state.safety.output_state() {
+                    OutputState::Disarmed => "disarmed",
+                    OutputState::Armed => "armed",
+                    OutputState::LaserOn => "laser_on",
+                };
+                let (op_mode, pps) = match state.inner.try_lock() {
+                    Ok(inner) => {
+                        let mode = match inner.op_mode {
+                            OperatorMode::Show => "show",
+                            OperatorMode::Burn => "burn",
+                        };
+                        (mode.to_string(), inner.pps)
+                    }
+                    Err(_) => ("unknown".into(), 0),
+                };
+                let usb_connected = state.usb.try_lock().map(|u| u.status().connected).unwrap_or(false);
+                state.flight.push_sample(crate::flight::FlightSample {
+                    unix_ms: crate::flight::now_ms(),
+                    output_state: output_state.into(),
+                    op_mode,
+                    pps,
+                    point_count: 0,
+                    est_fps: 0.0,
+                    frame_build_us: state.frame_build_us_last.load(Ordering::Relaxed),
+                    heartbeat_age_ms: state.heartbeat_age().as_millis() as u64,
+                    allow_usb: state.allow_usb,
+                    usb_connected,
+                    cpu_pct: cpu,
+                    rss_bytes: rss,
+                });
+            }
+        })
+        .ok();
+}
+
+fn json_error(stream: &mut TcpStream, status: &str, msg: &str) -> std::io::Result<()> {
+    send_json_status(stream, status, &serde_json::json!({ "error": msg }))
+}
+
+fn handle_flight_event(stream: &mut TcpStream, state: &AppState, body: &[u8]) -> std::io::Result<()> {
+    let Ok(v) = serde_json::from_slice::<serde_json::Value>(body) else {
+        return json_error(stream, "400 Bad Request", "invalid JSON");
+    };
+    let kind = v.get("kind").and_then(|x| x.as_str()).unwrap_or("ui");
+    let message = v.get("message").and_then(|x| x.as_str()).unwrap_or("");
+    let source = v.get("source").and_then(|x| x.as_str()).unwrap_or("ui");
+    let accepted = state.flight.try_push_event(crate::flight::FlightEvent {
+        unix_ms: crate::flight::now_ms(),
+        source: crate::flight::redact_text(source),
+        kind: crate::flight::redact_text(kind),
+        message: crate::flight::redact_text(message),
+    });
+    if (kind == "error" || kind == "crash") && state.flight.note_frontend_error() {
+        state.flight.capture_fault("frontend", message, flight_engine_context(state, false));
+    }
+    send_json(stream, &serde_json::json!({ "accepted": accepted, "status": state.flight.status() }))
+}
+
+fn handle_flight_physical(stream: &mut TcpStream, state: &AppState, body: &[u8]) -> std::io::Result<()> {
+    let Ok(v) = serde_json::from_slice::<serde_json::Value>(body) else {
+        return json_error(stream, "400 Bad Request", "invalid JSON");
+    };
+    let source = v.get("source").and_then(|x| x.as_str()).unwrap_or("operator").to_string();
+    let observation = v.get("observation").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let timestamp = v.get("timestamp_unix_ms").and_then(|x| x.as_u64());
+    if observation.trim().is_empty() {
+        return json_error(stream, "400 Bad Request", "observation is required");
+    }
+    state.flight.set_physical(source, observation, timestamp);
+    send_json(stream, &state.flight.physical())
+}
+
+fn handle_report_save(stream: &mut TcpStream, state: &AppState, body: &[u8]) -> std::io::Result<()> {
+    let Ok(v) = serde_json::from_slice::<serde_json::Value>(body) else {
+        return json_error(stream, "400 Bad Request", "invalid JSON");
+    };
+    let title = v.get("title").and_then(|x| x.as_str()).unwrap_or("Bug report");
+    let description = v.get("description").and_then(|x| x.as_str()).unwrap_or("");
+    let include = v.get("include_show_payloads").and_then(|x| x.as_bool()).unwrap_or(false);
+    let approved = v.get("screenshot_approved").and_then(|x| x.as_bool()).unwrap_or(false);
+    let use_fault = v.get("use_fault_snapshot").and_then(|x| x.as_bool()).unwrap_or(false);
+    let shot = v.get("screenshot_b64").and_then(|x| x.as_str()).map(|s| s.to_string());
+    let mime = v.get("screenshot_mime").and_then(|x| x.as_str()).map(|s| s.to_string());
+    match state.flight.save_report(
+        title,
+        description,
+        include,
+        shot,
+        mime,
+        approved,
+        use_fault,
+        flight_engine_context(state, include),
+    ) {
+        Ok(report) => send_json(stream, &report),
+        Err(e) => json_error(stream, "400 Bad Request", &e),
+    }
+}
+
+fn report_id_and_action(path: &str) -> Option<(String, Option<String>)> {
+    let rest = path.strip_prefix("/api/reports/")?;
+    if rest.is_empty() {
+        return None;
+    }
+    if let Some((id, action)) = rest.split_once('/') {
+        Some((id.to_string(), Some(action.to_string())))
+    } else {
+        Some((rest.to_string(), None))
+    }
+}
+
+fn handle_report_get(stream: &mut TcpStream, state: &AppState, path: &str) -> std::io::Result<()> {
+    let Some((id, action)) = report_id_and_action(path) else {
+        return json_error(stream, "404 Not Found", "unknown report");
+    };
+    match action.as_deref() {
+        None => match state.flight.get_report(&id) {
+            Ok(report) => send_json(stream, &report),
+            Err(e) => json_error(stream, "404 Not Found", &e),
+        },
+        Some("support") => match state.flight.support_text(&id) {
+            Ok(text) => send_json(stream, &serde_json::json!({ "id": id, "text": text })),
+            Err(e) => json_error(stream, "404 Not Found", &e),
+        },
+        Some(_) => json_error(stream, "404 Not Found", "unknown report action"),
+    }
+}
+
+fn handle_report_post(stream: &mut TcpStream, state: &AppState, path: &str, body: &[u8]) -> std::io::Result<()> {
+    let Some((id, action)) = report_id_and_action(path) else {
+        return json_error(stream, "404 Not Found", "unknown report");
+    };
+    let v = serde_json::from_slice::<serde_json::Value>(body).unwrap_or(serde_json::json!({}));
+    match action.as_deref() {
+        Some("pin") => {
+            let pinned = v.get("pinned").and_then(|x| x.as_bool()).unwrap_or(true);
+            match state.flight.set_pinned(&id, pinned) {
+                Ok(meta) => send_json(stream, &meta),
+                Err(e) => json_error(stream, "400 Bad Request", &e),
+            }
+        }
+        Some("sent") => {
+            let sent = v.get("sent").and_then(|x| x.as_bool()).unwrap_or(true);
+            match state.flight.set_sent(&id, sent) {
+                Ok(meta) => send_json(stream, &meta),
+                Err(e) => json_error(stream, "400 Bad Request", &e),
+            }
+        }
+        _ => json_error(stream, "404 Not Found", "unknown report action"),
+    }
+}
+
 fn send_json<T: Serialize>(stream: &mut TcpStream, value: &T) -> std::io::Result<()> {
     send_json_status(stream, "200 OK", value)
 }
@@ -4674,7 +4924,7 @@ mod tests {
     #[test]
     fn run_server_refuses_allow_host_with_allow_usb_before_binding() {
         // Fails during argument validation: no USB connect, no socket bind.
-        let err = run_server(0, 0, true, &[], &["100.123.118.113:8765".to_string()], None, None, None, None, false, None, true, false, None, None, Default::default(), None, None).unwrap_err();
+        let err = run_server(0, 0, true, &[], &["100.123.118.113:8765".to_string()], None, None, None, None, false, None, true, false, None, None, Default::default(), None, None, None, None).unwrap_err();
         assert!(err.to_string().contains("cannot be combined with --allow-usb"), "{err}");
     }
 
@@ -5216,7 +5466,7 @@ mod tests {
             supervised: false,
             hang_safety_loop_after: Some(Duration::from_millis(100)),
         };
-        let err = run_server(0, 0, true, &[], &[], None, None, None, None, false, None, true, false, None, None, child, None, None)
+        let err = run_server(0, 0, true, &[], &[], None, None, None, None, false, None, true, false, None, None, child, None, None, None, None)
             .unwrap_err();
         assert!(err.to_string().contains("simulator-only test hook"), "{err}");
     }

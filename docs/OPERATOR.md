@@ -249,3 +249,7 @@ Both the Clips tab and Forge read SVG through the same importer (`src/svg_doc.rs
 - **Playback:** Loop (default), Once then blank, Once and hold the last frame, or Ping-pong. Change it any time; the clip info line says `done, blank` when Once has finished.
 - **Errors:** a broken file is refused with the line and column, and the last clip stays loaded. Warnings show on the clip info line and in the session log, and Forge lists them under the job notes.
 - Nothing here changes the dimmer, zones, dwell guard or arming. Every SVG frame still goes through effects, then SafetyFilter.
+
+## 13. Bug reports
+
+Open **Diagnostics** and use **Bug reports**, or open `/report` if the console fails to load. Save a report, then **Copy for Support**. Reports stay on this machine. Record what you physically saw; the engine never treats USB or software state as proof of physical safety. Space and Esc still Blackout.

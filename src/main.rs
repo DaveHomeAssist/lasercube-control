@@ -10,6 +10,9 @@ struct Cli {
     command: Command,
 }
 
+// Parsed once at startup and matched once, so the size gap between Serve
+// (many flags) and the small subcommands costs nothing.
+#[allow(clippy::large_enum_variant)]
 #[derive(Subcommand)]
 enum Command {
     /// Strictly read-only Interface 0 USB probe (firmware, max rate, ring buffer; zero mutations)
@@ -95,6 +98,12 @@ enum Command {
         /// Test hook (simulator only, refused with --allow-usb): the safety loop stops after N ms.
         #[arg(long = "test-hang-safety-loop-after-ms", hide = true, value_name = "MS")]
         test_hang_safety_loop_after_ms: Option<u64>,
+        /// Folder for saved bug reports (default: $LASERCUBE_REPORT_DIR, else the per-user app data dir).
+        #[arg(long = "report-dir", value_name = "DIR")]
+        report_dir: Option<PathBuf>,
+        /// Privacy-safe host alias used in report IDs (default: $LASERCUBE_HOST_ALIAS, else a generated alias).
+        #[arg(long = "host-alias", value_name = "ALIAS")]
+        host_alias: Option<String>,
     },
     /// Hardware lock: set, clear or show PAUSE.json, the one switch that stops every path to
     /// real laser light (the simulator is never locked). Commit and push PAUSE.json to share it.
@@ -162,6 +171,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             media_dir,
             supervisor_child,
             test_hang_safety_loop_after_ms,
+            report_dir,
+            host_alias,
         } => {
             if supervised {
                 if supervisor_child {
@@ -210,6 +221,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 },
                 lock_dir,
                 media_dir,
+                report_dir,
+                host_alias,
             )
         }
         Command::Walkthrough { cmd } => std::process::exit(walkthrough::run_cli(cmd)),
