@@ -62,10 +62,10 @@ async function waitUp() {
   process.on('exit', kill);
   try {
     await waitUp();
-    const browser = await chromium.launch({
-      headless: true,
-      executablePath: process.env.CHROMIUM_PATH || '/usr/local/bin/google-chrome',
-    });
+    // Same rule as ui_acceptance.js: CHROMIUM_PATH if set, else Playwright's own browser.
+    const browser = await chromium.launch(
+      process.env.CHROMIUM_PATH ? { headless: true, executablePath: process.env.CHROMIUM_PATH } : { headless: true },
+    );
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const blackoutPosts = [];
     page.on('request', req => {

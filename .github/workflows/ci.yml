@@ -160,6 +160,12 @@ jobs:
           LC_OSC_PORT: 29000
         run: node scripts/ui_acceptance.js
 
+      - name: Run show file, timeline and bug report acceptance
+        run: |
+          node scripts/show_file_check.js
+          node scripts/timeline_acceptance.js
+          node scripts/report_acceptance.js
+
   powershell-lint:
     name: PowerShell 5.1 lint (tools/**/*.ps1)
     runs-on: windows-latest
