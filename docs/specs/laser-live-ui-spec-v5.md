@@ -35,7 +35,7 @@ Reference: the look of a pro audio mixer (near-black hardware panels, lit contro
 - **Stage rims.** The Armed and Laser on rims are drawn over the square preview canvas, with a soft outer glow, so the canvas never cuts them.
 - **Output bar.** Arm, Laser On and Disarm as chunky keys; engaged Arm glows amber and engaged Laser On glows magenta. Blackout is a large glossy red key with a red glow; its keycaps stay inside. Blackout red and Laser On magenta still never share a color.
 - **Banners.** The background-tab warning and other alerts read as a dark banner with a glowing dot (amber for a warning, red for a fault) and the action button on the right.
-- **Status bar.** A 28 px bar along the bottom of the window, below the stage, deck and rack: a status dot and the engine state (green while healthy, amber while late, red on fault), then the output state, the source (Simulator or Cube), the link, the lock and the frame rate; the clock on the right. It reads the header readouts and adds no new engine call. Hidden in popped-out panel windows.
+- **Status bar.** A 24 px bar along the bottom of the window, below the stage, deck and rack: a status dot and the engine state (green while healthy, amber while late, red on fault), then the output state, the source (Simulator or Cube), the link, the lock and the frame rate; the clock on the right. It reads the header readouts and adds no new engine call. To keep the rack pane at its v4 height, the rack tabs are 40 px and the pane's top padding is 8 px. Hidden in popped-out panel windows.
 - **Motion.** Lit states fade in over `--fast`; nothing pulses or blinks. Reduced motion is honored.
 
 ## Target

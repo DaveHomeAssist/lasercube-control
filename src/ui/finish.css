@@ -33,7 +33,7 @@ html[data-av-theme="dark"] {
   --fx-chip: #0a0c0f;
 }
 :root {
-  --sb-h: 28px;
+  --sb-h: 24px;
   --fx-hi: rgba(255, 255, 255, .55);
   --fx-hi-2: rgba(255, 255, 255, .25);
   --fx-low: rgba(60, 40, 20, .18);
@@ -191,6 +191,10 @@ html .shell .tab:hover {
   transform: none;
 }
 html .shell .tab:hover { color: var(--av-text); }
+/* The status bar takes 24 px from the window; the tabs and the pane's top
+   padding give it back, so the rack pane keeps its v4 height. */
+html .shell .tab { height: 40px; min-height: 40px; }
+.rack-pane { padding-top: var(--s2); }
 html .shell .tab.active {
   background-color: transparent;
   color: var(--av-text);
