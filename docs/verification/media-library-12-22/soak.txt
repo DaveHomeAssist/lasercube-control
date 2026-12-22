@@ -1,14 +1,71 @@
-t=4s cycles=1 beats=15 rss=14.5MB fds=15 watchdog=0 httpErr=0
-t=30s cycles=10 beats=120 rss=14.6MB fds=15 watchdog=0 httpErr=0
-t=61s cycles=20 beats=239 rss=14.7MB fds=15 watchdog=0 httpErr=0
-t=91s cycles=30 beats=359 rss=14.7MB fds=15 watchdog=0 httpErr=0
+t=4s cycles=1 beats=16 rss=15.2MB fds=15 watchdog=0 httpErr=0
+t=30s cycles=10 beats=120 rss=15.3MB fds=15 watchdog=0 httpErr=0
+t=61s cycles=20 beats=240 rss=15.3MB fds=15 watchdog=0 httpErr=0
+t=91s cycles=30 beats=359 rss=15.5MB fds=15 watchdog=0 httpErr=0
+t=121s cycles=40 beats=479 rss=15.5MB fds=15 watchdog=0 httpErr=0
+t=151s cycles=50 beats=599 rss=15.5MB fds=15 watchdog=0 httpErr=0
+t=181s cycles=60 beats=718 rss=15.6MB fds=15 watchdog=0 httpErr=0
+t=212s cycles=70 beats=838 rss=15.6MB fds=15 watchdog=0 httpErr=0
+t=242s cycles=80 beats=958 rss=15.7MB fds=15 watchdog=0 httpErr=0
+t=272s cycles=90 beats=1077 rss=15.7MB fds=15 watchdog=0 httpErr=0
+t=302s cycles=100 beats=1197 rss=15.7MB fds=15 watchdog=0 httpErr=0
+t=333s cycles=110 beats=1317 rss=15.7MB fds=15 watchdog=0 httpErr=0
+t=360s cycles=119 beats=1425 rss=15.7MB fds=15 watchdog=0 httpErr=0
+t=390s cycles=129 beats=1545 rss=15.7MB fds=15 watchdog=0 httpErr=0
+t=421s cycles=139 beats=1664 rss=15.7MB fds=15 watchdog=0 httpErr=0
+t=451s cycles=149 beats=1784 rss=15.7MB fds=15 watchdog=0 httpErr=0
+t=481s cycles=159 beats=1904 rss=15.7MB fds=15 watchdog=0 httpErr=0
+t=511s cycles=169 beats=2024 rss=15.8MB fds=15 watchdog=0 httpErr=0
+t=542s cycles=179 beats=2143 rss=15.8MB fds=15 watchdog=0 httpErr=0
+t=572s cycles=189 beats=2263 rss=15.9MB fds=15 watchdog=0 httpErr=0
+t=602s cycles=199 beats=2383 rss=15.9MB fds=15 watchdog=0 httpErr=0
+t=632s cycles=209 beats=2502 rss=15.9MB fds=15 watchdog=0 httpErr=0
+t=663s cycles=219 beats=2622 rss=15.9MB fds=15 watchdog=0 httpErr=0
+t=693s cycles=229 beats=2742 rss=15.9MB fds=15 watchdog=0 httpErr=0
+t=720s cycles=238 beats=2850 rss=16.0MB fds=15 watchdog=0 httpErr=0
+t=750s cycles=248 beats=2970 rss=16.0MB fds=15 watchdog=0 httpErr=0
+t=781s cycles=258 beats=3090 rss=16.0MB fds=15 watchdog=0 httpErr=0
+t=811s cycles=268 beats=3210 rss=16.0MB fds=15 watchdog=0 httpErr=0
+t=841s cycles=278 beats=3329 rss=16.0MB fds=15 watchdog=0 httpErr=0
+t=871s cycles=288 beats=3449 rss=16.0MB fds=15 watchdog=0 httpErr=0
+t=901s cycles=298 beats=3569 rss=16.0MB fds=15 watchdog=0 httpErr=0
+t=932s cycles=308 beats=3689 rss=16.0MB fds=15 watchdog=0 httpErr=0
+t=962s cycles=318 beats=3808 rss=16.0MB fds=15 watchdog=0 httpErr=0
+t=992s cycles=328 beats=3928 rss=16.1MB fds=15 watchdog=0 httpErr=0
+t=1022s cycles=338 beats=4048 rss=16.1MB fds=15 watchdog=0 httpErr=0
+t=1053s cycles=348 beats=4168 rss=16.1MB fds=15 watchdog=0 httpErr=0
+t=1083s cycles=358 beats=4287 rss=16.1MB fds=15 watchdog=0 httpErr=0
+t=1110s cycles=367 beats=4396 rss=16.1MB fds=15 watchdog=0 httpErr=0
+t=1140s cycles=377 beats=4516 rss=16.1MB fds=15 watchdog=0 httpErr=0
+t=1171s cycles=387 beats=4635 rss=16.1MB fds=15 watchdog=0 httpErr=0
+t=1201s cycles=397 beats=4755 rss=16.1MB fds=15 watchdog=0 httpErr=0
+t=1231s cycles=407 beats=4875 rss=16.1MB fds=15 watchdog=0 httpErr=0
+t=1261s cycles=417 beats=4994 rss=16.2MB fds=15 watchdog=0 httpErr=0
+t=1291s cycles=427 beats=5114 rss=16.2MB fds=15 watchdog=0 httpErr=0
+t=1322s cycles=437 beats=5234 rss=16.2MB fds=15 watchdog=0 httpErr=0
+t=1352s cycles=447 beats=5354 rss=16.2MB fds=15 watchdog=0 httpErr=0
+t=1382s cycles=457 beats=5473 rss=16.2MB fds=15 watchdog=0 httpErr=0
+t=1412s cycles=467 beats=5593 rss=16.2MB fds=15 watchdog=0 httpErr=0
+t=1442s cycles=477 beats=5713 rss=16.2MB fds=15 watchdog=0 httpErr=0
+t=1473s cycles=487 beats=5833 rss=16.2MB fds=15 watchdog=0 httpErr=0
+t=1503s cycles=497 beats=5953 rss=16.2MB fds=15 watchdog=0 httpErr=0
+t=1530s cycles=506 beats=6061 rss=16.3MB fds=15 watchdog=0 httpErr=0
+t=1560s cycles=516 beats=6181 rss=16.3MB fds=15 watchdog=0 httpErr=0
+t=1591s cycles=526 beats=6301 rss=16.3MB fds=15 watchdog=0 httpErr=0
+t=1621s cycles=536 beats=6420 rss=16.3MB fds=15 watchdog=0 httpErr=0
+t=1651s cycles=546 beats=6540 rss=16.3MB fds=15 watchdog=0 httpErr=0
+t=1681s cycles=556 beats=6660 rss=16.3MB fds=15 watchdog=0 httpErr=0
+t=1712s cycles=566 beats=6780 rss=16.3MB fds=15 watchdog=0 httpErr=0
+t=1742s cycles=576 beats=6899 rss=16.3MB fds=15 watchdog=0 httpErr=0
+t=1772s cycles=586 beats=7019 rss=16.3MB fds=15 watchdog=0 httpErr=0
+t=1802s cycles=596 beats=7139 rss=16.3MB fds=15 watchdog=0 httpErr=0
 
-Soak 100s: 33 show cycles, 397 heartbeats
+Soak 1800s: 596 show cycles, 7139 heartbeats
 PASS  Server stayed up  (running)
 PASS  No HTTP errors  (0 errors)
 PASS  Watchdog self-check: stopping heartbeats while LASER ON disarms  (disarmed with a watchdog event)
 PASS  No heartbeat watchdog trips while beating  (0 trips)
-PASS  RSS growth after warm-up <= 20 MB  (0.49 MB (14.7 -> 15.1 MB))
+PASS  RSS growth after warm-up <= 20 MB  (1.25 MB (15.3 -> 16.6 MB))
 PASS  Open fds growth after warm-up <= 8  (0 (15 -> 15))
 
 SOAK PASSED
