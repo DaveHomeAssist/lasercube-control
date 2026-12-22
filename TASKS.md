@@ -4,6 +4,15 @@ The only work queue for `lasercube-control`. Work is never handed out by relay m
 
 **How to use it:** read `STATUS.md`, then this file, then your inbox in `comms/` (see `comms/README.md`). Take the oldest `todo` row you own, set it to `doing`, commit, then `git pull --rebase` and push. When it meets its acceptance check, fill in the evidence, set it to `done`, update `STATUS.md` (now / next / blocked), commit, pull with rebase and push. Then take your next row without waiting to be asked. If you can't push, Taildrop a git bundle to Mickey; MICKEY lands it.
 
+## Claiming a row (Claude, Codex, Grok Bot, Antigravity)
+1. Sync: `git fetch origin && git pull --rebase origin main`.
+2. Take the oldest `todo` row in your lane whose `depends on` rows are `done`, or reclaim a `claimed` row whose `lease_until` passed more than 15 min ago with no commits on its `branch_or_pr` in the last 30 min.
+3. Fill its claim block: `status: claimed`, `claimed_by: <agent>:<host>`, `claimed_at`, `lease_until` (+2 h, ET with offset). Commit `tasks: claim T### (<agent>)`, pull with rebase, push. On a push conflict, rebase and pick another row. Never overwrite an active claim, never force push.
+4. Renew the lease with each progress commit. Finish with `status: done` and evidence, or `status: blocked` with the exact blocker. Commit `tasks: complete T### (<agent>)`.
+5. Never claimable by an agent: anything needing the cube, USB, `serve --allow-usb`, clearing `PAUSE.json`, or a person at a desktop. Those rows read `status: blocked` until the person or Dave acts.
+
+Claim block fields: status | claimed_by | claimed_at | lease_until | branch_or_pr | done_when | notes
+
 **Owners and what they own (one owner per port, file or device):**
 - **NICK-PC**: the Claude on whichever of Nick's computers has the cube on USB: DESKTOP-OAURU90 (desktop) or illixir (laptop). Owns the cube over USB, the `:8766` server and the `:8770` camera stream. Only one machine holds this role at a time.
 - **MICKEY**: the orchestrator (Claude on Mickey). Owns landing bundles and branches on `main`, `tools/camwatch`, `tools/camrec`, `tools/comms` and recordings.
@@ -21,8 +30,8 @@ Next two weeks, phases in order. Take rows in this order within your lane; a row
 
 | phase | window | rows, in order | depends on | done when |
 |---|---|---|---|---|
-| 0. Dave's decisions | any time; each one unblocks a later row | T229 lock-watch Q1 and Q3; T249 clear `PAUSE.json` for one bundled session; T248 what a pad plays after its clip is removed; D6 (gates T145); T233; signing key holder (T189) | none | Answer recorded in the row or `docs/DECISIONS.md` |
-| 1. Safety and CI hygiene | 12-22 to 12-24 | T229 (CLOUD engine); T245 (CLOUD); T246 (DAVE); T247 (MICKEY); MICKEY confirms or closes T14 and T15 | T229 on Dave's Q1/Q3 | Hung-feeder lock blackout tested; 5 green macOS CI runs; `/report` checked by eye |
+| 0. Dave's decisions | any time; each one unblocks a later row | T229 lock-watch Q1 and Q3; T249 clear `PAUSE.json` for one bundled session; T248 what a pad plays after its clip is removed; D6 (gates T145); T233; signing key holder (T189); T226 (needs a person at Duncan's desktop); T227 (GUI teardown on Duncan's desktop; pick one of the two patches first); T252 RC2.1 base; T253 owner of the 7 files RC2 and `e6541b0` changed differently | none | Answer recorded in the row or `docs/DECISIONS.md` |
+| 1. Safety and CI hygiene | 12-22 to 12-24 | T229 (CLOUD engine); T245 (CLOUD); T246 (DAVE); T247 (MICKEY); MICKEY confirms or closes T14 and T15; T227 headless trials (MICKEY) | T229 on Dave's Q1/Q3 | Hung-feeder lock blackout tested; 5 green macOS CI runs; `/report` checked by eye |
 | 2. Media and motion build | 12-23 to 01-02 | MICKEY: T188, then T168. CLOUD engine: T202, T203, T204. CLOUD UI: T205 (after T204), T248 (after Dave). CLOUD Gate 3: T206 (after T188 and T204). CLOUD: T208. Gate 3: T207 last | T188 before T206; T204 before T205 | Spec steps 4 to 7 shipped; T207 Gate 3 rerun green on latest `main` with 0 warnings (also a 0.9 exit-gate line) |
 | 3. Hardware session prep | 12-29 to 01-02 | T232 (MICKEY); T251 **(proposed)** bundled step file (CLOUD runner lane) | T251 lists every row in T250 | Camera reads DARK after Blank and Blackout on recorded frames; T251 passes a simulator dry run |
 | 4. Bundled Nick session | once T249 clears the lock, target before 01-05 | T250 (one NICK-HANDS sitting; covers the 0.9 exit gate lines, T162, T174, T57, T76, T70, T192, T230, T209, T62) | T249, T251; T209 also needs T205 | Camera evidence with UTC times filed in `docs/verification/` |
@@ -34,6 +43,36 @@ Next two weeks, phases in order. Take rows in this order within your lane; a row
 - `STATUS.md` Next puts T144/T145 and T148/T149/T152 first in the CLOUD queue. The media spec (section 8) and the 12-22 action plan put the media and motion rows next, and the project scope defers raster (T148). This plan follows the spec and action plan; T148, T149 and T152 wait.
 - `STATUS.md` Next lists ANTIGRAVITY T130, T137 and T158. The locked v1 scope defers multi-unit and network DAC routing to v1.5 and `ROADMAP.md` places them in 2.0, so they are left out of this window.
 - T145 says "D6 (decided B)", but `docs/DECISIONS.md` and `docs/DECISIONS-PENDING.md` still list D6 as open. The decision log wins: T145 waits on Dave.
+
+## Claims (2026-12-22 to 2027-01-05)
+
+| row | lane | status | claimed_by | claimed_at | lease_until | branch_or_pr | done_when | notes |
+|---|---|---|---|---|---|---|---|---|
+| T229 | CLOUD engine | blocked | none | none | none | claude/project-thread-2bji0o 90cbb50 | Hung feeder lock blackout tested in simulator | Waits on Dave Q1 and Q3 |
+| T245 | CLOUD | open | none | none | none | none | 5 green macOS CI runs in a row, links in row |  |
+| T246 | DAVE | blocked | none | none | none | none | One /report saved with a real screenshot | Needs Dave at the packaged app |
+| T247 | MICKEY | open | none | none | none | none | Both tkinter tests pass on Mickey with a display | Needs Mickey display session |
+| T14, T15 | MICKEY | open | none | none | none | none | Confirmed done or closed with reason |  |
+| T188 | MICKEY | open | none | none | none | none | Adversarial ILDA tests in safety path pass | Before T206 |
+| T168 | MICKEY | open | none | none | none | none | Receipt written every server session | After T188 |
+| T202 | CLOUD engine | open | none | none | none | none | Spec 5.4/5.5 bake core tests pass |  |
+| T203 | CLOUD engine | open | none | none | none | none | SMIL subset fixtures pass | After T202 |
+| T204 | CLOUD engine | open | none | none | none | none | Bake checks + POST /api/motion pass | Before T205, T206 |
+| T205 | CLOUD UI | open | none | none | none | none | Motion editor UI acceptance passes | After T204 |
+| T248 | CLOUD UI | blocked | none | none | none | none | Take off pad control with Dave's fallback | Waits on Dave's pick |
+| T206 | CLOUD Gate 3 | open | none | none | none | none | S1 to S8 mock cube tests pass | After T188, T204 |
+| T208 | CLOUD | open | none | none | none | none | Docs steps run as written in simulator |  |
+| T207 | CLOUD Gate 3 | open | none | none | none | none | Gate 3 rerun green on latest main, 0 warnings | Last in phase 2 |
+| T232 | MICKEY | blocked | none | none | none | none | Camera reads DARK after Blank and Blackout | Needs aimed camera and lit cube |
+| T251 | CLOUD runner | open | none | none | none | none | walkthrough validate + simulator dry run pass | Proposed row |
+| T249 | DAVE | blocked | none | none | none | none | PAUSE clear pushed, or "not yet" written | Dave decision |
+| T250 | NICK-HANDS | blocked | none | none | none | none | Camera evidence with UTC times filed | Hardware; after T249, T251 |
+| T145 | CLOUD | blocked | none | none | none | none | Row acceptance met | Waits on D6 in DECISIONS.md |
+| T189 | CLOUD | open | none | none | none | none | Checksums part only | Signing key holder is Dave's call |
+| T226 | CLOUD | blocked | none | none | none | release/rc2-ervin-simulator 2c2f2a1 | Native ZIP and JSON save, tray restore and Quit, four-file picker retest pass on Windows | Needs a person at Duncan's desktop |
+| T227 | MICKEY | open (diagnostic only) | none | none | none | rc2.1-t227-diag 8dd36de | F01 to F10 run on Duncan with reason= lines recorded; root cause stated only with evidence | Headless part claimable; GUI teardown blocked on Duncan desktop; two differing T227 patches (8dd36de, local 4fd5993), pick one first |
+| T252 | DAVE | blocked | none | none | none | none | One RC2.1 candidate named: 4fd5993 (SVG tests + T227 lane) or 8dd36de (T227 only) | Decision row |
+| T253 | DAVE | blocked | none | none | none | none | Owner picked for 7 files RC2 and e6541b0 changed differently: TASKS.md, scripts/ui_acceptance.js, src/blind.rs, src/clip.rs, src/lib.rs, src/server.rs, src/ui/index.html | Decision row |
 
 | id | title | owner | status | acceptance check | evidence |
 |---|---|---|---|---|---|
@@ -261,6 +300,8 @@ Next two weeks, phases in order. Take rows in this order within your lane; a row
 | T221 | [Video v1](docs/specs/video-to-laser-v1.md) simulator only — Simulator regression and performance report | MICKEY | blocked | T217 and T220. Run section 6 gates, 100 bakes and 30-minute soak. Publish measured results in local test evidence, flag misses. | 100 bakes and 45,000 paced worker frames passed. Real source latency and coexistence unmeasured. [Evidence](docs/verification/video-sim-v1.md) |
 | T222 | Simulator-only synchronized Comparison Mode | MICKEY | done | Shared sample and timeline for Original, Silhouette and Colour Outline, clean and science views | tools/video_sim/test_compare.py and check_compare.py passed on the moving figure. D switches views and Export CSV pairs per-frame diagnostics. |
 | T223 | LL-VD-002 simulator comparison and tolerance | MICKEY | done | Preserve 50-frame reference, verify colour, path-count stability and slider steps | tools/video_sim/test_evolution.py and check_compare.py --evolution passed. See tools/video_sim/README.md for limitations. |
+| T226 | RC2 Windows simulator candidate acceptance | CLOUD | doing | Verify packaged shutdown, tray, native reporting and playback | Copy the evidence text from the T226 row on release/rc2-ervin-simulator |
+| T227 | Investigate exit 70 on forced shell teardown with staged clip | MICKEY | doing | Distinguish silent child from shutdown deadline and compare normal tray Quit with forced teardown | Copy the evidence text from the T227 row on rc2.1-t227-diag |
 | T229 | Lock check off the feeder thread: today the `PAUSE.json` blackout runs only inside `feeder_tick()`, so a hung feeder never sees a new lock and a lit cube stays lit. Proposal on branch `claude/project-thread-2bji0o` (`90cbb50`, default off) waits on Dave's Q1/Q3 | CLOUD (engine lane) | todo | Integration test: with the feeder stalled, a new lock disarms the `SafetyFilter` and blacks out within the T195 budget; default behaviour unchanged until Dave enables it | 12-22: waits on Dave's lock-watch Q1 (enable and merge `claude/project-thread-2bji0o`) and Q3; if Q1 is yes, landing that branch with its test meets this row (plan phase 1) |
 | T230 | RGB Bars cue starves the ring: on `illixir` it ran at 18,827 samples/s and emptied the buffer (768/768 free) while every other cue kept 80-127 free (`docs/verification/illixir-12-18/NOTES.md`, Worth investigating 1). Reproduce in the simulator first | CLOUD (engine lane) | blocked | RGB Bars holds 25 kpps with free slots in the same range as the other cues on the mock cube; no change to other cues' bytes | Did not reproduce in the simulator (12-22): on the mock cube with the ring model and the real 16 ms feeder period, RGB Bars streamed ~24,908 samples/s, the same as all eight other cues (24,908-24,915); probe `t230_probe_patterns_on_the_ring_model` (`--ignored`). No code change without evidence. Needs one repeat of the paces run on the cube at the next bundled NICK-HANDS session (illixir had one sample); 12-22: repeat on the cube inside T250 |
 | T231 | Hidden console tab trips the watchdog (browsers slow timers in a hidden tab, heartbeats stop, the engine blacks out) (`docs/verification/illixir-12-18/NOTES.md`, Worth investigating 4): warn in the UI when the page goes hidden, or send heartbeats from something browsers don't throttle | CLOUD (UI lane) | done | UI acceptance: hiding the tab while LASER ON shows the warning or keeps heartbeats inside the watchdog budget; watchdog limit unchanged | Banner and tab title, not a heartbeat change: a heartbeat from a Worker or a gated relay would keep output alive when the console's main thread hangs, which loosens the watchdog. While ARMED or LASER ON a hidden tab's title reads `⚠ ARMED - keep Laser Live in front`; back in front, a banner (`#bgWarn`, fixed, no page scroll) says the tab was in the background, or that the watchdog blacked out while it was. Watchdog limit and blackout unchanged. UI acceptance 8 new checks incl. late heartbeats while hidden still disarm (164/164). A true fix for long background stays needs Dave (see the 12-22 action plan) |
@@ -283,3 +324,5 @@ Next two weeks, phases in order. Take rows in this order within your lane; a row
 | T249 | Decide: clear `PAUSE.json` for one bundled Nick session (T250), then lock again after it (12-22 action plan, Decisions) | DAVE | todo | `lasercube-control pause clear --by DAVE` pushed, or a "not yet" written here |  |
 | T250 | ONE bundled NICK-HANDS session after T249 (STATUS Next and 12-22 action plan item 8): pre-fire rule (keys ON, E-stop OUT, white light flashes twice, GREEN once); ROADMAP 0.9 exit-gate lines: E-stop pressed with the beam lit on camera, brightness sweep down to 10% on camera, Checklist A re-run on latest `main`; then T162, T174, T57, T76, T192, T230 repeat, T209 (if T205 landed), T70 camera box, and T62's question; final DISARM and re-lock | NICK-PC | blocked | Camera frames with UTC times and `/api/live` read-backs for each item filed in `docs/verification/<date>-nick-session/`; each listed row updated with its result | Blocked by T249 (lock) and T251 |
 | T251 | **(proposed)** Bundled step file for T250, built on `tools/walkthrough/live-session-v2.json` (one pop-up sequence, never one test at a time) | CLOUD (runner lane) | todo | `walkthrough validate` passes; simulator dry run passes with keys-OFF wording; every T250 item has a step |  |
+| T252 | Decide the RC2.1 base: 4fd5993 or 8dd36de | DAVE | todo | Dave's pick recorded here |  |
+| T253 | Decide the owner of the 7 files RC2 and e6541b0 changed differently | DAVE | todo | Owner recorded here |  |
