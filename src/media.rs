@@ -518,7 +518,7 @@ fn decode_frames(data: &[u8]) -> Option<Vec<Vec<LaserPoint>>> {
         let (body, tail) = rest.split_at_checked(n.checked_mul(16)?)?;
         rest = tail;
         let mut frame = Vec::with_capacity(n);
-        for b in body.chunks_exact(16) {
+        for b in body.as_chunks::<16>().0 {
             let f = |i: usize| f32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
             let c = |i: usize| u16::from_le_bytes([b[i], b[i + 1]]);
             let (x, y) = (f(0), f(4));

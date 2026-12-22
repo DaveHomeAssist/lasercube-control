@@ -206,6 +206,7 @@ async function goLive(page) {
     // ---- Gap 6: .ild / .svg clip player in Show mode ----
     {
       await page.click('#tabClips');
+      await page.waitForSelector('#mediaEmpty:not([hidden])', { timeout: 5000 }).catch(() => {});
       check('Empty library says so and offers no item controls',
         await page.isHidden('#mediaSelected') && /No media yet/.test(await page.textContent('#mediaEmpty')));
       const svg = n => Buffer.from(`<svg><path d="M ${n} 0 L ${n + 40} 80 L 0 80 Z" stroke="#00${n.toString(16).padStart(2, '0')}ff"/></svg>`);
