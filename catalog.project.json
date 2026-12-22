@@ -1,0 +1,306 @@
+{
+  "schemaVersion": "1.0",
+  "id": "lasercube-control",
+  "name": "LaserCube Control (Laser Live)",
+  "tagline": "Safety-first local control and offline simulator for the LaserCube 1.2W Gen 1 USB.",
+  "shortDescription": "LaserCube Control is a Rust engine with a local web console for Dave's LaserCube 1.2W (Gen 1 USB). Laser Live, the native Windows and macOS app, opens that console in its own window with a tray or menu-bar icon. It starts disarmed in the simulator, uses explicit Arm then Laser on, and keeps Blackout, the hardware lock and the watchdog in reach.",
+  "targetAudience": "Dave and the operators running his LaserCube 1.2W Gen 1 USB for laser shows.",
+  "status": "alpha",
+  "version": "0.9.0-test.4 on main (latest published pre-release v0.9.0-test.3)",
+  "techStack": [
+    "Rust (edition 2021)",
+    "laser-dac 0.14.2 with lasercube-usb and helios features (locally patched in vendor/laser-dac)",
+    "rusb with vendored libusb 1.0.27",
+    "Local web UI served by the Rust engine",
+    "tao, wry (OS webview), tray-icon and rfd for the Laser Live native shell",
+    "OSC, MIDI (midir) and audio input (cpal)"
+  ],
+  "platforms": [
+    "macOS (Apple Silicon)",
+    "Windows x64"
+  ],
+  "testedEnvironments": [
+    "GitHub Actions CI on macOS arm64 and Windows x64",
+    "Offline simulator (simulator-only checks)",
+    "LaserCube 1.2W Gen 1 USB first light with this software on 2026-12-17",
+    "Packaged Laser Live v0.9.0-test.2 live test on illixir (Windows 11 Pro) on 2026-12-18"
+  ],
+  "pricing": {
+    "model": "TBD",
+    "price": "TBD",
+    "details": "TBD"
+  },
+  "license": "MIT",
+  "links": {
+    "repo": "https://github.com/DaveHomeAssist/lasercube-control",
+    "docs": "https://github.com/DaveHomeAssist/lasercube-control/blob/main/docs/OPERATOR.md",
+    "download": "https://github.com/DaveHomeAssist/lasercube-control/releases",
+    "homepage": "TBD",
+    "issues": "https://github.com/DaveHomeAssist/lasercube-control/issues"
+  },
+  "features": [
+    {
+      "benefit": "Disarmed by default",
+      "detail": "The console boots DISARMED at 10%, and arming takes two steps: 1. ARM, then 2. LASER ON. Without --allow-usb nothing is ever sent to a cube."
+    },
+    {
+      "benefit": "Blackout and Disarm",
+      "detail": "BLACKOUT (button, Space or Esc) turns the laser off with a hard SET_OUTPUT(0) cut and leaves the console ARMED. A separate Disarm button is the full stop."
+    },
+    {
+      "benefit": "Hardware lock",
+      "detail": "PAUSE.json is the one deliberate lockout for every path. It fails safe (missing or corrupt counts as locked), and a lock that appears while lit blacks out the cube."
+    },
+    {
+      "benefit": "Watchdog and supervisor",
+      "detail": "The watchdog disarms about 1.5 s after the page stops sending heartbeats. Opt-in serve --supervised kills a hung server and blacks out the cube."
+    },
+    {
+      "benefit": "Show Mode",
+      "detail": "Cue pad grid, .ild and .svg clip player, media library with a searchable Clips picker, and a show timeline with an internal clock."
+    },
+    {
+      "benefit": "Video studio",
+      "detail": "The video converter is built into Laser Live: mark up to 30 seconds of a movie, pick a look and add the clip to Clips, with no FFmpeg or second app. Converting never arms."
+    },
+    {
+      "benefit": "Burn Mode (Forge)",
+      "detail": "Engraving with mandatory low-power framing, a constant-velocity SVG planner, multi-pass with cooldown, diode selector and stall guard."
+    },
+    {
+      "benefit": "External show control",
+      "detail": "OSC can select cues, set the dimmer, switch mode and black out, and can never arm. Stream Deck / Companion, QLab and Millumin templates are included."
+    },
+    {
+      "benefit": "Guided walkthroughs",
+      "detail": "Step-by-step operator checklists with a full-screen prompter; dry runs are simulator-only."
+    },
+    {
+      "benefit": "Native app and bug reports",
+      "detail": "Laser Live runs the console in its own window on Windows and macOS. A 60-second flight recorder and local bug reports support diagnostics."
+    }
+  ],
+  "media": [
+    {
+      "type": "screenshot",
+      "src": "docs/verification/ui-restyle-12-17/desktop-1440x900-1-disarmed.png",
+      "caption": "Operator console, disarmed (2026-12-17 UI, before later console restyles).",
+      "alt": "LaserCube Control console in the disarmed state"
+    },
+    {
+      "type": "screenshot",
+      "src": "docs/verification/ui-restyle-12-17/desktop-1440x900-3-laser-on.png",
+      "caption": "Operator console with Laser on (2026-12-17 UI, simulator).",
+      "alt": "LaserCube Control console in the Laser on state"
+    },
+    {
+      "type": "screenshot",
+      "src": "docs/verification/ui-restyle-12-17/desktop-1440x900-4-burn-mode.png",
+      "caption": "Burn Mode (Forge) view (2026-12-17 UI).",
+      "alt": "LaserCube Control Burn Mode view"
+    }
+  ],
+  "systemRequirements": {
+    "minimum": {
+      "os": "macOS 13.0 or later on Apple Silicon (LSMinimumSystemVersion in packaging/macos/Info.plist.in); Windows 10 or 11 x64",
+      "cpu": "TBD",
+      "ram": "TBD",
+      "storage": "TBD",
+      "dependencies": "Windows: Microsoft Edge WebView2 Runtime; LaserCube 1.2W Gen 1 USB for hardware output (the simulator needs no laser)"
+    },
+    "recommended": {
+      "os": "TBD",
+      "cpu": "TBD",
+      "ram": "TBD",
+      "storage": "TBD",
+      "dependencies": "TBD"
+    }
+  },
+  "quickStart": [
+    {
+      "title": "Install Laser Live on macOS (Apple Silicon)",
+      "detail": "Download from a terminal to avoid browser quarantine, verify the checksum, then drag Laser Live.app into Applications.",
+      "code": "curl -LO https://github.com/DaveHomeAssist/lasercube-control/releases/latest/download/laser-live-macos-arm64.dmg\ncurl -LO https://github.com/DaveHomeAssist/lasercube-control/releases/latest/download/SHA256SUMS.txt\nshasum -a 256 -c SHA256SUMS.txt --ignore-missing",
+      "language": "bash"
+    },
+    {
+      "title": "Install Laser Live on Windows (x64)",
+      "detail": "Download laser-live-windows-x64-setup.exe (per-user installer, no admin) or laser-live-windows-x64.zip (portable) plus SHA256SUMS.txt from GitHub Releases. The files are unsigned, so SmartScreen may need More info > Run anyway.",
+      "code": "Get-FileHash .\\laser-live-windows-x64-setup.exe -Algorithm SHA256",
+      "language": "powershell"
+    },
+    {
+      "title": "Run the simulator from source",
+      "detail": "Open http://127.0.0.1:8799. The console boots DISARMED at 10%. Without --allow-usb nothing is sent to a cube.",
+      "code": "cargo build\ncargo run -- serve --port 8799 --osc-port 9799",
+      "language": "bash"
+    },
+    {
+      "title": "Run the checks (simulator only)",
+      "detail": "The Node checks need Playwright; set CHROMIUM_PATH to use an installed Chrome.",
+      "code": "cargo test\ncargo clippy --all-targets\nnode scripts/ui_acceptance.js",
+      "language": "bash"
+    }
+  ],
+  "roadmap": {
+    "now": [
+      {
+        "title": "Release 0.9: hardware qualification and v1 core freeze",
+        "status": "in-progress",
+        "note": "ROADMAP.md section 2; exit gate lines still open."
+      },
+      {
+        "title": "Safety and CI hygiene (T229, T245, T246, T247)",
+        "status": "in-progress",
+        "note": "TASKS.md plan phase 1, 12-22 to 12-24. T229 waits on Dave's Q1 and Q3."
+      },
+      {
+        "title": "Media and motion build (T202 to T208)",
+        "status": "planned",
+        "note": "TASKS.md plan phase 2, 12-23 to 01-02. T202 to T205 are in open PR #13."
+      }
+    ],
+    "next": [
+      {
+        "title": "Hardware session prep and one bundled Nick session (T232, T251, T250)",
+        "status": "planned",
+        "note": "TASKS.md plan phases 3 and 4, target before 01-05."
+      },
+      {
+        "title": "Release 1.0: calibrated, field-ready show controller",
+        "status": "planned",
+        "note": "ROADMAP.md section 3, including calibration wizard part 2 (T179) and signing (T189)."
+      }
+    ],
+    "later": [
+      {
+        "title": "Release 1.5: precision burn studio, DJ audio-reactive and DMX/MIDI",
+        "status": "planned",
+        "note": "ROADMAP.md section 4."
+      },
+      {
+        "title": "Release 2.0: multi-unit, network DACs and touring rig (T130 WiFi LaserCube, T137 IDN, T158 Ether Dream)",
+        "status": "planned",
+        "note": "ROADMAP.md section 5; Antigravity lane."
+      }
+    ]
+  },
+  "knownIssues": [
+    {
+      "summary": "All Laser Live packages are unsigned (macOS ad-hoc signed).",
+      "workaround": "macOS: download with curl, or clear quarantine with xattr -dr com.apple.quarantine. Windows: SmartScreen More info > Run anyway.",
+      "severity": "TBD"
+    },
+    {
+      "summary": "Published Laser Live releases are simulator builds; the app never passes --allow-usb.",
+      "workaround": "For hardware, use the native Mode menu to switch to Hardware USB, or run the engine with serve --allow-usb.",
+      "severity": "TBD"
+    },
+    {
+      "summary": "The cause of a supervisor exit 70 at shutdown is still unknown.",
+      "workaround": "T227 shutdown diagnostics record why the supervisor stopped waiting.",
+      "severity": "TBD"
+    },
+    {
+      "summary": "The US E-stop box latches the cube dark until green RESET is pressed after the white light flashes twice.",
+      "workaround": "Follow the README arming order; trust the camera or your eyes, not the cube's output flag.",
+      "severity": "TBD"
+    }
+  ],
+  "changelog": [
+    {
+      "version": "Unreleased (main, toward 0.9.0-test.4)",
+      "date": "TBD",
+      "added": [
+        "Video studio: the video converter built into Laser Live (T254)",
+        "Drop .ild, .svg, .llvclip and movies on the console to import (T254)",
+        "Windows Mode menu: Simulator / Hardware USB switch",
+        "Windows packages carry PAUSE.json",
+        "In-app updates spec, proposed and not built (T189)",
+        "Shutdown diagnostics (T227)"
+      ],
+      "changed": [
+        "Console finish pass, UI spec v5 (L38)",
+        "Version fields read 0.9.0-test.4"
+      ],
+      "fixed": [
+        "media_api_over_http test reads replies with the Windows-safe helper (test only)"
+      ]
+    },
+    {
+      "version": "0.9.0-test.3",
+      "date": "2026-12-22",
+      "added": [
+        "Preview library in the video converter (T217)",
+        "Media library and picker (T198, T199, T201)",
+        "Video clip import (T244)",
+        "Bug reporting, diagnostics and flight recorder (L33)",
+        "Resizable, dockable panels (T240, T241, T242)",
+        "Show timeline (T236)",
+        "SVG import overhaul (T196, T197, T200)"
+      ],
+      "changed": [
+        "Blackout no longer disarms; separate Disarm button (T235, L30)",
+        "Console restyle from Dave's mockups",
+        "Laser Live UI spec v3"
+      ],
+      "fixed": [
+        "Watchdog no longer reads Fault while a Blind question is open (L36)",
+        "Forge job settings and clip rate edits go out in order (L25)",
+        "Walkthrough runner heartbeat retry (L25)"
+      ]
+    },
+    {
+      "version": "0.9.0-test.2",
+      "date": "2026-12-18",
+      "added": [
+        "TBD"
+      ],
+      "changed": [
+        "Operator console restyled to the AV by Dave Stage Slate theme",
+        "Honest top bar: dashes with no cube on USB, Lock cell, LASER ON in its own magenta"
+      ],
+      "fixed": [
+        "Blind Apply writes only the pads, look and scan rate that Blind edited",
+        "Stale USB auto-reconnect timer no longer blacks out a re-armed laser"
+      ]
+    },
+    {
+      "version": "0.9.0-test.1",
+      "date": "2026-12-18",
+      "added": [
+        "Laser Live native app for Windows and macOS",
+        "Unsigned laser-live-* downloads built and smoke-tested by CI",
+        "Blind mode (Eos-style)",
+        "Live / Forge switch and Blind key",
+        "First tagged build with all work from 2026-12-17"
+      ],
+      "changed": [
+        "TBD"
+      ],
+      "fixed": [
+        "TBD"
+      ]
+    }
+  ],
+  "support": {
+    "contact": "TBD",
+    "docsUrl": "https://github.com/DaveHomeAssist/lasercube-control/blob/main/docs/OPERATOR.md",
+    "issuesUrl": "https://github.com/DaveHomeAssist/lasercube-control/issues"
+  },
+  "contributing": {
+    "summary": "TBD",
+    "url": "TBD"
+  },
+  "tags": [
+    "laser",
+    "LaserCube",
+    "show control",
+    "Rust",
+    "macOS",
+    "Windows",
+    "OSC",
+    "safety"
+  ],
+  "updatedAt": "2026-12-22"
+}
