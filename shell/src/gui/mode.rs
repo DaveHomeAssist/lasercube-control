@@ -112,6 +112,7 @@ mod tests {
     fn round_trip_with_mock_engine() {
         let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/mock-engine.py");
         let dir = std::env::temp_dir().join(format!("laser-mode-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir(&dir).unwrap();
         let status = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "gui::mode::tests::mock_session", "--ignored"])
@@ -120,6 +121,33 @@ mod tests {
             .status()
             .unwrap();
         assert!(status.success());
+        assert!(
+            mock_engine_pids().is_empty(),
+            "mock-engine.py still running: {:?}",
+            mock_engine_pids()
+        );
+    }
+
+    struct StopEngine(Arc<Mutex<Option<Engine>>>);
+
+    impl Drop for StopEngine {
+        fn drop(&mut self) {
+            if let Some(engine) = self.0.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                engine.stop_for_test();
+            }
+        }
+    }
+
+    fn mock_engine_pids() -> Vec<u32> {
+        let output = Command::new("ps")
+            .args(["-ax", "-o", "pid=,command="])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter(|line| line.contains("mock-engine.py") && !line.contains("ps -ax"))
+            .filter_map(|line| line.split_whitespace().next()?.parse().ok())
+            .collect()
     }
 
     #[test]
@@ -136,8 +164,12 @@ mod tests {
             osc_port: 19091,
         };
         let mut child = Engine::spawn(sim.clone()).unwrap();
-        child.wait_ready(READY_WAIT).unwrap();
+        if let Err(e) = child.wait_ready(READY_WAIT) {
+            child.stop_for_test();
+            panic!("{e}");
+        }
         let shared = Arc::new(Mutex::new(Some(child)));
+        let _stop = StopEngine(shared.clone());
         let quit = AtomicBool::new(false);
         let root = PathBuf::from("/mock checkout");
         let (port, hardware) = change(&shared, sim.port, sim.clone(), Some(root), &quit).unwrap();
@@ -152,6 +184,11 @@ mod tests {
         assert_eq!(
             shared.lock().unwrap().as_mut().unwrap().shutdown(QUIT_WAIT),
             Some(0)
+        );
+        assert!(
+            mock_engine_pids().is_empty(),
+            "mock-engine.py still running: {:?}",
+            mock_engine_pids()
         );
     }
 }

@@ -138,8 +138,7 @@ impl Engine {
         if let Some(root) = hardware_lock {
             cmd.args(["--allow-usb", "--lock-dir"]).arg(root);
         }
-        cmd
-            .env("LASERCUBE_SUPERVISOR_STDIN", "watch")
+        cmd.env("LASERCUBE_SUPERVISOR_STDIN", "watch")
             .env("LASERCUBE_ALARM_ONCE", "1")
             .env("LASERCUBE_EXIT_RECORD", &exit_record)
             .stdin(Stdio::piped())
@@ -173,7 +172,10 @@ impl Engine {
             return Err("The previous engine already exited.".into());
         }
         if self.shutdown(QUIT_WAIT) != Some(0) || http::port_answers(self.opts.port) {
-            return Err("Could not verify a clean shutdown. Check the physical E-stop and engine log.".into());
+            return Err(
+                "Could not verify a clean shutdown. Check the physical E-stop and engine log."
+                    .into(),
+            );
         }
         if quitting.load(std::sync::atomic::Ordering::SeqCst) || http::port_answers(next.port) {
             return Err("Quitting or the requested port is in use. No new engine started.".into());
@@ -242,6 +244,17 @@ impl Engine {
                 return None;
             }
             std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Test-only last resort so a stuck mock engine cannot outlive the test.
+    /// Production shutdown never kills the supervisor.
+    #[cfg(all(test, target_os = "macos"))]
+    pub(crate) fn stop_for_test(&mut self) {
+        if self.shutdown(QUIT_WAIT).is_none() {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+            self.exited = Some(None);
         }
     }
 }
