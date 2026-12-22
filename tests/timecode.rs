@@ -300,3 +300,41 @@ fn mtc_virtual_midir_port_fires_show_cues_and_loss_holds_cue() {
         .collect();
     assert_eq!(loss_logs.len(), 1, "expected exactly one timecode-lost log entry");
 }
+
+#[test]
+fn internal_clock_is_a_timecode_source_exclusive_with_external() {
+    use lasercube_control::timecode::{
+        clocks_exclusive, select_clock_kind, InternalClockSource, OscClockSource, TimecodeLockState,
+        TimecodeSource, TimecodeSourceKind,
+    };
+
+    let internal = InternalClockSource::new(1_250, true);
+    assert_eq!(internal.kind(), TimecodeSourceKind::Internal);
+    assert!(!internal.is_external());
+    assert_eq!(internal.predicted_ms(0), Some(1_250));
+    assert_eq!(internal.lock_state(), TimecodeLockState::Locked);
+    assert_eq!(internal.name(), "internal");
+
+    assert_eq!(select_clock_kind(false, false), TimecodeSourceKind::Internal);
+    assert_eq!(select_clock_kind(true, true), TimecodeSourceKind::Mtc);
+    assert_eq!(select_clock_kind(true, false), TimecodeSourceKind::Osc);
+    assert!(clocks_exclusive(TimecodeSourceKind::Internal, true));
+    assert!(clocks_exclusive(TimecodeSourceKind::Mtc, false));
+    assert!(!clocks_exclusive(TimecodeSourceKind::Osc, true));
+
+    let mut osc = OscClockSource::new(TimecodeFps::Fps30);
+    osc.ingest(&build_osc_string("/lasercube/timecode", "00:00:01:00"));
+    let ev = osc.poll(100);
+    assert_eq!(ev.len(), 1);
+    assert_eq!(osc.predicted_ms(100), Some(1_000));
+    assert!(osc.is_external());
+
+    let state = AppState::with_camera(false, 0, Box::new(NoCamera));
+    assert_eq!(
+        state.active_timecode_source_kind(),
+        TimecodeSourceKind::Internal
+    );
+    state.timecode.lock().unwrap().enabled = true;
+    assert!(state.active_timecode_source_kind().is_external());
+    assert!(state.timeline_blocked().unwrap().contains("external timecode"));
+}

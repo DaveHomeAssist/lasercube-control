@@ -48,6 +48,8 @@ A transport for the show's existing timecode cue stack, so an operator can run a
 | `POST /api/timeline/entries` | `{"entries": [{start_ms, cue_id, crossfade_ms, label?, wait_for_go?}]}`. Pads must exist, start <= 24 h, fade clamped to 10 s, label 40 chars, stable sort by start. 400 on refusal |
 | `/api/state.timeline` | Compact block (no entries) plus `entries_rev` so the UI re-reads entries only when they change |
 | OSC | `/lasercube/timeline/go`, `/back`, `/play`, `/pause`, `/stop` (no args). Share the cue rate-limit bucket. Added to `tools/osc-templates/addresses.json` |
+| MIDI | Learnable targets `timeline_go` and `timeline_back`. Never arms. GO shares the cue rate limit |
+| DMX | Channel 16: `10-19` GO, `20-29` BACK, edge-triggered. Never arms. GO shares the cue rate limit |
 | Session log | Source `timeline`: every command, fire (with reason, label, time, skipped count), hold, end, loop, auto-pause |
 
 ## 5. Decisions (Dave, 2026-12-21, L31)
@@ -99,9 +101,9 @@ Container note: the build links ALSA (cpal, midir). The container has the runtim
 ## 8. Limitations
 
 - Simulator only. No hardware, no live sender, no show server.
-- No drag-to-move entries on the strip; edits are in the table (T238).
-- No MIDI or DMX mapping for GO/BACK yet; OSC and UI only (T237).
-- Long shows: the strip shows the whole length at once, no zoom (T238).
+- Strip zoom and drag-to-move landed as T238. Drag writes through `/api/timeline/entries` and is refused in Blind.
+- MIDI learn targets and DMX channel 16 for GO / BACK landed as T237. Neither input can arm.
+- The internal clock is one `TimecodeSource` beside MTC and OSC (T239). External and internal stay exclusive.
 - The rack pane is shared with the Output filter, so on short screens the entry table needs the pane's own scroll.
 
 ## 9. TASKS rows
@@ -109,6 +111,6 @@ Container note: the build links ALSA (cpal, midir). The container has the runtim
 | Row | Scope | Status |
 |---|---|---|
 | T236 | This feature, with Dave's A1 to A8 | done |
-| T237 | MIDI learn and DMX channel for GO / BACK | todo |
-| T238 | Strip zoom and drag-to-move entries | todo |
-| T239 | Fold the internal clock into T152's `TimecodeSource` seam when that lands | todo |
+| T237 | MIDI learn and DMX channel for GO / BACK | done |
+| T238 | Strip zoom and drag-to-move entries | done |
+| T239 | Fold the internal clock into the `TimecodeSource` seam | done |

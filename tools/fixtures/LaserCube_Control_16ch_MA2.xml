@@ -88,7 +88,14 @@
           </ChannelFunction>
         </ChannelType>
         <ChannelType index="14" attribute="DUMMY1" feature="CONTROL" preset="CONTROL" coarse="15" default="0"/>
-        <ChannelType index="15" attribute="DUMMY2" feature="CONTROL" preset="CONTROL" coarse="16" default="0"/>
+        <ChannelType index="15" attribute="CONTROL1" feature="CONTROL" preset="CONTROL" coarse="16" default="0" snap="true">
+          <ChannelFunction index="0" name="Timeline GO / BACK" from="0" to="100" min_dmx_24="0" max_dmx_24="16777215" subattribute="CONTROL1" attribute="CONTROL1" feature="CONTROL" preset="CONTROL">
+            <ChannelSet index="0" name="Idle" from_dmx="0" to_dmx="9"/>
+            <ChannelSet index="1" name="GO" from_dmx="10" to_dmx="19"/>
+            <ChannelSet index="2" name="BACK" from_dmx="20" to_dmx="29"/>
+            <ChannelSet index="3" name="Idle" from_dmx="30" to_dmx="255"/>
+          </ChannelFunction>
+        </ChannelType>
       </Module>
     </Modules>
     <Instances index="1">

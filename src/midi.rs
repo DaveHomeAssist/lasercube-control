@@ -2,8 +2,9 @@
 //!
 //! Safety invariants (T96 / T103):
 //! - Off by default behind `--midi-port <NAME>` (polls every 2 s for hotplug).
-//! - Learnable targets are strictly allow-listed: `Cue(n)`, `Blackout`, `Disarm`, `Gain`, `TapTempo`.
-//!   `Blackout` cuts the light and stays ARMED; `Disarm` is the full stop (T235).
+//! - Learnable targets are strictly allow-listed: `Cue(n)`, `Blackout`, `Disarm`, `Gain`, `TapTempo`,
+//!   `TimelineGo`, `TimelineBack`. `Blackout` cuts the light and stays ARMED; `Disarm` is the full
+//!   stop (T235). Timeline GO / BACK never arm; GO shares the cue rate limit.
 //! - **Never arms, never turns LASER ON, never writes `SafetyConfig`.**
 //! - `Gain` is a down-only multiplier (`0.0..=1.0`) under the operator master dimmer,
 //!   with soft takeover so a fader left at the top cannot jump output level.
@@ -21,6 +22,8 @@ pub const MAX_MIDI_MAPPINGS: usize = 64;
 const TAKEOVER_EPS: f32 = 0.03;
 const CLOCK_GAP_RESET_MS: u64 = 1_500;
 const CLOCK_PPQN: f32 = 24.0;
+/// Cue presses and timeline GO share this floor (same 100 ms as DMX cues).
+pub const MIDI_CUE_MIN_INTERVAL_MS: u64 = 100;
 
 #[derive(Copy, Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -42,6 +45,10 @@ pub enum MidiTarget {
     Disarm,
     Gain,
     TapTempo,
+    /// Show timeline GO (T237). Never arms.
+    TimelineGo,
+    /// Show timeline BACK (T237). Never arms.
+    TimelineBack,
 }
 
 #[derive(Copy, Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -191,6 +198,8 @@ pub enum MidiAction {
     Disarm(String),
     SetGain(f32),
     TempoBpm(f32),
+    TimelineGo,
+    TimelineBack,
 }
 
 /// Deterministic MIDI learn, soft-takeover fader, clock, and mapping engine.
@@ -203,6 +212,7 @@ pub struct MidiEngine {
     fader_caught: bool,
     last_fader_raw: Option<f32>,
     last_tap_ms: Option<u64>,
+    last_cue_or_go_ms: Option<u64>,
 }
 
 impl Default for MidiEngine {
@@ -221,6 +231,7 @@ impl MidiEngine {
             fader_caught: false,
             last_fader_raw: None,
             last_tap_ms: None,
+            last_cue_or_go_ms: None,
         }
     }
 
@@ -351,7 +362,11 @@ impl MidiEngine {
 
     fn dispatch_trigger(&mut self, target: MidiTarget, now_ms: u64, actions: &mut Vec<MidiAction>) {
         match target {
-            MidiTarget::Cue(id) => actions.push(MidiAction::SelectCue(id)),
+            MidiTarget::Cue(id) => {
+                if self.allow_cue_or_go(now_ms) {
+                    actions.push(MidiAction::SelectCue(id));
+                }
+            }
             MidiTarget::Blackout => {
                 actions.push(MidiAction::SetGain(0.0));
                 actions.push(MidiAction::Blackout("MIDI blackout".to_string()));
@@ -374,7 +389,23 @@ impl MidiEngine {
                 }
                 self.last_tap_ms = Some(now_ms);
             }
+            MidiTarget::TimelineGo => {
+                if self.allow_cue_or_go(now_ms) {
+                    actions.push(MidiAction::TimelineGo);
+                }
+            }
+            MidiTarget::TimelineBack => actions.push(MidiAction::TimelineBack),
         }
+    }
+
+    fn allow_cue_or_go(&mut self, now_ms: u64) -> bool {
+        let allowed = self
+            .last_cue_or_go_ms
+            .is_none_or(|t| now_ms.saturating_sub(t) >= MIDI_CUE_MIN_INTERVAL_MS);
+        if allowed {
+            self.last_cue_or_go_ms = Some(now_ms);
+        }
+        allowed
     }
 
     fn apply_soft_takeover(&mut self, raw: f32) -> bool {
@@ -417,6 +448,12 @@ pub fn apply_midi_actions(state: &AppState, actions: &[MidiAction]) {
             }
             MidiAction::SetGain(g) => state.safety.set_midi_gain(*g),
             MidiAction::TempoBpm(_) => {}
+            MidiAction::TimelineGo => {
+                let _ = state.timeline_command(EventSource::Midi, crate::osc::TimelineOsc::Go);
+            }
+            MidiAction::TimelineBack => {
+                let _ = state.timeline_command(EventSource::Midi, crate::osc::TimelineOsc::Back);
+            }
         }
     }
 }
@@ -715,5 +752,36 @@ mod tests {
         state.safety.set_output_state(OutputState::LaserOn);
         apply_midi_actions(&state, &eng2.handle_bytes("Deck", &[0x90, 3, 127], 400.0));
         assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+    }
+
+    #[test]
+    fn timeline_go_and_back_are_learnable_and_never_arm() {
+        let mut eng = MidiEngine::default();
+        eng.start_learn(MidiTarget::TimelineGo, 1_000);
+        let _ = eng.handle_bytes("Deck", &[0x90, 50, 127], 1_050.0);
+        let go = eng.confirm_learn().expect("GO mapping");
+        assert_eq!(go.target, MidiTarget::TimelineGo);
+
+        eng.start_learn(MidiTarget::TimelineBack, 2_000);
+        let _ = eng.handle_bytes("Deck", &[0x90, 51, 127], 2_050.0);
+        let back = eng.confirm_learn().expect("BACK mapping");
+        assert_eq!(back.target, MidiTarget::TimelineBack);
+
+        let mut armed_try = MidiEngine::new(vec![go, back]);
+        assert_eq!(
+            armed_try.handle_bytes("Deck", &[0x90, 50, 127], 3_000.0),
+            vec![MidiAction::TimelineGo]
+        );
+        // GO shares the cue floor: a second GO inside 100 ms is dropped.
+        assert!(armed_try.handle_bytes("Deck", &[0x90, 50, 127], 3_050.0).is_empty());
+        assert_eq!(
+            armed_try.handle_bytes("Deck", &[0x90, 51, 127], 3_060.0),
+            vec![MidiAction::TimelineBack]
+        );
+
+        let state = AppState::new(false, 0);
+        apply_midi_actions(&state, &[MidiAction::TimelineGo, MidiAction::TimelineBack]);
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+        assert!(!state.safety.is_laser_on());
     }
 }

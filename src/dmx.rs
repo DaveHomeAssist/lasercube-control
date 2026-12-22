@@ -5,6 +5,7 @@
 //! - Maps blackout / long loss / ch 1 hold onto `AppState::blackout_by(EventSource::Dmx, ...)`
 //! - Maps intensity + enable + strobe onto `SharedSafety::set_dmx_gain` (a down-only
 //!   multiplier in `[0.0, 1.0]` applied under the operator master dimmer)
+//! - Channel 16 maps show-timeline GO / BACK (T237). Never arms; GO shares the cue rate limit
 //! - Never arms, never turns LASER ON, never writes `SafetyConfig`
 //! - Fails dark at 2.5 s signal loss (or on sACN `Stream_Terminated`), escalates
 //!   to BLACKOUT + DISARM at 10 s continuous loss
@@ -121,6 +122,15 @@ pub struct DmxShowLayer {
     pub rotation_raw: u8,
     pub speed_mult: f32,
     pub audio_mode: DmxAudioMode,
+    /// Ch 16 timeline transport (T237). `None` = idle / no change.
+    pub timeline: Option<DmxTimelineCmd>,
+}
+
+/// Channel 16 bands: GO / BACK for the show timeline. Never arms.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum DmxTimelineCmd {
+    Go,
+    Back,
 }
 
 impl DmxShowLayer {
@@ -162,6 +172,13 @@ impl DmxShowLayer {
             50..=89 => DmxAudioMode::BeatStepCues,
             _ => DmxAudioMode::Reserved,
         };
+        // Ch 16: 0-9 idle, 10-19 GO, 20-29 BACK, 30-255 idle. Edge-triggered
+        // in the processor so a held fader does not retrigger.
+        let timeline = match ch[15] {
+            10..=19 => Some(DmxTimelineCmd::Go),
+            20..=29 => Some(DmxTimelineCmd::Back),
+            _ => None,
+        };
         Self {
             enable_gate,
             intensity,
@@ -175,6 +192,7 @@ impl DmxShowLayer {
             rotation_raw: ch[11],
             speed_mult,
             audio_mode,
+            timeline,
         }
     }
 
@@ -336,6 +354,10 @@ pub enum DmxAction {
     SetGain(f32),
     SelectCue(usize),
     BlackoutDisarm(String),
+    /// Show timeline GO. Shares the cue rate limit. Never arms.
+    TimelineGo,
+    /// Show timeline BACK. Never arms.
+    TimelineBack,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -358,6 +380,7 @@ pub struct DmxProcessor {
     ch1_disarm_fired: bool,
     last_cue: Option<usize>,
     last_cue_ms: Option<u64>,
+    last_timeline: Option<DmxTimelineCmd>,
     pub latest_show: Option<DmxShowLayer>,
 }
 
@@ -375,6 +398,7 @@ impl DmxProcessor {
             ch1_disarm_fired: false,
             last_cue: None,
             last_cue_ms: None,
+            last_timeline: None,
             latest_show: None,
         }
     }
@@ -593,6 +617,28 @@ impl DmxProcessor {
             }
         }
 
+        // Ch 16 GO / BACK: fire on the rising edge into a band. GO shares
+        // the cue 100 ms floor; BACK is a rehearsal jump and is not a cue.
+        match show.timeline {
+            Some(cmd) if self.last_timeline != Some(cmd) => {
+                self.last_timeline = Some(cmd);
+                match cmd {
+                    DmxTimelineCmd::Go => {
+                        let allowed = self
+                            .last_cue_ms
+                            .is_none_or(|t| now_ms.saturating_sub(t) >= CUE_MIN_INTERVAL_MS);
+                        if allowed {
+                            self.last_cue_ms = Some(now_ms);
+                            actions.push(DmxAction::TimelineGo);
+                        }
+                    }
+                    DmxTimelineCmd::Back => actions.push(DmxAction::TimelineBack),
+                }
+            }
+            None => self.last_timeline = None,
+            Some(_) => {}
+        }
+
         actions
     }
 }
@@ -616,6 +662,14 @@ pub fn apply_dmx_actions(state: &AppState, actions: &[DmxAction]) {
                 state.safety.set_dmx_gain(0.0);
                 state.inputs.lock().unwrap().dmx_last_loss = Some(reason.clone());
                 state.blackout_by(EventSource::Dmx, Some(reason));
+            }
+            DmxAction::TimelineGo => {
+                state.inputs.lock().unwrap().dmx_last_signal_ms = Some(now);
+                let _ = state.timeline_command(EventSource::Dmx, crate::osc::TimelineOsc::Go);
+            }
+            DmxAction::TimelineBack => {
+                state.inputs.lock().unwrap().dmx_last_signal_ms = Some(now);
+                let _ = state.timeline_command(EventSource::Dmx, crate::osc::TimelineOsc::Back);
             }
         }
     }
@@ -966,5 +1020,59 @@ mod tests {
         filter.apply(&mut pts_half, 25_000);
         assert!(pts_half[0].intensity < max_allowed);
         assert!(pts_half[0].intensity > 0);
+    }
+
+    #[test]
+    fn channel_16_go_and_back_are_edge_triggered_and_go_shares_the_cue_floor() {
+        let cfg = DmxConfig {
+            protocol: DmxProtocol::Artnet,
+            universe: 0,
+            start_address: 1,
+            bind_ip: Ipv4Addr::UNSPECIFIED,
+        }
+        .validated()
+        .unwrap();
+        let mut proc = DmxProcessor::new(cfg);
+        let ip = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        let mut slots = [0u8; 16];
+        slots[0] = 100;
+        slots[1] = 255;
+
+        slots[15] = 15; // GO band
+        let (go, _) = proc.handle_artnet(&make_artnet_dmx(0, &slots), ip, 1_000);
+        assert!(go.contains(&DmxAction::TimelineGo), "{go:?}");
+        // Held in the GO band: no retrigger.
+        let (held, _) = proc.handle_artnet(&make_artnet_dmx(0, &slots), ip, 1_050);
+        assert!(!held.iter().any(|a| matches!(a, DmxAction::TimelineGo | DmxAction::TimelineBack)));
+
+        slots[15] = 0;
+        let _ = proc.handle_artnet(&make_artnet_dmx(0, &slots), ip, 1_080);
+        slots[15] = 25; // BACK band
+        let (back, _) = proc.handle_artnet(&make_artnet_dmx(0, &slots), ip, 1_100);
+        assert!(back.contains(&DmxAction::TimelineBack), "{back:?}");
+
+        // GO inside the cue floor after a cue select is dropped.
+        slots[15] = 0;
+        slots[2] = 15; // cue 1
+        let _ = proc.handle_artnet(&make_artnet_dmx(0, &slots), ip, 2_000);
+        slots[2] = 0;
+        slots[15] = 15;
+        let (late_go, _) = proc.handle_artnet(&make_artnet_dmx(0, &slots), ip, 2_050);
+        assert!(!late_go.contains(&DmxAction::TimelineGo), "{late_go:?}");
+        slots[15] = 0;
+        let _ = proc.handle_artnet(&make_artnet_dmx(0, &slots), ip, 2_080);
+        slots[15] = 15;
+        let (ok_go, _) = proc.handle_artnet(&make_artnet_dmx(0, &slots), ip, 2_200);
+        assert!(ok_go.contains(&DmxAction::TimelineGo), "{ok_go:?}");
+
+        let mut ch = [0u8; 16];
+        ch[15] = 15;
+        assert_eq!(DmxShowLayer::decode(&ch).timeline, Some(DmxTimelineCmd::Go));
+        ch[15] = 25;
+        assert_eq!(DmxShowLayer::decode(&ch).timeline, Some(DmxTimelineCmd::Back));
+        ch[15] = 255;
+        assert_eq!(DmxShowLayer::decode(&ch).timeline, None);
+        ch[15] = 0;
+        assert_eq!(DmxShowLayer::decode(&ch).timeline, None);
     }
 }

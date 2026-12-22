@@ -1599,11 +1599,25 @@ impl AppState {
         }
     }
 
+    /// The one clock allowed to drive the shared cue list (T239).
+    pub fn active_timecode_source_kind(&self) -> crate::timecode::TimecodeSourceKind {
+        let enabled = self.timecode.lock().unwrap().enabled;
+        let mtc = self
+            .inputs
+            .lock()
+            .unwrap()
+            .timecode_source
+            .as_deref()
+            .is_some_and(|s| s.starts_with("mtc:"));
+        crate::timecode::select_clock_kind(enabled, mtc)
+    }
+
     /// Why the timeline transport may not move the show right now, if so.
     /// External timecode owns the cue list while `--timecode` is on, and the
-    /// timeline only plays in Show mode.
+    /// timeline only plays in Show mode. Internal and external clocks stay
+    /// exclusive through the `TimecodeSource` seam.
     pub fn timeline_blocked(&self) -> Option<String> {
-        if self.timecode.lock().unwrap().enabled {
+        if self.active_timecode_source_kind().is_external() {
             return Some("external timecode drives the cue stack (--timecode is on)".into());
         }
         if self.inner.lock().unwrap().op_mode != OperatorMode::Show {
@@ -1619,7 +1633,7 @@ impl AppState {
     /// `/api/timeline` (full) or `/api/state.timeline` (without entries).
     pub fn timeline_snapshot(&self, with_entries: bool) -> crate::timeline::TimelineSnapshot {
         let blocked = self.timeline_blocked();
-        let external = self.timecode.lock().unwrap().enabled;
+        let external = self.active_timecode_source_kind().is_external();
         let cues = self.timeline_cues();
         let mut snap = self.timeline.lock().unwrap().snapshot(&cues, crate::live::now_ms(), blocked, external);
         if !with_entries {

@@ -17,6 +17,9 @@
   let lastSnap = null;     // last /api/state.timeline block
   let pads = [];           // [{id,label}] from /api/state.cues
   let busy = false;
+  let zoom = 1;            // 1 = whole show; higher zooms in around the playhead
+  let viewStart = 0;       // ms at the left edge of the strip
+  let drag = null;         // { index, startX, origStart, moved }
 
   const $ = id => document.getElementById(id);
   const fmt = ms => {
@@ -95,10 +98,16 @@
           <label class="tl-inline"><input id="tlLoop" type="checkbox" /> Loop</label>
           <label class="tl-inline" for="tlLen">Length (s)</label>
           <input id="tlLen" type="number" min="1" step="0.5" placeholder="auto" aria-label="Timeline length in seconds, empty for automatic" />
+          <div class="tl-zoom" role="group" aria-label="Timeline strip zoom">
+            <button id="tlZoomOut" type="button" title="Zoom out">−</button>
+            <span class="mono" id="tlZoomLbl">1×</span>
+            <button id="tlZoomIn" type="button" title="Zoom in">+</button>
+            <button id="tlZoomFit" type="button" title="Show the whole timeline">Fit</button>
+          </div>
         </div>
       </div>
       <p class="hint" id="tlNote" role="status"></p>
-      <canvas id="tlStrip" class="tl-strip" aria-label="Timeline strip: click to move the playhead"></canvas>
+      <canvas id="tlStrip" class="tl-strip" aria-label="Timeline strip: click to move the playhead, drag an entry to change its start"></canvas>
       <div class="tl-entries">
         <div class="tl-head">
           <span>Entries</span><span class="hint" id="tlDirty"></span>
@@ -126,12 +135,10 @@
       const v = parseFloat(e.target.value);
       transport('settings', { length_ms: Number.isFinite(v) && v > 0 ? Math.round(v * 1000) : 0 });
     };
-    $('tlStrip').onclick = ev => {
-      if (!lastSnap || lastSnap.blocked) return;
-      const r = ev.currentTarget.getBoundingClientRect();
-      const x = Math.min(Math.max(ev.clientX - r.left, 0), r.width);
-      transport('seek', { position_ms: Math.round((x / r.width) * lastSnap.length_ms) });
-    };
+    $('tlZoomIn').onclick = () => setZoom(Math.min(32, zoom * 2));
+    $('tlZoomOut').onclick = () => setZoom(Math.max(1, zoom / 2));
+    $('tlZoomFit').onclick = () => { zoom = 1; viewStart = 0; const lbl = $('tlZoomLbl'); if (lbl) lbl.textContent = '1×'; paintStrip(); };
+    bindStrip($('tlStrip'));
     $('tlAdd').onclick = () => {
       if (!draft) draft = [];
       const at = lastSnap ? lastSnap.position_ms : 0;
@@ -204,6 +211,111 @@
     paintStrip();
   }
 
+  function blindOn() {
+    return document.body && document.body.dataset.blind === 'on';
+  }
+
+  function visibleLen() {
+    const len = lastSnap ? Math.max(1, lastSnap.length_ms) : 1;
+    return Math.max(1, len / zoom);
+  }
+
+  function clampView() {
+    const len = lastSnap ? Math.max(1, lastSnap.length_ms) : 1;
+    const vis = visibleLen();
+    viewStart = Math.max(0, Math.min(viewStart, Math.max(0, len - vis)));
+  }
+
+  function setZoom(z) {
+    const len = lastSnap ? Math.max(1, lastSnap.length_ms) : 1;
+    const play = lastSnap ? lastSnap.position_ms : 0;
+    zoom = z;
+    const vis = Math.max(1, len / zoom);
+    viewStart = play - vis / 2;
+    clampView();
+    const lbl = $('tlZoomLbl');
+    if (lbl) lbl.textContent = `${zoom}×`;
+    paintStrip();
+  }
+
+  function msAt(cv, clientX) {
+    const r = cv.getBoundingClientRect();
+    const x = Math.min(Math.max(clientX - r.left, 0), r.width);
+    return Math.round(viewStart + (x / r.width) * visibleLen());
+  }
+
+  function entryIndexAt(ms) {
+    const entries = draft || [];
+    for (let i = entries.length - 1; i >= 0; i--) {
+      if (ms >= entries[i].start_ms) return i;
+    }
+    return -1;
+  }
+
+  async function commitDrag() {
+    if (!draft) return;
+    if (blindOn()) {
+      note('leave Blind before editing the timeline', true);
+      await loadEntries();
+      return;
+    }
+    try {
+      const full = await call('/api/timeline/entries', { entries: draft });
+      draft = entryList(full).map(e => Object.assign({ label: '', wait_for_go: false }, e));
+      loadedRev = full.entries_rev;
+      setDirty(false);
+      renderRows();
+      note('Entry moved. Save the show (.lcc) to keep it.');
+    } catch (e) {
+      note(e.message, true);
+      await loadEntries();
+    }
+  }
+
+  function bindStrip(cv) {
+    cv.addEventListener('pointerdown', ev => {
+      if (!lastSnap) return;
+      const ms = msAt(cv, ev.clientX);
+      const idx = entryIndexAt(ms);
+      const nextStart = idx >= 0 && draft && idx + 1 < draft.length ? draft[idx + 1].start_ms : (lastSnap.length_ms);
+      const onEntry = idx >= 0 && draft && draft[idx] && ms >= draft[idx].start_ms && ms < nextStart;
+      if (onEntry && draft && draft[idx]) {
+        drag = { index: idx, startX: ev.clientX, origStart: draft[idx].start_ms, moved: false };
+        cv.setPointerCapture(ev.pointerId);
+        ev.preventDefault();
+        return;
+      }
+      if (lastSnap.blocked) return;
+      transport('seek', { position_ms: Math.max(0, Math.min(ms, lastSnap.length_ms)) });
+    });
+    cv.addEventListener('pointermove', ev => {
+      if (!drag || !draft || !draft[drag.index]) return;
+      const dx = ev.clientX - drag.startX;
+      if (Math.abs(dx) > 3) drag.moved = true;
+      if (!drag.moved) return;
+      if (blindOn()) return;
+      const r = cv.getBoundingClientRect();
+      const dms = Math.round((dx / r.width) * visibleLen());
+      draft[drag.index].start_ms = Math.max(0, drag.origStart + dms);
+      setDirty(true);
+      paintStrip();
+    });
+    cv.addEventListener('pointerup', async ev => {
+      if (!drag) return;
+      const moved = drag.moved;
+      drag = null;
+      try { cv.releasePointerCapture(ev.pointerId); } catch (e) {}
+      if (!moved) {
+        if (!lastSnap || lastSnap.blocked) return;
+        const ms = msAt(cv, ev.clientX);
+        transport('seek', { position_ms: Math.max(0, Math.min(ms, lastSnap.length_ms)) });
+        return;
+      }
+      draft.sort((a, b) => a.start_ms - b.start_ms);
+      await commitDrag();
+    });
+  }
+
   function paintStrip() {
     const cv = $('tlStrip');
     if (!cv || !lastSnap) return;
@@ -215,17 +327,21 @@
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, h);
     const len = Math.max(1, lastSnap.length_ms);
-    const X = ms => (Math.min(ms, len) / len) * w;
+    clampView();
+    const vis = visibleLen();
+    const X = ms => ((Math.min(Math.max(ms, viewStart), viewStart + vis) - viewStart) / vis) * w;
     g.fillStyle = css('--av-surface-2');
     g.fillRect(0, 0, w, h);
     // Ruler: a tick per step, labelled.
-    const steps = [1e3, 2e3, 5e3, 1e4, 3e4, 6e4, 3e5, 6e5];
-    const step = steps.find(s => (s / len) * w >= 48) || 6e5;
+    const steps = [1e2, 2e2, 5e2, 1e3, 2e3, 5e3, 1e4, 3e4, 6e4, 3e5, 6e5];
+    const step = steps.find(s => (s / vis) * w >= 48) || 6e5;
     g.strokeStyle = css('--av-line');
     g.fillStyle = css('--av-muted');
     g.font = '10px ' + (css('--av-font-mono') || 'monospace');
     g.lineWidth = 1;
-    for (let t = 0; t <= len; t += step) {
+    const t0 = Math.floor(viewStart / step) * step;
+    for (let t = t0; t <= viewStart + vis && t <= len; t += step) {
+      if (t < viewStart) continue;
       const x = Math.round(X(t)) + 0.5;
       g.beginPath(); g.moveTo(x, 0); g.lineTo(x, 12); g.stroke();
       g.fillText(fmt(t).replace(/\.\d$/, ''), x + 2, 10);
@@ -293,6 +409,7 @@
     else if ($('tlNote').textContent.startsWith('Transport off')) note('');
     if (document.activeElement !== $('tlLoop')) $('tlLoop').checked = t.loop_enabled;
     if (document.activeElement !== $('tlLen')) $('tlLen').value = t.length_auto ? '' : String(t.length_ms / 1000);
+    if ($('tlZoomLbl')) $('tlZoomLbl').textContent = `${zoom}×`;
     paintStrip();
   }
 

@@ -296,3 +296,137 @@ fn show_file_round_trip_keeps_labels_and_holds_and_old_files_load() {
     assert!(snap.entries_rev > rev);
     assert_eq!(snap.entries.len(), 1);
 }
+
+fn map_note(port: &str, note: u8, target: lasercube_control::midi::MidiTarget) -> lasercube_control::midi::MidiMapping {
+    lasercube_control::midi::MidiMapping {
+        port_name: port.to_string(),
+        channel: 0,
+        kind: lasercube_control::midi::MidiMsgKind::Note,
+        number: note,
+        target,
+        mode: lasercube_control::midi::MidiControlMode::Momentary,
+    }
+}
+
+#[test]
+fn midi_go_and_back_fire_on_the_simulator_and_arm_stays_refused() {
+    use lasercube_control::midi::{apply_midi_actions, MidiTarget};
+    use lasercube_control::safety::OutputState;
+
+    let s = sim();
+    s.set_timeline_entries(
+        EventSource::Ui,
+        vec![entry(0, 1, 0), entry(1_000, 2, 0), entry(2_000, 3, 0)],
+    )
+    .unwrap();
+    {
+        let mut midi = s.midi.lock().unwrap();
+        midi.mappings = vec![
+            map_note("Deck", 50, MidiTarget::TimelineGo),
+            map_note("Deck", 51, MidiTarget::TimelineBack),
+        ];
+    }
+
+    let go = s.midi.lock().unwrap().handle_bytes("Deck", &[0x90, 50, 127], 1_000.0);
+    apply_midi_actions(&s, &go);
+    assert_eq!(active_cue(&s), 1, "MIDI GO fires the first entry");
+    assert_eq!(s.safety.output_state(), OutputState::Disarmed);
+
+    let go2 = s.midi.lock().unwrap().handle_bytes("Deck", &[0x90, 50, 127], 1_200.0);
+    apply_midi_actions(&s, &go2);
+    assert_eq!(active_cue(&s), 2, "MIDI GO fires the next entry");
+    assert_eq!(s.safety.output_state(), OutputState::Disarmed);
+
+    let back = s.midi.lock().unwrap().handle_bytes("Deck", &[0x90, 51, 127], 1_400.0);
+    apply_midi_actions(&s, &back);
+    assert_eq!(active_cue(&s), 1, "MIDI BACK cuts to the previous entry");
+    assert_eq!(
+        s.safety.output_state(),
+        OutputState::Disarmed,
+        "MIDI GO / BACK never arm"
+    );
+    assert!(!s.safety.is_laser_on());
+
+    // ARM is not a MIDI target: flooding notes cannot leave DISARMED.
+    for n in 0..16u8 {
+        let acts = s.midi.lock().unwrap().handle_bytes("Deck", &[0x90, n, 127], 2_000.0 + n as f64);
+        apply_midi_actions(&s, &acts);
+        assert_eq!(s.safety.output_state(), OutputState::Disarmed);
+    }
+}
+
+#[test]
+fn dmx_go_and_back_fire_on_the_simulator_and_arm_stays_refused() {
+    use lasercube_control::dmx::{
+        apply_dmx_actions, DmxConfig, DmxProcessor, DmxProtocol,
+    };
+    use lasercube_control::safety::OutputState;
+    use std::net::{IpAddr, Ipv4Addr};
+
+    fn artnet(slots: &[u8]) -> Vec<u8> {
+        let mut p = Vec::with_capacity(18 + slots.len());
+        p.extend_from_slice(b"Art-Net\0");
+        p.extend_from_slice(&0x5000u16.to_le_bytes());
+        p.extend_from_slice(&14u16.to_be_bytes());
+        p.push(1);
+        p.push(0);
+        p.push(0);
+        p.push(0);
+        p.extend_from_slice(&(slots.len() as u16).to_be_bytes());
+        p.extend_from_slice(slots);
+        p
+    }
+
+    let s = sim();
+    s.set_timeline_entries(
+        EventSource::Ui,
+        vec![entry(0, 1, 0), entry(1_000, 4, 0), entry(2_000, 6, 0)],
+    )
+    .unwrap();
+    let cfg = DmxConfig {
+        protocol: DmxProtocol::Artnet,
+        universe: 0,
+        start_address: 1,
+        bind_ip: Ipv4Addr::UNSPECIFIED,
+    }
+    .validated()
+    .unwrap();
+    let mut proc = DmxProcessor::new(cfg);
+    let ip = IpAddr::V4(Ipv4Addr::LOCALHOST);
+    let mut slots = [0u8; 16];
+    slots[0] = 100;
+    slots[1] = 255;
+
+    slots[15] = 15;
+    let (acts, _) = proc.handle_artnet(&artnet(&slots), ip, 1_000);
+    apply_dmx_actions(&s, &acts);
+    assert_eq!(active_cue(&s), 1, "DMX GO fires the first entry");
+    assert_eq!(s.safety.output_state(), OutputState::Disarmed);
+
+    slots[15] = 0;
+    let (idle, _) = proc.handle_artnet(&artnet(&slots), ip, 1_150);
+    apply_dmx_actions(&s, &idle);
+    slots[15] = 15;
+    let (acts2, _) = proc.handle_artnet(&artnet(&slots), ip, 1_200);
+    apply_dmx_actions(&s, &acts2);
+    assert_eq!(active_cue(&s), 4, "DMX GO fires the next entry");
+
+    slots[15] = 0;
+    let _ = proc.handle_artnet(&artnet(&slots), ip, 1_250);
+    slots[15] = 25;
+    let (back, _) = proc.handle_artnet(&artnet(&slots), ip, 1_300);
+    apply_dmx_actions(&s, &back);
+    assert_eq!(active_cue(&s), 1, "DMX BACK cuts to the previous entry");
+    assert_eq!(s.safety.output_state(), OutputState::Disarmed);
+    assert!(!s.safety.is_laser_on());
+
+    // Extreme frames, including a held GO, never arm.
+    for (i, ch1) in [0u8, 32, 128, 223, 255].into_iter().enumerate() {
+        let mut flood = [0xFFu8; 16];
+        flood[0] = ch1;
+        flood[15] = 15;
+        let (acts, _) = proc.handle_artnet(&artnet(&flood), ip, 2_000 + i as u64 * 200);
+        apply_dmx_actions(&s, &acts);
+        assert_eq!(s.safety.output_state(), OutputState::Disarmed);
+    }
+}
