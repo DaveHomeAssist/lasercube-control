@@ -58,14 +58,6 @@ struct PopOut {
     window: Window,
 }
 
-/// Only the console's own origin may load in any of our webviews.
-fn allowed_url(origin: &str, url: &str) -> bool {
-    url == origin
-        || url.starts_with(&format!("{origin}/"))
-        || url.starts_with("about:")
-        || url.starts_with("data:")
-}
-
 fn panel_ipc(proxy: &EventLoopProxy<UserEvent>) -> impl Fn(wry::http::Request<String>) + 'static {
     let proxy = proxy.clone();
     move |req| {
@@ -98,7 +90,7 @@ fn open_panel(
         .with_url(format!("{origin}/#pop={panel}"))
         .with_hotkeys_zoom(false)
         .with_devtools(cfg!(debug_assertions))
-        .with_navigation_handler(move |url: String| allowed_url(&nav_origin, &url))
+        .with_navigation_handler(move |url: String| policy::allowed_url(&nav_origin, &url))
         .with_new_window_req_handler(|_url, _features| NewWindowResponse::Deny)
         .with_ipc_handler(panel_ipc(proxy))
         .build(&window)
@@ -410,7 +402,7 @@ pub fn run(opts: Options) -> i32 {
         .with_html(LOADING_HTML)
         .with_hotkeys_zoom(false)
         .with_devtools(cfg!(debug_assertions))
-        .with_navigation_handler(move |url: String| allowed_url(&nav_origin, &url))
+        .with_navigation_handler(move |url: String| policy::allowed_url(&nav_origin, &url))
         .with_new_window_req_handler(|_url, _features| NewWindowResponse::Deny)
         .with_ipc_handler(panel_ipc(&proxy))
         .build(&window)

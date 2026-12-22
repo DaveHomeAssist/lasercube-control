@@ -98,6 +98,11 @@ pub fn get_state_with_host(
     request(port, host_header, "GET", "/api/state", None, timeout)
 }
 
+/// `GET /report`, the recovery page that must load even when the console does not.
+pub fn get_report(port: u16, timeout: Duration) -> io::Result<Response> {
+    request(port, &host(port), "GET", "/report", None, timeout)
+}
+
 /// Full stop: hard blackout and DISARM, `SET_OUTPUT(0)`, abort a burn. Exempt from the
 /// Origin check on purpose, so it works even when the page is frozen. Never
 /// the soft `/api/blank`.

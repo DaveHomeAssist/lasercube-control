@@ -191,6 +191,20 @@ fn self_test(opts: Options) -> i32 {
         "Host guard still refuses a foreign Host (403)",
         &mut failures,
     );
+    let report = http::get_report(opts.port, Duration::from_secs(2));
+    check(
+        matches!(&report, Ok(r) if r.status == 200 && r.body.contains("<title>Laser Live report</title>")),
+        "GET /report serves the recovery page",
+        &mut failures,
+    );
+    check(
+        policy::allowed_url(
+            &format!("http://127.0.0.1:{}", opts.port),
+            &format!("http://127.0.0.1:{}/report", opts.port),
+        ),
+        "the window's navigation rule allows /report",
+        &mut failures,
+    );
     let bo = http::post_disarm(opts.port, Duration::from_secs(2));
     check(
         matches!(&bo, Ok(r) if r.status == 200),

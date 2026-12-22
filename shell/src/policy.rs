@@ -154,9 +154,31 @@ pub fn panel_ask(msg: &str) -> Option<PanelAsk> {
     }
 }
 
+/// Only the console's own origin may load in any of our webviews. That
+/// includes the `/report` recovery page, which an operator opens when the
+/// console itself fails to load.
+pub fn allowed_url(origin: &str, url: &str) -> bool {
+    url == origin
+        || url.starts_with(&format!("{origin}/"))
+        || url.starts_with("about:")
+        || url.starts_with("data:")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn navigation_stays_on_the_console_origin() {
+        let o = "http://127.0.0.1:8765";
+        assert!(allowed_url(o, o));
+        assert!(allowed_url(o, "http://127.0.0.1:8765/"));
+        assert!(allowed_url(o, "http://127.0.0.1:8765/report"));
+        assert!(allowed_url(o, "about:blank"));
+        assert!(!allowed_url(o, "http://127.0.0.1:87650/report"));
+        assert!(!allowed_url(o, "https://example.com/report"));
+        assert!(!allowed_url(o, "http://127.0.0.1:8766/"));
+    }
 
     fn st(output: Output) -> EngineState {
         EngineState {
