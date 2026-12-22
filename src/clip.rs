@@ -478,14 +478,26 @@ pub fn jump_travel(paths: &[&Polyline], order: &[(usize, bool)], start: (f32, f3
     sum
 }
 
-/// Render SVG polylines as one Show frame of about `budget` points: lit points
-/// spread evenly by path length, 6-point blanked jumps between paths, paths
-/// drawn in nearest-neighbour order (T81).
-pub fn svg_show_frame(polylines: &[Polyline], budget: usize) -> Vec<LaserPoint> {
+/// Options for [`svg_show_frame_with`]. `Default` is today's clip renderer:
+/// spacing from this frame's length, order chosen per frame. Motion bakes
+/// lock both from the full artwork so a half-drawn frame stays dimmer and
+/// blanked jumps do not reshuffle (spec 5.5).
+#[derive(Clone, Debug, Default)]
+pub struct ShowFrameOptions {
+    /// Lit-point spacing in the same units as the polylines. `None` computes
+    /// spacing from this frame so the point count sits near `budget`.
+    pub lit_spacing: Option<f32>,
+    /// Drawing order as `(index into the input slice, reversed)`. `None`
+    /// keeps the nearest-neighbour / file-order choice of [`svg_show_frame`].
+    pub path_order: Option<Vec<(usize, bool)>>,
+}
+
+/// Lit spacing [`svg_show_frame`] would use for this artwork at `budget`.
+pub fn svg_show_spacing(polylines: &[Polyline], budget: usize) -> f32 {
     const JUMP: usize = 6;
     let paths: Vec<&Polyline> = polylines.iter().filter(|p| p.points.len() >= 2).collect();
     if paths.is_empty() {
-        return vec![LaserPoint::blanked(0.0, 0.0)];
+        return 1.0;
     }
     let seg_len = |a: (f32, f32), b: (f32, f32)| ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt();
     let total: f32 = paths
@@ -493,25 +505,93 @@ pub fn svg_show_frame(polylines: &[Polyline], budget: usize) -> Vec<LaserPoint> 
         .flat_map(|p| p.points.windows(2).map(|w| seg_len(w[0], w[1])))
         .sum::<f32>()
         .max(1e-6);
-    // Corner dwell points come out of the lit budget, so the frame size holds.
     let corner_total: usize = paths.iter().map(|p| corner_points(&p.points).iter().sum::<usize>()).sum();
     let lit_budget = budget
         .saturating_sub(paths.len() * (JUMP + 1) + corner_total)
         .max(paths.len() * 2);
-    let spacing = total / lit_budget as f32;
+    total / lit_budget as f32
+}
 
-    let mut out = Vec::with_capacity(budget + 16);
-    let mut pos = (0.0f32, 0.0f32);
-    // Greedy is not optimal, so never ship an order worse than the file's.
+/// Drawing order [`svg_show_frame`] would use, as indices into `polylines`.
+pub fn svg_show_order(polylines: &[Polyline]) -> Vec<(usize, bool)> {
+    let mut kept: Vec<usize> = Vec::new();
+    let mut paths: Vec<&Polyline> = Vec::new();
+    for (i, p) in polylines.iter().enumerate() {
+        if p.points.len() >= 2 {
+            kept.push(i);
+            paths.push(p);
+        }
+    }
+    if paths.is_empty() {
+        return Vec::new();
+    }
+    let start = (0.0f32, 0.0f32);
     let file_order: Vec<(usize, bool)> = (0..paths.len()).map(|i| (i, false)).collect();
-    let nn = order_paths_nearest(&paths, pos);
-    let order = if jump_travel(&paths, &nn, pos) <= jump_travel(&paths, &file_order, pos) {
+    let nn = order_paths_nearest(&paths, start);
+    let order = if jump_travel(&paths, &nn, start) <= jump_travel(&paths, &file_order, start) {
         nn
     } else {
         file_order
     };
+    order.into_iter().map(|(i, rev)| (kept[i], rev)).collect()
+}
+
+/// Render SVG polylines as one Show frame of about `budget` points: lit points
+/// spread evenly by path length, 6-point blanked jumps between paths, paths
+/// drawn in nearest-neighbour order (T81).
+pub fn svg_show_frame(polylines: &[Polyline], budget: usize) -> Vec<LaserPoint> {
+    svg_show_frame_with(polylines, budget, &ShowFrameOptions::default())
+}
+
+/// [`svg_show_frame`] with optional locked spacing and path order.
+pub fn svg_show_frame_with(polylines: &[Polyline], budget: usize, opts: &ShowFrameOptions) -> Vec<LaserPoint> {
+    const JUMP: usize = 6;
+    let mut kept: Vec<usize> = Vec::new();
+    let mut paths: Vec<&Polyline> = Vec::new();
+    for (i, p) in polylines.iter().enumerate() {
+        if p.points.len() >= 2 {
+            kept.push(i);
+            paths.push(p);
+        }
+    }
+    if paths.is_empty() {
+        return vec![LaserPoint::blanked(0.0, 0.0)];
+    }
+    let seg_len = |a: (f32, f32), b: (f32, f32)| ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt();
+    let spacing = match opts.lit_spacing {
+        Some(s) if s.is_finite() && s > 0.0 => s,
+        _ => svg_show_spacing(polylines, budget),
+    };
+
+    let mut out = Vec::with_capacity(budget + 16);
+    let mut pos = (0.0f32, 0.0f32);
+    let order: Vec<(usize, bool)> = if let Some(locked) = &opts.path_order {
+        locked
+            .iter()
+            .copied()
+            .filter(|(i, _)| polylines.get(*i).is_some_and(|p| p.points.len() >= 2))
+            .collect()
+    } else {
+        // Greedy is not optimal, so never ship an order worse than the file's.
+        let file_order: Vec<(usize, bool)> = (0..paths.len()).map(|i| (kept[i], false)).collect();
+        let nn_local = order_paths_nearest(&paths, pos);
+        let nn: Vec<(usize, bool)> = nn_local.into_iter().map(|(i, rev)| (kept[i], rev)).collect();
+        let as_local = |ord: &[(usize, bool)]| -> Vec<(usize, bool)> {
+            ord.iter()
+                .filter_map(|&(orig, rev)| kept.iter().position(|&k| k == orig).map(|j| (j, rev)))
+                .collect()
+        };
+        if jump_travel(&paths, &as_local(&nn), pos) <= jump_travel(&paths, &as_local(&file_order), pos) {
+            nn
+        } else {
+            file_order
+        }
+    };
     for (i, rev) in order {
-        let pl = paths[i];
+        let Some(pl) = polylines.get(i) else { continue };
+        if pl.points.len() < 2 {
+            continue;
+        }
         let reversed: Vec<(f32, f32)>;
         let pts: &[(f32, f32)] = if rev {
             reversed = pl.points.iter().rev().copied().collect();
