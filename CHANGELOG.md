@@ -26,6 +26,12 @@ On `main` after `v0.9.0-test.3`.
 - Version fields in `Cargo.toml` and `shell/Cargo.toml` read `0.9.0-test.4`,
   the next tag's version, now that `v0.9.0-test.3` is cut (T234 rule).
 
+### Fixed
+- The media API test (`media_api_over_http`) reads its replies with the same
+  Windows-safe helper as the other server tests, so a connection reset after
+  the reply no longer fails it on Windows CI (test only; seen once on
+  `f9f7a7b`).
+
 ## [0.9.0-test.3] - 2026-12-22
 
 Test pre-release, simulator-verified only except where an entry names

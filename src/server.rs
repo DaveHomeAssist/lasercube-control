@@ -6812,8 +6812,7 @@ mod tests {
                 body.len()
             );
             s.write_all(raw.as_bytes()).unwrap();
-            let mut out = String::new();
-            std::io::Read::read_to_string(&mut s, &mut out).unwrap();
+            let out = read_http_response(&mut s);
             let (head, json) = out.split_once("\r\n\r\n").unwrap();
             (head.lines().next().unwrap_or("").to_string(), serde_json::from_str(json).unwrap())
         };
