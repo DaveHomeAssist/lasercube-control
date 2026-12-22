@@ -13,6 +13,7 @@ import urllib.request
 from pathlib import Path
 
 import engine as e
+import library
 
 ROOT = Path(__file__).resolve().parents[2]
 BIN = ROOT / "target" / "debug" / ("lasercube-control.exe" if os.name == "nt" else "lasercube-control")
@@ -132,6 +133,25 @@ class RoundTrip(unittest.TestCase):
         self.assertIn("rejected", (state.get("last_event") or "").lower())
         status, denied = self.post("/api/media", {"action": "load", "id": media["items"][0]["id"]}, origin=False)
         self.assertEqual(status, 403)
+
+    def test_saved_previews_stay_out_of_the_engine_library_and_shows(self):
+        # T217: same media folder, separate shelf.
+        before = self.get("/api/media")
+        shelf = library.Library(Path(self.tmp.name) / "media")
+        id = shelf.save(sample_item(), "private", "Loop")
+        after = self.get("/api/media")
+        self.assertEqual((after["items"], after["used_bytes"]), (before["items"], before["used_bytes"]))
+        for wrong in (id, id[:12]):
+            status, _ = self.post("/api/cue_media", {"cue": 1, "media": wrong})
+            self.assertEqual(status, 400)
+        show = self.get("/api/show")
+        show["cues"][0].update(pattern="media", media=dict(id=id, name="private"))
+        status, _ = self.post("/api/show", show)
+        self.assertEqual(status, 400)
+        show["cues"][0]["media"]["id"] = id[:12]
+        status, loaded = self.post("/api/show", show)
+        self.assertEqual((status, loaded["show_missing_media"]), (200, ["private"]))
+        self.assertEqual(len(shelf.items()), 1)
 
 
 if __name__ == "__main__":

@@ -48,12 +48,43 @@ try:
     pump(lambda: ui.position.get() >= 3)
     ui.stop()
     assert len(ui.thumbnails)==250
-    with tempfile.TemporaryDirectory() as tmp, patch.object(app,"HOME",Path(tmp)):
+    with tempfile.TemporaryDirectory() as tmp:
+        ui.library = app.library.Library(Path(tmp))
+        ui.clip_name.set("Window check")
+        ui.mode.set("Hold")
         ui.save()
-        saved, = Path(tmp).glob("*.preview")
-        with patch.object(app.filedialog,"askopenfilename",return_value=str(saved)):
-            ui.open()
-        assert ui.path is None and ui.item and ui.vector.find_all()
+        saved = ui.item
+        ui.clip_name.set("")
+        ui.mode.set("Loop")
+        ui.open()
+        shelf = ui.shelf
+        id, = shelf.tree.get_children()
+        shelf.tree.selection_set(id)
+        window.update()
+        shelf.guard(shelf.open)
+        assert ui.shelf is None and ui.path is None and ui.item == saved and ui.vector.find_all(), ui.message.get()
+        assert (ui.clip_name.get(), ui.mode.get()) == ("Window check", "Hold")
+        # A bake that is gone previews blank and says so.
+        copy = ui.library.path(id).read_bytes()
+        ui.library.path(id).unlink()
+        ui.open()
+        shelf = ui.shelf
+        shelf.tree.selection_set(id)
+        window.update()
+        shelf.guard(shelf.open)
+        assert ui.item is None and not ui.vector.find_all() and "missing" in shelf.note.get()
+        ui.library.path(id).write_bytes(copy)
+        shelf.guard(shelf.open)
+        assert ui.item == saved
+        ui.open()
+        shelf = ui.shelf
+        shelf.tree.selection_set(id)
+        window.update()
+        shelf.guard(shelf.delete)
+        assert ui.library.items(), "Delete asks first"
+        shelf.guard(shelf.delete)
+        assert not ui.library.items() and not shelf.tree.get_children()
+        shelf.close()
         with patch.object(app.filedialog,"askopenfilename",return_value=sys.argv[1]):
             ui.relink()
             pump(lambda: ui.session is None)
@@ -67,6 +98,6 @@ try:
     ui.convert(False)
     ui.stop()
     assert ui.item and not ui.session
-    print("PASS draft, 250 frames, playback, save, reopen, relink, mock live, disconnect, cancel")
+    print("PASS draft, 250 frames, playback, library save, reopen, missing bake, delete, relink, mock live, disconnect, cancel")
 finally:
     ui.quit()

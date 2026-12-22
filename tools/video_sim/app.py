@@ -8,9 +8,10 @@ from tkinter import ttk, filedialog
 import webbrowser
 
 import engine as e
+import library
 from live import Stream, discover
 
-HOME = Path.home() / ".laser-live-video-preview"
+HOME = Path.home() / ".laser-live-video-preview"  # Saves from before the library; Open file… starts here.
 DARK, PANEL, INK, ACCENT = "#10141b", "#19202b", "#eff3f8", "#67e9cd"
 
 
@@ -36,6 +37,8 @@ class App:
         self.file = tk.StringVar(value="No file selected")
         self.clip_name = tk.StringVar(value="")
         self.position = tk.IntVar()
+        self.library = library.Library()
+        self.shelf = None
         self.row()
         self.label("LASER LIVE     /     CLIPS     /     VIDEO", 16)
         self.label("     SIMULATOR ONLY   ·   PRE-FILTER", 11, ACCENT)
@@ -309,14 +312,21 @@ class App:
         warnings = sum(bool(f["warning"]) for f in item["frames"])
         self.message.set(f"Ready     {len(item['frames'])} frames     {warnings} with warnings")
 
+    def name(self):
+        return self.clip_name.get().strip() or (self.path.stem[:40] if self.path else "") or "video clip"
+
     def save(self):
         if self.item and not self.session:
-            self.message.set("Saved previous successful bake · "+e.save(HOME,self.item).name[:16])
+            name = self.name()
+            self.library.save(self.item, name, self.mode.get())
+            self.message.set(f"Saved in the preview library · {name}")
+            if self.shelf:
+                self.shelf.refresh()
 
     def export(self):
         if not self.item or self.session:
             raise ValueError("Convert or open a preview first")
-        name = self.clip_name.get().strip() or (self.path.stem if self.path else "video clip")
+        name = self.name()
         dest = filedialog.asksaveasfilename(defaultextension=".llvclip",
                                             filetypes=[("Laser Live clip","*.llvclip")],
                                             initialfile=e.sanitize_name(name)+".llvclip")
@@ -326,17 +336,35 @@ class App:
 
     def open(self):
         self.stop()
+        if self.shelf:
+            self.shelf.window.lift()
+        else:
+            self.shelf = Shelf(self)
+
+    def open_file(self):
         file = filedialog.askopenfilename(initialdir=HOME, filetypes=[("Preview","*.preview")])
         if file:
-            item = e.load(Path(file))
-            self.path = None
-            self.file.set("Offline · relink to edit")
-            for key, value in item["recipe"].items():
-                self.controls[key].set(value)
-            self.fps.set(str(item["rate"]))
-            self.start.set(str(item["start"]/1e6))
-            self.end.set(str(item["end"]/1e6))
-            self.ready(item)
+            self.reopen(e.load(Path(file)), "", "Loop")
+        return bool(file)
+
+    def blank(self):
+        self.item = self.play = None
+        self.thumbnails = []
+        self.original.delete("all")
+        self.vector.delete("all")
+
+    def reopen(self, item, name, playback):
+        self.stop()
+        self.path = None
+        self.file.set("Offline · relink to edit")
+        for key, value in item["recipe"].items():
+            self.controls[key].set(value)
+        self.fps.set(str(item["rate"]))
+        self.start.set(str(item["start"]/1e6))
+        self.end.set(str(item["end"]/1e6))
+        self.clip_name.set(name)
+        self.mode.set(playback)
+        self.ready(item)
 
     def update(self):
         if self.stream:
@@ -399,6 +427,101 @@ class App:
             self.stop()
             self.message.set(reason or str(exc))
         self.root.after(16,self.tick)
+
+
+class Shelf:
+    """The saved previews: open or delete one. Works without the movies."""
+    def __init__(self, app):
+        self.app = app
+        self.entries = {}
+        self.window = win = tk.Toplevel(app.root, bg=DARK, padx=16, pady=16)
+        win.title("Preview library   /   Simulator only")
+        columns = dict(name=("Name",240), frames=("Frames",70), rate=("fps",50), playback=("Playback",90),
+                       warnings=("Warnings",80), saved=("Saved (UTC)",170), state=("",110))
+        box = tk.Frame(win, bg=DARK)
+        box.pack(fill="both", expand=True)
+        self.tree = ttk.Treeview(box, columns=list(columns), show="headings", height=12, selectmode="browse")
+        for key, (title, width) in columns.items():
+            self.tree.heading(key, text=title)
+            self.tree.column(key, width=width, anchor="w")
+        bar = ttk.Scrollbar(box, command=self.tree.yview)
+        self.tree.configure(yscrollcommand=bar.set)
+        self.tree.pack(side="left", fill="both", expand=True)
+        bar.pack(side="left", fill="y")
+        self.note = tk.StringVar()
+        tk.Label(win, textvariable=self.note, bg=DARK, fg=ACCENT, anchor="w").pack(fill="x", pady=8)
+        row = tk.Frame(win, bg=DARK)
+        row.pack(fill="x")
+        for text, action in (("Open", self.open), ("Delete", self.delete), ("Open file…", self.open_file),
+                             ("Close", self.close)):
+            button = ttk.Button(row, text=text, command=lambda run=action: self.guard(run))
+            button.pack(side="left", padx=4)
+            button.bind("<space>", self.app.stop_key)
+            button.bind("<Return>", lambda _, b=button: b.invoke())
+            if text == "Delete":
+                self.remove = button
+        self.tree.bind("<<TreeviewSelect>>", self.disarm)
+        self.tree.bind("<Double-1>", lambda _: self.guard(self.open))
+        win.protocol("WM_DELETE_WINDOW", self.close)
+        for key in ("<Escape>", "<space>"):
+            win.bind(key, lambda _: self.app.stop())
+        self.confirming = None
+        self.guard(self.refresh)
+
+    def guard(self, action):
+        try:
+            action()
+        except Exception as error:
+            self.note.set(str(error))
+
+    def refresh(self):
+        self.entries = {i["id"]: i for i in reversed(self.app.library.items())}
+        self.tree.delete(*self.tree.get_children())
+        for id, i in self.entries.items():
+            self.tree.insert("", "end", id, values=(i["name"], i["frames"], i["rate"], i["playback"], i["warnings"],
+                             i["saved_utc"][:19].replace("T"," "), "bake missing" if i["missing"] else ""))
+        self.note.set(str(self.app.library.dir) if self.entries else "No saved previews yet. Convert a movie, then Save preview.")
+        self.disarm()
+
+    def selected(self):
+        chosen = self.tree.selection()
+        if not chosen:
+            raise ValueError("Select a preview first")
+        return chosen[0]
+
+    def disarm(self, _=None):
+        self.confirming = None
+        self.remove.configure(text="Delete")
+
+    def open(self):
+        id = self.selected()
+        entry = self.entries[id]
+        self.app.stop()
+        try:
+            item = self.app.library.load(id)
+        except (ValueError, OSError):
+            # Nothing usable: show nothing rather than the previous clip.
+            self.app.blank()
+            raise
+        self.app.reopen(item, entry["name"], entry["playback"])
+        self.close()
+
+    def open_file(self):
+        if self.app.open_file():
+            self.close()
+
+    def delete(self):
+        id = self.selected()
+        if self.confirming != id:
+            self.confirming = id
+            self.remove.configure(text="Delete for good?")
+            return
+        self.app.library.delete(id)
+        self.refresh()
+
+    def close(self):
+        self.app.shelf = None
+        self.window.destroy()
 
 
 if __name__ == "__main__":

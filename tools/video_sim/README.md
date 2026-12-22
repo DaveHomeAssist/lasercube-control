@@ -17,10 +17,10 @@ Use a normal desktop session. On Windows use the equivalent Python launcher. Win
 2. Enter the start and exclusive end in seconds, up to ten seconds apart. Start with Colour Outline on a dark background. Try Silhouette for a bright subject on black. Lower Threshold for weaker edges. Raise Blur to suppress speckles or Tolerance to simplify curves. Stability blends nearby matched points. Changing settings cancels work.
 3. Drag the timeline and choose Draft at cursor for a single stateless sample. Convert builds up to 300 frames in the background. Trims seek with keyframe preroll. Full source hashing and long GOPs still count toward the 60-second deadline.
 4. Review the source proxy and result with Play, the scrubber and Next warning. New bakes warn on rank or point-budget reductions and complexity limits. Older previews also warned on discarded fragments. Once ends blank. Hold retains the last frame. Ping-pong skips repeated endpoints. Play restarts after pause. Escape, Space or Stop clear this preview. Use Return to activate a focused button. A cancelled job leaves the last successful bake available.
-5. Save preview writes the last successful bake to a content-addressed .preview file in ~/.laser-live-video-preview. Open preview works with the movie offline. Relink verifies identical source bytes before re-editing. The low-resolution source proxy lives in memory only.
-6. Export for Laser Live writes a `.llvclip` (`lasercube-video-clip` v1) with the clip name, fps, playback, recipe, trim, source fingerprint and baked frames. Import that file in Laser Live: Clips → Import video clip. See [video clip import v1](../../docs/specs/video-clip-import-v1.md). The converter still cannot open a show, fire a cue or send frames.
+5. Save preview stores the last successful bake, its clip name and playback mode in the preview library, a `video-sim` folder inside Laser Live's media folder (`LASERCUBE_MEDIA_DIR`, or the per-user default). Saving the same bake again updates its name instead of adding a copy. Open preview lists the saved bakes to open or delete, and works with the movie offline. An item whose bake is gone reads "bake missing" and opens blank. **Open file…** in that list opens a `.preview` from an earlier version (`~/.laser-live-video-preview`); Save preview then adds it to the library. Relink verifies identical source bytes before re-editing. The low-resolution source proxy lives in memory only.
+6. Export for Laser Live writes a `.llvclip` (`lasercube-video-clip` v1) with the clip name, fps, playback, recipe, trim, source fingerprint and baked frames. Import that file in Laser Live: Clips → Import. See [video clip import v1](../../docs/specs/video-clip-import-v1.md). The converter still cannot open a show, fire a cue or send frames.
 
-The private v1 preview is frozen as an offline snapshot. The original required fields remain unchanged. Optional diagnostic counts carry no playback state. Shared picker persistence (T217) stays blocked on T198/T199/T201. Laser Live import uses the Clip Player and a video-only library in the T198 folder layout.
+The private v1 preview is frozen as an offline snapshot. The original required fields remain unchanged. Optional diagnostic counts carry no playback state. The preview library (T217) shares the media folder with Laser Live but not its index: previews never appear in the Clips picker, and a show or cue pad cannot name one. Export for Laser Live is the only way across.
 
 ## Live preview
 
@@ -41,6 +41,8 @@ Run the release build above first. Fixture generation needs the installed libx26
 
 ```sh
 python3 -B tools/video_sim/test_video.py
+python3 -B tools/video_sim/test_library.py
+python3 -B tools/video_sim/test_roundtrip.py   # needs cargo build
 python3 -B tools/video_sim/check_receiver.py
 python3 -B tools/video_sim/bench_pixels.py
 python3 -B tools/video_sim/fixtures.py target/video-fixtures

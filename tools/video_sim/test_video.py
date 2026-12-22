@@ -320,7 +320,7 @@ class TestVideo(unittest.TestCase):
                     continue
                 for name in names:
                     root = name.split(".")[0]
-                    self.assertIn(root,sys.stdlib_module_names | {"engine","live","receiver","compare"})
+                    self.assertIn(root,sys.stdlib_module_names | {"engine","live","receiver","compare","library"})
                     self.assertNotIn(root,{"socket","http","urllib","socketserver"})
         worker = (e.ROOT/"examples/video_sim.rs").read_text()
         self.assertEqual(worker.count("lasercube_control"),1)

@@ -47,6 +47,10 @@ On `main` after `v0.9.0-test.2`.
   filter shows the same in Blind as in Live.
 
 ### Added
+- **Preview library in the video converter (T217).** Save preview keeps the bake,
+  its name and playback mode in a `video-sim` folder inside the media folder;
+  Open preview lists them and works without the movie. Laser Live never lists
+  them: Export for Laser Live stays the only way across. Simulator-verified only.
 - **Media library and picker (T198, T199, T201, L37).** Imported `.ild`, `.svg`
   and converted video clips stay in a library on disk (512 items, 64 MiB, set
   the folder with `--media-dir`). The Clips tab is now a picker with search,

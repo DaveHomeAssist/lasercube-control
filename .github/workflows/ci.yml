@@ -36,6 +36,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo build --locked --release --example video_sim
       - run: python3 -B tools/video_sim/test_video.py
+      - run: python3 -B tools/video_sim/test_library.py
       - run: python3 -B tools/video_sim/check_receiver.py
 
   build:
