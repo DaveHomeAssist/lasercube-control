@@ -1239,3 +1239,14 @@ html[data-pop] .rack { border: 0; }
   html:not([data-pop]) :is(.deck, .sizer, .pop-btn) { display: none; }
   html:not([data-pop]) body[data-side="out"] .shell { grid-template-rows: auto minmax(0, 1fr) auto; }
 }
+
+/* T231: background-tab warning. Fixed so it never adds page height. */
+.bg-warn {
+  position: fixed; top: 8px; left: 50%; transform: translateX(-50%); z-index: 60;
+  display: flex; gap: 12px; align-items: center; max-width: min(720px, calc(100vw - 24px));
+  padding: 10px 14px; border-radius: var(--av-radius-card);
+  background: var(--av-warning-soft); color: var(--av-text);
+  border: 1px solid var(--av-warning-line); box-shadow: var(--av-shadow-pop); font-size: 13px;
+}
+.bg-warn[hidden] { display: none; }
+.bg-warn button { flex: none; }

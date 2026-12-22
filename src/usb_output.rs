@@ -3988,6 +3988,48 @@ mod tests {
         max_wait
     }
 
+    /// T230 probe (run on demand with `--ignored --nocapture`): samples/s
+    /// and lowest ring fill per built-in pattern at the real 16 ms feeder
+    /// period, on the ring model. On 2026-12-22 every pattern, RGB Bars
+    /// included, streamed about 24,910 samples/s, so the 18,827 seen once on
+    /// illixir did not reproduce in the simulator. It needs a hardware repeat.
+    /// Ignored because it measures wall-clock rates, which a loaded CI runner
+    /// would make flaky.
+    #[test]
+    #[ignore]
+    fn t230_probe_patterns_on_the_ring_model() {
+        use crate::patterns::PatternKind as K;
+        for kind in [K::TestGrid, K::Circle, K::HorizonFan, K::Tunnel, K::LiquidSheet, K::Polygon, K::RgbBars, K::VectorText, K::IldaTest] {
+            let state = AppState::new(true, 0);
+            let mock = connect_mock_at(&state, 25_000);
+            mock.lock().unwrap().ring = Some(MockRing { fill: 0.0, at: Instant::now() });
+            state.inner.lock().unwrap().pattern = kind;
+            live_on(&state);
+            let _ = feed_until(&state, WAIT, || write_count(&mock) > 0);
+            // Let the stream settle before measuring.
+            let t_end = Instant::now() + Duration::from_millis(500);
+            while Instant::now() < t_end { state.touch_heartbeat(); state.feeder_tick(); std::thread::sleep(Duration::from_millis(16)); }
+            let sent0 = mock.lock().unwrap().samples.len();
+            let t0 = Instant::now();
+            let mut min_fill = f64::MAX;
+            let mut next_tick = Instant::now();
+            while t0.elapsed() < Duration::from_secs(3) {
+                if Instant::now() >= next_tick { state.touch_heartbeat(); state.feeder_tick(); next_tick += Duration::from_millis(16); }
+                {
+                    let mut m = mock.lock().unwrap();
+                    m.drain(25_000);
+                    if let Some(r) = m.ring.as_ref() { min_fill = min_fill.min(r.fill); }
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let el = t0.elapsed().as_secs_f64();
+            let sent = mock.lock().unwrap().samples.len() - sent0;
+            let pts = crate::patterns::generate_pattern(kind, 0.0).len();
+            eprintln!("T230 {kind:?}: pts/frame={pts} rate={:.0}/s min_fill={:.0} max_free={:.0}", sent as f64 / el, min_fill, MOCK_RING as f64 - min_fill);
+            state.blackout(None);
+        }
+    }
+
     #[test]
     fn t159_paced_streaming_at_25_kpps_never_trips_the_bound() {
         let max_wait = paced_stream_never_times_out(25_000, Duration::from_secs(3));

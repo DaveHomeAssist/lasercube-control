@@ -14,6 +14,13 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
 <link rel="stylesheet" href="/av/css/report.css" />
 </head>
 <body data-state="disarmed" data-op="live" data-blind="off">
+  <!-- T231: browsers slow timers in a background tab, so the UI heartbeat can
+       arrive late and the watchdog blacks out an armed cube. The watchdog is
+       unchanged; this only tells the operator why. -->
+  <div id="bgWarn" class="bg-warn" role="alert" hidden>
+    <span id="bgWarnText"></span>
+    <button id="bgWarnClose" type="button" aria-label="Dismiss background tab warning">OK</button>
+  </div>
 <div class="shell">
   <header class="status" aria-label="Status">
     <div class="brand">
@@ -2185,6 +2192,41 @@ setInterval(pollLive, 500);
 pollLive();
 // Main window only: a popped-out panel must never keep the output alive on its own.
 if (!document.documentElement.dataset.pop) setInterval(() => { post('/api/heartbeat').catch(() => {}); }, 250);
+// T231: a background tab gets slowed timers, so heartbeats can arrive late and
+// the watchdog blacks out an armed cube (illixir 12-18). The watchdog limit and
+// its blackout stay exactly as they are. While armed and hidden, the tab title
+// says so; on return, a banner says what happened and why.
+const bgWatch = { hiddenAt: 0, armedWhenHidden: false, title: document.title };
+function bgWarnShow(text) {
+  document.getElementById('bgWarnText').textContent = text;
+  document.getElementById('bgWarn').hidden = false;
+}
+document.getElementById('bgWarnClose').addEventListener('click', () => {
+  document.getElementById('bgWarn').hidden = true;
+});
+function bgArmed() {
+  return !!state && (state.output_state === 'armed' || state.output_state === 'laser_on');
+}
+if (!document.documentElement.dataset.pop) document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') {
+    bgWatch.hiddenAt = Date.now();
+    bgWatch.armedWhenHidden = bgArmed();
+    if (bgWatch.armedWhenHidden) document.title = '\u26a0 ARMED - keep Laser Live in front';
+    return;
+  }
+  document.title = bgWatch.title;
+  if (!bgWatch.armedWhenHidden) return;
+  bgWatch.armedWhenHidden = false;
+  const secs = ((Date.now() - bgWatch.hiddenAt) / 1000).toFixed(1);
+  // The next poll tells whether the watchdog fired; check the freshest state.
+  fetch('/api/state').then(r => r.json()).then(s => {
+    if (s.output_state === 'disarmed' && /watchdog/i.test(s.last_event || '')) {
+      bgWarnShow(`The watchdog blacked out and disarmed the laser while this tab was in the background (${secs} s). Browsers slow background tabs, so the heartbeat arrived late. Keep this window in front while armed.`);
+    } else {
+      bgWarnShow(`This tab was in the background for ${secs} s while armed. Browsers slow background tabs, and a late heartbeat makes the watchdog black out. Keep this window in front while armed.`);
+    }
+  }).catch(() => {});
+});
 setInterval(poll, 50);
 poll();
 pollEvents();

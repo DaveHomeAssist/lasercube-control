@@ -1130,6 +1130,53 @@ async function goLive(page) {
       srvV.kill('SIGINT');
     }
 
+    // T231: a background tab. Fake the page going hidden and back (the
+    // heartbeat interval keeps running in headless Chromium, so the watchdog
+    // stays quiet), then hold heartbeats back while hidden, as a throttled
+    // background tab does, and check the watchdog still blacks out and the
+    // banner says why. The watchdog limit itself is not touched.
+    {
+      const setVis = (v) => page.evaluate((vis) => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => vis });
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => vis === 'hidden' });
+        document.dispatchEvent(new Event('visibilitychange'));
+      }, v);
+      const lightUp = async () => {
+        if ((await state(page)).output_state !== 'laser_on') {
+          await api(page, 'POST', '/api/arm_step');
+          await api(page, 'POST', '/api/laser_on');
+          await waitFor(page, s => s.output_state === 'laser_on', 2000);
+        }
+      };
+      await lightUp();
+      await setVis('hidden');
+      const hiddenTitle = await page.title();
+      check('Hidden tab while LASER ON: the title warns', /ARMED/.test(hiddenTitle), hiddenTitle);
+      await sleep(300);
+      await setVis('visible');
+      await page.waitForSelector('#bgWarn:not([hidden])', { timeout: 3000 }).catch(() => {});
+      const warn1 = await page.evaluate(() => ({ shown: !document.getElementById('bgWarn').hidden, text: document.getElementById('bgWarnText').textContent, title: document.title }));
+      check('Back in front: banner explains background tabs and the watchdog', warn1.shown && /background/.test(warn1.text) && /watchdog/.test(warn1.text) && !/ARMED/.test(warn1.title), JSON.stringify(warn1));
+      check('Short background stay keeps LASER ON (watchdog untouched)', (await state(page)).output_state === 'laser_on');
+      await page.click('#bgWarnClose');
+      check('Banner dismisses', await page.evaluate(() => document.getElementById('bgWarn').hidden));
+      const noScroll = await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight);
+      check('Banner adds no page scroll', noScroll);
+      // Throttled background tab: heartbeats stop arriving.
+      await setVis('hidden');
+      await page.route('**/api/heartbeat', r => r.abort());
+      const tHid = Date.now();
+      let st2 = await state(page);
+      while (st2.output_state !== 'disarmed' && Date.now() - tHid < 4000) { await sleep(50); st2 = await state(page); }
+      await page.unroute('**/api/heartbeat');
+      check('Late heartbeats while hidden still trip the watchdog (fail-safe unchanged)', st2.output_state === 'disarmed', `out=${st2.output_state} after ${Date.now() - tHid} ms`);
+      await setVis('visible');
+      await page.waitForFunction(() => /blacked out/.test(document.getElementById('bgWarnText').textContent), null, { timeout: 3000 }).catch(() => {});
+      const warn2 = await page.evaluate(() => document.getElementById('bgWarnText').textContent);
+      check('Back in front after a watchdog blackout: banner says it blacked out', /watchdog blacked out/.test(warn2), warn2);
+      await page.click('#bgWarnClose');
+    }
+
     if ((await state(page)).output_state !== 'laser_on') {
       await api(page, 'POST', '/api/arm_step');
       await api(page, 'POST', '/api/laser_on');
