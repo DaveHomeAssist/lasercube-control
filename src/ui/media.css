@@ -56,8 +56,9 @@
 .media-bar { padding: 4px 4px 4px 10px; border: 1px solid var(--av-info); border-radius: var(--av-radius-control); }
 .cues.assigning .cue { outline: 2px solid var(--av-info); outline-offset: -1px; }
 
-/* The first line of a pad: number, then its media. */
+/* The first line of a pad: number, then its show label when it plays media. */
 .cue-num { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.2; }
+html .shell .cue .cue-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .shell .cue.note { padding-block: 4px; gap: 1px; }
 .shell .cue.note .cue-name { font-size: 13px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The note gets two lines, so the name after "Next fire:" can be read. */

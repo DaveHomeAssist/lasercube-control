@@ -23,6 +23,17 @@ numbers (D1 to D6, P1, P2) to [docs/DECISIONS.md](docs/DECISIONS.md).
 On `main` after `v0.9.0-test.3`.
 
 ### Added
+- **Video studio.** The video converter is now part of Laser Live. Press
+  **Video** or **Import** in the Clips tab, or drop a movie anywhere on the
+  console, mark up to 30 seconds, pick a look (Outline, Shape or Moving) and
+  press **Add to Clips**. Movie and laser lines play side by side, every change
+  shows at once, and **Put on a pad** takes the clip to a cue pad. No FFmpeg,
+  Python or second app. Converting never arms or changes the output, and
+  Blackout stays in reach. Simulator-verified only (T254, L39).
+- **Drop files to import.** `.ild`, `.svg`, `.llvclip` and movies can be dropped
+  on the console together (T254).
+- **Pads show what they play.** A pad that holds a clip reads the clip's name
+  large and the show label small, instead of the other way round (T254).
 - **Windows Mode menu.** Laser Live on Windows now has the same
   **Mode → Simulator / Hardware USB** switch as the Mac app, in the window's
   menu bar. A switch needs a DISARMED session and a confirmation, posts

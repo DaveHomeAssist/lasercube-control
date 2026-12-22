@@ -67,11 +67,19 @@ cargo run -- walkthrough plan tools/walkthrough/checklist-b-first-light.json | h
 
 Open `http://127.0.0.1:8799`. The console boots **DISARMED** at 10% brightness. Click **1. ARM**, then **2. LASER ON**, pick a cue, and test **BLACKOUT** (`Space` or `Esc`).
 
-Converted video clips: in the standalone converter (`tools/video_sim/`), Convert, then **Export for Laser Live**. In Laser Live open **Clips**, press **Import**, then **Play** (pad 10) or **Assign to pad**. Import never arms. Details: [video clip import v1](specs/video-clip-import-v1.md).
+### Video studio (movies to laser clips)
+
+1. Open **Clips** and press **Video**, then **Choose a movie**. Or drop a movie anywhere on the console. MP4 (H.264) works everywhere.
+2. The first 10 seconds are read and drawn by themselves. To use another part, drag the green box on the film strip, pull its ends, or type **Start** and **Length** (up to 30 s).
+3. Pick a look. **Outline** suits faces, logos and animation. **Shape** suits a bright subject on a dark background. **Moving** suits people or cars filmed with a fixed camera.
+4. If lines are missing, raise **Sensitivity**. If the picture is messy, lower it or raise **Drop small bits**. **Auto** starts over.
+5. Press **Add to Clips**, then **Put on a pad** and press the pad.
+
+The studio never arms or changes the output. Arm, Laser on and Blackout stay on screen, and while the laser is on the live output shows in the corner. Details: [Video studio v1](specs/video-studio-v1.md).
 
 ### Media library (Clips tab)
 
-- **Import** adds `.ild`, `.svg`, `.llvclip` and `.preview` files to the library. Numbered files come in as one sequence. Importing never changes a pad or the output. The library stays between runs, in a per-user folder or the one given with `--media-dir`.
+- **Import** adds `.ild`, `.svg`, `.llvclip` and `.preview` files to the library; a movie opens the Video studio. Files can also be dropped anywhere on the console. Numbered files come in as one sequence. Importing never changes a pad or the output. The library stays between runs, in a per-user folder or the one given with `--media-dir`.
 - **Find:** type in the search field or press a kind (ILD, SVG, Seq, Video). Space is Blackout in the search field, so search ignores spaces in names.
 - **Assign to pad:** select an item, press **Assign to pad**, then press a pad. Or press an empty **+** pad and choose the item for it. The output does not change. If the pad is the one playing, it reads "Next fire: name" until you fire it.
 - **Assigning replaces the pad's pattern.** To get a built-in pattern back, load a show that has it.

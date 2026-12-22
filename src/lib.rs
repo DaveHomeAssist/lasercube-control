@@ -38,4 +38,6 @@ pub mod timecode;
 pub mod timeline;
 pub mod usb_output;
 pub mod video_clip;
+pub mod video_studio;
+pub mod video_trace;
 pub mod walkthrough;

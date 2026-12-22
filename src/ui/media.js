@@ -12,7 +12,9 @@
 
   const $ = id => document.getElementById(id);
   const CHUNK = 50;        // frames per preview request (the server's limit)
-  const MAX_BODY = 8 * 1024 * 1024;
+  const MAX_BODY = 40 * 1024 * 1024;
+  const MOVIE = /\.(mp4|mov|m4v|webm|mkv|avi|mpe?g|wmv|gif|ogv|3gp)$/i;
+  const isMovie = f => MOVIE.test(f.name) || /^video\//.test(f.type);
   const KINDS = {
     All: () => true,
     ILD: i => i.kind === 'Ild',
@@ -86,7 +88,7 @@
     $('mediaCount').textContent = `${lib.items.length} · ${mib(lib.used_bytes)}/${mib(lib.limit_bytes)} MiB`;
     $('mediaCount').title = `${lib.items.length} item${lib.items.length === 1 ? '' : 's'}, space used of the library limit`;
     $('mediaEmpty').hidden = !loaded || items.length > 0;
-    $('mediaEmpty').textContent = lib.items.length ? 'Nothing matches.' : 'No media yet. Import .ild, .svg or converted video files.';
+    $('mediaEmpty').textContent = lib.items.length ? 'Nothing matches.' : 'No media yet. Drop files here, or press Import. A movie opens the Video studio.';
     if (key === shownKey) return;
     shownKey = key;
     const list = $('mediaList');
@@ -262,6 +264,33 @@
     }
     return [...by.values()];
   }
+  /// Any mix of files, from the Import button or dropped on the console.
+  /// Movies go to the Video studio, everything else straight to the library.
+  async function take(files) {
+    const movies = files.filter(isMovie), rest = files.filter(f => !isMovie(f));
+    if (rest.length) {
+      showClips();
+      await importFiles(rest);
+    }
+    if (movies.length) window.LCStudio.open(movies);
+  }
+  function showClips() {
+    if (assigning !== null || target !== null) return;
+    rackTab = 'clips';
+    if (state) render();
+  }
+  /// The Video studio saved a clip: show it, ready to go on a pad.
+  async function added(id) {
+    selected = id;
+    kind = 'All'; $('mediaSearch').value = ''; drawChips();
+    showClips();
+    await refresh();
+    reveal(id);
+  }
+  function assignItem(id) {
+    selected = id;
+    startAssign();
+  }
   async function importFiles(files) {
     const before = new Set(lib.items.map(i => i.id));
     const failed = [];
@@ -273,7 +302,7 @@
           action: 'import', framing: $('clipFraming').value,
           files: await Promise.all(group.map(async f => ({ name: f.name, data: await fileToBase64(f) }))),
         });
-        if (body.length > MAX_BODY) throw new Error(`${group[0].name}: too large, one import takes about 6 MB of files`);
+        if (body.length > MAX_BODY) throw new Error(`${group[0].name}: too large, one import takes about 30 MB of files`);
         last = await call('/api/media', body);
         if (before.has(last.id)) known++; else added++;
       } catch (e) {
@@ -422,8 +451,8 @@
   $('btnMediaImport').onclick = () => $('clipFiles').click();
   $('clipFiles').onchange = async e => {
     const files = Array.from(e.target.files || []);
-    if (files.length) await importFiles(files);
     e.target.value = '';
+    if (files.length) await take(files);
   };
   $('mediaSearch').addEventListener('input', () => { drawList(); render(); });
   $('mediaList').addEventListener('keydown', e => {
@@ -478,5 +507,23 @@
 
   drawChips();
   requestAnimationFrame(tickPreview);
-  window.LCMedia = { render: render_, padClicked, pickFor };
+  $('btnVideo').onclick = () => window.LCStudio.open([]);
+
+  // Drop files anywhere. Without this a dropped file would replace the
+  // console page, and an armed cube would lose its heartbeat.
+  let depth = 0;
+  const hasFiles = e => e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files');
+  const dropping = on => { if (!on) depth = 0; document.body.classList.toggle('dropping', on); };
+  window.addEventListener('dragenter', e => { if (hasFiles(e)) { e.preventDefault(); depth++; dropping(true); } });
+  window.addEventListener('dragover', e => { if (hasFiles(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
+  window.addEventListener('dragleave', e => { if (hasFiles(e) && --depth <= 0) dropping(false); });
+  window.addEventListener('drop', e => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dropping(false);
+    const files = Array.from(e.dataTransfer.files);
+    if (files.length) take(files);
+  });
+
+  window.LCMedia = { render: render_, padClicked, pickFor, added, assignItem, plot };
 })();

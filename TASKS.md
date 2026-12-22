@@ -326,3 +326,5 @@ Next two weeks, phases in order. Take rows in this order within your lane; a row
 | T251 | **(proposed)** Bundled step file for T250, built on `tools/walkthrough/live-session-v2.json` (one pop-up sequence, never one test at a time) | CLOUD (runner lane) | todo | `walkthrough validate` passes; simulator dry run passes with keys-OFF wording; every T250 item has a step |  |
 | T252 | Decide the RC2.1 base: 4fd5993 or 8dd36de | DAVE | todo | Dave's pick recorded here |  |
 | T253 | Decide the owner of the 7 files RC2 and e6541b0 changed differently | DAVE | todo | Owner recorded here |  |
+| T254 | Video studio: the video converter built into Laser Live, movies through Import and drag and drop, frame-accurate reading, new looks, one step to a pad ([spec](docs/specs/video-studio-v1.md)) | CLOUD (UI + engine) | done | `node scripts/video_acceptance.js` green in Chromium and WebKit; real movies recorded in the simulator | Simulator-verified only |
+| T255 | Play Video studio clips on the live cube in one session with Dave, camera recording each clip | DAVE + CLOUD | todo | Camera evidence filed in `docs/verification/` | Needs Dave's go for the session |

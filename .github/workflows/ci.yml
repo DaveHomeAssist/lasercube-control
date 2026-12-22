@@ -131,7 +131,7 @@ jobs:
   ui-acceptance:
     name: UI acceptance (simulator, Chromium)
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -166,6 +166,15 @@ jobs:
           node scripts/show_file_check.js
           node scripts/timeline_acceptance.js
           node scripts/report_acceptance.js
+
+      - name: Run Video studio acceptance (Chromium, then WebKit as in the Mac app)
+        env:
+          LC_BIN: target/release/lasercube-control
+        run: |
+          cargo build --release
+          node scripts/video_acceptance.js
+          npx playwright install webkit
+          LC_BROWSER=webkit node scripts/video_acceptance.js
 
   powershell-lint:
     name: PowerShell 5.1 lint (tools/**/*.ps1)

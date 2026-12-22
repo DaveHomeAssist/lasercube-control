@@ -27,7 +27,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub const INDEX_FORMAT: &str = "lasercube-media";
 pub const INDEX_VERSION: u32 = 1;
 pub const MAX_ITEMS: usize = 512;
-pub const MAX_SOURCE_BYTES: u64 = 64 * 1024 * 1024;
+/// Room for a few hundred video clips (a busy 10 s clip is about 3 MB).
+pub const MAX_SOURCE_BYTES: u64 = 1024 * 1024 * 1024;
 pub const MAX_NAME: usize = 40;
 const ID_LEN: usize = 12;
 /// Decoded items kept for repeated reads (picker preview and thumbnails).
@@ -38,7 +39,7 @@ const FRAMES_VERSION: u32 = 1;
 /// Bump whenever the `.ild`, `.svg` or video readers, or the SVG renderer,
 /// give different frames for the same file: every cached item is then baked
 /// again from its source on next use.
-pub const PARSER_VERSION: u32 = 1;
+pub const PARSER_VERSION: u32 = 2;
 
 /// What a cue pad and a show file hold. The name lets a show say which item
 /// is missing on a machine that does not have it.

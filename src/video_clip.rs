@@ -1,6 +1,7 @@
-//! Import baked clips exported by `tools/video_sim/` (`.llvclip` and `.preview`).
+//! Read converted video clips: `.llvclip` v2 from the Video studio, and v1
+//! `.llvclip` / `.preview` files from the old standalone converter.
 //!
-//! Laser Live never decodes a movie. It maps already-baked integer points onto
+//! Movies are decoded by the web view (see `video_studio.rs`). This maps already-baked integer points onto
 //! [`laser_dac::LaserPoint`] frames and returns a [`crate::clip::Clip`] that
 //! plays through the existing Clip Player path. Every frame still goes through
 //! effects, crossfade and [`crate::safety::SafetyFilter`] at play time.
@@ -10,16 +11,22 @@ use laser_dac::LaserPoint;
 use serde::Deserialize;
 use serde_json::Value;
 
-/// Converter bake cap (video-to-laser v1 file gate).
-pub const MAX_VIDEO_FRAMES: usize = 300;
+/// Longest clip the Video studio makes, and its frames at 30 fps.
+pub const MAX_VIDEO_SECS: u64 = 30;
+pub const MAX_VIDEO_FRAMES: usize = 900;
+/// The old converter's own limits.
+const V1_FRAMES: usize = 300;
+const V1_SECS: u64 = 10;
 /// Converter point budget per frame.
 pub const MAX_VIDEO_POINTS: usize = 500;
-/// Decoded file cap so a base64 upload fits the 8 MiB HTTP body.
-pub const MAX_VIDEO_BYTES: usize = 5 * 1024 * 1024;
+/// File cap. In base64 it fits the media import body (`server::MAX_MEDIA_BODY`).
+pub const MAX_VIDEO_BYTES: usize = 24 * 1024 * 1024;
 pub const CLIP_FORMAT: &str = "lasercube-video-clip";
 pub const CLIP_VERSION: u32 = 1;
+/// What the Video studio writes.
+pub const STUDIO_VERSION: u32 = 2;
 const NAME_MAX: usize = 40;
-const RATES: [u32; 5] = [10, 15, 20, 25, 30];
+pub const RATES: [u32; 5] = [10, 15, 20, 25, 30];
 
 /// True when `name` is a converter clip file Laser Live can import.
 pub fn is_video_clip_name(name: &str) -> bool {
@@ -60,7 +67,10 @@ fn parse_document(file_name: &str, value: &Value) -> Result<ParsedClip, String> 
         .as_object()
         .ok_or_else(|| format!("{file_name}: clip must be a JSON object"))?;
     if obj.get("format").and_then(Value::as_str) == Some(CLIP_FORMAT) {
-        parse_llvclip(file_name, obj)
+        match obj.get("version").and_then(Value::as_u64) {
+            Some(v) if v == u64::from(STUDIO_VERSION) => parse_studio(file_name, obj),
+            _ => parse_llvclip(file_name, obj),
+        }
     } else if obj.get("version").and_then(Value::as_u64) == Some(1) && obj.contains_key("recipe") {
         parse_preview(file_name, obj)
     } else {
@@ -68,6 +78,41 @@ fn parse_document(file_name: &str, value: &Value) -> Result<ParsedClip, String> 
             "{file_name}: not a lasercube-video-clip v1 or video_sim .preview file"
         ))
     }
+}
+
+/// `.llvclip` v2, written by the Video studio.
+fn parse_studio(file_name: &str, obj: &serde_json::Map<String, Value>) -> Result<ParsedClip, String> {
+    const KEYS: &[&str] = &[
+        "converter", "end", "format", "fps", "frames", "movie", "name", "playback", "recipe", "start", "version",
+    ];
+    if obj.len() != KEYS.len() || KEYS.iter().any(|k| !obj.contains_key(*k)) {
+        return Err(format!("{file_name}: unexpected or missing clip fields"));
+    }
+    if obj.get("converter").and_then(Value::as_str) != Some("laser_live") {
+        return Err(format!("{file_name}: converter must be laser_live"));
+    }
+    if obj.get("movie").and_then(Value::as_str).is_none_or(|m| m.chars().count() > 120) {
+        return Err(format!("{file_name}: invalid movie name"));
+    }
+    let (name, fps, playback) = parse_label(file_name, obj)?;
+    parse_timing(file_name, obj, MAX_VIDEO_SECS)?;
+    let recipe: crate::video_trace::Recipe = serde_json::from_value(obj["recipe"].clone())
+        .map_err(|_| format!("{file_name}: invalid recipe"))?;
+    if !recipe.valid() {
+        return Err(format!("{file_name}: invalid recipe"));
+    }
+    let frames = parse_frames(file_name, obj.get("frames"), fps, obj, MAX_VIDEO_FRAMES)?;
+    Ok(ParsedClip { name, fps, playback, frames })
+}
+
+/// The old converter mapped the picture edge to edge (+/-1), so the default
+/// safety zone cut its sides off. Bring it to the field `.svg` art uses.
+fn fit_v1(mut frames: Vec<ParsedFrame>) -> Vec<ParsedFrame> {
+    for p in frames.iter_mut().flat_map(|f| f.points.iter_mut()) {
+        p.x *= crate::video_trace::FIT;
+        p.y *= crate::video_trace::FIT;
+    }
+    frames
 }
 
 fn parse_llvclip(
@@ -99,6 +144,13 @@ fn parse_llvclip(
     if obj.get("converter").and_then(Value::as_str) != Some("video_sim") {
         return Err(format!("{file_name}: converter must be video_sim"));
     }
+    let (name, fps, playback) = parse_label(file_name, obj)?;
+    validate_timing_and_recipe(file_name, obj)?;
+    let frames = fit_v1(parse_frames(file_name, obj.get("frames"), fps, obj, V1_FRAMES)?);
+    Ok(ParsedClip { name, fps, playback, frames })
+}
+
+fn parse_label(file_name: &str, obj: &serde_json::Map<String, Value>) -> Result<(String, f32, Playback), String> {
     let name = sanitize_name(
         obj.get("name")
             .and_then(Value::as_str)
@@ -114,9 +166,7 @@ fn parse_llvclip(
         Some(_) => return Err(format!("{file_name}: invalid playback")),
         None => return Err(format!("{file_name}: missing playback")),
     };
-    validate_timing_and_recipe(file_name, obj)?;
-    let frames = parse_frames(file_name, obj.get("frames"), fps, obj)?;
-    Ok(ParsedClip { name, fps, playback, frames })
+    Ok((name, fps, playback))
 }
 
 fn parse_preview(
@@ -128,7 +178,7 @@ fn parse_preview(
     }
     validate_timing_and_recipe(file_name, obj)?;
     let fps = require_rate(file_name, obj.get("rate"))?;
-    let frames = parse_frames(file_name, obj.get("frames"), fps, obj)?;
+    let frames = fit_v1(parse_frames(file_name, obj.get("frames"), fps, obj, V1_FRAMES)?);
     let stem = file_name
         .rsplit(['/', '\\'])
         .next()
@@ -165,6 +215,14 @@ fn validate_timing_and_recipe(
     {
         return Err(format!("{file_name}: invalid source fingerprint"));
     }
+    parse_timing(file_name, obj, V1_SECS)?;
+    let recipe = obj
+        .get("recipe")
+        .ok_or_else(|| format!("{file_name}: missing recipe"))?;
+    validate_recipe(file_name, recipe)
+}
+
+fn parse_timing(file_name: &str, obj: &serde_json::Map<String, Value>, max_secs: u64) -> Result<(), String> {
     let start = obj
         .get("start")
         .and_then(Value::as_i64)
@@ -173,15 +231,12 @@ fn validate_timing_and_recipe(
         .get("end")
         .and_then(Value::as_i64)
         .ok_or_else(|| format!("{file_name}: invalid end"))?;
-    if start < 0 || end <= start || end - start > 10_000_000 {
+    if start < 0 || end <= start || end - start > max_secs as i64 * 1_000_000 {
         return Err(format!(
-            "{file_name}: trim must be a positive interval of at most 10 s"
+            "{file_name}: trim must be a positive interval of at most {max_secs} s"
         ));
     }
-    let recipe = obj
-        .get("recipe")
-        .ok_or_else(|| format!("{file_name}: missing recipe"))?;
-    validate_recipe(file_name, recipe)
+    Ok(())
 }
 
 fn validate_recipe(file_name: &str, recipe: &Value) -> Result<(), String> {
@@ -238,13 +293,14 @@ fn parse_frames(
     frames: Option<&Value>,
     fps: f32,
     obj: &serde_json::Map<String, Value>,
+    max: usize,
 ) -> Result<Vec<ParsedFrame>, String> {
     let list = frames
         .and_then(Value::as_array)
         .ok_or_else(|| format!("{file_name}: frames must be a list"))?;
-    if list.is_empty() || list.len() > MAX_VIDEO_FRAMES || list.len() > MAX_CLIP_FRAMES {
+    if list.is_empty() || list.len() > max || list.len() > MAX_CLIP_FRAMES {
         return Err(format!(
-            "{file_name}: clip has {} frames (limit {MAX_VIDEO_FRAMES})",
+            "{file_name}: clip has {} frames (limit {max})",
             list.len()
         ));
     }
@@ -576,8 +632,9 @@ mod tests {
         assert_eq!(clip.name, "abcd");
         assert_eq!(clip.fps, 10.0);
         assert_eq!(clip.frames[0][0].g, 255 * 257);
-        assert!((clip.frames[0][0].x - 0.1).abs() < 1e-6);
-        assert!((clip.frames[0][0].y + 0.2).abs() < 1e-6);
+        // Half size: the old converter filled +/-1, wider than the safety zone.
+        assert!((clip.frames[0][0].x - 0.05).abs() < 1e-6);
+        assert!((clip.frames[0][0].y + 0.1).abs() < 1e-6);
     }
 
     #[test]

@@ -1,5 +1,7 @@
 # Laser Live · Clips / Video simulator
 
+> To turn a movie into a clip, use the **Video studio** inside Laser Live ([spec](../../docs/specs/video-studio-v1.md)). It needs nothing from this folder. This tool stays for NDI preview and tracing work.
+
 Convert a local movie to vector outlines or inspect a moving source. This companion runs separately from the operator console. It cannot open a show, send frames to the console, control devices or assess physical safety. The preview displays pre-filter points. After Convert, Export for Laser Live writes a `.llvclip` the operator can import in the Laser Live Clips tab.
 
 ## Start from the repository root

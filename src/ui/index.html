@@ -14,6 +14,7 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
 <link rel="stylesheet" href="/av/css/media.css" />
 <link rel="stylesheet" href="/av/css/report.css" />
 <link rel="stylesheet" href="/av/css/finish.css" />
+<link rel="stylesheet" href="/av/css/studio.css" />
 </head>
 <body data-state="disarmed" data-op="live" data-blind="off">
   <!-- T231: browsers slow timers in a background tab, so the UI heartbeat can
@@ -244,6 +245,94 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
     </aside>
   </section>
 
+  <!-- Video studio (studio.js): a movie in, a clip in the library out. It covers
+       the preview and timeline; the safety bar and side panel stay in reach. -->
+  <section class="studio" id="studio" aria-label="Video studio" hidden>
+    <header class="vs-head">
+      <h2>Video studio</h2>
+      <p class="vs-file mono" id="vsFile"></p>
+      <span class="vs-queue" id="vsQueue" hidden></span>
+      <button id="vsOpen" type="button">Open movie…</button>
+      <button id="vsClose" type="button" title="Close the studio. Clips you added stay in the library.">Close</button>
+    </header>
+
+    <div class="vs-drop" id="vsDrop">
+      <svg class="vs-mark" viewBox="0 0 220 90" aria-hidden="true">
+        <rect class="m-film" x="4" y="14" width="88" height="62" rx="6" />
+        <path class="m-film" d="M16 14v62M80 14v62M4 30h12M4 45h12M4 60h12M80 30h12M80 45h12M80 60h12" />
+        <circle class="m-film" cx="48" cy="45" r="14" />
+        <path class="m-go" d="M102 45h20m-6-6 6 6-6 6" />
+        <circle class="m-beam" cx="172" cy="45" r="26" />
+      </svg>
+      <h3>Drop a movie here</h3>
+      <p>MP4, MOV, M4V or WebM. Pick up to 30 seconds and Laser Live draws it as laser lines.</p>
+      <button id="vsPick" class="go" type="button">Choose a movie…</button>
+      <p class="vs-error" id="vsError" role="alert" hidden></p>
+    </div>
+
+    <div class="vs-work" id="vsWork" hidden>
+      <div class="vs-monitors">
+        <figure class="vs-mon" id="vsSrcMon">
+          <video id="vsVideo" muted playsinline preload="auto" disablepictureinpicture></video>
+          <figcaption><b>Movie</b><span class="mono" id="vsSrcInfo"></span></figcaption>
+        </figure>
+        <figure class="vs-mon" id="vsOutMon">
+          <canvas id="vsOut" aria-label="Laser lines, before the output filter"></canvas>
+          <figcaption><b>Laser</b><span class="mono" id="vsOutInfo"></span></figcaption>
+          <canvas id="vsLive" class="vs-live" width="240" height="240" aria-label="Live output" hidden></canvas>
+        </figure>
+      </div>
+
+      <div class="vs-time">
+        <button id="vsPlay" type="button" aria-pressed="false">Play</button>
+        <div class="vs-strip" id="vsStrip">
+          <canvas id="vsFilm" aria-hidden="true"></canvas>
+          <div class="vs-trim" id="vsTrim">
+            <button class="vs-handle in" id="vsIn" type="button" role="slider" aria-label="Clip start, seconds"></button>
+            <button class="vs-handle out" id="vsOutH" type="button" role="slider" aria-label="Clip end, seconds"></button>
+          </div>
+          <i class="vs-head-line" id="vsLine"></i>
+        </div>
+        <div class="vs-nums">
+          <label>Start <input id="vsStart" type="number" min="0" step="0.1" value="0" /></label>
+          <label>Length <input id="vsLen" type="number" min="0.1" max="30" step="0.1" value="10" /></label>
+          <label>Rate
+            <select id="vsFps"><option>10</option><option>15</option><option>20</option><option selected>25</option><option>30</option></select>
+          </label>
+        </div>
+      </div>
+      <input id="vsScrub" class="vs-scrub" type="range" min="0" max="249" value="0" aria-label="Clip frame" />
+
+      <div class="vs-tune">
+        <div class="vs-looks" id="vsLooks" role="radiogroup" aria-label="Look"></div>
+        <div class="vs-set">
+          <div class="vs-row"><label for="vsSens">Sensitivity</label><input id="vsSens" type="range" min="0" max="100" /><output class="mono" id="vsSensVal"></output></div>
+          <div class="vs-row"><label for="vsBlur">Soften noise</label><input id="vsBlur" type="range" min="0" max="3" step="0.1" /><output class="mono" id="vsBlurVal"></output></div>
+          <div class="vs-row"><label for="vsDetail">Simplify</label><input id="vsDetail" type="range" min="0.25" max="8" step="0.25" /><output class="mono" id="vsDetailVal"></output></div>
+          <div class="vs-row"><label for="vsClean">Drop small bits</label><input id="vsClean" type="range" min="6" max="100" /><output class="mono" id="vsCleanVal"></output></div>
+          <div class="vs-row"><label for="vsSteady">Steady</label><input id="vsSteady" type="range" min="0" max="0.5" step="0.05" /><output class="mono" id="vsSteadyVal"></output></div>
+          <div class="vs-row vs-colours"><span id="vsColLabel">Colour</span><div id="vsColours" role="radiogroup" aria-labelledby="vsColLabel"></div><button id="vsAuto" type="button" title="Pick the levels from the movie again">Auto</button></div>
+        </div>
+      </div>
+
+      <p class="vs-status" id="vsStatus" role="status"></p>
+      <div class="vs-foot" id="vsFoot">
+        <label class="vs-name">Name <input id="vsName" type="text" maxlength="40" /></label>
+        <label>Playback
+          <select id="vsPlayback"><option value="loop">Loop</option><option value="once">Once, then blank</option><option value="once_hold">Once, hold last frame</option><option value="ping_pong">Ping-pong</option></select>
+        </label>
+        <button id="vsAdd" class="go" type="button" disabled>Add to Clips</button>
+      </div>
+      <div class="vs-foot vs-done" id="vsDone" hidden>
+        <p id="vsDoneText"></p>
+        <button id="vsPad" class="go" type="button">Put on a pad…</button>
+        <button id="vsAgain" type="button">Change this clip</button>
+        <button id="vsNext" type="button">Next movie</button>
+      </div>
+      <div class="vs-progress" id="vsProgress" aria-hidden="true"><i></i></div>
+    </div>
+  </section>
+
   <section class="deck" id="deck" aria-label="Show timeline">
     <div id="deckSizer" class="sizer sizer-h" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="Timeline height" title="Drag to resize. Double-click to reset."></div>
     <div class="deck-head">
@@ -278,14 +367,15 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
 
       <div id="panelClips" class="section" style="display:none">
         <h2 class="pane-title">Clips</h2>
-        <input id="clipFiles" type="file" accept=".ild,.svg,.llvclip,.preview" multiple aria-label="Choose .ild, .svg or converted video clip files" style="display:none" />
+        <input id="clipFiles" type="file" accept=".ild,.svg,.llvclip,.preview,video/*,.mp4,.mov,.m4v,.webm" multiple aria-label="Choose .ild, .svg, clip or movie files" style="display:none" />
         <div id="pickBar" class="media-bar" hidden>
           <span id="pickText"></span>
           <button id="pickCancel" type="button">Cancel</button>
         </div>
         <div class="media-top">
           <input id="mediaSearch" type="search" data-space="blackout" placeholder="Search media" aria-label="Search media. Space is Blackout here; spaces in names are ignored." autocomplete="off" spellcheck="false" />
-          <button id="btnMediaImport" type="button" title=".ild, .svg, .llvclip or .preview. Numbered files come in as one sequence.">Import</button>
+          <button id="btnMediaImport" type="button" title=".ild, .svg, .llvclip or a movie. Numbered files come in as one sequence. You can also drop files anywhere on the console.">Import</button>
+          <button id="btnVideo" type="button" title="Turn a movie into laser lines">Video</button>
         </div>
         <div class="media-filter">
           <div id="mediaKinds" class="media-chips" role="group" aria-label="Kind"></div>
@@ -1752,12 +1842,16 @@ function render() {
     const m = s.media || {};
     const next = !s.blind && m.pending && m.pending.cue === c.id ? `Next fire: ${m.pending.next}` : '';
     const lost = !next && c.media && (m.missing || []).includes(c.media.id) ? `Missing: ${c.media.name}` : '';
-    const line = next || lost || (c.media ? c.media.name : '');
+    // A media pad reads as what it plays. Its show label moves to the small line.
+    const own = c.media && c.media.name !== c.label ? c.label : '';
+    const line = next || lost || own;
+    const name = (c.media ? c.media.name : c.label) + ((c.effects || []).length ? ' · FX' : '');
+    if (el.lastElementChild.textContent !== name) el.lastElementChild.textContent = name;
     el.className = 'cue' + (e.active_cue === c.id ? ' active' : '') + (next || lost ? ' note' : '');
     const num = line ? `${c.id} · ${line}` : String(c.id);
     if (el.firstElementChild.textContent !== num) {
       el.firstElementChild.textContent = num;
-      el.title = [line, el.dataset.fx].filter(Boolean).join('\n');
+      el.title = [next || lost || (c.media ? c.media.name : ''), own, el.dataset.fx].filter(Boolean).join('\n');
     }
   });
 
@@ -2240,6 +2334,7 @@ setInterval(() => { if (!document.hidden) loadLastSession(); }, 30000);
 <script src="/av/js/report.js"></script>
 <script src="/av/js/timeline.js"></script>
 <script src="/av/js/media.js"></script>
+<script src="/av/js/studio.js"></script>
 <script src="/av/js/panels.js"></script>
 <script src="/av/js/finish.js"></script>
 </body>

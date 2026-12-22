@@ -324,7 +324,12 @@ class TestVideo(unittest.TestCase):
                     self.assertNotIn(root,{"socket","http","urllib","socketserver"})
         worker = (e.ROOT/"examples/video_sim.rs").read_text()
         self.assertEqual(worker.count("lasercube_control"),1)
-        self.assertIn("use lasercube_control::{clip::svg_show_frame, svg_path::Polyline};",worker)
+        self.assertIn("use lasercube_control::video_trace::{Recipe, Trace};",worker)
+        # The shared tracer works on pixels only: no show, server or device.
+        tracer = (e.ROOT/"src/video_trace.rs").read_text()
+        for word in ("server","AppState","std::net","dac","stage","safety"):
+            self.assertNotIn("use crate::"+word,tracer)
+            self.assertNotIn("crate::"+word+"::",tracer)
         with tempfile.TemporaryDirectory() as name:
             path = Path(name)/"offline.mp4"
             fixture(path,"testsrc2=duration=1:size=160x90")

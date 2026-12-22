@@ -5,6 +5,7 @@ use crate::burn::{BeamSpectrum, BurnConfig, BurnController, BurnSnapshot, BurnSt
 use crate::clip::{decode_files, Clip, ClipFile, ClipSnapshot, Framing, Playback, SourceFile};
 use crate::cues::{default_cue_pads, CuePad};
 use crate::effects::{apply_effects, EffectLayer};
+use crate::video_studio::{SaveRequest, Studio};
 use crate::media::{ImportOptions, MediaItem, MediaLibrary, MediaRef};
 use crate::showfile::ShowFile;
 use crate::events::{EventLog, EventSource, SessionEvent};
@@ -65,6 +66,8 @@ const MEDIA_JS: &str = include_str!("ui/media.js");
 const PANELS_JS: &str = include_str!("ui/panels.js");
 const REPORT_JS: &str = include_str!("ui/report.js");
 const REPORT_CSS: &str = include_str!("ui/report.css");
+const STUDIO_CSS: &str = include_str!("ui/studio.css");
+const STUDIO_JS: &str = include_str!("ui/studio.js");
 const FINISH_CSS: &str = include_str!("ui/finish.css");
 const FINISH_JS: &str = include_str!("ui/finish.js");
 const FONT_DM_SANS: &[u8] = include_bytes!("ui/vendor/fonts/dm-sans.woff2");
@@ -84,6 +87,8 @@ fn static_asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/av/js/timeline.js" => Some(("text/javascript; charset=utf-8", TIMELINE_JS.as_bytes())),
         "/av/js/report.js" => Some(("text/javascript; charset=utf-8", REPORT_JS.as_bytes())),
         "/av/css/report.css" => Some(("text/css; charset=utf-8", REPORT_CSS.as_bytes())),
+        "/av/css/studio.css" => Some(("text/css; charset=utf-8", STUDIO_CSS.as_bytes())),
+        "/av/js/studio.js" => Some(("text/javascript; charset=utf-8", STUDIO_JS.as_bytes())),
         "/av/css/finish.css" => Some(("text/css; charset=utf-8", FINISH_CSS.as_bytes())),
         "/av/js/finish.js" => Some(("text/javascript; charset=utf-8", FINISH_JS.as_bytes())),
         "/av/fonts/dm-sans.woff2" => Some(("font/woff2", FONT_DM_SANS)),
@@ -180,6 +185,8 @@ pub struct AppState {
     /// Media library on disk (T198). Lock order: `media` before `inner`, never
     /// the other way round, so file work never holds up a frame.
     pub media: Mutex<MediaLibrary>,
+    /// The movie open in the Video studio. Has no path to the output.
+    pub studio: Studio,
     /// How long lit data has been flowing, for the E-stop latch check.
     pub lit_clock: LitClock,
     pub inner: Mutex<EngineInner>,
@@ -492,6 +499,7 @@ impl AppState {
             timecode: Mutex::new(crate::timecode::TimecodeEngine::new(false, Vec::new())),
             timeline: Mutex::new(crate::timeline::Timeline::default()),
             media: Mutex::new(MediaLibrary::open(test_or_default_media_dir())),
+            studio: Studio::default(),
             lit_clock: LitClock::default(),
             inner: Mutex::new(EngineInner {
                 op_mode: OperatorMode::Show,
@@ -1410,6 +1418,39 @@ impl AppState {
     /// `POST /api/media`. Returns the item the action was about, when it still
     /// exists. No action arms, or changes the dimmer, scan rate, safety config
     /// or hardware lock (S2).
+    /// Add source files to the library: a file import, or a Video studio clip.
+    fn import_media(&self, source: EventSource, files: Vec<SourceFile>, opts: &ImportOptions) -> Result<MediaItem, String> {
+        let imported = self.media.lock().unwrap().import(files, opts);
+        self.log_media_notices();
+        let (item, clip) = imported?;
+        {
+            // A pad of a loaded show may have been waiting for this item.
+            let mut inner = self.inner.lock().unwrap();
+            let clip = Arc::new(clip);
+            if inner.cues.iter().any(|c| c.media.as_ref().is_some_and(|m| m.id == item.id)) {
+                inner.media_cache.entry(item.id.clone()).or_insert_with(|| clip.clone());
+            }
+            if let Some(b) = inner.blind.as_mut() {
+                if b.cues.iter().any(|c| c.media.as_ref().is_some_and(|m| m.id == item.id)) {
+                    b.media.entry(item.id.clone()).or_insert(clip);
+                }
+            }
+        }
+        let mut msg = format!("Media imported: {} · {} frames", item.name, item.frames);
+        for w in &item.warnings {
+            msg.push_str(&format!(" · warning: {w}"));
+        }
+        self.log_event(source, "media", msg);
+        Ok(item)
+    }
+
+    /// Save the Video studio's finished clip to the media library. Like any
+    /// import it changes no pad and nothing on air.
+    fn save_studio_clip(&self, source: EventSource, req: &SaveRequest) -> Result<MediaItem, String> {
+        let file = self.studio.clip_file(req)?;
+        self.import_media(source, vec![file], &ImportOptions::default())
+    }
+
     pub fn media_action(&self, source: EventSource, req: MediaRequest) -> Result<Option<MediaItem>, String> {
         let id = || req.id.clone().ok_or_else(|| "missing media id".to_string());
         let id = match req.action.as_str() {
@@ -1420,28 +1461,7 @@ impl AppState {
                     playback: req.playback,
                     framing: req.framing.unwrap_or_default(),
                 };
-                let imported = decode_files(req.files).and_then(|f| self.media.lock().unwrap().import(f, &opts));
-                self.log_media_notices();
-                let (item, clip) = imported?;
-                {
-                    // A pad of a loaded show may have been waiting for this item.
-                    let mut inner = self.inner.lock().unwrap();
-                    let clip = Arc::new(clip);
-                    if inner.cues.iter().any(|c| c.media.as_ref().is_some_and(|m| m.id == item.id)) {
-                        inner.media_cache.entry(item.id.clone()).or_insert_with(|| clip.clone());
-                    }
-                    if let Some(b) = inner.blind.as_mut() {
-                        if b.cues.iter().any(|c| c.media.as_ref().is_some_and(|m| m.id == item.id)) {
-                            b.media.entry(item.id.clone()).or_insert(clip);
-                        }
-                    }
-                }
-                let mut msg = format!("Media imported: {} · {} frames", item.name, item.frames);
-                for w in &item.warnings {
-                    msg.push_str(&format!(" · warning: {w}"));
-                }
-                self.log_event(source, "media", msg);
-                return Ok(Some(item));
+                return self.import_media(source, decode_files(req.files)?, &opts).map(Some);
             }
             "rename" => {
                 let id = id()?;
@@ -3567,6 +3587,12 @@ pub fn run_server(
     if state.flight.enabled() {
         spawn_flight_sampler(state.clone());
     }
+    // A closed page leaves its movie frames behind; give the memory back.
+    let studio = state.studio.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(60));
+        studio.expire();
+    });
 
     let listener = TcpListener::bind(format!("127.0.0.1:{port}"))?;
     // `--port 0` takes a free port from the OS; everything below (and
@@ -3704,11 +3730,11 @@ fn check_request(
         }
 
         let is_json = headers.content_type.as_deref().is_some_and(|ct| {
-            ct.split(';')
-                .next()
-                .unwrap_or("")
-                .trim()
-                .eq_ignore_ascii_case("application/json")
+            let ct = ct.split(';').next().unwrap_or("").trim();
+            // Movie frames are raw bytes. Like JSON, this type needs a CORS
+            // preflight, so a page on another site cannot send it.
+            ct.eq_ignore_ascii_case("application/json")
+                || (path.starts_with("/api/video/frames?") && ct.eq_ignore_ascii_case("application/octet-stream"))
         });
         if !is_json {
             return Err((
@@ -3719,6 +3745,49 @@ fn check_request(
     }
 
     Ok(())
+}
+
+/// Request body caps: 8 MiB, or 40 MiB for base64 files going into the library.
+const MAX_BODY: usize = 8 * 1024 * 1024;
+const MAX_MEDIA_BODY: usize = 40 * 1024 * 1024;
+
+/// The Video studio's requests. None of them can reach the output.
+fn handle_video(stream: &mut TcpStream, state: &AppState, method: &str, path: &str, body: &[u8]) -> std::io::Result<()> {
+    fn read<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, String> {
+        serde_json::from_slice(body).map_err(|e| format!("invalid video request: {e}"))
+    }
+    #[derive(Deserialize)]
+    struct JobOnly {
+        job: u64,
+    }
+    #[derive(Deserialize)]
+    struct Auto {
+        job: u64,
+        recipes: Vec<crate::video_trace::Recipe>,
+    }
+    let num = |key| query_param(path, key).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+    let studio = &state.studio;
+    let result = match (method, path.split('?').next().unwrap_or(path)) {
+        ("POST", "/api/video/open") => read(body).and_then(|r| studio.open(r)),
+        ("POST", "/api/video/frames") => studio.put_frames(num("job"), num("at") as usize, body),
+        ("POST", "/api/video/auto") => read::<Auto>(body).and_then(|r| studio.auto(r.job, r.recipes)),
+        ("POST", "/api/video/looks") => read(body).and_then(|r| studio.looks(r)),
+        ("POST", "/api/video/bake") => read(body).and_then(|r| studio.bake(r)),
+        ("GET", "/api/video/bake") => studio.results(num("job"), num("bake"), num("from") as usize),
+        ("POST", "/api/video/cancel") => read::<JobOnly>(body).and_then(|r| studio.cancel(r.job)),
+        ("POST", "/api/video/close") => read::<JobOnly>(body).map(|r| {
+            studio.close(r.job);
+            serde_json::json!({})
+        }),
+        ("POST", "/api/video/save") => read(body)
+            .and_then(|r| state.save_studio_clip(EventSource::Ui, &r))
+            .map(|item| serde_json::to_value(item).unwrap_or_default()),
+        _ => return send_error(stream, "404 Not Found", "unknown video request"),
+    };
+    match result {
+        Ok(v) => send_json(stream, &v),
+        Err(e) => send_error(stream, "400 Bad Request", &e),
+    }
 }
 
 /// `pub(crate)` so tests can drive the real HTTP routes over loopback.
@@ -3764,8 +3833,9 @@ pub(crate) fn handle_connection(
         }
     }
 
-    // 8 MiB: room for base64 .ild clips. The server only binds 127.0.0.1.
-    let mut body = vec![0u8; content_length.min(8 * 1024 * 1024)];
+    // The server only binds 127.0.0.1. Only a media import may be larger.
+    let limit = if path == "/api/media" { MAX_MEDIA_BODY } else { MAX_BODY };
+    let mut body = vec![0u8; content_length.min(limit)];
     if !body.is_empty() {
         reader.read_exact(&mut body)?;
     }
@@ -3894,6 +3964,7 @@ pub(crate) fn handle_connection(
             }
             send_json(&mut stream, &value)
         }
+        (_, p) if p.starts_with("/api/video/") => handle_video(&mut stream, state, method, p, &body),
         ("GET", "/api/media") => match state.media_list() {
             Ok(list) => send_json(&mut stream, &list),
             Err(e) => {
@@ -6644,6 +6715,84 @@ mod tests {
         assert!(build_state_response(&b).media.missing.is_empty());
     }
 
+    /// Frames of a bright square sliding right on black, as the page sends them.
+    fn studio_frames(n: usize) -> Vec<u8> {
+        let (w, h) = (320, 180);
+        let mut out = vec![0u8; n * w * h * 3];
+        for (i, f) in out.chunks_exact_mut(w * h * 3).enumerate() {
+            for y in 60..120 {
+                for x in 40 + 4 * i..100 + 4 * i {
+                    f[3 * (y * w + x)..][..3].copy_from_slice(&[30, 220, 60]);
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_movie_becomes_a_clip_over_http_and_never_touches_the_output() {
+        use std::io::{Read, Write};
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let state = Arc::new(AppState::new(false, 0));
+        go_live(&state);
+        let before = (state.safety.output_state(), state.safety.config(), state.inner.lock().unwrap().active_cue);
+        let served = state.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let s = served.clone();
+                std::thread::spawn(move || handle_connection(stream, &s, port, &[]));
+            }
+        });
+        let send = |method: &str, path: &str, kind: &str, origin: &str, body: &[u8]| -> (u16, serde_json::Value) {
+            let mut c = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            write!(c, "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: {origin}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\r\n", body.len()).unwrap();
+            // A refused request may close before the whole body is read.
+            let _ = c.write_all(body);
+            let mut raw = vec![];
+            let _ = c.read_to_end(&mut raw);
+            let text = String::from_utf8_lossy(&raw).into_owned();
+            let status = text.split(' ').nth(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+            let body = text.split_once("\r\n\r\n").map_or("", |p| p.1);
+            (status, serde_json::from_str(body).unwrap_or_default())
+        };
+        let own = format!("http://127.0.0.1:{port}");
+        let post = |path: &str, v: serde_json::Value| send("POST", path, "application/json", &own, v.to_string().as_bytes());
+        let (_, open) = post("/api/video/open", serde_json::json!({ "name": "clip.mp4", "fps": 10, "start_us": 0, "end_us": 1_000_000, "content": { "x": 0, "y": 0, "w": 320, "h": 180 } }));
+        let (job, total) = (open["job"].as_u64().unwrap(), open["total"].as_u64().unwrap());
+        assert_eq!(total, 10);
+        let frames = studio_frames(10);
+        let put = format!("/api/video/frames?job={job}&at=0");
+        assert_eq!(send("POST", &put, "application/octet-stream", "http://evil.example", &frames[..172_800]).0, 403);
+        assert_eq!(send("POST", &put, "text/plain", &own, &frames[..172_800]).0, 415);
+        assert_eq!(send("POST", "/api/config", "application/octet-stream", &own, b"{}").0, 415, "only frames may be raw");
+        let recipe = serde_json::json!({ "width": 320, "look": "Colour Outline", "threshold": 200, "blur": 1.0, "detail": 1.25, "stability": 0.25, "colour": "vivid", "clean": 14 });
+        assert_eq!(post("/api/video/bake", serde_json::json!({ "job": job, "recipe": recipe })).0, 400, "no frames yet");
+        assert_eq!(send("POST", &put, "application/octet-stream", &own, &frames).1["have"], 10);
+        let (_, b) = post("/api/video/bake", serde_json::json!({ "job": job, "recipe": recipe }));
+        let bake = b["bake"].as_u64().unwrap();
+        let mut got = 0;
+        while got < 10 {
+            let (status, r) = send("GET", &format!("/api/video/bake?job={job}&bake={bake}&from={got}"), "", &own, b"");
+            assert_eq!(status, 200, "{r}");
+            for f in r["frames"].as_array().unwrap() {
+                let pts = f["points"].as_array().unwrap();
+                assert!(pts.len() > 20 && pts.len() <= 500);
+                assert!(pts.iter().all(|p| p[0].as_i64().unwrap().abs() <= 5000 && p[1].as_i64().unwrap().abs() <= 2813));
+                got += 1;
+            }
+        }
+        let (status, item) = post("/api/video/save", serde_json::json!({ "job": job, "bake": bake, "name": "My clip", "playback": "ping_pong" }));
+        assert_eq!(status, 200, "{item}");
+        assert_eq!((item["name"].as_str(), item["kind"].as_str(), item["frames"].as_u64()), (Some("My clip"), Some("Video"), Some(10)));
+        assert_eq!(item["playback"], "ping_pong");
+        assert_eq!(state.media_list().unwrap().items.len(), 1);
+        post("/api/video/close", serde_json::json!({ "job": job }));
+        assert_eq!(post("/api/video/cancel", serde_json::json!({ "job": job })).0, 400);
+        let after = (state.safety.output_state(), state.safety.config(), state.inner.lock().unwrap().active_cue);
+        assert_eq!(before, after);
+    }
+
     #[test]
     fn media_actions_never_touch_output_state_or_safety() {
         let state = AppState::new(false, 0);
@@ -6828,7 +6977,7 @@ mod tests {
         let id = item["id"].as_str().unwrap();
         let (_, list) = req("GET", "/api/media", serde_json::Value::Null);
         assert_eq!(list["items"].as_array().unwrap().len(), 1);
-        assert!(list["used_bytes"].as_u64().unwrap() > 0 && list["limit_bytes"].as_u64() == Some(64 * 1024 * 1024));
+        assert!(list["used_bytes"].as_u64().unwrap() > 0 && list["limit_bytes"].as_u64() == Some(crate::media::MAX_SOURCE_BYTES));
         let (_, p) = req("GET", &format!("/api/media/preview?id={id}&frame=0&max=50"), serde_json::Value::Null);
         assert_eq!((p["source"].as_bool(), p["total"].as_u64()), (Some(true), Some(1)));
         let points = p["frames"][0].as_array().unwrap();

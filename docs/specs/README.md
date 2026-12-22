@@ -75,3 +75,11 @@ Decisions U1 to U4 are open in [DECISIONS-PENDING.md](../DECISIONS-PENDING.md).
 | Version | Date | Status | File | Summary |
 |---|---|---|---|---|
 | v1 | 2026-12-22 | proposed, nothing built | [in-app-updates-v1.md](in-app-updates-v1.md) | Signed update feed, status bar badge, then **Update and restart** for the Windows installer, Windows portable ZIP and macOS app. Waits while armed, lit or in a show; never changes an existing `PAUSE.json`; keeps the previous version to go back to. |
+
+## Video studio
+
+Decision L39.
+
+| Version | Date | Status | File | Summary |
+|---|---|---|---|---|
+| v1 | 2026-12-22 | current | [video-studio-v1.md](video-studio-v1.md) | The video converter inside Laser Live: movie in, library clip out. Supersedes the file part of video-to-laser-v1. |
