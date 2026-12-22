@@ -4,7 +4,7 @@
 //! server's `check_request()` guard stays unchanged.
 
 use serde_json::Value;
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -21,6 +21,50 @@ pub struct Api {
     port: u16,
     /// Wall clock (Unix ms) just before the last heartbeat was sent.
     last_heartbeat_ms: Arc<AtomicU64>,
+}
+
+/// Read one response. Windows can return WSAECONNRESET after `Connection: close`
+/// even when the body already arrived, so a reset after a complete response is EOF.
+fn read_http_response(stream: &mut TcpStream) -> std::io::Result<Vec<u8>> {
+    let mut raw = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        if http_response_complete(&raw) {
+            return Ok(raw);
+        }
+        match stream.read(&mut chunk) {
+            Ok(0) => return Ok(raw),
+            Ok(n) => raw.extend_from_slice(&chunk[..n]),
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted | ErrorKind::UnexpectedEof
+                ) && (http_response_complete(&raw) || !raw.is_empty()) =>
+            {
+                return Ok(raw);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+fn http_response_complete(raw: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(raw) else {
+        return false;
+    };
+    let Some((head, body)) = text.split_once("\r\n\r\n") else {
+        return false;
+    };
+    let Some(len) = head.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.eq_ignore_ascii_case("content-length")
+            .then(|| value.trim().parse::<usize>().ok())
+            .flatten()
+    }) else {
+        return false;
+    };
+    body.len() >= len
 }
 
 pub fn unix_ms() -> u64 {
@@ -58,8 +102,7 @@ impl Api {
         req.push_str("\r\n");
         req.push_str(&payload);
         s.write_all(req.as_bytes()).map_err(|e| format!("{method} {path}: {e}"))?;
-        let mut raw = Vec::new();
-        s.read_to_end(&mut raw).map_err(|e| format!("{method} {path}: {e}"))?;
+        let raw = read_http_response(&mut s).map_err(|e| format!("{method} {path}: {e}"))?;
         let text = String::from_utf8_lossy(&raw);
         let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
         let code = head

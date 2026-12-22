@@ -46,6 +46,9 @@ fn run_for(s: &AppState, ms: u64) {
         s.tick_timeline();
         std::thread::sleep(Duration::from_millis(16));
     }
+    // A loaded runner can spend the last slice inside sleep, so the loop
+    // exits before the playhead is sampled at the deadline. Tick once more.
+    s.tick_timeline();
 }
 
 #[test]
