@@ -2348,10 +2348,61 @@ mod tests {
         }
     }
 
+    /// Read one HTTP response. Windows can raise WSAECONNRESET after the server
+    /// sends `Connection: close` and drops the socket, even when the body already
+    /// arrived, so a reset after bytes is treated as EOF.
+    fn read_http_response(stream: &mut std::net::TcpStream) -> String {
+        use std::io::{ErrorKind, Read};
+        stream.set_read_timeout(Some(Duration::from_secs(5))).ok();
+        let mut raw = Vec::new();
+        let mut chunk = [0u8; 4096];
+        loop {
+            if http_response_complete(&raw) {
+                break;
+            }
+            match stream.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => raw.extend_from_slice(&chunk[..n]),
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted | ErrorKind::UnexpectedEof
+                    ) =>
+                {
+                    if raw.is_empty() {
+                        panic!("HTTP read failed before any response bytes: {e}");
+                    }
+                    break;
+                }
+                Err(e) => panic!("HTTP read failed: {e}"),
+            }
+        }
+        String::from_utf8_lossy(&raw).into_owned()
+    }
+
+    fn http_response_complete(raw: &[u8]) -> bool {
+        let Ok(text) = std::str::from_utf8(raw) else {
+            return false;
+        };
+        let Some((head, body)) = text.split_once("\r\n\r\n") else {
+            return false;
+        };
+        let Some(len) = head.lines().find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.eq_ignore_ascii_case("content-length")
+                .then(|| value.trim().parse::<usize>().ok())
+                .flatten()
+        }) else {
+            return false;
+        };
+        body.len() >= len
+    }
+
     /// POST `path` through the real HTTP handler on an ephemeral loopback
     /// port; returns the status line.
     fn post_status(state: &Arc<AppState>, path: &str) -> String {
-        use std::io::{Read, Write};
+        use std::io::Write;
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let srv = state.clone();
@@ -2366,8 +2417,7 @@ mod tests {
             "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
         )
         .unwrap();
-        let mut out = String::new();
-        s.read_to_string(&mut out).unwrap();
+        let out = read_http_response(&mut s);
         server.join().unwrap();
         out.lines().next().unwrap_or("").to_string()
     }
