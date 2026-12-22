@@ -1,0 +1,530 @@
+/* Laser Live finish layer, UI spec v5 ("Finish (v5)").
+   Loaded last. It changes how the console is drawn, never what it does:
+   near-black layered panels, chunky keys, cue pads as channel cards, glowing
+   faders with metallic caps, the master ring knob and RGB LED meters, LED
+   checkboxes, a glossy Blackout and a bottom status bar.
+
+   Colour rules from v4 still hold: mode colours (Live green, Forge blue,
+   Blind violet), Armed amber, Laser On magenta (--emit) and Blackout red
+   (--stop) keep their meanings, and Laser On and Blackout never share a
+   colour. Every button keeps a solid background-color under its highlight
+   gradient, so the contrast audit reads the real face colour.
+
+   The raw hex values below are the finish tokens: the near-black ground for
+   the dark theme, the fader cap metal and the decorative pad accents. Warm
+   Paper (light) keeps the theme's own tokens. */
+
+html[data-av-theme="dark"] {
+  --av-bg: #08090c;
+  --av-surface: #0f1115;
+  --av-surface-2: #15181d;
+  --av-surface-3: #1b1f25;
+  --av-raised: #22262d;
+  --av-control: #0b0d10;
+  --av-line: #23272e;
+  --av-line-strong: #3a4049;
+  --av-input-border: #5d6672;
+  --av-overlay: rgba(2, 3, 5, .72);
+  --av-shadow-pop: 0 30px 90px -20px rgba(0, 0, 0, .9);
+  --fx-hi: rgba(255, 255, 255, .07);
+  --fx-hi-2: rgba(255, 255, 255, .035);
+  --fx-low: rgba(0, 0, 0, .55);
+  --fx-well: #050608;
+  --fx-chip: #0a0c0f;
+}
+:root {
+  --sb-h: 28px;
+  --fx-hi: rgba(255, 255, 255, .55);
+  --fx-hi-2: rgba(255, 255, 255, .25);
+  --fx-low: rgba(60, 40, 20, .18);
+  --fx-well: var(--av-surface-3);
+  --fx-chip: var(--av-surface-2);
+  /* Fader cap metal. */
+  --cap-1: #f2f4f7;
+  --cap-2: #b4bac2;
+  --cap-3: #6d737b;
+  --cap-4: #3b4047;
+  --cap-line: #15171a;
+  /* Pad accent bars: decorative, never a state. */
+  --acc-crimson: #ff4d5e;
+  --acc-emerald: #2fd68a;
+  --acc-cyan: #35cfe6;
+  --acc-blue: #4c8dff;
+  --acc-amber: #ffb02e;
+  --acc-violet: #a77bff;
+}
+
+/* ---------- Ground and panels ---------- */
+html[data-av-theme="dark"] body { background: var(--av-bg); }
+html:not([data-pop]) .shell { height: calc(100dvh - var(--sb-h)); }
+.shell { background-color: var(--av-bg); }
+
+header.status,
+.rack,
+.deck {
+  background-color: var(--av-surface);
+  background-image: linear-gradient(180deg, var(--fx-hi-2), transparent 120px);
+}
+header.status {
+  border-bottom: 1px solid var(--av-line);
+  box-shadow: 0 1px 0 var(--fx-low), 0 10px 24px -18px color-mix(in srgb, var(--mode) 60%, transparent);
+  gap: var(--s3);
+}
+.rack { border-left: 1px solid var(--av-line); box-shadow: inset 1px 0 0 var(--fx-hi-2); }
+.deck { border-top: 1px solid var(--av-line); box-shadow: inset 0 1px 0 var(--fx-hi-2); }
+.stage { background: var(--av-bg); }
+.frame {
+  border-radius: 10px;
+  border-color: var(--av-line);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .6), 0 12px 30px -18px rgba(0, 0, 0, .9);
+}
+/* The armed and laser-on rims sit over the square preview canvas, so the
+   canvas never covers them. */
+body[data-state="armed"] .frame,
+body[data-state="laser_on"] .frame { box-shadow: 0 0 26px -6px var(--rim); }
+body[data-state="armed"] .frame { --rim: var(--av-stage-warning); --rim-w: 3px; }
+body[data-state="laser_on"] .frame { --rim: var(--emit); --rim-w: 4px; }
+body:is([data-state="armed"], [data-state="laser_on"]) .frame::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 var(--rim-w) var(--rim), inset 0 0 24px -10px var(--rim);
+}
+
+/* ---------- Header ---------- */
+.brand-mark { display: none; }
+.brand-name { font-size: 20px; font-weight: 800; letter-spacing: -0.01em; }
+.brand::after {
+  content: "";
+  width: 22px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--mode);
+  box-shadow: 0 0 10px var(--mode);
+  transition: background-color var(--fast) var(--ease), box-shadow var(--fast) var(--ease);
+}
+.modesw {
+  border: 0;
+  background: transparent;
+  gap: 2px;
+  overflow: visible;
+  height: 100%;
+}
+html .shell .msw,
+html .shell .msw:last-child {
+  height: 100%;
+  min-height: 0;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 0;
+  background-color: transparent;
+  background-image: none;
+  color: var(--av-muted);
+  font-size: 15px;
+  font-weight: 650;
+  box-shadow: none;
+}
+html .shell .msw:hover { color: var(--av-text); background-color: transparent; }
+html .shell .msw[aria-pressed="true"] {
+  background-color: transparent;
+  background-image: none;
+  color: var(--av-text);
+  box-shadow: inset 0 -3px 0 var(--mode), 0 12px 16px -14px var(--mode);
+}
+html .shell .msw-blind[aria-pressed="true"] {
+  background-color: transparent;
+  color: var(--av-text);
+  background-image: repeating-linear-gradient(135deg, var(--av-purple) 0 5px, transparent 5px 10px);
+  background-size: 100% 3px;
+  background-position: bottom;
+  background-repeat: no-repeat;
+  box-shadow: 0 12px 16px -14px var(--av-purple);
+}
+.pill { border-radius: 999px; box-shadow: inset 0 1px 0 var(--fx-hi); }
+#statePill { border-radius: 999px; padding: 0 14px; }
+.pill-armed { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 0 16px -4px var(--av-warning); }
+.pill-on { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 0 18px -3px var(--emit); }
+.telemetry { border-left: 0; }
+.telemetry .cell {
+  border-color: var(--av-line);
+  border-radius: 8px;
+  background: var(--fx-chip);
+  box-shadow: inset 0 2px 4px var(--fx-low), 0 1px 0 var(--fx-hi-2);
+}
+.hb { box-shadow: 0 0 8px var(--av-success); }
+.hb.late { box-shadow: 0 0 8px var(--av-warning); }
+.hb.tripped { box-shadow: 0 0 8px var(--av-danger); }
+
+/* ---------- Keys (buttons) ---------- */
+.shell :where(button) {
+  background-color: var(--av-surface-2);
+  background-image: linear-gradient(180deg, var(--fx-hi), transparent 55%);
+  border-color: var(--av-line-strong);
+  border-bottom-color: var(--fx-well);
+  color: var(--av-text);
+  font-weight: 650;
+  box-shadow: inset 0 1px 0 var(--fx-hi), 0 2px 0 var(--fx-low), 0 6px 12px -8px rgba(0, 0, 0, .8);
+}
+.shell :where(button):hover:not(:disabled) { background-color: var(--av-surface-3); }
+.shell :where(button):active:not(:disabled) {
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, .55);
+  transform: translateY(1px);
+}
+.shell .diag-btn { border-radius: 999px; padding: 0 14px; }
+html .shell .overlay-tools button,
+html .shell .keys-btn,
+html .shell .theme-btn { border-radius: 999px; box-shadow: inset 0 1px 0 var(--fx-hi-2); }
+
+/* ---------- Rack tabs ---------- */
+.tabs { border-bottom: 1px solid var(--av-line); background: transparent; }
+html .shell .tab,
+html .shell .tab:hover {
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  color: var(--av-muted);
+  transform: none;
+}
+html .shell .tab:hover { color: var(--av-text); }
+html .shell .tab.active {
+  background-color: transparent;
+  color: var(--av-text);
+  border-bottom-color: var(--mode);
+  box-shadow: 0 12px 16px -14px var(--mode);
+}
+html .shell .pop-btn { border-radius: 999px; }
+
+/* ---------- Cue pads: channel cards ---------- */
+.cues { gap: 10px; }
+html .shell .cue {
+  position: relative;
+  overflow: hidden;
+  padding-top: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--av-line);
+  background-color: var(--av-surface-2);
+  background-image: linear-gradient(180deg, var(--fx-hi), transparent 60%);
+  box-shadow: inset 0 1px 0 var(--fx-hi-2), 0 3px 0 var(--fx-low), 0 10px 18px -12px rgba(0, 0, 0, .9);
+  --acc: var(--acc-crimson);
+}
+.cues > .cue:nth-child(6n + 2) { --acc: var(--acc-emerald); }
+.cues > .cue:nth-child(6n + 3) { --acc: var(--acc-cyan); }
+.cues > .cue:nth-child(6n + 4) { --acc: var(--acc-blue); }
+.cues > .cue:nth-child(6n + 5) { --acc: var(--acc-amber); }
+.cues > .cue:nth-child(6n + 6) { --acc: var(--acc-violet); }
+html .shell .cue::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 10px;
+  right: 10px;
+  height: 3px;
+  border-radius: 0 0 3px 3px;
+  background: var(--acc);
+  box-shadow: 0 0 10px var(--acc);
+}
+html .shell .cue.empty {
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  border: 1px dashed var(--av-line-strong);
+}
+html .shell .cue.empty::before { content: none; }
+html .shell .cue.active {
+  background-color: color-mix(in srgb, var(--mode) 18%, var(--av-surface-2));
+  border: 2px solid var(--mode);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--mode) 35%, transparent), 0 0 22px -4px var(--mode), inset 0 1px 0 var(--fx-hi);
+}
+html .shell .cue.active::before { background: var(--mode); box-shadow: 0 0 12px var(--mode); }
+.cue-name { font-weight: 650; }
+
+/* ---------- Faders ---------- */
+.shell input[type="range"] { --fill: 0%; --fill-c: var(--mode); height: 26px; }
+.shell input#dimmer { --fill-c: var(--emit); }
+.shell input[type="range"]::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, var(--fill-c) 0 var(--fill), var(--fx-well) var(--fill) 100%);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .8), 0 0 10px -3px color-mix(in srgb, var(--fill-c) 70%, transparent);
+}
+.shell input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 24px;
+  margin-top: -9px;
+  border-radius: 3px;
+  border: 1px solid var(--cap-line);
+  background:
+    linear-gradient(90deg, transparent 5px, var(--cap-line) 5px 7px, transparent 7px) center / 100% 70% no-repeat,
+    linear-gradient(180deg, var(--cap-1), var(--cap-2) 45%, var(--cap-3) 55%, var(--cap-4));
+  box-shadow: 0 3px 6px rgba(0, 0, 0, .7), inset 0 1px 0 rgba(255, 255, 255, .6);
+}
+.shell input[type="range"]::-moz-range-track { height: 6px; border-radius: 3px; background: var(--fx-well); }
+.shell input[type="range"]::-moz-range-progress { height: 6px; border-radius: 3px; background: var(--fill-c); box-shadow: 0 0 8px var(--fill-c); }
+.shell input[type="range"]::-moz-range-thumb {
+  width: 12px;
+  height: 22px;
+  border-radius: 3px;
+  border: 1px solid var(--cap-line);
+  background: linear-gradient(180deg, var(--cap-1), var(--cap-2) 45%, var(--cap-3) 55%, var(--cap-4));
+}
+
+/* Value chips: recessed readouts. */
+.field > .row > .mono, .row > .mono[id$="Val"] {
+  background: var(--fx-chip);
+  border-color: var(--av-line);
+  box-shadow: inset 0 2px 4px var(--fx-low);
+}
+
+/* ---------- LED checkboxes ---------- */
+.shell input[type="checkbox"] {
+  border-radius: 5px;
+  border-color: var(--av-line-strong);
+  background: var(--fx-well);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, .8);
+}
+.shell input[type="checkbox"]:checked {
+  background: var(--mode);
+  border-color: var(--mode);
+  box-shadow: 0 0 10px -1px var(--mode), inset 0 1px 0 rgba(255, 255, 255, .4);
+}
+
+/* ---------- Cards ---------- */
+.safety-dock details,
+.last-session,
+.drawer .cell,
+.monitor {
+  background-color: var(--av-surface-2);
+  background-image: linear-gradient(180deg, var(--fx-hi-2), transparent 80px);
+  border-color: var(--av-line);
+  box-shadow: inset 0 1px 0 var(--fx-hi-2), 0 8px 18px -14px rgba(0, 0, 0, .9);
+}
+.drawer {
+  background-color: var(--av-surface);
+  background-image: linear-gradient(180deg, var(--fx-hi-2), transparent 160px);
+}
+.safety-dock { box-shadow: 0 -12px 18px -14px rgba(0, 0, 0, .95); }
+
+/* ---------- Master monitor card ---------- */
+.monitor {
+  flex: none;
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--av-line);
+  border-radius: var(--av-radius-card);
+}
+.knob {
+  position: relative;
+  width: 132px;
+  height: 132px;
+  border-radius: 50%;
+  cursor: ns-resize;
+  touch-action: none;
+  outline: none;
+}
+.knob:focus-visible { box-shadow: 0 0 0 2px var(--av-focus); }
+.knob svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.knob .k-tick { stroke: var(--av-line-strong); stroke-width: 1.4; stroke-linecap: round; }
+.knob .k-tick.on { stroke: var(--emit); filter: drop-shadow(0 0 2px var(--emit)); }
+.knob .k-track { fill: none; stroke: var(--fx-well); stroke-width: 7; stroke-linecap: round; }
+.knob .k-val {
+  fill: none;
+  stroke: var(--emit);
+  stroke-width: 7;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 4px var(--emit));
+  transition: stroke-dasharray var(--fast) var(--ease);
+}
+.knob .k-face { fill: url(#kFace); stroke: var(--av-line-strong); stroke-width: 1; }
+.knob .k-ptr { stroke: var(--emit); stroke-width: 3; stroke-linecap: round; filter: drop-shadow(0 0 3px var(--emit)); }
+.k-read {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.k-read b {
+  font-family: var(--av-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 30px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--av-text);
+}
+.k-read span {
+  margin-top: 4px;
+  font-family: var(--av-font-mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--av-text-2);
+}
+.mon-side { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.mon-title { margin: 0; font-size: 15px; font-weight: 700; color: var(--av-text); }
+.mon-sub { margin: -6px 0 2px; font-size: 11px; color: var(--av-muted); }
+.ledrow { display: grid; grid-template-columns: 14px minmax(0, 1fr) 3ch; align-items: center; gap: 6px; }
+.ledrow .label { letter-spacing: 0; }
+.ledrow .mono { font-size: 11px; color: var(--av-text-2); text-align: right; }
+.leds { display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); gap: 2px; height: 10px; }
+.leds i {
+  border-radius: 1px;
+  background: var(--fx-well);
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, .7);
+}
+.leds i.on { background: var(--av-success); box-shadow: 0 0 5px var(--av-success); }
+.leds i.on.hot { background: var(--av-warning); box-shadow: 0 0 5px var(--av-warning); }
+.leds i.on.peak { background: var(--stop); box-shadow: 0 0 5px var(--stop); }
+
+/* ---------- Output bar ---------- */
+.dock {
+  background-color: var(--av-surface);
+  background-image: linear-gradient(180deg, var(--fx-hi-2), transparent 60px);
+  box-shadow: 0 -10px 20px -14px rgba(0, 0, 0, .95);
+}
+html .shell .btn-arm,
+html .shell .btn-on,
+html .shell .btn-disarm {
+  border-radius: 10px;
+  background-color: var(--av-surface-2);
+  background-image: linear-gradient(180deg, var(--fx-hi), transparent 55%);
+  border: 1px solid var(--av-line-strong);
+  border-bottom-color: var(--fx-well);
+  box-shadow: inset 0 1px 0 var(--fx-hi), 0 3px 0 var(--fx-low), 0 8px 14px -10px rgba(0, 0, 0, .9);
+  font-weight: 700;
+  transition: background-color var(--fast) var(--ease), box-shadow var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+html .shell .btn-disarm { border-style: dashed; border-bottom-color: var(--av-line-strong); }
+html body:not([data-state="disarmed"]) .shell .btn-disarm:not(:disabled) { border-color: var(--av-text); }
+html body[data-state="armed"] .shell .btn-arm,
+html body[data-state="laser_on"] .shell .btn-arm {
+  background-color: var(--av-warning);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, .3), transparent 55%);
+  border-color: var(--av-warning);
+  color: var(--av-primary-ink);
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, .25), 0 0 20px -4px var(--av-warning);
+}
+html body[data-state="armed"] .shell .btn-on:not(:disabled) {
+  background-color: var(--av-surface-2);
+  border-color: var(--emit);
+  color: var(--emit);
+  box-shadow: inset 0 1px 0 var(--fx-hi), 0 0 14px -6px var(--emit);
+}
+html body[data-state="laser_on"] .shell .btn-on:disabled {
+  background-color: var(--emit);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, .3), transparent 55%);
+  border-color: var(--emit);
+  color: var(--emit-ink);
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, .25), 0 0 26px -4px var(--emit);
+}
+html .shell .btn-blackout {
+  border-radius: 12px;
+  background-color: var(--stop);
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, .22), rgba(255, 255, 255, 0) 48%),
+    linear-gradient(0deg, rgba(0, 0, 0, .18), transparent 40%);
+  border: 1px solid color-mix(in srgb, var(--stop) 60%, black);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 3px 0 color-mix(in srgb, var(--stop) 45%, black), 0 0 28px -6px var(--stop);
+  text-shadow: 0 1px 1px rgba(0, 0, 0, .35);
+}
+html .shell .btn-blackout:hover { background-color: color-mix(in srgb, var(--stop) 88%, white); }
+html .shell .btn-blackout:active {
+  transform: translateY(2px);
+  box-shadow: inset 0 3px 8px rgba(0, 0, 0, .4), 0 0 20px -6px var(--stop);
+}
+.blind-bar {
+  background-color: color-mix(in srgb, var(--av-purple) 14%, var(--av-surface));
+  box-shadow: 0 0 18px -8px var(--av-purple);
+}
+html .shell .blind-bar button.apply {
+  background-color: var(--av-purple);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, .25), transparent 55%);
+  border-color: var(--av-purple);
+  color: var(--av-primary-ink);
+  box-shadow: 0 0 16px -5px var(--av-purple);
+}
+
+/* ---------- Banners ---------- */
+.bg-warn {
+  background-color: color-mix(in srgb, var(--av-warning) 12%, var(--av-surface));
+  border: 1px solid var(--av-warning-line);
+  padding-left: 30px;
+}
+.bg-warn::before {
+  content: "";
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: var(--av-warning);
+  box-shadow: 0 0 8px var(--av-warning);
+}
+
+/* ---------- Dialogs ---------- */
+#askDlg, #estopDlg {
+  background-color: var(--av-surface);
+  background-image: linear-gradient(180deg, var(--fx-hi-2), transparent 120px);
+  box-shadow: var(--av-shadow-pop);
+}
+
+/* ---------- Status bar ---------- */
+.statusbar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  height: var(--sb-h);
+  display: flex;
+  align-items: center;
+  gap: var(--s5);
+  padding: 0 var(--s4);
+  background: var(--av-surface);
+  border-top: 1px solid var(--av-line);
+  box-shadow: inset 0 1px 0 var(--fx-hi-2);
+  font-size: 13px;
+  color: var(--av-text-2);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.statusbar b { color: var(--av-text); font-weight: 650; }
+.statusbar .sb-item { display: inline-flex; align-items: center; gap: 6px; }
+.sb-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--av-success);
+  box-shadow: 0 0 8px var(--av-success);
+}
+.statusbar[data-health="late"] .sb-dot { background: var(--av-warning); box-shadow: 0 0 8px var(--av-warning); }
+.statusbar[data-health="fault"] .sb-dot { background: var(--av-danger); box-shadow: 0 0 8px var(--av-danger); }
+.statusbar[data-health="fault"] #sbEngine { color: var(--av-danger); }
+.statusbar[data-health="late"] #sbEngine { color: var(--av-warning); }
+.sb-end { margin-left: auto; }
+html[data-pop] .statusbar { display: none; }
+
+@media (max-width: 1100px) {
+  .sb-hide-md { display: none !important; }
+}
+@media (max-width: 899px), (orientation: portrait) and (max-width: 1100px) {
+  .statusbar { display: none; }
+  html:not([data-pop]) .shell { height: 100dvh; }
+  .monitor { grid-template-columns: 104px minmax(0, 1fr); }
+  .knob { width: 104px; height: 104px; }
+  .k-read b { font-size: 24px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .knob .k-val { transition: none; }
+}

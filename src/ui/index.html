@@ -13,6 +13,7 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
 <link rel="stylesheet" href="/av/css/timeline.css" />
 <link rel="stylesheet" href="/av/css/media.css" />
 <link rel="stylesheet" href="/av/css/report.css" />
+<link rel="stylesheet" href="/av/css/finish.css" />
 </head>
 <body data-state="disarmed" data-op="live" data-blind="off">
   <!-- T231: browsers slow timers in a background tab, so the UI heartbeat can
@@ -427,6 +428,33 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
 
     <div class="safety-dock">
       <h2 class="pane-title">Output filter</h2>
+      <!-- UI spec v5: master monitor. The knob drives #dimmer (same edit, same
+           queue); the LED meters read the Peak RGB readout. Display only. -->
+      <div class="monitor" id="monitorCard">
+        <div class="knob" id="dimKnob" role="slider" tabindex="0" aria-label="Master dimmer" aria-controls="dimmer" aria-valuemin="0" aria-valuemax="100" aria-valuenow="10" aria-valuetext="10%" title="Master dimmer. Drag up or down, scroll, or use the arrow keys.">
+          <svg viewBox="0 0 132 132" aria-hidden="true">
+            <defs>
+              <radialGradient id="kFace" cx="50%" cy="30%" r="75%">
+                <stop offset="0" stop-color="currentColor" stop-opacity="0.16" />
+                <stop offset="1" stop-color="currentColor" stop-opacity="0" />
+              </radialGradient>
+            </defs>
+            <g id="kTicks"></g>
+            <circle class="k-track" cx="66" cy="66" r="50" pathLength="100" stroke-dasharray="75 100" transform="rotate(135 66 66)" />
+            <circle class="k-val" id="kVal" cx="66" cy="66" r="50" pathLength="100" stroke-dasharray="0 100" transform="rotate(135 66 66)" />
+            <circle class="k-face" cx="66" cy="66" r="38" />
+            <line class="k-ptr" id="kPtr" x1="66" y1="34" x2="66" y2="42" transform="rotate(-135 66 66)" />
+          </svg>
+          <div class="k-read" aria-hidden="true"><b id="knobVal">10</b><span>% DIM</span></div>
+        </div>
+        <div class="mon-side">
+          <p class="mon-title">Master</p>
+          <p class="mon-sub">Peak colour to the cube, 1 s</p>
+          <div class="ledrow"><span class="label ch-r">R</span><div class="leds" id="ledR" aria-hidden="true"></div><span class="mono" id="ledRv">0</span></div>
+          <div class="ledrow"><span class="label ch-g">G</span><div class="leds" id="ledG" aria-hidden="true"></div><span class="mono" id="ledGv">0</span></div>
+          <div class="ledrow"><span class="label ch-b">B</span><div class="leds" id="ledB" aria-hidden="true"></div><span class="mono" id="ledBv">0</span></div>
+        </div>
+      </div>
       <div class="field">
         <div class="row"><label for="dimmer">Master dimmer</label><span class="mono" id="dimVal">10%</span></div>
         <div class="floor-badge" id="floorBadge" role="status" aria-live="polite" hidden></div>
@@ -549,6 +577,17 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
     </div>
   </aside>
 </div>
+
+<!-- UI spec v5: status bar. Reads the header readouts; no engine call of its own. -->
+<footer class="statusbar" id="statusBar" data-health="ok" aria-label="Status bar">
+  <span class="sb-item"><span class="sb-dot" aria-hidden="true"></span><b id="sbEngine">Engine running</b></span>
+  <span class="sb-item">Output <b id="sbState">Disarmed</b></span>
+  <span class="sb-item">Source <b id="sbSrc">Simulator</b></span>
+  <span class="sb-item sb-hide-md">Link <b id="sbLink">Sim</b></span>
+  <span class="sb-item sb-hide-md">Lock <b id="sbLock">Sim</b></span>
+  <span class="sb-item sb-hide-md">Frame rate <b id="sbFps">0</b> fps</span>
+  <span class="sb-item sb-end">Blackout <b>Space</b> or <b>Esc</b></span>
+</footer>
 
 <!-- In-page questions. A browser confirm() freezes the page, which stops the
      UI heartbeat: the watchdog reads late, and an armed cube blacks out. -->
@@ -2202,5 +2241,6 @@ setInterval(() => { if (!document.hidden) loadLastSession(); }, 30000);
 <script src="/av/js/timeline.js"></script>
 <script src="/av/js/media.js"></script>
 <script src="/av/js/panels.js"></script>
+<script src="/av/js/finish.js"></script>
 </body>
 </html>

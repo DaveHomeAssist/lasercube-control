@@ -2,13 +2,13 @@
 title: Laser Live UI spec
 version: 4
 date: 2026-12-21
-status: current
+status: superseded by v5
 source: written in the repo from v3 (Claude Doc https://claude.ai/artifact/RGVF5apPyBdizvfNhTu5KL, doc id c484e3bc-ad30-4274-8ec9-f863f74e72b7, still reads v3)
 ---
 
-> **Current version.** The previous version is
-> [Laser Live UI spec v3](laser-live-ui-spec-v3.md) (superseded). A change to
-> this spec is a new file (`laser-live-ui-spec-v5.md`) plus a change-log row,
+> **Superseded by [Laser Live UI spec v5](laser-live-ui-spec-v5.md).** The previous version is
+> [Laser Live UI spec v3](laser-live-ui-spec-v3.md). A change to
+> this spec is a new file plus a change-log row,
 > never an edit to this one.
 
 # Laser Live UI spec v4

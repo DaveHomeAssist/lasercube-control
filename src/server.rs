@@ -65,6 +65,8 @@ const MEDIA_JS: &str = include_str!("ui/media.js");
 const PANELS_JS: &str = include_str!("ui/panels.js");
 const REPORT_JS: &str = include_str!("ui/report.js");
 const REPORT_CSS: &str = include_str!("ui/report.css");
+const FINISH_CSS: &str = include_str!("ui/finish.css");
+const FINISH_JS: &str = include_str!("ui/finish.js");
 const FONT_DM_SANS: &[u8] = include_bytes!("ui/vendor/fonts/dm-sans.woff2");
 const FONT_PLEX_REG: &[u8] = include_bytes!("ui/vendor/fonts/IBMPlexMono-Regular.woff2");
 const FONT_PLEX_MED: &[u8] = include_bytes!("ui/vendor/fonts/IBMPlexMono-Medium.woff2");
@@ -82,6 +84,8 @@ fn static_asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/av/js/timeline.js" => Some(("text/javascript; charset=utf-8", TIMELINE_JS.as_bytes())),
         "/av/js/report.js" => Some(("text/javascript; charset=utf-8", REPORT_JS.as_bytes())),
         "/av/css/report.css" => Some(("text/css; charset=utf-8", REPORT_CSS.as_bytes())),
+        "/av/css/finish.css" => Some(("text/css; charset=utf-8", FINISH_CSS.as_bytes())),
+        "/av/js/finish.js" => Some(("text/javascript; charset=utf-8", FINISH_JS.as_bytes())),
         "/av/fonts/dm-sans.woff2" => Some(("font/woff2", FONT_DM_SANS)),
         "/av/fonts/IBMPlexMono-Regular.woff2" => Some(("font/woff2", FONT_PLEX_REG)),
         "/av/fonts/IBMPlexMono-Medium.woff2" => Some(("font/woff2", FONT_PLEX_MED)),

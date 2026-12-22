@@ -22,6 +22,22 @@ numbers (D1 to D6, P1, P2) to [docs/DECISIONS.md](docs/DECISIONS.md).
 
 On `main` after `v0.9.0-test.2`.
 
+### Changed
+- **Console finish pass, UI spec v5 (L38).** Laser Live is redrawn to the
+  finish of a pro audio mixer, from Dave's screenshots of December 22:
+  near-black layered panels, text mode tabs with a glowing underline, chunky
+  keys, cue pads as channel cards with colored accent bars, glowing faders
+  with metallic caps, LED checkboxes, a glossy Blackout key, Armed and Laser
+  on rims drawn over the preview, and a status bar along the bottom. The
+  Output filter dock opens with a master ring knob for the dimmer (drag,
+  wheel or arrow keys; it moves the same `#dimmer` slider through the same
+  in-order edit queue) and R, G and B LED meters fed by the Peak RGB readout.
+  New files `src/ui/finish.css` and `src/ui/finish.js`, served at
+  `/av/css/finish.css` and `/av/js/finish.js`. Layout, behavior and every
+  safety rule are unchanged: starts Disarmed, two-step Arm then Laser on,
+  Blackout on Space and Esc, Blind never arms, Laser on magenta apart from
+  Blackout red. Simulator only.
+
 ### Fixed
 - **Watchdog no longer reads Fault while a Blind question is open (L36).**
   Discard, Apply and the lit mode switch asked with the browser's own
