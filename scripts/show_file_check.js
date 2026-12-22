@@ -23,7 +23,8 @@ const check = (name, ok, detail = '') => {
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 (async () => {
-  const srv = spawn(BIN, ['serve', '--port', String(PORT), '--osc-port', String(OSC_PORT)], { stdio: 'ignore' });
+  const srv = spawn(BIN, ['serve', '--port', String(PORT), '--osc-port', String(OSC_PORT),
+    '--media-dir', fs.mkdtempSync(path.join(os.tmpdir(), 'lc-media-'))], { stdio: 'ignore' });
   let browser;
   try {
     for (let i = 0; i < 50; i++) {

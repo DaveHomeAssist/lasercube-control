@@ -6,14 +6,16 @@
 //! Loading a show is a configuration change only: the engine blacks out first
 //! and stays DISARMED, so the operator re-arms (ARM, then LASER ON) on purpose.
 //! The safety config goes through the same `sanitized()` clamps as any UI edit.
-//! A clip loaded into the Clip Player cue is not part of the file.
+//! A cue that plays media saves the item's id and name (T199), not its bytes: on
+//! a machine without that item the show still loads and the cue plays blank.
 //!
 //! T131: each cue may carry an `effects` layer stack. It is optional (absent
 //! = none, and left out when empty), so files from before T131 load as they
 //! were; every layer is clamped like a UI edit and more than
 //! `effects::MAX_EFFECT_LAYERS` on one cue refuses the file.
 
-use crate::cues::CuePad;
+use crate::cues::{CuePad, MAX_CUES};
+use crate::patterns::PatternKind;
 use crate::midi::{MidiMapping, MAX_MIDI_MAPPINGS};
 use crate::safety::SafetyConfig;
 use crate::timecode::{TimecodeCueEntry, MAX_TIMECODE_CUES};
@@ -23,7 +25,6 @@ pub const FORMAT: &str = "lasercube-show";
 pub const VERSION: u32 = 1;
 /// Larger request bodies are refused before parsing.
 pub const MAX_BYTES: usize = 256 * 1024;
-const MAX_CUES: usize = 64;
 const MAX_LABEL: usize = 40;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -81,6 +82,12 @@ impl ShowFile {
             }
             c.effects = crate::effects::sanitize_stack(std::mem::take(&mut c.effects))
                 .map_err(|e| format!("cue {}: {e}", c.id))?;
+            if let Some(m) = c.media.take() {
+                c.media = Some(m.validated().map_err(|e| format!("cue {}: {e}", c.id))?);
+                if !c.pattern.is_media() {
+                    c.pattern = PatternKind::Media;
+                }
+            }
         }
         if !self.cues.iter().any(|c| c.id == self.active_cue) {
             self.active_cue = self.cues[0].id;
@@ -169,6 +176,22 @@ mod tests {
         assert!(empty.validated().is_err());
         assert!(ShowFile::parse(b"{\"format\":\"lasercube-show\",\"version\":1,\"extra\":1}").is_err());
         assert!(ShowFile::parse(&vec![b' '; MAX_BYTES + 1]).is_err());
+    }
+
+    #[test]
+    fn media_refs_round_trip_and_older_files_have_none() {
+        let mut s = base();
+        let text = serde_json::to_string(&s).unwrap();
+        assert!(!text.contains("media"), "pads without media write what they always did");
+        assert!(ShowFile::parse(text.as_bytes()).unwrap().cues.iter().all(|c| c.media.is_none()));
+        let media = crate::media::MediaRef { id: "0123456789ab".into(), name: "Logo".into() };
+        s.cues[3].media = Some(media.clone());
+        let back = ShowFile::parse(&serde_json::to_vec(&s).unwrap()).unwrap();
+        assert_eq!(back.cues[3].media, Some(media));
+        assert_eq!(back.cues[3].pattern, PatternKind::Media, "a pad with media plays it");
+        s.cues[3].media.as_mut().unwrap().id = "../../etc".into();
+        let e = ShowFile::parse(&serde_json::to_vec(&s).unwrap()).unwrap_err();
+        assert!(e.contains("cue 4") && e.contains("hex"), "{e}");
     }
 
     #[test]

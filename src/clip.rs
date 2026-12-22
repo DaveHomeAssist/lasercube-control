@@ -32,6 +32,7 @@ use crate::ilda::{big_frame_warning, parse_ilda, ParseLimits};
 use crate::svg_path::{compute_bounds, no_shapes_message, normalize_polylines, parse_svg, union_bounds, Polyline, SvgImport};
 use laser_dac::LaserPoint;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 /// Points per rendered SVG frame (~50 fps at 25 kpps).
 pub const SVG_FRAME_POINTS: usize = 500;
@@ -46,6 +47,24 @@ pub struct ClipFile {
     pub data: String,
 }
 
+/// One source file, decoded from the upload or read from the media library.
+#[derive(Clone, Debug)]
+pub struct SourceFile {
+    pub name: String,
+    pub bytes: Vec<u8>,
+}
+
+/// Decode uploaded files (base64) into source files.
+pub fn decode_files(files: Vec<ClipFile>) -> Result<Vec<SourceFile>, String> {
+    files
+        .into_iter()
+        .map(|f| match decode_base64(&f.data) {
+            Ok(bytes) => Ok(SourceFile { name: f.name, bytes }),
+            Err(e) => Err(format!("{}: {e}", f.name)),
+        })
+        .collect()
+}
+
 /// What a clip does after its last frame (T200).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -55,7 +74,8 @@ pub enum Playback {
     Loop,
     /// Play once, then blank.
     Once,
-    /// Play once, then stay on the last frame.
+    /// Play once, then stay on the last frame (`once_hold` in `.llvclip` files).
+    #[serde(alias = "once_hold")]
     Hold,
     /// Forward, then back, ends not repeated.
     PingPong,
@@ -80,10 +100,11 @@ pub struct ClipOptions {
     pub framing: Framing,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Clip {
     pub name: String,
-    pub frames: Vec<Vec<LaserPoint>>,
+    /// Shared, so a rate or playback change does not copy every frame.
+    pub frames: Arc<Vec<Vec<LaserPoint>>>,
     pub fps: f32,
     pub files: usize,
     /// Load warnings for the operator; the clip still plays (T182).
@@ -118,14 +139,13 @@ impl Clip {
         }
     }
 
-    /// The same clip at another rate (playback and frames unchanged).
-    pub fn with_fps(&self, fps: f32) -> Clip {
-        Clip { fps: sanitize_fps(fps), ..self.clone() }
-    }
-
-    /// The same clip with another playback mode.
-    pub fn with_playback(&self, playback: Playback) -> Clip {
-        Clip { playback, ..self.clone() }
+    /// The same frames at another rate or with another playback mode.
+    pub fn with_settings(&self, fps: Option<f32>, playback: Option<Playback>) -> Clip {
+        Clip {
+            fps: fps.map_or(self.fps, sanitize_fps),
+            playback: playback.unwrap_or(self.playback),
+            ..self.clone()
+        }
     }
 
     /// Frame to show `elapsed_secs` after Play, or `None` once a
@@ -185,11 +205,41 @@ pub fn load_clip(files: Vec<ClipFile>, fps: Option<f32>) -> Result<Clip, String>
 }
 
 /// Build a clip with explicit playback and framing options.
-pub fn load_clip_with(mut files: Vec<ClipFile>, opts: ClipOptions) -> Result<Clip, String> {
+pub fn load_clip_with(files: Vec<ClipFile>, opts: ClipOptions) -> Result<Clip, String> {
+    load_files(decode_files(files)?, opts)
+}
+
+/// Put files in play order: by the last number in the name.
+pub fn sort_sequence(files: &mut [SourceFile]) {
+    files.sort_by_cached_key(|f| sequence_key(&f.name));
+}
+
+/// Short name for a set of files in play order: the file name, `logo_###.svg`
+/// for a numbered sequence, else the first name and how many follow.
+pub fn sequence_name(files: &[SourceFile]) -> String {
+    let first = &files[0].name;
+    if files.len() == 1 {
+        return first.clone();
+    }
+    let key = sequence_key(first).0;
+    let last_digit = first.rsplit_once('.').map_or(first.as_str(), |(stem, _)| stem).rfind(|c: char| c.is_ascii_digit());
+    match last_digit {
+        Some(end) if files.iter().all(|f| sequence_key(&f.name).0 == key) => {
+            let start = first[..end].rfind(|c: char| !c.is_ascii_digit()).map_or(0, |i| {
+                i + first[i..].chars().next().map_or(1, char::len_utf8)
+            });
+            format!("{}{}{}", &first[..start], "#".repeat(end + 1 - start), &first[end + 1..])
+        }
+        _ => format!("{first} + {} more", files.len() - 1),
+    }
+}
+
+/// Build a clip from decoded source files.
+pub fn load_files(mut files: Vec<SourceFile>, opts: ClipOptions) -> Result<Clip, String> {
     if files.is_empty() {
         return Err("No files selected".into());
     }
-    files.sort_by_key(|f| sequence_key(&f.name));
+    sort_sequence(&mut files);
 
     let mut frames = Vec::new();
     let mut warnings = Vec::new();
@@ -204,24 +254,23 @@ pub fn load_clip_with(mut files: Vec<ClipFile>, opts: ClipOptions) -> Result<Cli
         }
         // Video clips keep the converter frame rate (the request fps is
         // ignored) and their baked framing, but honour the playback mode.
-        let mut clip = crate::video_clip::load_video_clip(&files[0])?;
+        let mut clip = crate::video_clip::clip_from_bytes(&files[0].name, &files[0].bytes)?;
         clip.playback = opts.playback;
         return Ok(clip);
     }
     for f in &files {
         let lower = f.name.to_ascii_lowercase();
-        let bytes = decode_base64(&f.data).map_err(|e| format!("{}: {e}", f.name))?;
         if lower.ends_with(".ild") {
             // ParseLimits refuse oversize files before any point is decoded.
-            let parsed = parse_ilda(&bytes, &ParseLimits::default()).map_err(|e| format!("{}: {e}", f.name))?;
+            let parsed = parse_ilda(&f.bytes, &ParseLimits::default()).map_err(|e| format!("{}: {e}", f.name))?;
             if title.is_none() {
                 title = parsed.frames.iter().map(|fr| fr.name.clone()).find(|n| !n.is_empty());
             }
             warnings.extend(parsed.warnings.into_iter().map(|w| format!("{}: {w}", f.name)));
             frames.extend(parsed.frames.into_iter().map(|fr| fr.points));
         } else if lower.ends_with(".svg") {
-            let text = String::from_utf8(bytes).map_err(|_| format!("{}: not UTF-8 text", f.name))?;
-            let imp = parse_svg(&text).map_err(|e| format!("{}: {e}", f.name))?;
+            let text = std::str::from_utf8(&f.bytes).map_err(|_| format!("{}: not UTF-8 text", f.name))?;
+            let imp = parse_svg(text).map_err(|e| format!("{}: {e}", f.name))?;
             if imp.polylines.is_empty() && files.len() == 1 {
                 return Err(format!("{}: {}", f.name, no_shapes_message(&imp.warnings)));
             }
@@ -261,7 +310,7 @@ pub fn load_clip_with(mut files: Vec<ClipFile>, opts: ClipOptions) -> Result<Cli
     }
     Ok(Clip {
         name,
-        frames,
+        frames: Arc::new(frames),
         fps: sanitize_fps(opts.fps.unwrap_or(DEFAULT_CLIP_FPS)),
         files: files.len(),
         warnings,
@@ -704,7 +753,7 @@ mod tests {
 
     fn numbered(n: usize, playback: Playback) -> Clip {
         let clip = load_clip(vec![ClipFile { name: "p.ild".into(), data: b64(&ilda(&vec![2; n])) }], Some(10.0)).unwrap();
-        clip.with_playback(playback)
+        clip.with_settings(None, Some(playback))
     }
 
     /// T200 / G5: every playback mode, at 10 fps (one frame per 0.1 s).
@@ -729,7 +778,7 @@ mod tests {
         assert_eq!(numbered(1, Playback::Once).frame_slot(0.05), Some(0));
         assert_eq!(numbered(1, Playback::Once).frame_slot(0.15), None);
         // Rate change keeps the mode; NaN time is time zero.
-        assert_eq!(o.with_fps(20.0).playback, Playback::Once);
+        assert_eq!(o.with_settings(Some(20.0), None).playback, Playback::Once);
         assert_eq!(o.frame_slot(f32::NAN), Some(0));
         // Default and JSON names.
         assert_eq!(load_clip(vec![svg_file("a.svg", 1)], None).unwrap().playback, Playback::Loop);

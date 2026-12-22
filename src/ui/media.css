@@ -1,0 +1,64 @@
+/* Media picker (T201) in the Clips tab, and media on the cue pads. Theme tokens
+   only, so light and dark both work. The page never scrolls: the list scrolls
+   in its own box, and the pane when it is too short for the rest. */
+#panelClips { min-height: 100%; }
+.media-top { display: flex; gap: var(--s2); }
+.media-top input[type="search"] {
+  flex: 1; min-width: 0; min-height: var(--control-md); padding: 4px 10px; font-size: 15px;
+  border: 1px solid var(--av-input-border); border-radius: var(--av-radius-control);
+  background: var(--av-control); color: var(--av-text);
+}
+.media-top button { flex: none; }
+.media-filter { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+.media-chips { display: flex; gap: 4px; }
+.shell .section button.media-chip { height: 32px; min-height: 32px; padding: 0 8px; font-size: 13px; border-radius: 999px; }
+.shell .section button.media-chip[aria-pressed="true"] { border-color: var(--mode); background: color-mix(in srgb, var(--mode) 20%, transparent); }
+.media-count { margin-left: auto; font-size: 11px; color: var(--av-muted); }
+#mediaNote { margin: 0; overflow-wrap: anywhere; }
+#mediaNote:empty { display: none; }
+#mediaNote[data-bad="1"] { color: var(--av-danger); }
+
+.media-list {
+  flex: 1 1 118px; min-height: 118px; max-height: 420px; overflow: auto; overscroll-behavior: contain;
+  border: 1px solid var(--av-line); border-radius: var(--av-radius-control);
+  scrollbar-color: var(--av-line-strong) transparent;
+}
+.media-row { display: flex; align-items: center; gap: var(--s2); height: 56px; padding: 0 var(--s2) 0 4px; cursor: pointer; border-bottom: 1px solid var(--av-line); }
+.media-row:hover { background: var(--av-surface-2); }
+.media-row[aria-selected="true"] { background: color-mix(in srgb, var(--mode) 18%, transparent); box-shadow: inset 3px 0 0 var(--mode); }
+.media-thumb { flex: none; width: 48px; height: 48px; border-radius: 4px; background: var(--av-stage-bg, black); }
+.media-text { flex: 1; min-width: 0; }
+.media-name { font-size: 15px; color: var(--av-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.media-meta { font-size: 11px; color: var(--av-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.media-side { flex: none; display: flex; flex-direction: column; align-items: flex-end; font-size: 11px; color: var(--av-text-2); }
+.media-warn, .media-next { color: var(--av-warning); font-weight: 650; }
+.media-empty { margin: 0; padding: var(--s4) 0; font-size: 13px; color: var(--av-muted); }
+
+.media-selected { display: flex; flex-direction: column; gap: var(--s2); }
+.media-head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: var(--s3); }
+.media-what { display: flex; flex-direction: column; justify-content: space-between; gap: var(--s1); min-width: 0; }
+/* As tall as the text beside it: a canvas would otherwise add its own size. */
+#mediaPreview { display: block; width: 100%; height: 0; min-height: 100%; border-radius: var(--av-radius-control); background: var(--av-stage-bg, black); }
+.media-what .media-meta { margin: 0; }
+.media-info, .media-next { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.media-info { color: var(--av-text-2); }
+.media-set { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--s1) var(--s3); font-size: 13px; color: var(--av-text-2); }
+.shell .media-selected .btn-row button { padding: 0 10px; }
+.shell .section .media-selected button.go { border-color: var(--mode); background: color-mix(in srgb, var(--mode) 22%, transparent); font-weight: 650; }
+.media-inline, .media-bar { display: flex; align-items: center; gap: var(--s2); font-size: 13px; color: var(--av-text); }
+.media-inline > :first-child, .media-bar > :first-child { flex: 1; min-width: 0; }
+.shell .section button.danger { border-color: var(--av-danger); color: var(--av-danger); }
+.media-warnings { font-size: 13px; color: var(--av-text-2); }
+.media-warnings summary { cursor: pointer; color: var(--av-warning); }
+.media-warnings ul { margin: 4px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
+
+/* Choosing a pad for an item, or an item for a pad. */
+.media-bar { padding: 4px 4px 4px 10px; border: 1px solid var(--av-info); border-radius: var(--av-radius-control); }
+.cues.assigning .cue { outline: 2px solid var(--av-info); outline-offset: -1px; }
+
+/* The first line of a pad: number, then its media. */
+.cue-num { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.2; }
+.shell .cue.note { padding-block: 4px; gap: 1px; }
+.shell .cue.note .cue-name { font-size: 13px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The note gets two lines, so the name after "Next fire:" can be read. */
+.shell .cue.note .cue-num { flex: none; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; color: var(--av-warning); font-weight: 650; }

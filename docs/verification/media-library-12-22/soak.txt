@@ -1,0 +1,15 @@
+t=4s cycles=1 beats=15 rss=14.5MB fds=15 watchdog=0 httpErr=0
+t=30s cycles=10 beats=120 rss=14.6MB fds=15 watchdog=0 httpErr=0
+t=61s cycles=20 beats=239 rss=14.7MB fds=15 watchdog=0 httpErr=0
+t=91s cycles=30 beats=359 rss=14.7MB fds=15 watchdog=0 httpErr=0
+
+Soak 100s: 33 show cycles, 397 heartbeats
+PASS  Server stayed up  (running)
+PASS  No HTTP errors  (0 errors)
+PASS  Watchdog self-check: stopping heartbeats while LASER ON disarms  (disarmed with a watchdog event)
+PASS  No heartbeat watchdog trips while beating  (0 trips)
+PASS  RSS growth after warm-up <= 20 MB  (0.49 MB (14.7 -> 15.1 MB))
+PASS  Open fds growth after warm-up <= 8  (0 (15 -> 15))
+
+SOAK PASSED
+server exited (0)

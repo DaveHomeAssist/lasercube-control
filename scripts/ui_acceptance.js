@@ -136,7 +136,7 @@ async function goLive(page) {
       const blocker = dgram.createSocket('udp4');
       const P2 = PORT + 1, OSC2 = OSC_PORT + 1;
       await new Promise((res, rej) => blocker.bind(OSC2, '127.0.0.1', res).on('error', rej));
-      const srv2 = spawn(BIN, ['serve', '--port', String(P2), '--osc-port', String(OSC2)], { stdio: 'ignore', env: { ...process.env, RUST_LOG: 'warn' } });
+      const srv2 = spawn(BIN, ['serve', '--port', String(P2), '--osc-port', String(OSC2), '--media-dir', path.join(mediaDir, 'second')], { stdio: 'ignore', env: { ...process.env, RUST_LOG: 'warn' } });
       try {
         await sleep(700);
         const p2 = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -206,23 +206,23 @@ async function goLive(page) {
     // ---- Gap 6: .ild / .svg clip player in Show mode ----
     {
       await page.click('#tabClips');
-      check('Playback select disabled when no clip is loaded', await page.isDisabled('#clipPlayback'));
+      check('Empty library says so and offers no item controls',
+        await page.isHidden('#mediaSelected') && /No media yet/.test(await page.textContent('#mediaEmpty')));
       const svg = n => Buffer.from(`<svg><path d="M ${n} 0 L ${n + 40} 80 L 0 80 Z" stroke="#00${n.toString(16).padStart(2, '0')}ff"/></svg>`);
       await page.setInputFiles('#clipFiles', [
         { name: 'seq_10.svg', mimeType: 'image/svg+xml', buffer: svg(10) },
         { name: 'seq_2.svg', mimeType: 'image/svg+xml', buffer: svg(2) },
         { name: 'seq_1.svg', mimeType: 'image/svg+xml', buffer: svg(1) },
       ]);
-      let s = await waitFor(page, s => s.clip && s.clip.frames === 3);
-      check('Numbered .svg sequence loads as 3 frames', !!s.clip && s.clip.frames === 3,
-        s.clip ? `${s.clip.name}, ${s.clip.max_points} pts max` : String(s.last_event));
-      // T51: the button follows the UI's next state poll, so wait for that render.
-      await page.click('#tabClips');
-      await page.waitForFunction(() => !document.getElementById('btnClipPlay').disabled, null, { timeout: 3000 }).catch(() => {});
-      check('Play Clip enabled once loaded', !(await page.isDisabled('#btnClipPlay')));
+      await page.waitForSelector('#mediaSelected:not([hidden])', { timeout: 5000 }).catch(() => {});
+      const lib = await api(page, 'GET', '/api/media');
+      let s = await state(page);
+      check('Numbered .svg sequence imports as one 3-frame item', lib.items.length === 1 && lib.items[0].frames === 3 && lib.items[0].kind === 'SvgSeq',
+        lib.items.map(i => `${i.name} ${i.frames} fr`).join(', '));
+      check('Import only adds to the library: no pad or output changes', !s.clip && !(s.media && s.media.playing) && s.pattern !== 'clip');
       await page.click('#btnClipPlay');
       s = await waitFor(page, s => s.pattern === 'clip');
-      check('Play Clip selects the Clip Player cue', s.pattern === 'clip' && s.active_cue === 10, `pattern=${s.pattern} cue=${s.active_cue}`);
+      check('Play selects the Clip Player cue', s.pattern === 'clip' && s.active_cue === 10, `pattern=${s.pattern} cue=${s.active_cue}`);
       await page.evaluate(() => { const el = document.getElementById('clipFps'); el.value = '5'; el.dispatchEvent(new Event('input')); });
       await waitFor(page, s => s.clip.fps === 5);
       const seen = new Set();
@@ -230,7 +230,6 @@ async function goLive(page) {
       while (Date.now() - t0 < 1500) { seen.add((await state(page)).clip_frame); await sleep(40); }
       check('Sequence advances through all frames at 5 fps', seen.size === 3, `frames seen ${[...seen].sort().join(',')}`);
       // T200: the Playback select is wired (was a disabled Loop checkbox).
-      check('Playback select enabled once a clip is loaded', !(await page.isDisabled('#clipPlayback')));
       await page.selectOption('#clipPlayback', 'once');
       s = await waitFor(page, s => s.clip && s.clip.playback === 'once', 3000);
       check('Switching a looping clip to Once restarts rather than blanking',
@@ -263,13 +262,13 @@ async function goLive(page) {
       }
       ild.push(hdr(0, 0));
       await page.setInputFiles('#clipFiles', [{ name: 'demo.ild', mimeType: 'application/octet-stream', buffer: Buffer.concat(ild) }]);
-      s = await waitFor(page, s => s.clip && s.clip.name.startsWith('demo.ild'));
-      check('.ild file loads all frames', !!s.clip && s.clip.frames === 2 && s.clip.max_points === 40, s.clip ? s.clip.name : String(s.last_event));
+      await page.waitForFunction(() => /demo/.test(document.getElementById('clipInfo').textContent), null, { timeout: 5000 }).catch(() => {});
+      const ildItem = (await api(page, 'GET', '/api/media')).items.find(i => i.kind === 'Ild');
+      check('.ild file imports all frames', !!ildItem && ildItem.frames === 2 && ildItem.max_points === 40, ildItem ? ildItem.name : 'missing');
       await page.setInputFiles('#clipFiles', [{ name: 'bad.ild', mimeType: 'application/octet-stream', buffer: Buffer.from('nope') }]);
-      await sleep(300);
-      s = await state(page);
-      const info = await page.textContent('#clipInfo');
-      check('Bad .ild is rejected and the last clip stays loaded', s.clip && s.clip.name.startsWith('demo.ild') && /rejected/i.test(s.last_event || ''), `${s.last_event}`);
+      await page.waitForFunction(() => document.getElementById('mediaNote').dataset.bad === '1', null, { timeout: 5000 }).catch(() => {});
+      const said = await page.textContent('#mediaNote');
+      check('Bad .ild is refused with a message and nothing is lost', /bad\.ild/.test(said) && (await api(page, 'GET', '/api/media')).items.length === 2, said);
 
       // OSC /lasercube/cue/10 plays the clip like the pad.
       await api(page, 'POST', '/api/cue', { id: 1 });
@@ -280,7 +279,6 @@ async function goLive(page) {
       sock.close();
       s = await waitFor(page, s => s.active_cue === 10, 1000);
       check('OSC /lasercube/cue/10 plays the clip', s.active_cue === 10 && s.pattern === 'clip', `cue=${s.active_cue}`);
-      void info;
     }
 
     // ---- Converted video clip import (.llvclip) ----
@@ -295,20 +293,18 @@ async function goLive(page) {
         ],
       };
       await page.click('#tabClips');
-      await page.setInputFiles('#videoClipFiles', [{
+      await page.setInputFiles('#clipFiles', [{
         name: 'ui-logo.llvclip', mimeType: 'application/json',
         buffer: Buffer.from(JSON.stringify(clip)),
       }]);
-      let s = await waitFor(page, st => st.clip && st.clip.name === 'ui logo' && st.clip.frames === 2);
-      check('Converted .llvclip imports as a 2-frame clip', !!s.clip && s.clip.frames === 2 && s.clip.fps === 10,
-        s.clip ? `${s.clip.name} ${s.clip.fps} fps` : String(s.last_event));
+      await page.waitForFunction(() => /ui logo/.test(document.getElementById('clipInfo').textContent), null, { timeout: 5000 }).catch(() => {});
+      const vid = (await api(page, 'GET', '/api/media')).items.find(i => i.kind === 'Video');
+      check('Converted .llvclip imports as a 2-frame item', !!vid && vid.name === 'ui logo' && vid.frames === 2 && vid.fps === 10, vid ? `${vid.name} ${vid.fps} fps` : 'missing');
+      let s = await state(page);
       check('Video import leaves the console DISARMED', s.output_state === 'disarmed', s.output_state);
-      await page.waitForFunction(() => document.querySelectorAll('#videoClipLibrary button').length >= 1, null, { timeout: 3000 }).catch(() => {});
-      const assign = page.locator('#videoClipLibrary button', { hasText: 'Assign to Clip Player' });
-      check('Saved video clip lists Assign to Clip Player', await assign.count() === 1);
-      await assign.click();
-      s = await waitFor(page, st => st.pattern === 'clip' && st.active_cue === 10);
-      check('Assign to Clip Player selects pad 10 without arming', s.pattern === 'clip' && s.active_cue === 10 && s.output_state === 'disarmed',
+      await page.click('#btnClipPlay');
+      s = await waitFor(page, st => st.pattern === 'clip' && st.active_cue === 10 && st.clip && st.clip.name === 'ui logo');
+      check('Play puts the video on pad 10 without arming', s.pattern === 'clip' && s.active_cue === 10 && s.clip.name === 'ui logo' && s.output_state === 'disarmed',
         `pattern=${s.pattern} cue=${s.active_cue} out=${s.output_state}`);
       await page.click('#clipFpsNum');
       await page.keyboard.press('Escape');
@@ -316,6 +312,137 @@ async function goLive(page) {
       check('Esc blacks out with focus in the clip rate field', s.output_state !== 'laser_on');
       const scroll = await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1);
       check('Clips tab with a video clip does not page-scroll', scroll);
+      await api(page, 'POST', '/api/cue', { id: 1 });
+    }
+
+    // ---- T201: media picker, any pad (media spec v2 4.6, S3, S9) ----
+    {
+      const names = async () => page.$$eval('.media-name', els => els.map(e => e.textContent));
+      const chip = k => page.locator('.media-chip', { hasText: new RegExp(`^${k}$`) }).click();
+      const pick = n => page.locator('.media-row', { hasText: n }).click();
+      const firstLine = id => page.textContent(`#cue-${id} .cue-num`).catch(() => '');
+      await api(page, 'POST', '/api/disarm');
+      await page.click('#tabClips');
+      check('Picker lists every imported item', (await names()).length === 3, (await names()).join(', '));
+      await chip('Video');
+      check('Kind chip filters the list', (await names()).join() === 'ui logo', (await names()).join(', '));
+      await chip('All');
+      await page.fill('#mediaSearch', 'demo');
+      check('Search filters the list', (await names()).length === 1 && /demo/.test((await names())[0]), (await names()).join(', '));
+      await page.fill('#mediaSearch', 'zzz');
+      check('Search with no match says so', /Nothing matches/.test(await page.textContent('#mediaEmpty')) && await page.isVisible('#mediaEmpty'));
+      await page.fill('#mediaSearch', '');
+
+      // S9: Space and Esc black out, also from the search field.
+      for (const key of ['Space', 'Escape']) {
+        await goLive(page);
+        await page.click('#mediaSearch');
+        await page.keyboard.press(key);
+        const st = await waitFor(page, x => x.output_state !== 'laser_on', 1000);
+        check(`${key} blacks out from the media search field`, st.output_state === 'armed' && await page.inputValue('#mediaSearch') === '', st.output_state);
+      }
+      await api(page, 'POST', '/api/disarm');
+
+      // The preview draws source frames and says that it is not the output.
+      await pick('demo');
+      const lit = () => page.$eval('#mediaPreview', cv => {
+        const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
+        let n = 0; for (let i = 0; i < d.length; i += 4) if (Math.max(d[i], d[i + 1], d[i + 2]) > 100) n++;
+        return n;
+      });
+      let drawn = 0;
+      for (let i = 0; i < 30 && !drawn; i++) { await sleep(50); drawn = await lit(); }
+      check('Source preview draws the selected item, labeled as before the filter',
+        drawn > 20 && /before output filter/.test(await page.textContent('#mediaCaption')), `${drawn} lit px`);
+
+      // Assigning replaces a pad's pattern, so put the show back at the end.
+      const saved = await api(page, 'GET', '/api/show');
+
+      // Assign mode: pick the item, then the pad. S3: the output stays put.
+      await api(page, 'POST', '/api/cue', { id: 1 });
+      await goLive(page);
+      await page.click('#btnMediaAssign');
+      check('Assign mode shows the pads and a Cancel', await page.isVisible('#assignBar') && await page.isVisible('#cueGrid.assigning'));
+      await page.click('#assignCancel');
+      check('Cancel leaves assign mode with nothing changed', await page.isHidden('#assignBar') && await page.isVisible('#panelClips')
+        && !(await state(page)).cues.some(c => c.id !== 10 && c.media));
+      await page.click('#btnMediaAssign');
+      await page.click('#cue-1');
+      let s = await waitFor(page, x => x.media.pending);
+      check('Assigning to the playing pad changes nothing on air (S3)',
+        s.active_cue === 1 && !s.media.playing && s.pattern !== 'media' && s.output_state === 'laser_on' && s.media.pending.cue === 1,
+        `pattern=${s.pattern} pending=${JSON.stringify(s.media.pending)}`);
+      await page.waitForFunction(() => /Next fire/.test(document.querySelector('#cue-1 .cue-num').textContent), null, { timeout: 3000 }).catch(() => {});
+      check('The pad says what its next fire plays', /Next fire: demo/.test(await firstLine(1)), await firstLine(1));
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/media-pending.png` });
+      await page.click('#cue-1');
+      s = await waitFor(page, x => x.media.playing);
+      check('Firing the pad plays the item and clears the note', s.media.playing && s.media.playing.cue === 1 && !s.media.pending, JSON.stringify(s.media));
+      await api(page, 'POST', '/api/disarm');
+
+      // An empty pad opens the picker for that pad.
+      const empty = await page.$eval('.cue.empty', el => Number(el.getAttribute('aria-label').match(/\d+/)[0])).catch(() => 0);
+      if (empty) {
+        await page.click('.cue.empty');
+        check('An empty pad opens the picker for it', await page.isVisible('#pickBar') && (await page.textContent('#btnMediaAssign')).includes(String(empty)), await page.textContent('#pickText'));
+        await pick('ui logo');
+        await page.click('#btnMediaAssign');
+        s = await waitFor(page, x => x.cues.some(c => c.id === empty && c.media));
+        check('The empty pad now holds the item', s.cues.some(c => c.id === empty && c.media && c.media.name === 'ui logo'), `pad ${empty}`);
+      } else check('An empty pad opens the picker for it', false, 'no empty pad found');
+
+      // Rename, then delete: refused while a pad uses it.
+      await page.click('#tabClips');
+      await pick('ui logo');
+      await page.click('#btnMediaRename');
+      await page.fill('#mediaName', '');
+      await page.type('#mediaName', 'big logo');
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(() => /big logo/.test(document.getElementById('mediaList').textContent), null, { timeout: 3000 }).catch(() => {});
+      check('Rename takes a name with a space', (await names()).includes('big logo'), (await names()).join(', '));
+      const before = (await names()).length;
+      await page.click('#btnMediaDelete');
+      check('Delete asks inline first', await page.isVisible('#mediaDeleteConfirm') && (await names()).length === before);
+      await page.click('#mediaDeleteYes');
+      await page.waitForFunction(() => document.getElementById('mediaNote').dataset.bad === '1', null, { timeout: 3000 }).catch(() => {});
+      check('An item a pad uses is not deleted, and the message says why', (await api(page, 'GET', '/api/media')).items.length === before, await page.textContent('#mediaNote'));
+      for (const c of (await state(page)).cues.filter(c => c.media && c.media.name.includes('logo'))) await api(page, 'POST', '/api/cue_media', { cue: c.id, media: null });
+      await page.click('#btnMediaDelete');
+      await page.click('#mediaDeleteYes');
+      await page.waitForFunction(() => !/big logo/.test(document.getElementById('mediaList').textContent), null, { timeout: 3000 }).catch(() => {});
+      check('An unused item is deleted after the confirm', !(await names()).includes('big logo'), (await names()).join(', '));
+
+      // A long library scrolls in its own box, never the page.
+      const many = Array.from({ length: 12 }, (_, i) => ({ name: `shape ${String.fromCharCode(97 + i)}.svg`, mimeType: 'image/svg+xml',
+        buffer: Buffer.from(`<svg viewBox="0 0 100 100"><path d="M 10 10 L ${90 - i * 5} 20 L 50 ${90 - i * 3} Z" stroke="#${i % 2 ? '00ff66' : 'ff3366'}"/></svg>`) }));
+      await page.setInputFiles('#clipFiles', many);
+      await page.waitForFunction(() => document.querySelectorAll('.media-row').length >= 14, null, { timeout: 8000 }).catch(() => {});
+      const was = page.viewportSize();
+      for (const theme of ['dark', 'light']) {
+        await page.evaluate(t => applyTheme(t), theme);
+        for (const [w, h] of [[1440, 900], [1920, 1080]]) {
+          await page.setViewportSize({ width: w, height: h });
+          await sleep(400);
+          const g = await page.evaluate(() => {
+            const d = document.documentElement, l = document.getElementById('mediaList'), p = document.getElementById('panelClips');
+            return { page: d.scrollHeight <= innerHeight + 1 && d.scrollWidth <= innerWidth + 1, list: l.scrollHeight > l.clientHeight, row: l.querySelector('.media-row').offsetHeight,
+              wide: p.scrollWidth <= p.clientWidth + 1, pane: `${p.parentElement.scrollHeight}/${p.parentElement.clientHeight}` };
+          });
+          const reach = await page.evaluate(() => {
+            const pane = document.getElementById('panelClips').parentElement;
+            document.getElementById('mediaNote').textContent = '';
+            pane.scrollTop = 0;
+            const at = q => Math.round(document.querySelector(q).getBoundingClientRect().bottom);
+            return { assign: at('#btnMediaAssign'), pane: Math.round(pane.getBoundingClientRect().bottom), list: at('#mediaList'), chips: at('.media-filter') };
+          });
+          check(`Picker at ${w}x${h} ${theme}: preview and Assign show without scrolling the pane`, reach.assign <= reach.pane + 1, JSON.stringify(reach));
+          check(`Picker at ${w}x${h} ${theme}: no page scroll, list scrolls in its own box`, g.page && g.list && g.wide && g.row === 56, JSON.stringify(g));
+          if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/media-${theme}-${w}x${h}.png` });
+        }
+      }
+      await page.evaluate(() => applyTheme('dark'));
+      await page.setViewportSize(was);
+      await api(page, 'POST', '/api/show', saved);
       await api(page, 'POST', '/api/cue', { id: 1 });
     }
 
@@ -1045,7 +1172,7 @@ async function goLive(page) {
     // page's burn job is left alone for the watchdog check below.
     {
       const VPORT = PORT + 3;
-      const srvV = spawn(BIN, ['serve', '--port', String(VPORT), '--osc-port', String(OSC_PORT + 3)], {
+      const srvV = spawn(BIN, ['serve', '--port', String(VPORT), '--osc-port', String(OSC_PORT + 3), '--media-dir', path.join(mediaDir, 'third')], {
         stdio: 'ignore', env: { ...process.env, RUST_LOG: 'warn' },
       });
       await sleep(600);

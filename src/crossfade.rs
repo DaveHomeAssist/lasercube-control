@@ -14,9 +14,11 @@
 //!   master dimmer, DMX/MIDI/audio gains, and dwell guard always apply to the
 //!   blended frame.
 
+use crate::clip::Clip;
 use crate::effects::EffectLayer;
 use crate::patterns::PatternKind;
 use laser_dac::LaserPoint;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Maximum allowed crossfade duration (10 seconds).
@@ -28,6 +30,9 @@ pub struct ActiveCrossfade {
     /// T131: the outgoing cue's effect layers, so the outgoing frame keeps its
     /// look while it fades (empty when it had none).
     pub from_effects: Vec<EffectLayer>,
+    /// T199: the outgoing cue's media and when it started, so it keeps playing
+    /// while it fades.
+    pub from_media: Option<(Arc<Clip>, Instant)>,
     pub started_at: Instant,
     pub duration: Duration,
 }
@@ -41,6 +46,7 @@ impl ActiveCrossfade {
         Some(Self {
             from_pattern,
             from_effects: Vec::new(),
+            from_media: None,
             started_at: Instant::now(),
             duration: Duration::from_millis(clamped as u64),
         })
@@ -49,6 +55,12 @@ impl ActiveCrossfade {
     /// The same fade, drawing the outgoing frame with `effects` (T131).
     pub fn with_effects(mut self, effects: Vec<EffectLayer>) -> Self {
         self.from_effects = effects;
+        self
+    }
+
+    /// The same fade, with the outgoing frame drawn from `media` (T199).
+    pub fn with_media(mut self, media: Option<(Arc<Clip>, Instant)>) -> Self {
+        self.from_media = media;
         self
     }
 

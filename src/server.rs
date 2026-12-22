@@ -2,9 +2,10 @@
 
 use crate::blind::{BlindSnapshot, BlindStage};
 use crate::burn::{BeamSpectrum, BurnConfig, BurnController, BurnSnapshot, BurnStatus};
-use crate::clip::{load_clip_with, sanitize_fps, Clip, ClipFile, ClipOptions, ClipSnapshot, Framing, Playback};
+use crate::clip::{decode_files, Clip, ClipFile, ClipSnapshot, Framing, Playback, SourceFile};
 use crate::cues::{default_cue_pads, CuePad};
 use crate::effects::{apply_effects, EffectLayer};
+use crate::media::{ImportOptions, MediaItem, MediaLibrary, MediaRef};
 use crate::showfile::ShowFile;
 use crate::events::{EventLog, EventSource, SessionEvent};
 use crate::tempo::{TapTempo, TempoSnapshot};
@@ -28,6 +29,7 @@ use crate::live::{CamwatchLog, EmissionSensor, LitClock, LiveTelemetry, NoCamera
 use crate::usb_output::{UsbOutputManager, UsbStatusSnapshot};
 use laser_dac::LaserPoint;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::PathBuf;
@@ -58,6 +60,8 @@ const AV_THEME_CSS: &str = include_str!("ui/vendor/av-theme.css");
 const CONSOLE_CSS: &str = include_str!("ui/console.css");
 const TIMELINE_CSS: &str = include_str!("ui/timeline.css");
 const TIMELINE_JS: &str = include_str!("ui/timeline.js");
+const MEDIA_CSS: &str = include_str!("ui/media.css");
+const MEDIA_JS: &str = include_str!("ui/media.js");
 const PANELS_JS: &str = include_str!("ui/panels.js");
 const REPORT_JS: &str = include_str!("ui/report.js");
 const REPORT_CSS: &str = include_str!("ui/report.css");
@@ -71,8 +75,10 @@ fn static_asset(path: &str) -> Option<(&'static str, &'static [u8])> {
     match path {
         "/av/css/av-theme.css" => Some(("text/css; charset=utf-8", AV_THEME_CSS.as_bytes())),
         "/av/css/console.css" => Some(("text/css; charset=utf-8", CONSOLE_CSS.as_bytes())),
+        "/av/css/media.css" => Some(("text/css; charset=utf-8", MEDIA_CSS.as_bytes())),
         "/av/css/timeline.css" => Some(("text/css; charset=utf-8", TIMELINE_CSS.as_bytes())),
         "/av/js/panels.js" => Some(("text/javascript; charset=utf-8", PANELS_JS.as_bytes())),
+        "/av/js/media.js" => Some(("text/javascript; charset=utf-8", MEDIA_JS.as_bytes())),
         "/av/js/timeline.js" => Some(("text/javascript; charset=utf-8", TIMELINE_JS.as_bytes())),
         "/av/js/report.js" => Some(("text/javascript; charset=utf-8", REPORT_JS.as_bytes())),
         "/av/css/report.css" => Some(("text/css; charset=utf-8", REPORT_CSS.as_bytes())),
@@ -125,6 +131,10 @@ const MAX_PREVIEW_POINTS: usize = 8_000;
 /// (no feeder running yet, as in unit tests), the view builds one itself the
 /// same way the feeder does.
 const OUTPUT_VIEW_STALE: Duration = Duration::from_millis(100);
+/// Start of the log line for files the Clip Player could not read.
+const CLIP_REJECTED: &str = "Clip rejected: ";
+/// Most frames one `/api/media/preview` answer carries.
+const MEDIA_PREVIEW_FRAMES: usize = 50;
 const DEFAULT_BURN_SVG: &str =
     r##"<svg><rect x="10" y="10" width="80" height="80" stroke="#0000ff"/><path d="M 20 50 L 80 50 M 50 20 L 50 80" stroke="#0000ff"/></svg>"##;
 
@@ -163,10 +173,9 @@ pub struct AppState {
     /// Show timeline: internal transport for the same cue list as `timecode`.
     /// Lock order: never hold it while locking `timecode` or `inner`.
     pub timeline: Mutex<crate::timeline::Timeline>,
-    /// Converted video clip library (T198 disk layout, video items).
-    pub media: Mutex<crate::media::MediaLibrary>,
-    /// Library id of the video clip currently loaded, if any.
-    loaded_video_id: Mutex<Option<String>>,
+    /// Media library on disk (T198). Lock order: `media` before `inner`, never
+    /// the other way round, so file work never holds up a frame.
+    pub media: Mutex<MediaLibrary>,
     /// How long lit data has been flowing, for the E-stop latch check.
     pub lit_clock: LitClock,
     pub inner: Mutex<EngineInner>,
@@ -259,10 +268,15 @@ pub struct EngineInner {
     pub osc_listening: bool,
     /// Why the OSC receiver is not listening (bind failure), shown in the UI.
     pub osc_error: Option<String>,
-    /// Loaded `.ild` / `.svg` clip for the Show Mode player.
-    pub clip: Option<Arc<Clip>>,
-    /// Clip playback clock (restarted on Play / cue).
-    pub clip_started_at: Instant,
+    /// T199: decoded media for the pads of this show, by item id. A pad whose
+    /// item is not here plays blank.
+    pub media_cache: HashMap<String, Arc<Clip>>,
+    /// T199: the media on air. Set when a pad fires, never by assigning media
+    /// to a pad, so a library click cannot change what is on output (L29).
+    pub playing: Option<PlayingMedia>,
+    /// The active cue's pattern when it last fired. While `pattern` still
+    /// equals it, the look on air came from that pad.
+    pub fired_pattern: Option<PatternKind>,
     /// T107 tap-tempo clock. Nothing reads it to change output yet.
     pub tempo: TapTempo,
     /// T125 active Show-mode cue crossfade (`None` when cut or finished).
@@ -273,6 +287,14 @@ pub struct EngineInner {
     /// Blind mode: console edits staged off the live show (`None` = Blind off).
     /// Nothing in it ever reaches the output path (see `blind.rs`).
     pub blind: Option<BlindStage>,
+}
+
+/// A media item on air (T199).
+#[derive(Clone, Debug)]
+pub struct PlayingMedia {
+    pub media: MediaRef,
+    pub clip: Arc<Clip>,
+    pub started_at: Instant,
 }
 
 /// The frame the output path last sent, for the Live view.
@@ -338,14 +360,99 @@ impl EngineInner {
     }
 
     /// T131: the effect layers the current frame is drawn with: the active
-    /// cue's stack while its pattern is the one playing. A pattern set
+    /// cue's stack while the look on air came from that cue. A pattern set
     /// directly (`/api/config`) that differs from the active cue plays bare.
     pub fn active_effects(&self) -> Vec<EffectLayer> {
         self.cues
             .iter()
-            .find(|c| c.id == self.active_cue && c.pattern == self.pattern)
+            .find(|c| c.id == self.active_cue)
+            .filter(|c| c.pattern == self.pattern || self.fired_pattern == Some(self.pattern))
             .map(|c| c.effects.clone())
             .unwrap_or_default()
+    }
+
+    /// The media a pad plays when it fires (`None`: no item, or it is missing).
+    fn pad_media(&self, pad: &CuePad) -> Option<PlayingMedia> {
+        let media = pad.media.as_ref().filter(|_| pad.pattern.is_media())?;
+        let clip = self.media_cache.get(&media.id)?.clone();
+        Some(PlayingMedia { media: media.clone(), clip, started_at: Instant::now() })
+    }
+
+    /// The media the current frame is drawn from.
+    pub fn on_air_media(&self) -> Option<&PlayingMedia> {
+        self.playing.as_ref().filter(|_| self.pattern.is_media())
+    }
+
+    /// Put a pad's look on air: pattern, and its media from the first frame.
+    /// `false` when there is no such pad.
+    fn fire_pad(&mut self, cue_id: usize) -> bool {
+        let Some(pad) = self.cues.iter().find(|c| c.id == cue_id).cloned() else {
+            return false;
+        };
+        self.playing = self.pad_media(&pad);
+        self.active_cue = cue_id;
+        self.pattern = pad.pattern;
+        self.fired_pattern = Some(pad.pattern);
+        true
+    }
+
+    /// What the next fire of the active pad plays, when that is not what is on
+    /// air now (L29).
+    fn pending_media(&self) -> Option<PendingMedia> {
+        let pad = self.cues.iter().find(|c| c.id == self.active_cue)?;
+        if self.fired_pattern != Some(self.pattern) {
+            return None;
+        }
+        // A blank pad and a media pad with nothing to play look the same.
+        let look = |p: PatternKind, id: Option<&str>| match (p, id) {
+            (PatternKind::Blank, _) => (PatternKind::Blank, None),
+            (p, Some(id)) if p.is_media() => (PatternKind::Media, Some(id.to_string())),
+            (p, None) if p.is_media() => (PatternKind::Blank, None),
+            (p, _) => (p, None),
+        };
+        let next = self.pad_media(pad).map(|m| m.media);
+        let now = look(self.pattern, self.on_air_media().map(|m| m.media.id.as_str()));
+        if now == look(pad.pattern, next.as_ref().map(|m| m.id.as_str())) {
+            return None;
+        }
+        Some(PendingMedia {
+            cue: pad.id,
+            next: next.as_ref().map_or_else(|| "blank".into(), |m| m.name.clone()),
+            id: next.map(|m| m.id),
+        })
+    }
+
+    /// The Clip Player pad and the item on it.
+    fn clip_player(&self) -> Option<(usize, Option<&Arc<Clip>>)> {
+        let pad = self.cues.iter().find(|c| c.pattern == PatternKind::Clip)?;
+        let clip = pad.media.as_ref().and_then(|m| self.media_cache.get(&m.id));
+        Some((pad.id, clip))
+    }
+
+    /// Drop decoded media no pad and no output uses any more.
+    fn prune_media(&mut self) {
+        let mut cache = std::mem::take(&mut self.media_cache);
+        cache.retain(|id, _| {
+            self.cues.iter().any(|c| c.media.as_ref().is_some_and(|m| m.id == *id))
+                || self.playing.as_ref().is_some_and(|p| p.media.id == *id)
+        });
+        self.media_cache = cache;
+    }
+
+    /// Items pads point at that are not decoded, so they play blank.
+    fn missing_media(&self) -> Vec<String> {
+        let staged = self.blind.iter().flat_map(|b| b.cues.iter().map(|c| (c, &b.media)));
+        let mut ids: Vec<String> = self
+            .cues
+            .iter()
+            .map(|c| (c, &self.media_cache))
+            .chain(staged)
+            .filter_map(|(c, cache)| c.media.as_ref().filter(|m| !cache.contains_key(&m.id)))
+            .map(|m| m.id.clone())
+            .collect();
+        ids.sort();
+        ids.dedup();
+        ids
     }
 }
 
@@ -380,8 +487,7 @@ impl AppState {
             multi_dac: Mutex::new(None),
             timecode: Mutex::new(crate::timecode::TimecodeEngine::new(false, Vec::new())),
             timeline: Mutex::new(crate::timeline::Timeline::default()),
-            media: Mutex::new(crate::media::MediaLibrary::open(test_or_default_media_dir())),
-            loaded_video_id: Mutex::new(None),
+            media: Mutex::new(MediaLibrary::open(test_or_default_media_dir())),
             lit_clock: LitClock::default(),
             inner: Mutex::new(EngineInner {
                 op_mode: OperatorMode::Show,
@@ -400,8 +506,9 @@ impl AppState {
                 last_event: None,
                 osc_listening: false,
                 osc_error: None,
-                clip: None,
-                clip_started_at: now,
+                media_cache: HashMap::new(),
+                playing: None,
+                fired_pattern: Some(PatternKind::TestGrid),
                 tempo: TapTempo::default(),
                 crossfade: None,
                 blind: None,
@@ -592,18 +699,33 @@ impl AppState {
     }
 
     /// Load a validated show. Blacks out first: a loaded show is never live until
-    /// the operator re-arms (ARM, then LASER ON).
-    pub fn load_show(&self, source: EventSource, show: ShowFile) -> Result<(), String> {
+    /// the operator re-arms (ARM, then LASER ON). Returns the names of media
+    /// items this machine does not have; their pads play blank (S7).
+    pub fn load_show(&self, source: EventSource, show: ShowFile) -> Result<Vec<String>, String> {
         let show = show.validated()?;
+        let mut media_cache = HashMap::new();
+        let mut missing = Vec::new();
+        {
+            let library = self.media.lock().unwrap();
+            let mut seen = std::collections::BTreeSet::new();
+            for m in show.cues.iter().filter_map(|c| c.media.as_ref()).filter(|m| seen.insert(&m.id)) {
+                match library.load(&m.id) {
+                    Ok((_, clip)) => {
+                        media_cache.insert(m.id.clone(), Arc::new(clip));
+                    }
+                    Err(_) => missing.push(m.name.clone()),
+                }
+            }
+        }
+        self.log_media_notices();
         self.blackout_by(source, Some("show file loading"));
         let before = self.config_before();
         self.safety.set_config(show.safety.clone());
         {
             let mut inner = self.inner.lock().unwrap();
-            let pattern = show.cues.iter().find(|c| c.id == show.active_cue).map(|c| c.pattern).unwrap_or_default();
             inner.cues = show.cues.clone();
-            inner.active_cue = show.active_cue;
-            inner.pattern = pattern;
+            inner.media_cache = media_cache;
+            inner.fire_pad(show.active_cue);
             if show.pps != inner.pps {
                 inner.pps = self.usb.lock().unwrap().set_pps(show.pps);
             }
@@ -633,7 +755,14 @@ impl AppState {
             "show",
             format!("Show loaded: {name} ({} cues, cue {} active) · DISARMED", show.cues.len(), show.active_cue),
         );
-        Ok(())
+        if !missing.is_empty() {
+            self.log_event(
+                source,
+                "media",
+                format!("Missing media, these cues play blank: {}", missing.join(", ")),
+            );
+        }
+        Ok(missing)
     }
 
     /// The settings a config change log line compares against.
@@ -704,8 +833,15 @@ impl AppState {
         }
         {
             let mut inner = self.inner.lock().unwrap();
-            if let Some(p) = update.pattern {
+            if let Some(p) = update.pattern.filter(|&p| p != inner.pattern) {
                 inner.pattern = p;
+                let wanted = inner.active_cue;
+                let pad = inner
+                    .cues
+                    .iter()
+                    .find(|c| c.pattern == p && (p == PatternKind::Clip || c.id == wanted))
+                    .cloned();
+                inner.playing = pad.and_then(|c| inner.pad_media(&c));
             }
             if let Some(pps) = update.pps.filter(|&pps| pps != inner.pps) {
                 inner.pps = self.usb.lock().unwrap().set_pps(pps);
@@ -1001,180 +1137,367 @@ impl AppState {
         }
     }
 
-    /// Load, play, re-time or clear the Show Mode clip.
+    /// The Clip Player: load files onto its pad, play, re-time or clear it.
+    /// Loading goes through the media library (T198), so it is kept. While
+    /// Blind is on everything but the import itself is staged.
     fn clip_request(&self, source: EventSource, req: ClipRequest) {
-        let clip_cue = self
-            .inner
-            .lock()
-            .unwrap()
-            .cues
-            .iter()
-            .find(|c| c.pattern == PatternKind::Clip)
-            .map(|c| c.id);
-        let opts = req.options();
-        let msg = match req.action.as_str() {
-            "load" => match load_clip_with(req.files.clone(), opts) {
-                Ok(clip) => {
-                    let snap = clip.snapshot();
-                    self.persist_video_if_needed(&req.files);
-                    let mut inner = self.inner.lock().unwrap();
-                    inner.clip = Some(Arc::new(clip));
-                    inner.clip_started_at = Instant::now();
-                    let mut msg = format!(
-                        "Clip loaded: {} · {} frame{} · {} pts max · {:.0} fps · {}",
-                        snap.name,
-                        snap.frames,
-                        if snap.frames == 1 { "" } else { "s" },
-                        snap.max_points,
-                        snap.fps,
-                        playback_label(snap.playback)
-                    );
-                    // T182: load warnings (big frames, stray colours) go to the session log too.
-                    for w in &snap.warnings {
-                        msg.push_str(&format!(" · warning: {w}"));
-                    }
-                    msg
-                }
-                Err(e) => {
-                    self.inner.lock().unwrap().last_event = Some(format!("Clip rejected: {e}"));
-                    format!("Clip rejected: {e}")
-                }
-            },
-            "play" => {
-                if self.inner.lock().unwrap().clip.is_none() {
-                    "Play ignored: no clip loaded".to_string()
-                } else if let Some(id) = clip_cue {
-                    // Same path as the cue pad and OSC /lasercube/cue/<id>.
-                    self.trigger_cue_by(source, id);
-                    return;
-                } else {
-                    "Play ignored: no Clip Player pad".to_string()
-                }
-            }
-            "fps" => {
-                let mut inner = self.inner.lock().unwrap();
-                let fps = sanitize_fps(req.fps.unwrap_or(0.0));
-                let Some(clip) = inner.clip.clone() else {
-                    return;
-                };
-                inner.clip = Some(Arc::new(clip.with_fps(fps)));
-                format!("Clip rate {fps:.0} fps")
-            }
-            "playback" => {
-                let mut inner = self.inner.lock().unwrap();
-                let Some(mode) = req.playback else {
-                    drop(inner);
-                    self.log_event(source, "clip", "Clip playback ignored: no mode given".to_string());
-                    return;
-                };
-                let Some(clip) = inner.clip.clone() else {
-                    return;
-                };
-                inner.clip = Some(Arc::new(clip.with_playback(mode)));
-                // Once ends when elapsed * fps >= n. A looping clip that has
-                // already run past that window would blank at once if the
-                // clock kept the old start time, so a mode change restarts
-                // playback from frame 0.
-                inner.clip_started_at = Instant::now();
-                format!("Clip playback {}", playback_label(mode))
-            }
-            "clear" => {
-                let mut inner = self.inner.lock().unwrap();
-                inner.clip = None;
-                *self.loaded_video_id.lock().unwrap() = None;
-                "Clip cleared".to_string()
-            }
-            other => format!("Clip action '{other}' ignored"),
+        let (pad, id) = {
+            let inner = self.inner.lock().unwrap();
+            let cues = inner.blind.as_ref().map_or(&inner.cues, |b| &b.cues);
+            let pad = cues.iter().find(|c| c.pattern == PatternKind::Clip);
+            (pad.map(|c| c.id), pad.and_then(|c| c.media.as_ref()).map(|m| m.id.clone()))
         };
+        let done = match (req.action.as_str(), pad, id) {
+            ("load", Some(pad), _) => self.load_clip_player(source, pad, req),
+            ("load" | "play", None, _) => Err("no Clip Player pad".to_string()),
+            ("play", _, None) => Err("no clip loaded".to_string()),
+            ("play", Some(pad), _) => self.fire_or_stage(source, pad),
+            ("fps" | "playback" | "clear", _, None) => Ok(()),
+            ("fps", _, Some(id)) => self
+                .change_media_settings(source, &id, Some(req.fps.unwrap_or(0.0)), None)
+                .map(|_| ()),
+            ("playback", _, Some(_)) if req.playback.is_none() => Err("no playback mode given".to_string()),
+            ("playback", _, Some(id)) => self.change_media_settings(source, &id, None, req.playback).map(|_| ()),
+            ("clear", Some(pad), _) => {
+                let cleared = self.set_cue_media(source, pad, None);
+                let mut inner = self.inner.lock().unwrap();
+                if inner.blind.is_none() && inner.pattern == PatternKind::Clip {
+                    // Unlike clearing a pad, Clear has always gone dark at once.
+                    inner.playing = None;
+                    inner.prune_media();
+                }
+                cleared
+            }
+            (other, ..) => Err(format!("unknown action '{other}'")),
+        };
+        if let Err(e) = done {
+            let msg = if e.starts_with(CLIP_REJECTED) { e } else { format!("Clip request ignored: {e}") };
+            self.log_event(source, "clip", msg);
+        }
+    }
+
+    fn load_clip_player(&self, source: EventSource, pad: usize, req: ClipRequest) -> Result<(), String> {
+        let opts = ImportOptions { name: None, fps: req.fps, playback: req.playback, framing: req.framing.unwrap_or_default() };
+        let rejected = |e: String| {
+            let msg = format!("{CLIP_REJECTED}{e}");
+            self.inner.lock().unwrap().last_event = Some(msg.clone());
+            msg
+        };
+        let files = decode_files(req.files).map_err(rejected)?;
+        let (item, clip) = self.import_or_hold(source, files, &opts).map_err(rejected)?;
+        let snap = clip.snapshot();
+        let mut msg = format!(
+            "Clip loaded: {} · {} frame{} · {} pts max · {:.0} fps · {}",
+            snap.name,
+            snap.frames,
+            if snap.frames == 1 { "" } else { "s" },
+            snap.max_points,
+            snap.fps,
+            playback_label(snap.playback)
+        );
+        // T182: load warnings (big frames, stray colours) go to the session log too.
+        for w in &snap.warnings {
+            msg.push_str(&format!(" · warning: {w}"));
+        }
         self.log_event(source, "clip", msg);
+        self.assign(source, pad, Some((item.media_ref(), Arc::new(clip))))?;
+        // The same files again, with other settings asked for this time.
+        let fps = req.fps.filter(|_| item.kind != "Video").map(crate::clip::sanitize_fps).filter(|&f| f != item.fps);
+        let playback = req.playback.filter(|&p| p != item.playback);
+        if fps.is_some() || playback.is_some() {
+            self.change_media_settings(source, &item.id, fps, playback)?;
+        }
+        Ok(())
     }
 
-    /// Point the video library at `dir` (from `--media-dir` or the default).
+    /// Import files, or when the library cannot take them (full, read-only
+    /// disk) still hand back the clip, so a show is not stopped by the disk.
+    fn import_or_hold(
+        &self,
+        source: EventSource,
+        files: Vec<SourceFile>,
+        opts: &ImportOptions,
+    ) -> Result<(MediaItem, Clip), String> {
+        let imported = self.media.lock().unwrap().import(files.clone(), opts);
+        self.log_media_notices();
+        imported.or_else(|e| {
+            let held = crate::media::bake_unsaved(files, opts)?;
+            self.log_event(source, "media", format!("{} loaded but not saved: {e}", held.0.name));
+            Ok(held)
+        })
+    }
+
+    /// Point the media library at `dir` (from `--media-dir` or the default).
     pub fn set_media_dir(&self, dir: PathBuf) {
-        *self.media.lock().unwrap() = crate::media::MediaLibrary::open(dir);
+        *self.media.lock().unwrap() = MediaLibrary::open(dir);
     }
 
-    fn persist_video_if_needed(&self, files: &[ClipFile]) {
-        let video = files.len() == 1 && crate::video_clip::is_video_clip_name(&files[0].name);
-        if !video {
-            *self.loaded_video_id.lock().unwrap() = None;
-            return;
-        }
-        let Ok(bytes) = crate::clip::decode_base64(&files[0].data) else {
-            return;
-        };
-        match self
-            .media
-            .lock()
-            .unwrap()
-            .import_video(&files[0].name, &bytes)
-        {
-            Ok(item) => *self.loaded_video_id.lock().unwrap() = Some(item.id),
-            Err(e) => self.log_event(
-                EventSource::Engine,
-                "media",
-                format!("Video clip loaded but not stored: {e}"),
-            ),
+    fn log_media_notices(&self) {
+        let notices = self.media.lock().unwrap().take_notices();
+        for n in notices {
+            self.log_event(EventSource::Engine, "media", n);
         }
     }
 
+    /// The library, with settings staged in Blind shown on their items.
     pub fn media_list(&self) -> Result<crate::media::MediaList, String> {
-        self.media.lock().unwrap().list()
+        let list = self.media.lock().unwrap().list();
+        self.log_media_notices();
+        let mut list = list?;
+        let inner = self.inner.lock().unwrap();
+        for item in &mut list.items {
+            if let Some(&(fps, playback)) = inner.blind.as_ref().and_then(|b| b.media_settings.get(&item.id)) {
+                (item.fps, item.playback) = (fps, playback);
+            }
+        }
+        Ok(list)
     }
 
-    /// Load, assign or delete a stored video clip. Never arms.
-    pub fn media_action(&self, source: EventSource, req: MediaRequest) -> Result<String, String> {
-        match req.action.as_str() {
-            "load" => {
-                let id = req.id.ok_or_else(|| "missing media id".to_string())?;
-                let (item, clip) = self.media.lock().unwrap().load_clip(&id)?;
-                let snap = clip.snapshot();
-                {
-                    let mut inner = self.inner.lock().unwrap();
-                    inner.clip = Some(Arc::new(clip));
-                    inner.clip_started_at = Instant::now();
-                }
-                *self.loaded_video_id.lock().unwrap() = Some(item.id);
-                let msg = format!(
-                    "Video clip loaded: {} · {} frames · {:.0} fps",
-                    snap.name, snap.frames, snap.fps
-                );
-                self.log_event(source, "media", msg.clone());
-                Ok(msg)
+    /// Fire a pad, or stage it while Blind is on.
+    fn fire_or_stage(&self, source: EventSource, cue_id: usize) -> Result<(), String> {
+        if self.blind_on() {
+            let label = self.blind_edit(|b| b.trigger_cue(cue_id))?;
+            self.log_event(source, "blind", format!("Blind: Cue {cue_id}: {label} staged (not live)"));
+        } else {
+            self.trigger_cue_by(source, cue_id);
+        }
+        Ok(())
+    }
+
+    /// `POST /api/cue_media` (T199): point a pad at a library item, or clear
+    /// it. Never changes output: the pad plays it from its next fire, and in
+    /// Blind the assignment is staged. Never arms.
+    pub fn set_cue_media(&self, source: EventSource, cue_id: usize, id: Option<&str>) -> Result<(), String> {
+        // Held until the pad points at the item, so a delete cannot slip in.
+        let library = self.media.lock().unwrap();
+        let media = match id {
+            Some(id) => {
+                let (item, clip) = library.load(id)?;
+                Some((item.media_ref(), Arc::new(clip)))
             }
-            "assign" => {
-                let id = req.id.clone().ok_or_else(|| "missing media id".to_string())?;
-                self.media_action(
-                    source,
-                    MediaRequest {
-                        action: "load".into(),
-                        id: Some(id),
-                    },
-                )?;
-                let clip_cue = self
-                    .inner
-                    .lock()
-                    .unwrap()
-                    .cues
-                    .iter()
-                    .find(|c| c.pattern == PatternKind::Clip)
-                    .map(|c| c.id)
-                    .ok_or_else(|| "no Clip Player pad".to_string())?;
-                self.trigger_cue_by(source, clip_cue);
-                Ok("Video clip assigned to Clip Player".into())
+            None => None,
+        };
+        let done = self.assign(source, cue_id, media);
+        drop(library);
+        self.log_media_notices();
+        done
+    }
+
+    fn assign(&self, source: EventSource, cue_id: usize, media: Option<(MediaRef, Arc<Clip>)>) -> Result<(), String> {
+        let what = media.as_ref().map_or_else(|| "cleared".to_string(), |(m, _)| m.name.clone());
+        let mut inner = self.inner.lock().unwrap();
+        if let Some(stage) = inner.blind.as_mut() {
+            let label = stage.set_cue_media(cue_id, media)?;
+            drop(inner);
+            self.log_event(source, "blind", format!("Blind: Cue {cue_id}: {label} media {what} staged (not live)"));
+            return Ok(());
+        }
+        let label = crate::cues::assign_media(&mut inner.cues, cue_id, media.as_ref().map(|(m, _)| m.clone()))?;
+        if let Some((m, clip)) = media {
+            inner.media_cache.insert(m.id, clip);
+        }
+        inner.prune_media();
+        let pending = inner.pending_media().is_some_and(|p| p.cue == cue_id);
+        drop(inner);
+        let when = if pending { " (plays on the next fire)" } else { "" };
+        self.log_event(source, "cue", format!("Cue {cue_id}: {label} media: {what}{when}"));
+        Ok(())
+    }
+
+    /// Change an item's rate or playback mode. Like the clip rate always has,
+    /// this acts on the item while it plays; in Blind it is staged. A new mode
+    /// restarts playback: a loop that ran past one play-through would
+    /// otherwise blank at once when switched to Once.
+    pub fn change_media_settings(
+        &self,
+        source: EventSource,
+        id: &str,
+        fps: Option<f32>,
+        playback: Option<Playback>,
+    ) -> Result<(), String> {
+        let mut what = Vec::new();
+        if let Some(f) = fps {
+            what.push(format!("{:.0} fps", crate::clip::sanitize_fps(f)));
+        }
+        if let Some(p) = playback {
+            what.push(format!("playback {}", playback_label(p)));
+        }
+        let what = what.join(", ");
+        let library = self.media.lock().unwrap();
+        let mut inner = self.inner.lock().unwrap();
+        if inner.blind.as_mut().is_some_and(|b| b.set_media_settings(id, fps, playback)) {
+            drop(inner);
+            drop(library);
+            self.log_event(source, "blind", format!("Blind: clip {what} staged (not live)"));
+            return Ok(());
+        }
+        drop(inner);
+        let saved = library.set_settings(id, fps, playback);
+        let mut inner = self.inner.lock().unwrap();
+        let mut held = None;
+        if let Some(clip) = inner.media_cache.get_mut(id) {
+            *clip = Arc::new(clip.with_settings(fps, playback));
+            held = Some((clip.name.clone(), clip.clone()));
+        }
+        if let (Some((_, clip)), Some(p)) = (&held, inner.playing.as_mut().filter(|p| p.media.id == id)) {
+            p.clip = clip.clone();
+            if playback.is_some() {
+                p.started_at = Instant::now();
+            }
+        }
+        drop(inner);
+        drop(library);
+        let name = match (saved, held) {
+            (Ok(item), _) => item.name,
+            // Playing from memory only (see `import_or_hold`).
+            (Err(_), Some((name, _))) => name,
+            (Err(e), None) => return Err(e),
+        };
+        self.log_event(source, "media", format!("{name}: {what}"));
+        Ok(())
+    }
+
+    fn rename_media(&self, source: EventSource, id: &str, name: &str) -> Result<(), String> {
+        let item = self.media.lock().unwrap().rename(id, name)?;
+        let mut guard = self.inner.lock().unwrap();
+        let inner = &mut *guard;
+        let staged = inner.blind.iter_mut().flat_map(|b| b.cues.iter_mut());
+        let refs = inner.cues.iter_mut().chain(staged).filter_map(|c| c.media.as_mut());
+        for m in refs.chain(inner.playing.iter_mut().map(|p| &mut p.media)).filter(|m| m.id == id) {
+            m.name = item.name.clone();
+        }
+        let caches = inner.blind.iter_mut().map(|b| &mut b.media).chain([&mut inner.media_cache]);
+        for clip in caches.filter_map(|c| c.get_mut(id)) {
+            *clip = Arc::new(Clip { name: item.name.clone(), ..(**clip).clone() });
+        }
+        drop(guard);
+        self.log_event(source, "media", format!("Media renamed: {}", item.name));
+        Ok(())
+    }
+
+    fn delete_media(&self, source: EventSource, id: &str) -> Result<(), String> {
+        let library = self.media.lock().unwrap();
+        {
+            let inner = self.inner.lock().unwrap();
+            let staged = inner.blind.iter().flat_map(|b| b.cues.iter());
+            let mut pads: Vec<(usize, &str)> = inner
+                .cues
+                .iter()
+                .chain(staged)
+                .filter(|c| c.media.as_ref().is_some_and(|m| m.id == id))
+                .map(|c| (c.id, c.label.as_str()))
+                .collect();
+            pads.sort();
+            pads.dedup();
+            if !pads.is_empty() {
+                let pads: Vec<String> = pads.iter().map(|(id, label)| format!("cue {id} ({label})")).collect();
+                return Err(format!("in use by {}: clear it there first", pads.join(", ")));
+            }
+            if inner.on_air_media().is_some_and(|p| p.media.id == id) {
+                return Err("it is playing now: fire another cue first".into());
+            }
+        }
+        let item = library.delete(id)?;
+        drop(library);
+        self.log_event(source, "media", format!("Media deleted: {}", item.name));
+        Ok(())
+    }
+
+    /// `POST /api/media`. Returns the item the action was about, when it still
+    /// exists. No action arms, or changes the dimmer, scan rate, safety config
+    /// or hardware lock (S2).
+    pub fn media_action(&self, source: EventSource, req: MediaRequest) -> Result<Option<MediaItem>, String> {
+        let id = || req.id.clone().ok_or_else(|| "missing media id".to_string());
+        let id = match req.action.as_str() {
+            "import" => {
+                let opts = ImportOptions {
+                    name: req.name,
+                    fps: req.fps,
+                    playback: req.playback,
+                    framing: req.framing.unwrap_or_default(),
+                };
+                let imported = decode_files(req.files).and_then(|f| self.media.lock().unwrap().import(f, &opts));
+                self.log_media_notices();
+                let (item, clip) = imported?;
+                {
+                    // A pad of a loaded show may have been waiting for this item.
+                    let mut inner = self.inner.lock().unwrap();
+                    let clip = Arc::new(clip);
+                    if inner.cues.iter().any(|c| c.media.as_ref().is_some_and(|m| m.id == item.id)) {
+                        inner.media_cache.entry(item.id.clone()).or_insert_with(|| clip.clone());
+                    }
+                    if let Some(b) = inner.blind.as_mut() {
+                        if b.cues.iter().any(|c| c.media.as_ref().is_some_and(|m| m.id == item.id)) {
+                            b.media.entry(item.id.clone()).or_insert(clip);
+                        }
+                    }
+                }
+                let mut msg = format!("Media imported: {} · {} frames", item.name, item.frames);
+                for w in &item.warnings {
+                    msg.push_str(&format!(" · warning: {w}"));
+                }
+                self.log_event(source, "media", msg);
+                return Ok(Some(item));
+            }
+            "rename" => {
+                let id = id()?;
+                self.rename_media(source, &id, req.name.as_deref().unwrap_or(""))?;
+                id
+            }
+            "set_fps" => {
+                let id = id()?;
+                let fps = req.fps.ok_or_else(|| "missing fps".to_string())?;
+                self.change_media_settings(source, &id, Some(fps), None)?;
+                id
+            }
+            "set_playback" => {
+                let id = id()?;
+                let playback = req.playback.ok_or_else(|| "missing playback mode".to_string())?;
+                self.change_media_settings(source, &id, None, Some(playback))?;
+                id
+            }
+            // "load" puts an item on the Clip Player pad; "assign" also fires it.
+            "load" | "assign" => {
+                let id = id()?;
+                let pad = self.inner.lock().unwrap().clip_player().map(|(pad, _)| pad);
+                let pad = pad.ok_or_else(|| "no Clip Player pad".to_string())?;
+                self.set_cue_media(source, pad, Some(&id))?;
+                if req.action == "assign" {
+                    self.fire_or_stage(source, pad)?;
+                }
+                id
             }
             "delete" => {
-                let id = req.id.ok_or_else(|| "missing media id".to_string())?;
-                if self.loaded_video_id.lock().unwrap().as_deref() == Some(id.as_str()) {
-                    return Err("clip is loaded; clear it before deleting".into());
-                }
-                let item = self.media.lock().unwrap().delete(&id)?;
-                let msg = format!("Video clip deleted: {}", item.name);
-                self.log_event(source, "media", msg.clone());
-                Ok(msg)
+                self.delete_media(source, &id()?)?;
+                return Ok(None);
             }
-            other => Err(format!("media action '{other}' ignored")),
-        }
+            other => return Err(format!("unknown media action '{other}'")),
+        };
+        Ok(self.media_list()?.items.into_iter().find(|i| i.id == id))
+    }
+
+    /// `GET /api/media/preview`: source frames of an item, before effects and
+    /// the output filter, thinned to `max` points each.
+    fn media_preview(&self, id: &str, first: usize, count: usize, max: usize) -> Result<serde_json::Value, String> {
+        let held = self.inner.lock().unwrap().media_cache.get(id).cloned();
+        let clip = match held {
+            Some(c) => c,
+            None => Arc::new(self.media.lock().unwrap().load(id)?.1),
+        };
+        let frames: Vec<Vec<PreviewPoint>> = clip
+            .frames
+            .iter()
+            .skip(first)
+            .take(count.clamp(1, MEDIA_PREVIEW_FRAMES))
+            .map(|f| preview_points(&crate::media::down_sample(f, max.clamp(2, 1_000))))
+            .collect();
+        Ok(serde_json::json!({
+            "id": id,
+            "source": true,
+            "frame": first,
+            "total": clip.frames.len(),
+            "frames": frames,
+        }))
     }
 
     /// T115: Advance cue from audio beat without flooding the event log.
@@ -1183,22 +1506,9 @@ impl AppState {
     pub fn advance_audio_cue_at(&self, cue_id: usize, now_ms: u64) {
         let label = {
             let mut inner = self.inner.lock().unwrap();
-            match inner
-                .cues
-                .iter()
-                .find(|c| c.id == cue_id)
-                .map(|c| (c.pattern, c.label.clone()))
-            {
-                Some((pat, label)) => {
-                    inner.active_cue = cue_id;
-                    inner.pattern = pat;
-                    if pat == PatternKind::Clip {
-                        inner.clip_started_at = Instant::now();
-                    }
-                    Some(label)
-                }
-                None => None,
-            }
+            let label = inner.cues.iter().find(|c| c.id == cue_id).map(|c| c.label.clone());
+            inner.fire_pad(cue_id);
+            label
         };
         let Some(label) = label else { return };
         let msg = {
@@ -1258,31 +1568,27 @@ impl AppState {
     pub fn trigger_cue_with_fade(&self, source: EventSource, cue_id: usize, fade_ms: u32) {
         let label = {
             let mut inner = self.inner.lock().unwrap();
-            match inner
-                .cues
-                .iter()
-                .find(|c| c.id == cue_id)
-                .map(|c| (c.pattern, c.label.clone(), c.effects.clone()))
-            {
-                Some((pat, label, effects)) => {
-                    let prev_pattern = inner.pattern;
-                    let prev_effects = inner.active_effects();
-                    inner.active_cue = cue_id;
-                    inner.pattern = pat;
-                    if pat == PatternKind::Clip {
-                        inner.clip_started_at = Instant::now();
-                        inner.crossfade = None;
-                    } else if fade_ms > 0 && (pat != prev_pattern || effects != prev_effects) {
-                        // T131: the outgoing frame keeps its own effect layers while it fades.
-                        inner.crossfade = crate::crossfade::ActiveCrossfade::new(prev_pattern, fade_ms)
-                            .map(|cf| cf.with_effects(prev_effects));
-                    } else {
-                        inner.crossfade = None;
-                    }
-                    Some(label)
-                }
-                None => None,
+            let pad = inner.cues.iter().find(|c| c.id == cue_id).map(|c| (c.label.clone(), c.effects.clone()));
+            if let Some((_, effects)) = &pad {
+                let prev_pattern = inner.pattern;
+                let prev_effects = inner.active_effects();
+                let prev_media = inner.on_air_media().cloned();
+                inner.fire_pad(cue_id);
+                let id = |m: Option<&PlayingMedia>| m.map(|m| m.media.id.clone());
+                let same_media = id(prev_media.as_ref()) == id(inner.on_air_media());
+                // The same item again is a restart, not a fade into itself.
+                let restart = same_media && prev_media.is_some();
+                let changed = inner.pattern != prev_pattern || *effects != prev_effects || !same_media;
+                inner.crossfade = if fade_ms > 0 && changed && !restart {
+                    // The outgoing frame keeps its own effect layers (T131) and
+                    // its own media (T199) while it fades.
+                    crate::crossfade::ActiveCrossfade::new(prev_pattern, fade_ms)
+                        .map(|cf| cf.with_effects(prev_effects).with_media(prev_media.map(|m| (m.clip, m.started_at))))
+                } else {
+                    None
+                };
             }
+            pad.map(|(label, _)| label)
         };
         match label {
             Some(l) if fade_ms > 0 => {
@@ -1771,13 +2077,16 @@ impl AppState {
     }
 
     pub fn current_raw_frame(&self) -> (Vec<LaserPoint>, u32) {
-        /// One cue's frame: pattern, phase, effect layers.
-        type CueFrame = (PatternKind, f32, Vec<EffectLayer>);
+        /// Where a cue's points come from.
+        enum Content {
+            Pattern(PatternKind, f32),
+            Media(Arc<Clip>, f32),
+        }
+        type CueFrame = (Content, Vec<EffectLayer>);
         enum Src {
             /// Incoming cue, scene modulation, effect clock (s), optional
             /// outgoing cue with its fade progress.
-            Pattern(CueFrame, SceneModulation, f64, Option<(CueFrame, f32)>),
-            Clip(Arc<Clip>, f32, Vec<EffectLayer>, f64),
+            Show(CueFrame, SceneModulation, f64, Option<(CueFrame, f32)>),
             Framing(Vec<Polyline>, f32),
             BurnJob,
             Blank,
@@ -1793,7 +2102,7 @@ impl AppState {
             let effects = inner.active_effects();
             let fade_pair = match &inner.crossfade {
                 Some(cf) => match cf.alpha_at(now) {
-                    Some(alpha) => Some((cf.from_pattern, cf.from_effects.clone(), alpha)),
+                    Some(alpha) => Some((cf.from_pattern, cf.from_media.clone(), cf.from_effects.clone(), alpha)),
                     None => {
                         inner.crossfade = None;
                         None
@@ -1802,23 +2111,22 @@ impl AppState {
                 None => None,
             };
             let src = match inner.op_mode {
-                OperatorMode::Show => match (inner.pattern, &inner.clip) {
-                    (PatternKind::Clip, Some(clip)) => Src::Clip(
-                        clip.clone(),
-                        inner.clip_started_at.elapsed().as_secs_f32(),
-                        effects,
+                OperatorMode::Show => {
+                    let now_ms = crate::live::now_ms();
+                    let mod_src = self.modulation.lock().unwrap();
+                    let shaped = modulated_phase(mod_src.as_ref(), phase, now_ms);
+                    let content = |kind: PatternKind, media: Option<(Arc<Clip>, Instant)>| match media {
+                        Some((clip, at)) => Content::Media(clip, now.saturating_duration_since(at).as_secs_f32()),
+                        None => Content::Pattern(kind, shaped),
+                    };
+                    let on_air = inner.on_air_media().map(|m| (m.clip.clone(), m.started_at));
+                    Src::Show(
+                        (content(inner.pattern, on_air), effects),
+                        mod_src.scene(now_ms),
                         fx_t,
-                    ),
-                    (kind, _) => {
-                        let now_ms = crate::live::now_ms();
-                        let mod_src = self.modulation.lock().unwrap();
-                        let shaped = modulated_phase(mod_src.as_ref(), phase, now_ms);
-                        let sm = mod_src.scene(now_ms);
-                        let fade = fade_pair
-                            .map(|(from_kind, from_fx, alpha)| ((from_kind, shaped, from_fx), alpha));
-                        Src::Pattern((kind, shaped, effects), sm, fx_t, fade)
-                    }
-                },
+                        fade_pair.map(|(kind, media, from_fx, alpha)| ((content(kind, media), from_fx), alpha)),
+                    )
+                }
                 OperatorMode::Burn => match inner.burn.status {
                     BurnStatus::FramingPreview => {
                         Src::Framing(inner.framing_paths(), inner.burn.config.framing_power_cap)
@@ -1839,13 +2147,17 @@ impl AppState {
         };
         // Per cue: generate, T131 effect layers, T113 scene geometry. Then the
         // T125 crossfade blend; the SafetyFilter runs on the result later.
-        let cue_frame = |(kind, phase, effects): CueFrame, sm: SceneModulation, fx_t: f64| {
-            let mut pts = apply_effects(generate_pattern(kind, phase), &effects, fx_t);
-            apply_scene_geometry(&mut pts, sm);
-            pts
+        // Media plays as authored: scene geometry shapes the built-in patterns.
+        let cue_frame = |(content, effects): CueFrame, sm: SceneModulation, fx_t: f64| match content {
+            Content::Pattern(kind, phase) => {
+                let mut pts = apply_effects(generate_pattern(kind, phase), &effects, fx_t);
+                apply_scene_geometry(&mut pts, sm);
+                pts
+            }
+            Content::Media(clip, secs) => apply_effects(clip.frame_at(secs), &effects, fx_t),
         };
         let pts = match src {
-            Src::Pattern(cue, sm, fx_t, fade) => {
+            Src::Show(cue, sm, fx_t, fade) => {
                 let incoming = cue_frame(cue, sm, fx_t);
                 if let Some((from, alpha)) = fade {
                     let outgoing = cue_frame(from, sm, fx_t);
@@ -1854,7 +2166,6 @@ impl AppState {
                     incoming
                 }
             }
-            Src::Clip(clip, elapsed, effects, fx_t) => apply_effects(clip.frame_at(elapsed), &effects, fx_t),
             Src::Framing(polylines, cap) => compute_bounds(&polylines)
                 .map(|b| build_framing_preview(b, cap, self.safety.brightness_cap()))
                 .unwrap_or_else(|| vec![LaserPoint::blanked(0.0, 0.0)]),
@@ -1905,7 +2216,7 @@ impl AppState {
                     inner.active_cue,
                     inner.pattern,
                     inner.pps,
-                    inner.clip.clone(),
+                    inner.media_cache.clone(),
                     inner.burn.config.clone(),
                     inner.burn_polylines.clone(),
                 );
@@ -1962,6 +2273,7 @@ impl AppState {
     pub fn blind_apply_by(&self, source: EventSource) {
         let mut burn_notes: Vec<String> = Vec::new();
         let mut kept_notes: Vec<String> = Vec::new();
+        let media_settings;
         let applied = {
             let mut inner = self.inner.lock().unwrap();
             let Some(stage) = inner.blind.take() else {
@@ -1986,22 +2298,26 @@ impl AppState {
                     stage.pps
                 ));
             }
+            inner.media_cache.extend(stage.media.clone());
             // Only a look Blind edited, and that the live show has not since
             // replaced, may cut the live cue. An in-progress external fade stays.
-            let mut restart_clip = stage.clip_staged;
             if let Some((active_cue, pattern)) = look {
-                let switching_to_clip = pattern == PatternKind::Clip && inner.pattern != PatternKind::Clip;
-                inner.active_cue = active_cue;
-                inner.pattern = pattern;
+                let pad = inner.cues.iter().find(|c| c.id == active_cue).cloned();
+                let next = pad.as_ref().and_then(|c| inner.pad_media(c)).map(|m| m.media.id);
+                let on_air = inner.on_air_media().map(|m| m.media.id.clone());
+                let same_media = next.is_some() && next == on_air && inner.active_cue == active_cue;
+                if !same_media || inner.pattern != pattern {
+                    inner.fire_pad(active_cue);
+                    if inner.pattern != pattern {
+                        // Blind set a pattern directly, over the pad's own.
+                        inner.pattern = pattern;
+                        inner.playing = None;
+                    }
+                }
                 inner.crossfade = None;
-                restart_clip = stage.clip_staged || switching_to_clip;
             }
-            if stage.clip_staged {
-                inner.clip = stage.clip;
-            }
-            if restart_clip {
-                inner.clip_started_at = Instant::now();
-            }
+            media_settings = stage.media_settings;
+            inner.prune_media();
             if stage.burn_config_staged {
                 inner.burn.config = stage.burn_config;
             }
@@ -2019,6 +2335,11 @@ impl AppState {
             }
             stage.edits
         };
+        for (id, (fps, playback)) in media_settings {
+            if let Err(e) = self.change_media_settings(source, &id, Some(fps), Some(playback)) {
+                kept_notes.push(format!("clip settings not saved: {e}"));
+            }
+        }
         let detail = if kept_notes.is_empty() {
             " now live".to_string()
         } else {
@@ -2115,7 +2436,6 @@ impl AppState {
             inner.op_mode == OperatorMode::Burn,
             phase,
             fx_t,
-            inner.clip_started_at.elapsed().as_secs_f32(),
         ))
     }
 
@@ -2674,10 +2994,13 @@ struct StateResponse {
     cue_advance_every_beats: u64,
     /// T120 v2.0 multi-DAC statuses (empty when `--multi-dac` is off).
     multi_dac: Vec<crate::dac_router::DacOutputStatus>,
+    /// The item on the Clip Player pad.
     clip: Option<ClipSnapshot>,
     clip_frame: usize,
     /// T200: a Once clip has played its last frame and now sends blank.
     clip_done: bool,
+    /// T199: media on air, what waits for the next fire, what is missing.
+    media: MediaStatus,
     point_count: usize,
     est_fps: f32,
     /// `est_fps` below [`FLICKER_WARN_HZ`]: the frame visibly flickers (T82).
@@ -2691,6 +3014,34 @@ struct StateResponse {
     blind_preview: Vec<PreviewPoint>,
     /// Show timeline transport (entries only in `GET /api/timeline`).
     timeline: crate::timeline::TimelineSnapshot,
+}
+
+#[derive(Serialize)]
+struct MediaStatus {
+    playing: Option<PlayingStatus>,
+    /// The Pending badge (L29): `Next fire: <next>` on pad `cue`.
+    pending: Option<PendingMedia>,
+    /// Ids pads point at that this machine does not have.
+    missing: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct PlayingStatus {
+    id: String,
+    name: String,
+    cue: usize,
+    frame: usize,
+    frames: usize,
+    /// A Once item has played its last frame and now sends blank.
+    done: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PendingMedia {
+    cue: usize,
+    /// Item name, or `blank`.
+    next: String,
+    id: Option<String>,
 }
 
 /// `m:ss.t` for timeline log lines.
@@ -2789,21 +3140,31 @@ struct ClipRequest {
     framing: Option<Framing>,
 }
 
-impl ClipRequest {
-    fn options(&self) -> ClipOptions {
-        ClipOptions {
-            fps: self.fps,
-            playback: self.playback.unwrap_or_default(),
-            framing: self.framing.unwrap_or_default(),
-        }
-    }
+/// `POST /api/media`.
+#[derive(Deserialize, Default)]
+pub struct MediaRequest {
+    /// "import" (with `files`), "rename", "set_fps", "set_playback", "delete",
+    /// "load" (onto the Clip Player pad) or "assign" (load, then fire it).
+    pub action: String,
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub files: Vec<ClipFile>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub fps: Option<f32>,
+    #[serde(default)]
+    pub playback: Option<Playback>,
+    #[serde(default)]
+    pub framing: Option<Framing>,
 }
 
+/// `POST /api/cue_media`: `{"cue": 4, "media": "<id>"}`, `null` clears.
 #[derive(Deserialize)]
-pub struct MediaRequest {
-    /// "load", "assign" or "delete".
-    pub action: String,
-    pub id: Option<String>,
+struct CueMediaUpdate {
+    cue: usize,
+    media: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -3502,7 +3863,11 @@ pub(crate) fn handle_connection(
             send_json(&mut stream, &build_state_response(state))
         }
         ("POST", "/api/show") => match ShowFile::parse(&body).and_then(|s| state.load_show(EventSource::Ui, s)) {
-            Ok(()) => send_json(&mut stream, &build_state_response(state)),
+            Ok(missing) => {
+                let mut v = serde_json::to_value(build_state_response(state)).unwrap_or_default();
+                v["show_missing_media"] = serde_json::json!(missing);
+                send_json(&mut stream, &v)
+            }
             Err(e) => {
                 state.log_event(EventSource::Ui, "show", format!("Show not loaded: {e}"));
                 let msg = serde_json::to_vec(&serde_json::json!({ "error": e })).unwrap_or_default();
@@ -3623,40 +3988,46 @@ pub(crate) fn handle_connection(
                 }
             }
         }
+        ("GET", p) if p.starts_with("/api/media/preview?") => {
+            let num = |key, default| query_param(p, key).and_then(|v| v.parse().ok()).unwrap_or(default);
+            let id = query_param(p, "id").unwrap_or("");
+            match state.media_preview(id, num("frame", 0), num("count", 1), num("max", 200)) {
+                Ok(v) => send_json(&mut stream, &v),
+                Err(e) => send_error(&mut stream, "404 Not Found", &e),
+            }
+        }
         ("POST", "/api/media") => {
-            match serde_json::from_slice::<MediaRequest>(&body) {
-                Ok(req) => match state.media_action(EventSource::Ui, req) {
-                    Ok(_) => send_json(&mut stream, &build_state_response(state)),
-                    Err(e) => {
-                        state.log_event(EventSource::Ui, "media", format!("Media refused: {e}"));
-                        let msg = serde_json::to_vec(&serde_json::json!({ "error": e })).unwrap_or_default();
-                        send_response(&mut stream, "400 Bad Request", "application/json", &msg)
-                    }
-                },
-                Err(_) => {
-                    let msg = serde_json::to_vec(&serde_json::json!({ "error": "invalid media request" }))
-                        .unwrap_or_default();
-                    send_response(&mut stream, "400 Bad Request", "application/json", &msg)
+            let result = serde_json::from_slice::<MediaRequest>(&body)
+                .map_err(|e| format!("invalid media request: {e}"))
+                .and_then(|req| {
+                    let show = matches!(req.action.as_str(), "load" | "assign" | "delete");
+                    state.media_action(EventSource::Ui, req).map(|item| item.filter(|_| !show))
+                });
+            match result {
+                // Library edits answer with the item, show edits with the state.
+                Ok(Some(item)) => send_json(&mut stream, &item),
+                Ok(None) => send_json(&mut stream, &build_state_response(state)),
+                Err(e) => {
+                    state.log_event(EventSource::Ui, "media", format!("Media refused: {e}"));
+                    send_error(&mut stream, "400 Bad Request", &e)
+                }
+            }
+        }
+        ("POST", "/api/cue_media") => {
+            let result = serde_json::from_slice::<CueMediaUpdate>(&body)
+                .map_err(|e| format!("cue media: {e}"))
+                .and_then(|req| state.set_cue_media(EventSource::Ui, req.cue, req.media.as_deref()));
+            match result {
+                Ok(()) => send_json(&mut stream, &build_state_response(state)),
+                Err(e) => {
+                    state.log_event(EventSource::Ui, "cue", format!("Cue media not set: {e}"));
+                    send_error(&mut stream, "400 Bad Request", &e)
                 }
             }
         }
         ("POST", "/api/clip") => {
             if let Ok(req) = serde_json::from_slice::<ClipRequest>(&body) {
-                if state.blind_on() {
-                    let msg = match state.blind_edit(|b| {
-                        if req.action == "playback" && req.playback.is_none() {
-                            return Err("no playback mode given".to_string());
-                        }
-                        let opts = req.options();
-                        b.clip_action(&req.action, req.files, opts)
-                    }) {
-                        Ok(m) => format!("Blind: {m} (not live)"),
-                        Err(e) => format!("Blind: clip not staged: {e}"),
-                    };
-                    state.log_event(EventSource::Ui, "blind", msg);
-                } else {
-                    state.clip_request(EventSource::Ui, req);
-                }
+                state.clip_request(EventSource::Ui, req);
             }
             send_json(&mut stream, &build_state_response(state))
         }
@@ -4068,6 +4439,11 @@ fn dac_action(path: &str) -> Option<(&str, &str)> {
     (!id.is_empty() && !action.is_empty()).then_some((id, action))
 }
 
+fn send_error(stream: &mut TcpStream, status: &str, error: &str) -> std::io::Result<()> {
+    let msg = serde_json::to_vec(&serde_json::json!({ "error": error })).unwrap_or_default();
+    send_response(stream, status, "application/json", &msg)
+}
+
 fn query_param<'a>(path: &'a str, key: &str) -> Option<&'a str> {
     let (_, query) = path.split_once('?')?;
     query.split('&').find_map(|pair| {
@@ -4280,6 +4656,18 @@ fn build_state_response(state: &AppState) -> StateResponse {
     let timeline = state.timeline_snapshot(false);
     let inner = state.inner.lock().unwrap();
     let out_state = state.safety.output_state();
+    let clip_on_air = inner.pattern == PatternKind::Clip;
+    let playing = inner.on_air_media().map(|m| {
+        let secs = m.started_at.elapsed().as_secs_f32();
+        PlayingStatus {
+            id: m.media.id.clone(),
+            name: m.media.name.clone(),
+            cue: inner.active_cue,
+            frame: m.clip.frame_index(secs),
+            frames: m.clip.frames.len(),
+            done: m.clip.finished(secs),
+        }
+    });
 
     StateResponse {
         timeline,
@@ -4354,16 +4742,14 @@ fn build_state_response(state: &AppState) -> StateResponse {
             .as_ref()
             .map(|r| r.statuses())
             .unwrap_or_default(),
-        clip: inner.clip.as_ref().map(|c| c.snapshot()),
-        clip_frame: inner
-            .clip
-            .as_ref()
-            .map(|c| c.frame_index(inner.clip_started_at.elapsed().as_secs_f32()))
-            .unwrap_or(0),
-        clip_done: inner
-            .clip
-            .as_ref()
-            .is_some_and(|c| c.finished(inner.clip_started_at.elapsed().as_secs_f32())),
+        clip: inner.clip_player().and_then(|(_, c)| c).map(|c| c.snapshot()),
+        clip_frame: playing.as_ref().filter(|_| clip_on_air).map_or(0, |p| p.frame),
+        clip_done: playing.as_ref().is_some_and(|p| clip_on_air && p.done),
+        media: MediaStatus {
+            playing,
+            pending: inner.pending_media(),
+            missing: inner.missing_media(),
+        },
         point_count,
         est_fps,
         flicker_warn: est_fps < FLICKER_WARN_HZ,
@@ -4913,7 +5299,7 @@ mod tests {
 
     #[test]
     fn operator_ui_posts_are_allowed() {
-        for path in ["/api/config", "/api/unlock", "/api/arm", "/api/heartbeat", "/api/usb/connect", "/api/media", "/api/clip"] {
+        for path in ["/api/config", "/api/unlock", "/api/arm", "/api/heartbeat", "/api/usb/connect", "/api/media", "/api/cue_media", "/api/clip"] {
             assert!(check_request("POST", path, &ui_post(), PORT, &[]).is_ok(), "{path}");
         }
         let localhost = headers(
@@ -5241,11 +5627,8 @@ mod tests {
                 framing: None,
             },
         );
-        let inner = state.inner.lock().unwrap();
-        let clip = inner.clip.as_ref().expect("video clip loaded");
-        assert_eq!(clip.frames.len(), 2);
-        assert_eq!(clip.fps, 10.0);
-        drop(inner);
+        let clip = build_state_response(&state).clip.expect("video clip loaded");
+        assert_eq!((clip.frames, clip.fps), (2, 10.0));
         assert_eq!(state.safety.output_state(), before);
         assert_eq!(state.safety.brightness_cap(), dimmer);
         let list = state.media_list().unwrap();
@@ -6087,14 +6470,15 @@ mod tests {
                 framing: None,
             },
         );
+        state.trigger_cue_by(EventSource::Ui, 10);
         {
             let mut inner = state.inner.lock().unwrap();
-            assert_eq!(inner.clip.as_ref().map(|c| c.frames.len()), Some(3));
+            let playing = inner.playing.as_mut().unwrap();
+            assert_eq!(playing.clip.frames.len(), 3);
             // 2 s at 10 fps is well past the 3-frame Once window.
-            inner.clip_started_at = Instant::now() - Duration::from_secs(2);
-            let elapsed = inner.clip_started_at.elapsed().as_secs_f32();
+            playing.started_at = Instant::now() - Duration::from_secs(2);
             assert!(
-                inner.clip.as_ref().unwrap().with_playback(Playback::Once).finished(elapsed),
+                playing.clip.with_settings(None, Some(Playback::Once)).finished(2.0),
                 "without a clock reset, Once would already be finished"
             );
         }
@@ -6112,11 +6496,351 @@ mod tests {
         assert_eq!(view.clip.as_ref().map(|c| c.playback), Some(Playback::Once));
         assert!(!view.clip_done, "Once must play through from the start, not blank at once");
         assert_eq!(view.clip_frame, 0, "restarted Once begins at frame 0");
-        let inner = state.inner.lock().unwrap();
-        let elapsed = inner.clip_started_at.elapsed().as_secs_f32();
-        let clip = inner.clip.as_ref().unwrap();
-        assert_eq!(clip.frame_slot(elapsed), Some(0));
-        assert!(clip.frame_at(elapsed).iter().any(is_lit), "frame 0 is still lit");
+        assert!(state.current_raw_frame().0.iter().any(is_lit), "frame 0 is still lit");
+    }
+
+    // ---- T199: any pad plays media ----
+
+    /// Import a one-line drawing whose stroke's blue channel is `n`.
+    fn media(state: &AppState, name: &str, n: u8) -> String {
+        let svg = format!(r##"<svg><line x1="0" y1="0" x2="{n}" y2="50" stroke="#ff00{n:02x}"/></svg>"##);
+        let req = MediaRequest { action: "import".into(), files: vec![svg_clip_file(name, &svg)], ..Default::default() };
+        state.media_action(EventSource::Ui, req).unwrap().unwrap().id
+    }
+
+    fn media_req(action: &str, id: &str) -> MediaRequest {
+        MediaRequest { action: action.into(), id: Some(id.into()), ..Default::default() }
+    }
+
+    fn assign(state: &AppState, cue: usize, id: &str) {
+        state.set_cue_media(EventSource::Ui, cue, Some(id)).unwrap();
+    }
+
+    /// Blue values of the lit points now being drawn (0 to 255, no repeats).
+    fn blues(state: &AppState) -> Vec<u16> {
+        let mut b: Vec<u16> = state.current_raw_frame().0.iter().filter(|p| is_lit(p)).map(|p| p.b / 257).collect();
+        b.sort();
+        b.dedup();
+        b
+    }
+
+    fn badge(state: &AppState) -> Option<(usize, String)> {
+        build_state_response(state).media.pending.map(|p| (p.cue, p.next))
+    }
+
+    #[test]
+    fn assigning_media_changes_nothing_on_output_until_the_pad_fires() {
+        let state = AppState::new(false, 0);
+        // A still pattern with a layer: both must survive the assignment.
+        state.set_cue_effects(EventSource::Ui, 1, vec![EffectLayer::Mirror { axis: crate::effects::MirrorAxis::X }]).unwrap();
+        state.trigger_cue_by(EventSource::Ui, 1);
+        go_live(&state);
+        let id = media(&state, "a.svg", 40);
+        let before = format!("{:?}", state.current_raw_frame());
+        assign(&state, 1, &id);
+        assert_eq!(format!("{:?}", state.current_raw_frame()), before, "S3");
+        assert_eq!(badge(&state), Some((1, "a.svg".into())));
+        state.trigger_cue_by(EventSource::Ui, 1);
+        assert_eq!(blues(&state), [40]);
+        assert_eq!(badge(&state), None);
+        assert_eq!(state.safety.output_state(), OutputState::LaserOn);
+    }
+
+    #[test]
+    fn the_pending_badge_names_the_newest_assignment() {
+        let state = AppState::new(false, 0);
+        let (a, b, c) = (media(&state, "A.svg", 10), media(&state, "B.svg", 20), media(&state, "C.svg", 30));
+        assign(&state, 4, &c);
+        state.trigger_cue_by(EventSource::Ui, 4);
+        assert_eq!(badge(&state), None);
+        assign(&state, 4, &a);
+        assert_eq!(badge(&state), Some((4, "A.svg".into())));
+        assign(&state, 4, &b);
+        assert_eq!(badge(&state), Some((4, "B.svg".into())));
+        assert_eq!(blues(&state), [30], "still the item that was fired");
+        assign(&state, 4, &c);
+        assert_eq!(badge(&state), None, "back to what is playing");
+        state.set_cue_media(EventSource::Ui, 4, None).unwrap();
+        assert_eq!(badge(&state), Some((4, "blank".into())));
+        assert_eq!(blues(&state), [30]);
+        // A pad that is not playing never carries a badge.
+        state.trigger_cue_by(EventSource::Ui, 2);
+        assign(&state, 5, &a);
+        assert_eq!(badge(&state), None);
+        // After the clear, pad 4 is a blank pad.
+        state.trigger_cue_by(EventSource::Ui, 4);
+        assert!(blues(&state).is_empty());
+        assert_eq!(badge(&state), None);
+    }
+
+    #[test]
+    fn a_free_pad_number_gets_a_new_pad() {
+        let state = AppState::new(false, 0);
+        let a = media(&state, "A.svg", 10);
+        assign(&state, 12, &a);
+        state.trigger_cue_by(EventSource::Osc, 12);
+        assert_eq!(blues(&state), [10]);
+        assert_eq!(state.export_show("x", "t").cues.iter().find(|c| c.id == 12).unwrap().label, "A.svg");
+        assert!(state.set_cue_media(EventSource::Ui, 13, None).is_err());
+        assert!(state.set_cue_media(EventSource::Ui, 0, Some(&a)).is_err());
+        assert!(state.set_cue_media(EventSource::Ui, 13, Some("000000000000")).is_err());
+        assert_eq!(state.inner.lock().unwrap().cues.len(), default_cue_pads().len() + 1);
+    }
+
+    #[test]
+    fn two_media_pads_crossfade_into_each_other() {
+        let state = AppState::new(false, 0);
+        let (a, b) = (media(&state, "A.svg", 10), media(&state, "B.svg", 200));
+        assign(&state, 4, &a);
+        assign(&state, 5, &b);
+        state.trigger_cue_by(EventSource::Ui, 4);
+        state.trigger_cue_with_fade(EventSource::Ui, 5, 10_000);
+        assert_eq!(blues(&state), [10], "a fade starts on the outgoing item, not on black");
+        state.inner.lock().unwrap().crossfade.as_mut().unwrap().started_at = Instant::now() - Duration::from_secs(5);
+        let mid = blues(&state);
+        assert!(!mid.is_empty() && mid.iter().all(|b| (10..=200).contains(b)), "{mid:?}");
+        state.inner.lock().unwrap().crossfade.as_mut().unwrap().started_at = Instant::now() - Duration::from_secs(11);
+        assert_eq!(blues(&state), [200]);
+        // A cut switches at once, and firing the same item again restarts it.
+        state.trigger_cue_by(EventSource::Ui, 4);
+        assert_eq!(blues(&state), [10]);
+        state.trigger_cue_with_fade(EventSource::Ui, 4, 500);
+        assert!(state.inner.lock().unwrap().crossfade.is_none());
+    }
+
+    #[test]
+    fn a_show_remembers_media_and_plays_missing_items_blank() {
+        let a = AppState::new(false, 0);
+        let (keep, gone) = (media(&a, "Keep.svg", 10), media(&a, "Gone.svg", 20));
+        assign(&a, 4, &keep);
+        assign(&a, 5, &gone);
+        assign(&a, 10, &keep);
+        a.trigger_cue_by(EventSource::Ui, 5);
+        let file = serde_json::to_vec(&a.export_show("x", "t")).unwrap();
+        assert!(!String::from_utf8_lossy(&file).contains("stroke"), "ids and names only");
+
+        let b = AppState::new(false, 0);
+        media(&b, "Keep.svg", 10);
+        go_live(&b);
+        let missing = b.load_show(EventSource::Ui, ShowFile::parse(&file).unwrap()).unwrap();
+        assert_eq!(missing, ["Gone.svg"]);
+        assert_eq!(b.safety.output_state(), OutputState::Disarmed, "S7");
+        assert!(blues(&b).is_empty(), "the active pad's item is missing: blank");
+        assert_eq!(build_state_response(&b).media.missing, std::slice::from_ref(&gone));
+        assert_eq!(badge(&b), None);
+        b.trigger_cue_by(EventSource::Ui, 4);
+        assert_eq!(blues(&b), [10]);
+        // Importing the lost file heals the pad for its next fire.
+        b.trigger_cue_by(EventSource::Ui, 5);
+        assert_eq!(media(&b, "Gone.svg", 20), gone);
+        assert!(blues(&b).is_empty());
+        assert_eq!(badge(&b), Some((5, "Gone.svg".into())));
+        b.trigger_cue_by(EventSource::Ui, 5);
+        assert_eq!(blues(&b), [20]);
+        assert!(build_state_response(&b).media.missing.is_empty());
+    }
+
+    #[test]
+    fn media_actions_never_touch_output_state_or_safety() {
+        let state = AppState::new(false, 0);
+        let locked = |s: &AppState| (s.safety.output_state(), s.safety.config(), s.inner.lock().unwrap().pps);
+        for on in [false, true] {
+            if on {
+                go_live(&state);
+            }
+            let before = locked(&state);
+            let id = media(&state, "A.svg", 10);
+            for mut req in ["rename", "set_fps", "set_playback", "load", "assign", "delete", "bogus"].map(|a| media_req(a, &id)) {
+                (req.name, req.fps, req.playback) = (Some("B".into()), Some(12.0), Some(Playback::Hold));
+                let _ = state.media_action(EventSource::Ui, req);
+                assert_eq!(locked(&state), before);
+            }
+            assign(&state, 4, &id);
+            state.set_cue_media(EventSource::Ui, 4, None).unwrap();
+            assert_eq!(locked(&state), before);
+        }
+    }
+
+    #[test]
+    fn an_item_in_use_or_on_air_cannot_be_deleted() {
+        let state = AppState::new(false, 0);
+        let id = media(&state, "A.svg", 10);
+        let delete = |s: &AppState| s.media_action(EventSource::Ui, media_req("delete", &id)).map(|_| ());
+        assign(&state, 4, &id);
+        let e = delete(&state).unwrap_err();
+        assert!(e.contains("cue 4 (Tunnel)"), "{e}");
+        state.trigger_cue_by(EventSource::Ui, 4);
+        state.set_cue_media(EventSource::Ui, 4, None).unwrap();
+        assert!(delete(&state).unwrap_err().contains("playing now"));
+        state.trigger_cue_by(EventSource::Ui, 1);
+        delete(&state).unwrap();
+        assert!(state.media_list().unwrap().items.is_empty());
+    }
+
+    #[test]
+    fn media_reaches_the_cube_only_through_effects_and_the_safety_filter() {
+        // S1: what the output view sends equals layers, then filter, by hand.
+        let state = AppState::new(false, 0);
+        let mut cfg = state.safety.config();
+        cfg.brightness_cap = 0.3;
+        cfg.keep_out_masks = vec![crate::safety::ZoneRect { label: "door".into(), x_min: -0.1, x_max: 0.1, y_min: -0.1, y_max: 0.1 }];
+        state.safety.set_config(cfg);
+        let id = media(&state, "A.svg", 90);
+        assign(&state, 4, &id);
+        let layers = vec![EffectLayer::Mirror { axis: crate::effects::MirrorAxis::X }];
+        state.set_cue_effects(EventSource::Ui, 4, layers.clone()).unwrap();
+        state.trigger_cue_by(EventSource::Ui, 4);
+        go_live(&state);
+        let sent: Vec<_> = build_state_response(&state).preview.iter().map(|p| (p.x, p.y, p.r, p.g, p.b, p.lit)).collect();
+        let source = state.media.lock().unwrap().load(&id).unwrap().1.frame_at(0.0);
+        let mut by_hand = apply_effects(source, &layers, 0.0);
+        SafetyFilter::new(state.safety.clone()).apply(&mut by_hand, 25_000);
+        let by_hand: Vec<_> = preview_points(&by_hand).iter().map(|p| (p.x, p.y, p.r, p.g, p.b, p.lit)).collect();
+        assert_eq!(sent, by_hand);
+        assert!(sent.iter().any(|p| p.5) && sent.iter().filter(|p| p.5).all(|p| p.2 <= 77), "lit, under the dimmer");
+    }
+
+    #[test]
+    fn blind_stages_media_and_settings_until_apply() {
+        let state = AppState::new(false, 0);
+        let (a, b) = (media(&state, "A.svg", 10), media(&state, "B.svg", 20));
+        assign(&state, 4, &a);
+        state.trigger_cue_by(EventSource::Ui, 4);
+        state.blind_enter_by(EventSource::Ui);
+        assign(&state, 4, &b);
+        assign(&state, 12, &a);
+        let mut hold = media_req("set_playback", &a);
+        hold.playback = Some(Playback::Hold);
+        assert_eq!(state.media_action(EventSource::Ui, hold).unwrap().unwrap().playback, Playback::Hold, "shown as staged");
+        let mode = || state.media.lock().unwrap().list().unwrap().items.iter().find(|i| i.id == a).unwrap().playback;
+        {
+            let inner = state.inner.lock().unwrap();
+            assert_eq!(inner.cues.iter().find(|c| c.id == 4).unwrap().media.as_ref().unwrap().id, a);
+            assert!(inner.cues.iter().all(|c| c.id != 12));
+        }
+        assert_eq!((blues(&state), badge(&state), mode()), (vec![10], None, Playback::Loop), "nothing live moved");
+        assert!(build_state_response(&state).blind_preview.iter().any(|p| p.lit && p.b == 20), "Blind preview shows B");
+        assert!(state.media_action(EventSource::Ui, media_req("delete", &b)).is_err(), "staged pads count as in use");
+
+        state.blind_apply_by(EventSource::Ui);
+        assert_eq!((blues(&state), badge(&state), mode()), (vec![20], None, Playback::Hold));
+        state.trigger_cue_by(EventSource::Ui, 12);
+        assert_eq!(blues(&state), [10]);
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+
+        // Discard leaves the live pads as they were.
+        state.blind_enter_by(EventSource::Ui);
+        state.set_cue_media(EventSource::Ui, 12, None).unwrap();
+        state.blind_discard_by(EventSource::Ui);
+        assert_eq!((blues(&state), badge(&state)), (vec![10], None));
+    }
+
+    #[test]
+    fn blind_media_waits_when_the_live_cue_moved_on() {
+        let state = AppState::new(false, 0);
+        let b = media(&state, "B.svg", 20);
+        state.trigger_cue_by(EventSource::Ui, 4);
+        state.blind_enter_by(EventSource::Ui);
+        assign(&state, 4, &b);
+        state.trigger_cue_by(EventSource::Osc, 9);
+        state.blind_apply_by(EventSource::Ui);
+        assert_eq!(state.inner.lock().unwrap().active_cue, 9, "the external cue stays");
+        assert!(blues(&state).is_empty());
+        state.trigger_cue_by(EventSource::Ui, 4);
+        assert_eq!(blues(&state), [20], "the assignment landed on its pad");
+    }
+
+    #[test]
+    fn clear_on_the_clip_player_goes_dark_at_once() {
+        let state = AppState::new(false, 0);
+        let clip = |action: &str, files| {
+            state.clip_request(
+                EventSource::Ui,
+                ClipRequest { action: action.into(), files, fps: None, playback: None, framing: None },
+            )
+        };
+        clip("load", vec![svg_clip_file("a.svg", r##"<svg><line x2="9" y2="9" stroke="#ff0014"/></svg>"##)]);
+        clip("play", vec![]);
+        assert_eq!(blues(&state), [20]);
+        clip("load", vec![svg_clip_file("bad.svg", "<svg/>")]);
+        assert!(build_state_response(&state).last_event.unwrap().starts_with("Clip rejected: bad.svg"));
+        assert_eq!(blues(&state), [20], "a rejected file leaves the loaded clip");
+        clip("clear", vec![]);
+        assert!(blues(&state).is_empty());
+        assert!(build_state_response(&state).clip.is_none());
+    }
+
+    #[test]
+    fn a_library_that_cannot_be_written_still_lets_the_clip_play() {
+        let state = AppState::new(false, 0);
+        // A file where the folder should be: every write fails, as any user.
+        let blocked = std::env::temp_dir().join(format!("lc-media-blocked-{}", std::process::id()));
+        std::fs::write(&blocked, b"x").unwrap();
+        state.set_media_dir(blocked.join("media"));
+        state.clip_request(
+            EventSource::Ui,
+            ClipRequest {
+                action: "load".into(),
+                files: vec![svg_clip_file("a.svg", r##"<svg><line x2="9" y2="9" stroke="#ff0014"/></svg>"##)],
+                fps: None,
+                playback: None,
+                framing: None,
+            },
+        );
+        state.trigger_cue_by(EventSource::Ui, 10);
+        assert_eq!(blues(&state), [20]);
+        assert!(messages(&state).iter().any(|(_, _, m)| m.contains("loaded but not saved")), "{:?}", messages(&state));
+        let _ = std::fs::remove_file(&blocked);
+    }
+
+    #[test]
+    fn media_api_over_http() {
+        let state = AppState::new(false, 0);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let srv_state = state.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let _ = handle_connection(stream, &srv_state, port, &[]);
+            }
+        });
+        let req = |method: &str, path: &str, body: serde_json::Value| -> (String, serde_json::Value) {
+            let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            let body = body.to_string();
+            let raw = format!(
+                "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            s.write_all(raw.as_bytes()).unwrap();
+            let mut out = String::new();
+            std::io::Read::read_to_string(&mut s, &mut out).unwrap();
+            let (head, json) = out.split_once("\r\n\r\n").unwrap();
+            (head.lines().next().unwrap_or("").to_string(), serde_json::from_str(json).unwrap())
+        };
+        let data = clip_b64(br##"<svg><line x2="9" y2="9" stroke="#ff0014"/></svg>"##);
+        let import = serde_json::json!({ "action": "import", "files": [{ "name": "a.svg", "data": data }], "name": "Logo", "fps": 12 });
+        let (status, item) = req("POST", "/api/media", import);
+        assert!(status.contains("200"), "{status}");
+        assert_eq!((item["name"].as_str(), item["fps"].as_f64(), item["kind"].as_str()), (Some("Logo"), Some(12.0), Some("Svg")));
+        let id = item["id"].as_str().unwrap();
+        let (_, list) = req("GET", "/api/media", serde_json::Value::Null);
+        assert_eq!(list["items"].as_array().unwrap().len(), 1);
+        assert!(list["used_bytes"].as_u64().unwrap() > 0 && list["limit_bytes"].as_u64() == Some(64 * 1024 * 1024));
+        let (_, p) = req("GET", &format!("/api/media/preview?id={id}&frame=0&max=50"), serde_json::Value::Null);
+        assert_eq!((p["source"].as_bool(), p["total"].as_u64()), (Some(true), Some(1)));
+        let points = p["frames"][0].as_array().unwrap();
+        assert!(points.len() <= 50 && points.iter().any(|p| p["lit"] == true && p["b"] == 20));
+        let (status, _) = req("GET", "/api/media/preview?id=../../etc", serde_json::Value::Null);
+        assert!(status.contains("404"), "{status}");
+        let (_, st) = req("POST", "/api/cue_media", serde_json::json!({ "cue": 4, "media": id }));
+        let pad = st["cues"].as_array().unwrap().iter().find(|c| c["id"] == 4).unwrap().clone();
+        assert_eq!((pad["pattern"].as_str(), pad["media"]["name"].as_str()), (Some("media"), Some("Logo")));
+        let (status, e) = req("POST", "/api/media", serde_json::json!({ "action": "delete", "id": id }));
+        assert!(status.contains("400") && e["error"].as_str().unwrap().contains("cue 4"), "{status} {e}");
+        let (_, show) = req("GET", "/api/show", serde_json::Value::Null);
+        let (_, st) = req("POST", "/api/show", show);
+        assert_eq!(st["show_missing_media"], serde_json::json!([]));
+        assert_eq!(st["output_state"], "disarmed");
     }
 
     #[test]

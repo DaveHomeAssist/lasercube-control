@@ -1,6 +1,7 @@
 //! Show Mode Cue Pad Grid (addressable by UI click or OSC `/lasercube/cue/<n>`).
 
 use crate::effects::EffectLayer;
+use crate::media::MediaRef;
 use crate::patterns::PatternKind;
 use serde::{Deserialize, Serialize};
 
@@ -15,6 +16,10 @@ pub struct CuePad {
     /// JSON) by default, so shows saved before T131 load unchanged.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effects: Vec<EffectLayer>,
+    /// T199: the media library item this pad plays. Left out of the JSON when
+    /// there is none, so shows saved before T199 load unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media: Option<MediaRef>,
 }
 
 impl CuePad {
@@ -26,8 +31,39 @@ impl CuePad {
             pattern,
             color: color.into(),
             effects: Vec::new(),
+            media: None,
         }
     }
+}
+
+/// Most pads one show can hold.
+pub const MAX_CUES: usize = 64;
+
+/// Point a pad at a media item, or clear it. A free pad number gets a new pad
+/// named after the item. The Clip Player pad stays the Clip Player; any other
+/// pad becomes a media pad, and a blank one when cleared. Returns its label.
+pub fn assign_media(cues: &mut Vec<CuePad>, id: usize, media: Option<MediaRef>) -> Result<String, String> {
+    if !cues.iter().any(|c| c.id == id) {
+        let Some(m) = &media else {
+            return Err(format!("no cue pad {id}"));
+        };
+        if id == 0 || id > 999 {
+            return Err(format!("cue id {id} is outside 1..999"));
+        }
+        if cues.len() >= MAX_CUES {
+            return Err(format!("the show already has {MAX_CUES} cue pads"));
+        }
+        cues.push(CuePad::new(id, &m.name, PatternKind::Media, "#e3b341"));
+    }
+    let pad = cues.iter_mut().find(|c| c.id == id).expect("pad exists");
+    pad.pattern = match (pad.pattern, &media) {
+        (PatternKind::Clip, _) => PatternKind::Clip,
+        (_, Some(_)) => PatternKind::Media,
+        (PatternKind::Media, None) => PatternKind::Blank,
+        (other, None) => other,
+    };
+    pad.media = media;
+    Ok(pad.label.clone())
 }
 
 pub fn default_cue_pads() -> Vec<CuePad> {

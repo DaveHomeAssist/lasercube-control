@@ -240,6 +240,8 @@ light, DM Sans):
 - Hardware output
 - Changing `src/safety.rs`
 
+> **Superseded in part, 2026-12-22 (T198, T199, T201, L37).** Media is no longer limited to pad 10, and the picker replaced the saved clip list and **Import video clip**. `POST /api/media` `assign` still selects pad 10; `POST /api/cue_media` points any pad at an item. Delete is refused while a pad uses the item. Library imports also run in Blind. The export format in section 2 is unchanged.
+
 ## Change log
 
 | Version | Date | Change |

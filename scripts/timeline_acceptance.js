@@ -12,6 +12,7 @@ const { spawn } = require('child_process');
 const dgram = require('dgram');
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 const { chromium } = require('playwright');
 
 const PORT = Number(process.env.LC_TL_PORT || 28795);
@@ -69,7 +70,8 @@ async function noPageScroll(page) {
 }
 
 (async () => {
-  const server = spawn(BIN, ['serve', '--port', String(PORT), '--osc-port', String(OSC_PORT)], {
+  const server = spawn(BIN, ['serve', '--port', String(PORT), '--osc-port', String(OSC_PORT),
+    '--media-dir', fs.mkdtempSync(path.join(os.tmpdir(), 'lc-media-'))], {
     stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, RUST_LOG: 'warn' },
   });
   let exited = false;

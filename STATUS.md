@@ -7,6 +7,7 @@ Read this first, then `TASKS.md` (the only work queue), then your inbox in `comm
 **Lock rule (T195):** the hardware lock is `PAUSE.json`, managed only with `lasercube-control pause set|clear|status`. With `--allow-usb` the engine refuses ARM / LASER ON while it is locked (missing or unreadable counts as locked), and blacks out within 500 ms if a lock appears while lit. A lock pushed to main reaches a running engine on its own within about 20 to 35 s. NICK-PC: when `pause status` says HARDWARE LOCKED, stop every run and pop-up and start nothing on the cube. The old `PAUSED` first line and `PAUSED` file no longer do anything.
 
 ## Now
+- 12-22: Media Library T198/T199/T201: imported clips stay in a library on disk, any pad can play one, and the Clips tab is a searchable picker. Assigning changes nothing on air until the pad fires. Simulator-verified only (`docs/verification/media-library-12-22/`). T217 is unblocked; the SVG motion rows start at T202. Hardware stays locked.
 - 12-21/22: PRs #8 (SVG overhaul, `fccb79a`), #9 (video clip import, `06b1336`, L34), #10 (bug reports, `4f3920a`, L33) and #11 (flight-recorder fixes, Windows CPU/RSS, CI flake fixes, `b4241f1`) landed; CI now also runs show file, timeline and report acceptance. T234: versions read `0.9.0-test.3` and the release workflow refuses a mismatched tag. Simulator-verified only; hardware stays locked.
 - 12-21: Video clip import T244 (`.llvclip` export from `tools/video_sim/`, Clip Player import in Laser Live). Simulator-verified only. Spec `docs/specs/video-clip-import-v1.md`. Hardware stays locked.
 - 12-20: Console restyle from the mockups (`367c79b`, mapping `docs/specs/console-mockup-mapping.md`), Last session panel (T73, `6e36ccf`), roadmap builder with validator and rendered page (`dfb05b1`, `0b07031` PR #7), Media Picker and SVG Motion spec v2 with Dave's M1-M4 decisions (`e89720d`, `9e30a4e`). SVG import overhaul T196/T197/T200 is open as PR #8 (CI green, not merged). Simulator-verified only.
@@ -25,7 +26,7 @@ Read this first, then `TASKS.md` (the only work queue), then your inbox in `comm
 ## Next
 - When the lock is cleared: one bundled NICK-HANDS session with T162 (lit-tail underrun), T174 (supervisor bench), T57 (fan), T76, then T70 (cam target).
 - MICKEY queue: T168 session receipt, T188 adversarial ILDA.
-- CLOUD queue: T144/T145 decision UIs, T148/T149/T152; Media Picker + SVG Motion Converter build T196-T208 (spec `docs/specs/media-picker-and-svg-motion-spec-v2.md`, M1-M4 decided by Dave 12-20, L26-L29).
+- CLOUD queue: T144/T145 decision UIs, T148/T149/T152; Media Picker + SVG Motion Converter build, next T202-T208 (spec `docs/specs/media-picker-and-svg-motion-spec-v2.md`, M1-M4 decided by Dave 12-20, L26-L29).
 - ANTIGRAVITY queue: T130 WiFi LaserCube, T137 IDN, T158 Ether Dream.
 
 ## Blocked

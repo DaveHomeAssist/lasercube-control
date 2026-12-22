@@ -1,0 +1,46 @@
+     Running unittests src/lib.rs (target/debug/deps/lasercube_control-e2f0499bf0055ede)
+test result: ok. 446 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 33.28s
+     Running unittests src/main.rs (target/debug/deps/lasercube_control-b6fb5db143894011)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/audio_scene_mod.rs (target/debug/deps/audio_scene_mod-d3d6891bfcc09e90)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.46s
+     Running tests/burn_stall_guard.rs (target/debug/deps/burn_stall_guard-8e7269368d747e2b)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+     Running tests/crossfade.rs (target/debug/deps/crossfade-78dc7d460e226d46)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/dac_router.rs (target/debug/deps/dac_router-95efbcc6f37eb9ee)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.31s
+     Running tests/dmx_fixtures.rs (target/debug/deps/dmx_fixtures-9c56ef903d1ca730)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/effect_layers.rs (target/debug/deps/effect_layers-c0c61b614d88d7e4)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.25s
+     Running tests/flight_recorder.rs (target/debug/deps/flight_recorder-10efea3f4ee2cfe5)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.70s
+     Running tests/hardware_lock.rs (target/debug/deps/hardware_lock-86244175357acc08)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.08s
+     Running tests/helios_dac.rs (target/debug/deps/helios_dac-c85723f0a9a490c7)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+     Running tests/hotspot_guard.rs (target/debug/deps/hotspot_guard-72f50ec7ea57d41a)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.40s
+     Running tests/inputs_telemetry.rs (target/debug/deps/inputs_telemetry-85bfab07a0b2276f)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.51s
+     Running tests/keepout_segment.rs (target/debug/deps/keepout_segment-5bf63d20678e404e)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/multi_dac_fault_isolation.rs (target/debug/deps/multi_dac_fault_isolation-1e1ac5c09255203a)
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.22s
+     Running tests/supervisor.rs (target/debug/deps/supervisor-6f89f4de739e41dd)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.11s
+     Running tests/svg_import.rs (target/debug/deps/svg_import-f85d5a99011d0313)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/timecode.rs (target/debug/deps/timecode-fcfb303eb7ba94d8)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/timeline.rs (target/debug/deps/timeline-9ba09c21f67d22db)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.57s
+     Running tests/usb_recovery.rs (target/debug/deps/usb_recovery-fd87214f30923d43)
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.19s
+     Running tests/walkthrough.rs (target/debug/deps/walkthrough-fc60e5897fef61d6)
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 70.39s
+     Running unittests examples/light_probe.rs (target/debug/examples/light_probe-ddbbb985247cc576)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests examples/video_sim.rs (target/debug/examples/video_sim-a68a654bc95891a5)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

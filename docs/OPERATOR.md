@@ -68,7 +68,19 @@ cargo run -- walkthrough plan tools/walkthrough/checklist-b-first-light.json | h
 
 Open `http://127.0.0.1:8799`. The console boots **DISARMED** at 10% brightness. Click **1. ARM**, then **2. LASER ON**, pick a cue, and test **BLACKOUT** (`Space` or `Esc`).
 
-Converted video clips: in the standalone converter (`tools/video_sim/`), Convert, then **Export for Laser Live**. In Laser Live open **Clips**, choose **Import video clip**, then **Play** or **Assign to Clip Player**. Import never arms. Details: [video clip import v1](specs/video-clip-import-v1.md).
+Converted video clips: in the standalone converter (`tools/video_sim/`), Convert, then **Export for Laser Live**. In Laser Live open **Clips**, press **Import**, then **Play** (pad 10) or **Assign to pad**. Import never arms. Details: [video clip import v1](specs/video-clip-import-v1.md).
+
+### Media library (Clips tab)
+
+- **Import** adds `.ild`, `.svg`, `.llvclip` and `.preview` files to the library. Numbered files come in as one sequence. Importing never changes a pad or the output. The library stays between runs, in a per-user folder or the one given with `--media-dir`.
+- **Find:** type in the search field or press a kind (ILD, SVG, Seq, Video). Space is Blackout in the search field, so search ignores spaces in names.
+- **Assign to pad:** select an item, press **Assign to pad**, then press a pad. Or press an empty **+** pad and choose the item for it. The output does not change. If the pad is the one playing, it reads "Next fire: name" until you fire it.
+- **Assigning replaces the pad's pattern.** To get a built-in pattern back, load a show that has it.
+- **Play** puts the item on pad 10 and fires that pad. **Stop** fires the Blank pad.
+- **Rate and Playback** belong to the item and act at once on every pad that holds it, also while it plays. In Blind they are staged.
+- **Delete** is refused while a pad uses the item.
+- **Missing media:** a show from another machine loads even if it names items this library lacks. Those pads read "Missing: name" and play blank.
+- The preview shows the source, before zones, dimmer and guards. The Live view shows the output.
 
 ### Console modes: Live, Forge and Blind
 
@@ -245,9 +257,9 @@ Both the Clips tab and Forge read SVG through the same importer (`src/svg_doc.rs
 - **Drawn:** `path` (every command, including curves and arcs), `line`, `polyline`, `polygon`, `rect` (rounded too), `circle`, `ellipse`, `use`/`symbol`, nested `svg`, groups with `transform`, colours from attributes, `style=""` and simple `<style>` rules.
 - **Colour:** the stroke colour is drawn. A filled shape with no stroke is drawn as an outline in its fill colour (no hatch in v1). Art with no colour at all is drawn white, as before. A colour the importer can't read is ignored with a warning; it no longer turns the shape full white. Black art stays black, so it is invisible, and the load warns.
 - **Not drawn, with a warning:** `text`, `image`, `%` and `em` sizes, descendant CSS selectors, filters, masks. Animation inside the SVG (SMIL) is not read yet.
-- **Sequences:** a numbered SVG sequence uses one scale for every file, so motion in the artwork stays. **SVG framing** in the Clips tab picks Artwork (fit every frame, default) or Page (the first file's viewBox, for art that enters from off the page). It applies at load.
+- **Sequences:** a numbered SVG sequence uses one scale for every file, so motion in the artwork stays. **SVG framing** in the Clips tab picks Artwork (fit every frame, default) or Page (the first file's viewBox, for art that enters from off the page). It applies at import.
 - **Playback:** Loop (default), Once then blank, Once and hold the last frame, or Ping-pong. Change it any time; the clip info line says `done, blank` when Once has finished.
-- **Errors:** a broken file is refused with the line and column, and the last clip stays loaded. Warnings show on the clip info line and in the session log, and Forge lists them under the job notes.
+- **Errors:** a broken file is refused with the line and column, and nothing in the library changes. Warnings show under the selected item and in the session log, and Forge lists them under the job notes.
 - Nothing here changes the dimmer, zones, dwell guard or arming. Every SVG frame still goes through effects, then SafetyFilter.
 
 ## 13. Bug reports

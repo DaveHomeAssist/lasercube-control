@@ -17,6 +17,8 @@
 
 const { spawn, execFileSync } = require('child_process');
 const dgram = require('dgram');
+const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const SECS = Number(process.env.SOAK_SECS || 1800);
@@ -64,7 +66,8 @@ const oscCue = n => Buffer.concat([oscString(`/lasercube/cue/${n}`), oscString('
 const SVG = Buffer.from('<svg viewBox="0 0 100 100"><path d="M 10 10 L 90 10 L 90 90 L 10 90 Z" stroke="#00ff00" fill="none"/></svg>').toString('base64');
 
 (async () => {
-  const server = spawn(BIN, ['serve', '--port', String(PORT), '--osc-port', String(OSC_PORT)], {
+  const server = spawn(BIN, ['serve', '--port', String(PORT), '--osc-port', String(OSC_PORT),
+    '--media-dir', fs.mkdtempSync(path.join(os.tmpdir(), 'lc-media-'))], {
     stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, RUST_LOG: 'warn' },
   });
   let exited = false;

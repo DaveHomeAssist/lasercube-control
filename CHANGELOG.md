@@ -47,6 +47,16 @@ On `main` after `v0.9.0-test.2`.
   filter shows the same in Blind as in Live.
 
 ### Added
+- **Media library and picker (T198, T199, T201, L37).** Imported `.ild`, `.svg`
+  and converted video clips stay in a library on disk (512 items, 64 MiB, set
+  the folder with `--media-dir`). The Clips tab is now a picker with search,
+  kind filters, thumbnails, a source preview, rename and delete. Any cue pad can
+  hold an item: press **Assign to pad** and pick one, or press an empty **+**
+  pad. Assigning changes nothing on air; the pad reads "Next fire: name" until
+  it fires. Two pads can hold different items and crossfade. Show files keep
+  format v1; a show naming media this machine lacks loads, plays those pads
+  blank and lists them. Space and Esc black out from the search field too.
+  Simulator-verified only.
 - **Video clip import (T244, L34).** The standalone converter can export a
   `.llvclip` (`lasercube-video-clip` v1). Laser Live imports that file, or an
   older `.preview` snapshot, into the Clip Player. Frames play through the
@@ -87,6 +97,8 @@ On `main` after `v0.9.0-test.2`.
   in Show mode only. Simulator-verified only.
 
 ### Changed
+- Importing a clip no longer replaces what pad 10 plays. Press **Play** to put
+  it on pad 10, or assign it to a pad.
 - **Blackout no longer disarms (T235, decision L30).** The console Blackout
   button, `Space`, `Esc`, OSC `/lasercube/blackout`, MIDI Blackout and
   `POST /api/blackout` turn the laser off with the same hard

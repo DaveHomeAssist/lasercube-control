@@ -11,6 +11,7 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
 <link rel="stylesheet" href="/av/css/av-theme.css" />
 <link rel="stylesheet" href="/av/css/console.css" />
 <link rel="stylesheet" href="/av/css/timeline.css" />
+<link rel="stylesheet" href="/av/css/media.css" />
 <link rel="stylesheet" href="/av/css/report.css" />
 </head>
 <body data-state="disarmed" data-op="live" data-blind="off">
@@ -267,50 +268,80 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
     <div class="rack-pane">
       <div id="panelShow" class="section">
         <h2 class="pane-title">Cues</h2>
+        <div id="assignBar" class="media-bar" hidden>
+          <span id="assignText"></span>
+          <button id="assignCancel" type="button">Cancel</button>
+        </div>
         <div id="cueGrid" class="cues"></div>
       </div>
 
       <div id="panelClips" class="section" style="display:none">
         <h2 class="pane-title">Clips</h2>
         <input id="clipFiles" type="file" accept=".ild,.svg,.llvclip,.preview" multiple aria-label="Choose .ild, .svg or converted video clip files" style="display:none" />
-        <input id="videoClipFiles" type="file" accept=".llvclip,.preview" aria-label="Choose a converted video clip" style="display:none" />
-        <div class="btn-row">
-          <button id="btnClipChoose" type="button">Load files</button>
-          <button id="btnVideoImport" type="button">Import video clip</button>
-          <button id="btnClipPlay" type="button" disabled>Play</button>
-          <button id="btnClipStop" type="button">Stop</button>
+        <div id="pickBar" class="media-bar" hidden>
+          <span id="pickText"></span>
+          <button id="pickCancel" type="button">Cancel</button>
         </div>
-        <p class="formats">.ild and .svg, stills and numbered sequences. Converted clips: .llvclip or .preview</p>
-        <ul id="clipList" class="clip-list" aria-label="Loaded files"></ul>
-        <div class="field">
-          <div class="row"><span class="label">Saved video clips</span></div>
-          <ul id="videoClipLibrary" class="clip-list" aria-label="Saved video clips"></ul>
+        <div class="media-top">
+          <input id="mediaSearch" type="search" data-space="blackout" placeholder="Search media" aria-label="Search media. Space is Blackout here; spaces in names are ignored." autocomplete="off" spellcheck="false" />
+          <button id="btnMediaImport" type="button" title=".ild, .svg, .llvclip or .preview. Numbered files come in as one sequence.">Import</button>
         </div>
-        <div class="field">
-          <div class="row"><label for="clipFps">Clip rate</label><span class="mono" id="clipFpsVal">25</span></div>
-          <div class="num-row">
-            <input id="clipFps" type="range" min="1" max="60" value="25" disabled />
-            <input id="clipFpsNum" type="number" min="1" max="60" value="25" disabled aria-label="Clip rate frames per second" />
+        <div class="media-filter">
+          <div id="mediaKinds" class="media-chips" role="group" aria-label="Kind"></div>
+          <span id="mediaCount" class="media-count mono"></span>
+        </div>
+        <p id="mediaNote" class="hint" role="status"></p>
+        <div id="mediaList" class="media-list" role="listbox" tabindex="0" aria-label="Media library" hidden></div>
+        <p id="mediaEmpty" class="media-empty" hidden></p>
+        <div id="mediaSelected" class="media-selected" hidden>
+          <div class="media-head">
+            <canvas id="mediaPreview" aria-label="Source preview, before the output filter"></canvas>
+            <div class="media-what">
+              <p id="mediaCaption" class="media-meta">Source preview (before output filter)</p>
+              <p class="media-info" id="clipInfo"></p>
+              <p class="media-next" id="mediaNext" hidden></p>
+              <button id="btnMediaAssign" class="go" type="button">Assign to pad…</button>
+            </div>
           </div>
+          <div id="mediaActions" class="btn-row">
+            <button id="btnClipPlay" type="button" title="Put it on the Clip Player pad (10) and fire that pad">Play</button>
+            <button id="btnClipStop" type="button" disabled title="Fire the Blank pad">Stop</button>
+            <button id="btnMediaRename" type="button">Rename</button>
+            <button id="btnMediaDelete" type="button">Delete</button>
+          </div>
+          <form id="mediaRenameForm" class="media-inline" hidden>
+            <input id="mediaName" type="text" maxlength="40" aria-label="New name" />
+            <button type="submit">Save</button>
+            <button id="mediaRenameNo" type="button">Cancel</button>
+          </form>
+          <div id="mediaDeleteConfirm" class="media-inline" hidden>
+            <span>Delete from the library?</span>
+            <button id="mediaDeleteYes" class="danger" type="button">Delete</button>
+            <button id="mediaDeleteNo" type="button">Keep</button>
+          </div>
+          <div class="media-set">
+            <label for="clipPlayback">Playback</label>
+            <select id="clipPlayback">
+              <option value="loop">Loop</option>
+              <option value="once">Once, then blank</option>
+              <option value="hold">Once, hold last frame</option>
+              <option value="ping_pong">Ping-pong</option>
+            </select>
+            <label for="clipFps">Rate (fps)</label>
+            <div class="num-row">
+              <input id="clipFps" type="range" min="1" max="60" value="25" />
+              <input id="clipFpsNum" type="number" min="1" max="60" value="25" aria-label="Rate, frames per second" />
+            </div>
+          </div>
+          <details id="mediaWarnings" class="media-warnings" hidden><summary></summary><ul></ul></details>
         </div>
-        <div class="row">
-          <label for="clipPlayback">Playback</label>
-          <select id="clipPlayback" aria-describedby="clipPlaybackHint" disabled>
-            <option value="loop">Loop</option>
-            <option value="once">Once, then blank</option>
-            <option value="hold">Once, hold last frame</option>
-            <option value="ping_pong">Ping-pong</option>
-          </select>
-        </div>
-        <div class="row">
-          <label for="clipFraming">SVG framing</label>
-          <select id="clipFraming" aria-describedby="clipPlaybackHint">
+        <div class="media-set">
+          <label for="clipFraming">SVG framing, set at import</label>
+          <select id="clipFraming" title="One scale covers a whole sequence, so motion is kept.">
             <option value="content">Artwork (fit all frames)</option>
             <option value="viewbox">Page (first file's viewBox)</option>
           </select>
         </div>
-        <p class="formats" id="clipPlaybackHint">Framing applies at load. One scale covers the whole sequence, so motion is kept.</p>
-        <div class="row"><span class="label">Clip</span><span class="burn-status" id="clipInfo">none loaded</span></div>
       </div>
 
       <div id="panelTimeline" class="section" style="display:none"></div>
@@ -567,7 +598,7 @@ async function post(url, body) {
 // a field's change-on-blur when Reset Geometry is clicked) can never land at the
 // engine after a newer one. A queued body that a newer edit replaced is skipped.
 // Each route that takes slider edits gets its own queue (safety config, Forge
-// job settings, clip rate): three quick slider moves used to go out as three
+// job settings, media settings): three quick slider moves used to go out as three
 // parallel POSTs, and when the oldest reached the engine last it undid the
 // newer ones (a Forge job limit raised to 120 s snapped back to 60 s).
 let configPending = 0; // edit POSTs queued or in flight; state polls wait for them
@@ -587,7 +618,6 @@ function orderedPoster(url) {
 }
 const postConfigInOrder = orderedPoster('/api/config');
 const postBurnConfigInOrder = orderedPoster('/api/burn');
-const postClipRateInOrder = orderedPoster('/api/clip');
 
 async function pushSafety() {
   if (!state) return;
@@ -943,7 +973,10 @@ window.addEventListener('keydown', e => {
   const isEsc = e.code === 'Escape' || e.key === 'Escape' || e.key === 'Esc';
   if (isEsc) setKeysHelp(false);
   const isSpace = e.code === 'Space' || e.key === ' ';
-  if (isEsc || (isSpace && !isTextEntry(document.activeElement))) {
+  // The media search field gives Space up to Blackout (media spec S9).
+  const at = document.activeElement;
+  const typing = isTextEntry(at) && at.dataset.space !== 'blackout';
+  if (isEsc || (isSpace && !typing)) {
     e.preventDefault(); e.stopPropagation(); blackout();
   }
 }, true);
@@ -990,7 +1023,7 @@ async function setOpMode(m) {
 }
 let rackTab = 'cues';
 document.getElementById('tabShow').onclick = () => { rackTab = 'cues'; if (state && state.op_mode === 'burn') setOpMode('show'); else render(); };
-document.getElementById('tabClips').onclick = () => { rackTab = 'clips'; refreshVideoLibrary(); if (state && state.op_mode === 'burn') setOpMode('show'); else render(); };
+document.getElementById('tabClips').onclick = () => { rackTab = 'clips'; if (state && state.op_mode === 'burn') setOpMode('show'); else render(); };
 document.getElementById('tabTimeline').onclick = () => { rackTab = 'timeline'; if (state && state.op_mode === 'burn') setOpMode('show'); else render(); };
 document.getElementById('tabBurn').onclick = () => { rackTab = 'forge'; setOpMode('burn'); };
 // Live, Forge and Blind are one segmented control (UI spec v4): pressing the
@@ -1146,19 +1179,6 @@ function renderGcode(s) {
   el.textContent = s.gcode.summary || '';
   el.classList.toggle('bad', !(s.gcode.preflight && s.gcode.preflight.ok));
 }
-// ---------- Clip player (.ild / .svg) ----------
-let clipNote = 'none loaded'; // shown while no clip is loaded
-let clipNames = [];
-function renderClipList() {
-  const ul = document.getElementById('clipList');
-  if (!ul) return;
-  ul.replaceChildren();
-  clipNames.forEach(n => {
-    const li = document.createElement('li');
-    li.textContent = n;
-    ul.appendChild(li);
-  });
-}
 function fileToBase64(file) {
   return new Promise((resolve, reject) => {
     const r = new FileReader();
@@ -1167,113 +1187,6 @@ function fileToBase64(file) {
     r.readAsDataURL(file);
   });
 }
-document.getElementById('btnClipChoose').onclick = () => document.getElementById('clipFiles').click();
-document.getElementById('btnVideoImport').onclick = () => document.getElementById('videoClipFiles').click();
-async function loadClipFiles(list, input) {
-  if (!list.length) return;
-  clipNames = list.map(f => f.name);
-  renderClipList();
-  clipNote = `reading ${list.length} file(s)…`;
-  document.getElementById('clipInfo').textContent = clipNote;
-  const files = await Promise.all(list.map(async f => ({ name: f.name, data: await fileToBase64(f) })));
-  state = await post('/api/clip', {
-    action: 'load', files,
-    fps: Number(document.getElementById('clipFps').value),
-    playback: document.getElementById('clipPlayback').value,
-    framing: document.getElementById('clipFraming').value,
-  });
-  if (input) input.value = '';
-  clipNote = state.clip ? 'none loaded' : (state.last_event || 'Clip rejected');
-  await refreshVideoLibrary();
-  render();
-}
-document.getElementById('clipFiles').onchange = async (e) => {
-  await loadClipFiles(Array.from(e.target.files || []), e.target);
-};
-document.getElementById('videoClipFiles').onchange = async (e) => {
-  await loadClipFiles(Array.from(e.target.files || []), e.target);
-};
-async function refreshVideoLibrary() {
-  const ul = document.getElementById('videoClipLibrary');
-  if (!ul) return;
-  let list;
-  try {
-    const res = await fetch('/api/media');
-    list = await res.json();
-  } catch (e) {
-    return;
-  }
-  ul.replaceChildren();
-  (list.items || []).forEach(item => {
-    const li = document.createElement('li');
-    li.className = 'video-lib-row';
-    const label = document.createElement('span');
-    label.textContent = `${item.name} · ${item.frames} fr · ${Math.round(item.fps)} fps`;
-    const load = document.createElement('button');
-    load.type = 'button';
-    load.textContent = 'Load';
-    load.onclick = async () => {
-      try { state = await post('/api/media', { action: 'load', id: item.id }); }
-      catch (err) { clipNote = String(err); }
-      render();
-    };
-    const assign = document.createElement('button');
-    assign.type = 'button';
-    assign.textContent = 'Assign to Clip Player';
-    assign.onclick = async () => {
-      try { state = await post('/api/media', { action: 'assign', id: item.id }); }
-      catch (err) { clipNote = String(err); }
-      render();
-    };
-    const del = document.createElement('button');
-    del.type = 'button';
-    del.textContent = 'Delete';
-    del.onclick = async () => {
-      const res = await fetch('/api/media', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'delete', id: item.id }) });
-      const body = await res.json();
-      if (body && body.error) {
-        clipNote = body.error;
-        document.getElementById('clipInfo').textContent = clipNote;
-      } else {
-        state = body;
-      }
-      await refreshVideoLibrary();
-      render();
-    };
-    li.append(label, load, assign, del);
-    ul.appendChild(li);
-  });
-}
-document.getElementById('btnClipPlay').onclick = async () => { state = await post('/api/clip', { action: 'play' }); render(); };
-document.getElementById('btnClipStop').onclick = async () => {
-  if (!state) return;
-  const pads = (state.blind ? state.blind.cues : state.cues) || [];
-  const blank = pads.find(c => c.pattern === 'blank') || pads.find(c => c.id === 9);
-  if (!blank) return;
-  state = await post('/api/cue', { id: blank.id });
-  render();
-};
-document.getElementById('clipFps').addEventListener('input', async () => {
-  const mySeq = ++editSeq;
-  const fps = Number(document.getElementById('clipFps').value);
-  document.getElementById('clipFpsVal').textContent = fps;
-  const num = document.getElementById('clipFpsNum');
-  if (num && document.activeElement !== num) num.value = String(fps);
-  const next = await postClipRateInOrder({ action: 'fps', fps });
-  if (!next || mySeq !== editSeq) return;
-  state = next; render();
-});
-document.getElementById('clipPlayback').addEventListener('change', async (e) => {
-  if (!state || !edited(state).clip) return; // applied at the next load
-  state = await post('/api/clip', { action: 'playback', playback: e.target.value });
-  render();
-});
-document.getElementById('clipFpsNum').addEventListener('change', () => {
-  const el = document.getElementById('clipFps');
-  el.disabled = false;
-  el.value = document.getElementById('clipFpsNum').value;
-  el.dispatchEvent(new Event('input'));
-});
 
 document.getElementById('btnUsbConn').onclick = async () => { state = await post('/api/usb/connect'); render(); };
 document.getElementById('btnUsbDisc').onclick = async () => { state = await post('/api/usb/disconnect'); render(); };
@@ -1753,7 +1666,7 @@ function render() {
   renderModes(s);
   syncControls(e);
   // Rebuild the pads whenever the cue list changes (a loaded show can relabel them).
-  const cueKey = e.cues ? JSON.stringify(e.cues.map(c => [c.id, c.label, c.pattern, c.effects || []])) : '';
+  const cueKey = e.cues ? JSON.stringify(e.cues.map(c => [c.id, c.label, c.pattern, c.effects || [], c.media || null])) : '';
   if (e.cues && (!cuesBuilt || cueKey !== cuesBuiltKey)) {
     cuesBuiltKey = cueKey;
     const grid = document.getElementById('cueGrid');
@@ -1763,12 +1676,11 @@ function render() {
       const c = byId.get(id);
       const b = document.createElement('button');
       b.type = 'button';
-      if (!c || c.pattern === 'clip') {
+      if (!c || (c.pattern === 'clip' && !c.media)) {
         b.className = 'cue empty';
-        b.disabled = true;
-        b.tabIndex = -1;
         b.textContent = '+';
-        b.setAttribute('aria-label', 'Empty cue ' + id);
+        b.setAttribute('aria-label', `Empty cue ${id}: choose media`);
+        b.onclick = () => window.LCMedia.pickFor(id);
       } else {
         b.className = 'cue';
         b.id = 'cue-' + c.id;
@@ -1782,9 +1694,12 @@ function render() {
         const fx = c.effects || [];
         if (fx.length) {
           name.textContent += ' · FX';
-          b.title = 'Effect layers: ' + fx.map(ef => ef.kind + (ef.axis ? ' ' + ef.axis : '')).join(', ');
+          b.title = b.dataset.fx = 'Effect layers: ' + fx.map(ef => ef.kind + (ef.axis ? ' ' + ef.axis : '')).join(', ');
         }
-        b.onclick = async () => { state = await post('/api/cue', { id: c.id }); render(); };
+        b.onclick = async () => {
+          if (window.LCMedia.padClicked(c.id)) return;
+          state = await post('/api/cue', { id: c.id }); render();
+        };
       }
       grid.appendChild(b);
     }
@@ -1792,8 +1707,19 @@ function render() {
   }
   e.cues.forEach(c => {
     const el = document.getElementById('cue-' + c.id);
-    if (!el || c.pattern === 'clip') return;
-    el.className = 'cue' + (e.active_cue === c.id ? ' active' : '');
+    if (!el) return;
+    // Media pads carry a second line: what they play, what the next fire
+    // changes (L29), or what this machine does not have.
+    const m = s.media || {};
+    const next = !s.blind && m.pending && m.pending.cue === c.id ? `Next fire: ${m.pending.next}` : '';
+    const lost = !next && c.media && (m.missing || []).includes(c.media.id) ? `Missing: ${c.media.name}` : '';
+    const line = next || lost || (c.media ? c.media.name : '');
+    el.className = 'cue' + (e.active_cue === c.id ? ' active' : '') + (next || lost ? ' note' : '');
+    const num = line ? `${c.id} · ${line}` : String(c.id);
+    if (el.firstElementChild.textContent !== num) {
+      el.firstElementChild.textContent = num;
+      el.title = [line, el.dataset.fx].filter(Boolean).join('\n');
+    }
   });
 
   const sp = document.getElementById('statePill');
@@ -1862,30 +1788,7 @@ function render() {
   document.getElementById('burnGate').checked = s.burn.gate_confirmed;
   document.getElementById('btnFramePrev').disabled = !s.burn.gate_confirmed;
   document.getElementById('btnBurnStart').disabled = !s.burn.framing_ready;
-  const clip = e.clip;
-  document.getElementById('btnClipPlay').disabled = !clip;
-  document.getElementById('clipFps').disabled = !clip;
-  document.getElementById('clipFpsNum').disabled = !clip;
-  document.getElementById('clipPlayback').disabled = !clip;
-  document.getElementById('btnClipStop').disabled = !clip || e.pattern !== 'clip';
-  if (clip) {
-    if (dragging !== 'clipFps' && document.activeElement !== document.getElementById('clipFpsNum')) {
-      document.getElementById('clipFps').value = String(Math.round(clip.fps));
-      document.getElementById('clipFpsNum').value = String(Math.round(clip.fps));
-    }
-    document.getElementById('clipFpsVal').textContent = Math.round(clip.fps);
-    const pb = document.getElementById('clipPlayback');
-    if (document.activeElement !== pb && clip.playback) pb.value = clip.playback;
-    const playing = e.pattern === 'clip';
-    const warnings = clip.warnings || []; // T182: big frames, stray colours
-    document.getElementById('clipInfo').textContent =
-      `${clip.name} · ${clip.frames} fr · ≤${clip.max_points} pts` + (playing ? (s.clip_done ? ' · done, blank' : ` · ▶ ${s.clip_frame + 1}/${clip.frames}`) : '') +
-      (warnings.length ? ` · warning: ${warnings.join(' · ')}` : '');
-    document.getElementById('clipInfo').title = warnings.join('\n');
-  } else {
-    document.getElementById('clipInfo').textContent = clipNote;
-    document.getElementById('clipInfo').title = '';
-  }
+  if (window.LCMedia) window.LCMedia.render(s, rackTab === 'clips');
 
   tick('hudPts', s.point_count, 0);
   // Cube mode with no cube: nothing is sent, so the header shows no rate.
@@ -2039,7 +1942,9 @@ document.getElementById('showFileInput').onchange = async (ev) => {
     if (!res.ok) throw new Error(body.error || res.status);
     state = body;
     render();
-    status.textContent = `Loaded ${show.name || f.name}: DISARMED, re-arm to output`;
+    const lost = body.show_missing_media || [];
+    status.textContent = `Loaded ${show.name || f.name}: DISARMED, re-arm to output`
+      + (lost.length ? `. Missing media, plays blank: ${lost.join(', ')}` : '');
   } catch (e) {
     status.textContent = 'Not loaded: ' + e.message;
   }
@@ -2295,6 +2200,7 @@ setInterval(() => { if (!document.hidden) loadLastSession(); }, 30000);
 </script>
 <script src="/av/js/report.js"></script>
 <script src="/av/js/timeline.js"></script>
+<script src="/av/js/media.js"></script>
 <script src="/av/js/panels.js"></script>
 </body>
 </html>

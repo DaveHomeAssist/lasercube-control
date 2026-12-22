@@ -5,7 +5,7 @@
 //! plays through the existing Clip Player path. Every frame still goes through
 //! effects, crossfade and [`crate::safety::SafetyFilter`] at play time.
 
-use crate::clip::{sanitize_fps, Clip, ClipFile, Framing, Playback, MAX_CLIP_FRAMES};
+use crate::clip::{sanitize_fps, Clip, Framing, Playback, MAX_CLIP_FRAMES};
 use laser_dac::LaserPoint;
 use serde::Deserialize;
 use serde_json::Value;
@@ -27,14 +27,6 @@ pub fn is_video_clip_name(name: &str) -> bool {
     lower.ends_with(".llvclip") || lower.ends_with(".preview")
 }
 
-/// Build a [`Clip`] from one uploaded converter file.
-pub fn load_video_clip(file: &ClipFile) -> Result<Clip, String> {
-    let bytes =
-        crate::clip::decode_base64(&file.data).map_err(|e| format!("{}: {e}", file.name))?;
-    clip_from_bytes(&file.name, &bytes)
-}
-
-/// Parse converter bytes (already decoded) into a playable clip.
 pub fn clip_from_bytes(name: &str, bytes: &[u8]) -> Result<Clip, String> {
     if bytes.len() > MAX_VIDEO_BYTES {
         return Err(format!(
@@ -54,6 +46,7 @@ pub fn clip_from_bytes(name: &str, bytes: &[u8]) -> Result<Clip, String> {
 struct ParsedClip {
     name: String,
     fps: f32,
+    playback: Playback,
     frames: Vec<ParsedFrame>,
 }
 
@@ -113,16 +106,17 @@ fn parse_llvclip(
     )
     .map_err(|e| format!("{file_name}: {e}"))?;
     let fps = require_rate(file_name, obj.get("fps"))?;
-    let playback = obj
-        .get("playback")
-        .and_then(Value::as_str)
-        .ok_or_else(|| format!("{file_name}: missing playback"))?;
-    if !matches!(playback, "loop" | "once" | "once_hold" | "ping_pong") {
-        return Err(format!("{file_name}: invalid playback"));
-    }
+    let playback = match obj.get("playback").and_then(Value::as_str) {
+        Some("loop") => Playback::Loop,
+        Some("once") => Playback::Once,
+        Some("once_hold") => Playback::Hold,
+        Some("ping_pong") => Playback::PingPong,
+        Some(_) => return Err(format!("{file_name}: invalid playback")),
+        None => return Err(format!("{file_name}: missing playback")),
+    };
     validate_timing_and_recipe(file_name, obj)?;
     let frames = parse_frames(file_name, obj.get("frames"), fps, obj)?;
-    Ok(ParsedClip { name, fps, frames })
+    Ok(ParsedClip { name, fps, playback, frames })
 }
 
 fn parse_preview(
@@ -143,7 +137,7 @@ fn parse_preview(
         .map(|(s, _)| s)
         .unwrap_or(file_name);
     let name = sanitize_name(stem).unwrap_or_else(|_| "video preview".into());
-    Ok(ParsedClip { name, fps, frames })
+    Ok(ParsedClip { name, fps, playback: Playback::Loop, frames })
 }
 
 fn require_rate(file_name: &str, value: Option<&Value>) -> Result<f32, String> {
@@ -395,14 +389,14 @@ fn frames_to_clip(_file_name: &str, parsed: ParsedClip) -> Result<Clip, String> 
             }
         }
     }
-    let frames = parsed.frames.into_iter().map(|f| f.points).collect();
+    let frames = std::sync::Arc::new(parsed.frames.into_iter().map(|f| f.points).collect());
     Ok(Clip {
         name: parsed.name,
         frames,
         fps: sanitize_fps(parsed.fps),
         files: 1,
         warnings,
-        playback: Playback::default(),
+        playback: parsed.playback,
         framing: Framing::default(),
     })
 }
@@ -481,6 +475,7 @@ pub fn fixture_llvclip_named(name: &str) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::clip::ClipFile;
     use crate::clip::{decode_base64, load_clip};
     use crate::safety::{is_lit, OutputState, SafetyFilter, SharedSafety};
 

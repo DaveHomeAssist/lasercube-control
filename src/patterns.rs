@@ -17,12 +17,22 @@ pub enum PatternKind {
     Polygon,
     RgbBars,
     VectorText,
-    /// The loaded `.ild` / `.svg` clip (built by the clip player, not here).
+    /// The Clip Player pad: plays the media loaded into it (built by the
+    /// engine, not here).
     Clip,
+    /// Any other pad that plays a media library item (T199).
+    Media,
     /// ILDA-style calibration frame: square with an inscribed circle (scan
     /// linearity / aspect), corner dwell marks (corner overshoot) and a centre
     /// cross. Static, white/green/red, evenly spaced points.
     IldaTest,
+}
+
+impl PatternKind {
+    /// Draws a media library item instead of a built-in pattern.
+    pub fn is_media(self) -> bool {
+        matches!(self, PatternKind::Clip | PatternKind::Media)
+    }
 }
 
 pub fn generate_pattern(kind: PatternKind, phase: f32) -> Vec<LaserPoint> {
@@ -36,8 +46,8 @@ pub fn generate_pattern(kind: PatternKind, phase: f32) -> Vec<LaserPoint> {
         PatternKind::Polygon => build_polygon(phase, 6),
         PatternKind::RgbBars => build_rgb_bars(),
         PatternKind::VectorText => build_vector_text("LASER"),
-        // Clip frames come from the server's clip player.
-        PatternKind::Clip => vec![LaserPoint::blanked(0.0, 0.0)],
+        // Media frames come from the engine; without an item the pad is blank.
+        PatternKind::Clip | PatternKind::Media => vec![LaserPoint::blanked(0.0, 0.0)],
         PatternKind::IldaTest => build_ilda_test(),
     }
 }

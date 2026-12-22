@@ -1,7 +1,7 @@
 //! Blind mode (like the Blind key on an ETC Eos console).
 //!
 //! Entering Blind copies the editable show content (cue pads, the active cue
-//! and pattern, the scan rate, the loaded clip, the Forge/Burn settings and
+//! and pattern, the scan rate, the media on each pad, the Forge/Burn settings and
 //! artwork) into a [`BlindStage`]. Edits made from the operator console while
 //! Blind is on change only that copy. The live show keeps running from the
 //! engine's own state, untouched.
@@ -21,14 +21,17 @@
 //!   DMX, timecode or audio moved the live cue, Apply keeps it and says so.
 
 use crate::burn::BurnConfig;
-use crate::clip::{load_clip_with, sanitize_fps, Clip, ClipFile, ClipOptions, ClipSnapshot};
-use crate::cues::CuePad;
+use crate::clip::{Clip, ClipSnapshot, Playback};
+use crate::cues::{assign_media, CuePad};
 use crate::effects::{apply_effects, EffectLayer};
+use crate::media::MediaRef;
 use crate::patterns::{generate_pattern, PatternKind};
 use crate::svg_path::{burn_paths, parse_svg_polylines_with_warnings, Polyline};
 use laser_dac::LaserPoint;
 use serde::Serialize;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
+use std::time::Instant;
 
 /// Show and Forge content staged while Blind is on.
 #[derive(Clone)]
@@ -37,15 +40,18 @@ pub struct BlindStage {
     pub active_cue: usize,
     pub pattern: PatternKind,
     pub pps: u32,
-    pub clip: Option<Arc<Clip>>,
+    /// Decoded media for the staged pads, by item id.
+    pub media: HashMap<String, Arc<Clip>>,
+    /// When the staged look last started, for the Blind preview.
+    pub media_started_at: Instant,
     pub burn_config: BurnConfig,
     pub burn_polylines: Vec<Polyline>,
     /// True once a new Forge config was staged (applied on Apply).
     pub burn_config_staged: bool,
     /// True once new Forge artwork was staged (applied on Apply).
     pub svg_staged: bool,
-    /// True once a clip load, rate change or clear was staged.
-    pub clip_staged: bool,
+    /// Staged rate and playback mode per media item (written on Apply).
+    pub media_settings: BTreeMap<String, (f32, Playback)>,
     /// How many edits are staged, for the console.
     pub edits: u32,
     /// Active cue, pattern and scan rate at the moment Blind was entered.
@@ -58,6 +64,8 @@ pub struct BlindStage {
     pub pps_edited: bool,
     /// Cue pads whose content Blind edited, in edit order.
     pub edited_cues: Vec<usize>,
+    /// Cue pads whose media Blind assigned or cleared, in edit order.
+    pub edited_media: Vec<usize>,
 }
 
 /// `/api/state.blind`: what the console edits while Blind is on.
@@ -81,7 +89,7 @@ impl BlindStage {
         active_cue: usize,
         pattern: PatternKind,
         pps: u32,
-        clip: Option<Arc<Clip>>,
+        media: HashMap<String, Arc<Clip>>,
         burn_config: BurnConfig,
         burn_polylines: Vec<Polyline>,
     ) -> Self {
@@ -90,12 +98,13 @@ impl BlindStage {
             active_cue,
             pattern,
             pps,
-            clip,
+            media,
+            media_started_at: Instant::now(),
             burn_config,
             burn_polylines,
             burn_config_staged: false,
             svg_staged: false,
-            clip_staged: false,
+            media_settings: BTreeMap::new(),
             edits: 0,
             base_active_cue: active_cue,
             base_pattern: pattern,
@@ -103,6 +112,7 @@ impl BlindStage {
             look_edited: false,
             pps_edited: false,
             edited_cues: Vec::new(),
+            edited_media: Vec::new(),
         }
     }
 
@@ -123,7 +133,7 @@ impl BlindStage {
             active_cue: self.active_cue,
             pattern: self.pattern,
             pps: self.pps,
-            clip: self.clip.as_ref().map(|c| c.snapshot()),
+            clip: self.clip_player_media().map(|c| c.snapshot()),
             burn_config: self.burn_config.clone(),
             burn_paths: self.burn_polylines.len(),
             svg_staged: self.svg_staged,
@@ -141,8 +151,52 @@ impl BlindStage {
         self.active_cue = cue_id;
         self.pattern = pattern;
         self.look_edited = true;
+        self.media_started_at = Instant::now();
         self.note_edit();
         Ok(label)
+    }
+
+    fn clip_player_media(&self) -> Option<&Arc<Clip>> {
+        let pad = self.cues.iter().find(|c| c.pattern == PatternKind::Clip)?;
+        self.media.get(&pad.media.as_ref()?.id)
+    }
+
+    /// Stage a media item on a cue pad, or clear it. Returns the pad's label.
+    pub fn set_cue_media(&mut self, cue_id: usize, media: Option<(MediaRef, Arc<Clip>)>) -> Result<String, String> {
+        let (media_ref, clip) = media.unzip();
+        let label = assign_media(&mut self.cues, cue_id, media_ref.clone())?;
+        if let (Some(r), Some(clip)) = (media_ref, clip) {
+            // An item already staged keeps its staged rate and mode.
+            self.media.entry(r.id).or_insert(clip);
+        }
+        if cue_id == self.active_cue {
+            // The staged look is this pad, so Apply puts the new media on air,
+            // the same picture the Blind preview shows.
+            self.pattern = self.cues.iter().find(|c| c.id == cue_id).map_or(self.pattern, |c| c.pattern);
+            self.look_edited = true;
+            self.media_started_at = Instant::now();
+        }
+        if !self.edited_media.contains(&cue_id) {
+            self.edited_media.push(cue_id);
+        }
+        self.note_edit();
+        Ok(label)
+    }
+
+    /// Stage a rate or playback change for an item a staged pad plays.
+    /// `false` when no staged pad holds it.
+    pub fn set_media_settings(&mut self, id: &str, fps: Option<f32>, playback: Option<Playback>) -> bool {
+        let Some(clip) = self.media.get_mut(id) else {
+            return false;
+        };
+        let next = clip.with_settings(fps, playback);
+        self.media_settings.insert(id.to_string(), (next.fps, next.playback));
+        *clip = Arc::new(next);
+        if playback.is_some() {
+            self.media_started_at = Instant::now();
+        }
+        self.note_edit();
+        true
     }
 
     /// Stage one cue pad's effect stack (already checked by the caller).
@@ -198,8 +252,14 @@ impl BlindStage {
     ///
     /// Pads Blind did not edit are left as they are live, so a cue change from
     /// outside Blind is not overwritten by the enter snapshot.
-    pub fn merge_edited_cues(&self, live: &mut [CuePad]) -> Vec<String> {
+    pub fn merge_edited_cues(&self, live: &mut Vec<CuePad>) -> Vec<String> {
         let mut notes = Vec::new();
+        for &id in &self.edited_media {
+            let media = self.cues.iter().find(|c| c.id == id).and_then(|c| c.media.clone());
+            if let Err(e) = assign_media(live, id, media) {
+                notes.push(format!("Cue {id} media not applied: {e}"));
+            }
+        }
         for &id in &self.edited_cues {
             let Some(staged) = self.cues.iter().find(|c| c.id == id) else {
                 notes.push(format!(
@@ -261,64 +321,6 @@ impl BlindStage {
         self.pps_edited && live_pps != self.base_pps
     }
 
-    /// Stage a Clip Player action ("load", "fps", "playback", "clear" or "play").
-    pub fn clip_action(
-        &mut self,
-        action: &str,
-        files: Vec<ClipFile>,
-        opts: ClipOptions,
-    ) -> Result<String, String> {
-        let fps = opts.fps;
-        match action {
-            "load" => {
-                let clip = load_clip_with(files, opts)?;
-                let snap = clip.snapshot();
-                self.clip = Some(Arc::new(clip));
-                self.clip_staged = true;
-                self.note_edit();
-                Ok(format!(
-                    "clip {} staged ({} frames)",
-                    snap.name, snap.frames
-                ))
-            }
-            "fps" => {
-                let clip = self.clip.clone().ok_or("no clip staged")?;
-                let fps = sanitize_fps(fps.unwrap_or(0.0));
-                self.clip = Some(Arc::new(clip.with_fps(fps)));
-                self.clip_staged = true;
-                self.note_edit();
-                Ok(format!("clip rate {fps:.0} fps staged"))
-            }
-            "playback" => {
-                let clip = self.clip.clone().ok_or("no clip staged")?;
-                self.clip = Some(Arc::new(clip.with_playback(opts.playback)));
-                self.clip_staged = true;
-                self.note_edit();
-                Ok(format!("clip playback {:?} staged", opts.playback).to_lowercase())
-            }
-            "clear" => {
-                self.clip = None;
-                self.clip_staged = true;
-                self.note_edit();
-                Ok("clip clear staged".to_string())
-            }
-            "play" => {
-                if self.clip.is_none() {
-                    return Err("no clip staged".to_string());
-                }
-                let id = self
-                    .cues
-                    .iter()
-                    .find(|c| c.pattern == PatternKind::Clip)
-                    .map(|c| c.id)
-                    .ok_or("no Clip Player pad")?;
-                self.trigger_cue(id)
-                    .map(|l| format!("Cue {id}: {l} staged"))
-            }
-            other => Err(format!("clip action '{other}' ignored")),
-        }
-    }
-
     /// The staged look, for the Blind preview only. Never sent to a DAC.
     ///
     /// `forge` draws the staged Forge artwork (outline and hatch) instead of
@@ -329,21 +331,21 @@ impl BlindStage {
         forge: bool,
         phase: f32,
         fx_t: f64,
-        clip_secs: f32,
     ) -> Vec<LaserPoint> {
         if forge {
             return forge_preview(&self.burn_polylines, &self.burn_config);
         }
-        let effects = self
+        let pad = self
             .cues
             .iter()
-            .find(|c| c.id == self.active_cue && c.pattern == self.pattern)
-            .map(|c| c.effects.clone())
-            .unwrap_or_default();
-        let pts = match (self.pattern, &self.clip) {
-            (PatternKind::Clip, Some(clip)) => clip.frame_at(clip_secs),
-            (PatternKind::Clip, None) => vec![LaserPoint::blanked(0.0, 0.0)],
-            (kind, _) => generate_pattern(kind, phase),
+            .find(|c| c.id == self.active_cue && c.pattern == self.pattern);
+        let effects = pad.map(|c| c.effects.clone()).unwrap_or_default();
+        let media = pad
+            .filter(|c| c.pattern.is_media())
+            .and_then(|c| self.media.get(&c.media.as_ref()?.id));
+        let pts = match media {
+            Some(clip) => clip.frame_at(self.media_started_at.elapsed().as_secs_f32()),
+            None => generate_pattern(self.pattern, phase),
         };
         apply_effects(pts, &effects, fx_t)
     }
@@ -381,7 +383,7 @@ mod tests {
             1,
             PatternKind::Blank,
             25_000,
-            None,
+            HashMap::new(),
             BurnConfig::default(),
             Vec::new(),
         )
@@ -397,7 +399,7 @@ mod tests {
             .unwrap()
             .id;
         assert_eq!(
-            s.preview_frame(false, 0.0, 0.0, 0.0)
+            s.preview_frame(false, 0.0, 0.0)
                 .iter()
                 .filter(|p| is_lit(p))
                 .count(),
@@ -405,7 +407,7 @@ mod tests {
         );
         s.trigger_cue(lit_cue).unwrap();
         assert_eq!(s.edits, 1);
-        assert!(s.preview_frame(false, 0.0, 0.0, 0.0).iter().any(is_lit));
+        assert!(s.preview_frame(false, 0.0, 0.0).iter().any(is_lit));
         assert!(s.trigger_cue(999).is_err());
         assert_eq!(s.edits, 1, "a refused edit is not counted");
     }
@@ -419,7 +421,7 @@ mod tests {
         assert_eq!(n, 1);
         assert!(warnings.is_empty(), "{warnings:?}");
         assert!(s.svg_staged);
-        assert!(s.preview_frame(true, 0.0, 0.0, 0.0).iter().any(is_lit));
+        assert!(s.preview_frame(true, 0.0, 0.0).iter().any(is_lit));
     }
 
     #[test]
