@@ -19,7 +19,7 @@ log folder (`LaserCubeControl`) are unchanged so existing setups keep working.
 | macOS arm64 | `laser-live-macos-arm64.dmg` | `Laser Live.app` (`Contents/MacOS/lasercube-shell` + `lasercube-control`) |
 | macOS arm64 | `laser-live-macos-arm64.tar.gz` | both binaries for terminal use |
 | Windows x64 | `laser-live-windows-x64-setup.exe` | per-user Inno Setup installer to `%LOCALAPPDATA%\Programs\Laser Live`, Start Menu shortcut |
-| Windows x64 | `laser-live-windows-x64.zip` | portable: `Laser Live.exe`, `lasercube-control.exe`, `Launch Laser Live.cmd` |
+| Windows x64 | `laser-live-windows-x64.zip` | portable: `Laser Live.exe`, `lasercube-control.exe`, `Launch Laser Live.cmd`, `PAUSE.json` |
 
 All builds are unsigned (macOS ad-hoc signed). See [Signing](#signing-and-notarization).
 
@@ -28,7 +28,7 @@ All builds are unsigned (macOS ad-hoc signed). See [Signing](#signing-and-notari
 | You do | Laser Live does |
 |---|---|
 | Open the app | Starts the supervised engine in simulator mode, DISARMED, never `--allow-usb`. Shows a loading page until `/api/state` reports a DISARMED simulator. |
-| macOS **Mode → Hardware USB** or **Mode → Simulator** | Save before changing modes. Confirming replaces an owned, disarmed session. The shell confirms disarm, waits for a clean supervisor exit and starts a fresh supervised engine. USB uses a separate loopback port and the checkout lock at `~/Code/lasercube-control` or `LASERCUBE_LOCK_DIR`. The engine attempts USB connection with output off. The console opens only on a matching DISARMED response. |
+| **Mode → Hardware USB** or **Mode → Simulator** (macOS menu bar, Windows window menu) | Save before changing modes. Confirming replaces an owned, disarmed session. The shell confirms disarm, waits for a clean supervisor exit and starts a fresh supervised engine. USB uses a separate loopback port. The lock folder is `LASERCUBE_LOCK_DIR`, else the checkout at `~/Code/lasercube-control` on macOS and the folder holding `Laser Live.exe` on Windows (the package ships the repo's `PAUSE.json` as committed; the installer never overwrites one already there). The engine attempts USB connection with output off. The console opens only on a matching DISARMED response. |
 | Close the window (X, Alt+F4, Cmd+W) | Hides it; the engine keeps running. If the output was not known to be DISARMED, it sends `POST /api/disarm` first (since T235 `/api/blackout` stays ARMED) and hides only once DISARMED is confirmed; otherwise the window stays and a warning explains why. |
 | Minimize while armed | Sends DISARM within one 250 ms poll. |
 | Tray / menu-bar icon | Shows DISARMED (grey), ARMED (yellow), LASER ON (red) or NO ANSWER (purple). Menu: Show, Hide, **DISARM (laser off)**, Quit. |
@@ -44,8 +44,8 @@ logoff with no one to see it), the next launch shows that first.
 
 ### Safety rules kept
 
-- The shell never arms, never sends `/api/heartbeat`, never touches USB,
-  PAUSE.json or `/api/unlock`. Its only POST is `/api/disarm` (it was `/api/blackout` until T235); a unit test
+- The shell never arms, never sends `/api/heartbeat`, never opens USB itself,
+  never writes PAUSE.json and never calls `/api/unlock`. Its only POST is `/api/disarm` (it was `/api/blackout` until T235); a unit test
   scans the shell source for any other engine route.
 - Arm/disarm, the 1230 ms UI heartbeat watchdog, PAUSED, Host/Origin checks
   and PAUSE.json all stay in the engine and the console, unchanged.
@@ -117,6 +117,8 @@ repository secrets later to sign:
   against the real engine (port closed 21 ms after `kill -9`, no orphan).
 - Shell type-checks and passes clippy `-D warnings` for
   `x86_64-pc-windows-msvc` and `aarch64-apple-darwin`.
+- The Windows Mode menu (12-22) is covered by the device-free round trip test
+  on the Windows CI runner; nobody has clicked it in a real window on this line yet.
 - The window, tray, dialogs, installer and DMG are exercised only by the
   Windows and macOS CI runners; nobody has clicked through them on a real
   Windows PC or Mac yet. Nothing was run against a physical LaserCube.

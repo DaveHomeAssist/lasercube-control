@@ -41,7 +41,6 @@ p{opacity:.85}</style></head><body><div><h1>Laser Live</h1>
 enum UserEvent {
     Ready(Result<(), String>),
     Poll(u16, Option<EngineState>),
-    #[cfg(target_os = "macos")]
     Switched(Result<(u16, bool), String>),
     Menu(MenuEvent),
     /// The page asked to pop a panel out, or to put it back.
@@ -403,6 +402,26 @@ pub fn run(opts: Options) -> i32 {
         .build(&event_loop)
         .expect("window");
 
+    // Installed before the webview so the webview is sized below the menu bar.
+    #[cfg(windows)]
+    let _mode_menu = {
+        use tao::platform::windows::WindowExtWindows;
+        use tray_icon::menu::Submenu;
+        let modes = Submenu::with_items(
+            "&Mode",
+            true,
+            &[
+                &MenuItem::with_id("mode-sim", "&Simulator...", true, None),
+                &MenuItem::with_id("mode-usb", "&Hardware USB...", true, None),
+            ],
+        )
+        .expect("mode submenu");
+        let menu = Menu::with_items(&[&modes]).expect("window menu");
+        // SAFETY: hwnd is the live top-level window owned by this thread.
+        unsafe { menu.init_for_hwnd(window.hwnd()) }.expect("install Mode menu");
+        menu
+    };
+
     let mut web_context = WebContext::new(web_data_dir());
     let active = Arc::new(std::sync::atomic::AtomicU16::new(opts.port));
     let navigation = active.clone();
@@ -443,15 +462,13 @@ pub fn run(opts: Options) -> i32 {
     let mut last_min_blackout = Instant::now() - Duration::from_secs(10);
     let mut exit_code = 0;
     let mut pops: Vec<PopOut> = Vec::new();
-    #[cfg(target_os = "macos")]
     let mut switching = false;
-    #[cfg(target_os = "macos")]
     let mut ready = false;
 
     event_loop.run(move |event, target, control_flow| {
         let port = active.load(Ordering::SeqCst);
         *control_flow = ControlFlow::Wait;
-        let begin_quit = |quitting: &AtomicBool, window: &Window| {
+        let begin_quit = |quitting: &AtomicBool, window: &Window, cause: engine::ShutdownCause| {
             if quitting.swap(true, Ordering::SeqCst) {
                 return;
             }
@@ -460,7 +477,7 @@ pub fn run(opts: Options) -> i32 {
             match shared.clone() {
                 Some(s) => {
                     std::thread::spawn(move || {
-                        let code = s.lock().unwrap_or_else(|e| e.into_inner()).as_mut().and_then(|e| e.shutdown(engine::QUIT_WAIT));
+                        let code = s.lock().unwrap_or_else(|e| e.into_inner()).as_mut().and_then(|e| e.shutdown(cause, engine::QUIT_WAIT));
                         let _ = p.send_event(UserEvent::Stopped(code));
                     });
                 }
@@ -500,16 +517,14 @@ pub fn run(opts: Options) -> i32 {
             Event::UserEvent(UserEvent::Ready(res)) => match res {
                 Ok(()) => {
                     let _ = webview.load_url(&opts.url());
-                    #[cfg(target_os = "macos")]
-                    { ready = true; }
+                    ready = true;
                 }
                 Err(e) => {
                     dialog(rfd::MessageLevel::Error, "Laser Live could not start the engine", &e);
                     exit_code = 1;
-                    begin_quit(&quitting, &window);
+                    begin_quit(&quitting, &window, engine::ShutdownCause::StartupFailure);
                 }
             },
-            #[cfg(target_os = "macos")]
             Event::UserEvent(UserEvent::Switched(result)) => {
                 switching = false;
                 if quitting.load(Ordering::SeqCst) { return; }
@@ -522,7 +537,7 @@ pub fn run(opts: Options) -> i32 {
                 });
                 if let Err(e) = loaded {
                     exit_code = 1;
-                    begin_quit(&quitting, &window);
+                    begin_quit(&quitting, &window, engine::ShutdownCause::ModeChange);
                     dialog(rfd::MessageLevel::Error, "Mode change failed", &e);
                 }
             }
@@ -590,7 +605,6 @@ pub fn run(opts: Options) -> i32 {
             }
             Event::UserEvent(UserEvent::BlackoutDone(Ok(()))) => {}
             Event::UserEvent(UserEvent::Menu(e)) => {
-                #[cfg(target_os = "macos")]
                 if e.id.as_ref() == "mode-sim" || e.id.as_ref() == "mode-usb" {
                     if switching || hiding || !ready || quitting.load(Ordering::SeqCst) { return; }
                     let Some(s) = shared.clone() else {
@@ -633,7 +647,7 @@ pub fn run(opts: Options) -> i32 {
                         let _ = p.send_event(UserEvent::BlackoutDone(disarm_and_confirm(port)));
                     });
                 } else if ids.quit.contains(&e.id) {
-                    begin_quit(&quitting, &window);
+                    begin_quit(&quitting, &window, engine::ShutdownCause::QuitMenu);
                 }
             }
             Event::UserEvent(UserEvent::Stopped(code)) => {
@@ -662,7 +676,7 @@ pub fn run(opts: Options) -> i32 {
             Event::LoopDestroyed => {
                 // macOS applicationWillTerminate (logout, Dock Quit) lands here too.
                 // Close the pipe and give the supervisor the short budget.
-                let _ = session_end::stop_fast();
+                let _ = session_end::stop_fast(engine::ShutdownCause::LoopDestroyed);
             }
             _ => {}
         }
@@ -688,7 +702,6 @@ fn start_poller_foreign(port: u16, proxy: EventLoopProxy<UserEvent>) {
     });
 }
 
-#[cfg(target_os = "macos")]
 mod mode;
 
 /// Wait for the requested DISARMED mode without holding the engine lock for long.
@@ -763,7 +776,7 @@ pub mod win {
             }
             WM_ENDSESSION => {
                 if wparam != 0 {
-                    let _ = crate::session_end::stop_fast();
+                    let _ = crate::session_end::stop_fast(crate::engine::ShutdownCause::SessionEnd);
                 }
                 ShutdownBlockReasonDestroy(hwnd);
                 0

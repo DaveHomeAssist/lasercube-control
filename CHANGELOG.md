@@ -22,6 +22,25 @@ numbers (D1 to D6, P1, P2) to [docs/DECISIONS.md](docs/DECISIONS.md).
 
 On `main` after `v0.9.0-test.3`.
 
+### Added
+- **Windows Mode menu.** Laser Live on Windows now has the same
+  **Mode → Simulator / Hardware USB** switch as the Mac app, in the window's
+  menu bar. A switch needs a DISARMED session and a confirmation, posts
+  `/api/disarm` (L30: Blackout stays ARMED, so it is not used here), waits for
+  a clean supervisor exit and starts a fresh session with output off. Ported
+  from the private RC3 Windows build.
+- **Windows packages carry `PAUSE.json`.** The portable zip and the installer
+  include the repo's hardware lock file as committed (unpaused today), beside
+  `Laser Live.exe`, which is where the Windows Mode menu looks for it. The
+  installer never overwrites a lock file already on the PC.
+- **Shutdown diagnostics (T227).** When the supervisor gives up waiting for
+  the server at shutdown, the log now says why (`heartbeat_silence`,
+  `deadline` or both) with the measured times, and `last-exit.json` gains a
+  `shutdown` object with the step timeline and the trigger. The shell logs
+  which action closed the session (`quit_menu`, `mode_change`, `session_end`
+  and so on). Diagnostics only: timeouts, kill policy, blackout and exit codes
+  are unchanged, and the cause of the exit 70 is still unknown.
+
 ### Changed
 - **Console finish pass, UI spec v5 (L38).** Laser Live is redrawn to the
   finish of a pro audio mixer, from Dave's screenshots of December 22:

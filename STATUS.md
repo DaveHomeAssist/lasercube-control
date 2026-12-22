@@ -1,4 +1,4 @@
-Hardware locked by DAVE at 2026-12-19 04:24:53Z (`PAUSE.json`; cleared for the illixir test in `5269933` and re-set in `70979d8`). Nothing runs on the cube until Dave runs `lasercube-control pause clear --by DAVE` and pushes it. Check with `lasercube-control pause status`.
+Hardware unlocked: Dave cleared `PAUSE.json` at 2026-12-22 05:56:57Z (`8800fa6`). Do not set the lock again unless Dave says so explicitly. Check with `lasercube-control pause status`.
 
 # STATUS.md
 

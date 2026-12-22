@@ -127,6 +127,14 @@ function Invoke-BinDirSmoke([string]$Dir) {
   Write-Pass "binaries present: $Dir"
   $cmd = Join-Path $Dir 'Launch Laser Live.cmd'
   if (Test-Path -LiteralPath $cmd) { Write-Pass 'Launch Laser Live.cmd present' } else { Write-Fail "Missing $cmd" }
+  $lock = Join-Path $Dir 'PAUSE.json'
+  if (-not (Test-Path -LiteralPath $lock -PathType Leaf)) {
+    Write-Fail "Missing $lock (Mode > Hardware USB needs it)"
+  } else {
+    $committed = Get-Content -Raw -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) 'PAUSE.json') | ConvertFrom-Json
+    $packaged = Get-Content -Raw -LiteralPath $lock | ConvertFrom-Json
+    if ($packaged.paused -eq $committed.paused) { Write-Pass "PAUSE.json present, paused=$($packaged.paused)" } else { Write-Fail "PAUSE.json paused=$($packaged.paused), repo says $($committed.paused)" }
+  }
   $notices = Join-Path $Dir 'THIRD-PARTY-NOTICES'
   if (-not (Test-Path -LiteralPath $notices)) {
     Write-Fail "Missing $notices"
@@ -244,7 +252,7 @@ function Invoke-InstallerSmoke([string]$SetupExe) {
   $null = $p.Handle
   if (-not $p.WaitForExit(180000)) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; Write-Fail 'installer timed out'; return }
   if ($p.ExitCode -ne 0) { Show-Log $logFile; Write-Fail "installer exit code $($p.ExitCode)"; return }
-  foreach ($f in @('Laser Live.exe', 'lasercube-control.exe', 'THIRD-PARTY-NOTICES', 'unins000.exe')) {
+  foreach ($f in @('Laser Live.exe', 'lasercube-control.exe', 'PAUSE.json', 'THIRD-PARTY-NOTICES', 'unins000.exe')) {
     if (Test-Path -LiteralPath (Join-Path $installDir $f)) { Write-Pass "installed $f" } else { Write-Fail "installer did not install $f" }
   }
   $lnk = Join-Path ([Environment]::GetFolderPath('Programs')) 'Laser Live.lnk'

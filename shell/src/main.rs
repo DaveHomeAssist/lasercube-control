@@ -38,7 +38,7 @@ OPTIONS:
   --port N        operator UI port (default $LASERCUBE_PORT or 8765)
   --osc-port N    OSC port (default $LASERCUBE_OSC_PORT or 9000)
 
-Startup always uses the simulator. On macOS use the Mode menu to change sessions.";
+Startup always uses the simulator. Use the Mode menu to change sessions.";
 
 enum Mode {
     Gui,
@@ -73,7 +73,7 @@ fn main() {
                     opts.osc_port = n;
                 }
             }
-            "--allow-usb" => fail("USB startup is disabled. On macOS use the Mode menu."),
+            "--allow-usb" => fail("USB startup is disabled. Use the Mode menu."),
             // macOS adds -psn_... when launched from Finder on old systems.
             other if other.starts_with("-psn_") => {}
             other => fail(&format!("unknown argument {other:?}\n\n{HELP}")),
@@ -141,7 +141,7 @@ fn headless(opts: Options) -> i32 {
             engine.pid()
         )),
         Err(e) => {
-            let code = engine.shutdown(engine::QUIT_WAIT);
+            let code = engine.shutdown(engine::ShutdownCause::StartupFailure, engine::QUIT_WAIT);
             fail(&format!("{e} (supervisor exit {code:?})"));
         }
     }
@@ -223,7 +223,7 @@ fn self_test(opts: Options) -> i32 {
     );
 
     let t0 = Instant::now();
-    let code = engine.shutdown(engine::QUIT_WAIT);
+    let code = engine.shutdown(engine::ShutdownCause::Headless, engine::QUIT_WAIT);
     check(
         code == Some(0),
         &format!(

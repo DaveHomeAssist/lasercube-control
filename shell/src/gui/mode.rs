@@ -9,6 +9,26 @@ use std::{
     time::Duration,
 };
 
+/// The folder whose `PAUSE.json` the USB engine reads. macOS uses the shared
+/// checkout; a Windows package carries its own file beside the exe.
+#[cfg(windows)]
+pub(super) fn lock_root() -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let root = std::env::var_os("LASERCUBE_LOCK_DIR")
+        .map(PathBuf::from)
+        .or_else(|| exe.parent().map(PathBuf::from))
+        .ok_or("Application folder unavailable")?;
+    if !root.is_absolute() || !root.join("PAUSE.json").is_file() {
+        return Err(format!(
+            "PAUSE.json is missing from {}. Extract the complete package, or reinstall Laser Live.",
+            root.display()
+        ));
+    }
+    bundled_engine_only()?;
+    Ok(root)
+}
+
+#[cfg(target_os = "macos")]
 pub(super) fn lock_root() -> Result<PathBuf, String> {
     let home = std::env::var_os("HOME").ok_or("Home directory unavailable")?;
     let root = std::env::var_os("LASERCUBE_LOCK_DIR")
@@ -20,13 +40,18 @@ pub(super) fn lock_root() -> Result<PathBuf, String> {
             root.display()
         ));
     }
+    bundled_engine_only()?;
+    Ok(root)
+}
+
+fn bundled_engine_only() -> Result<(), String> {
     if std::env::var_os("LASERCUBE_ENGINE").is_some() {
         return Err(
             "Hardware requires the bundled engine. Reopen Laser Live without an engine override."
                 .into(),
         );
     }
-    Ok(root)
+    Ok(())
 }
 
 pub(super) fn confirm(usb: bool) -> bool {
@@ -43,11 +68,17 @@ pub(super) fn confirm(usb: bool) -> bool {
             "The hardware session will stop and disconnect.",
         )
     };
-    rfd::MessageDialog::new()
+    let dialog = rfd::MessageDialog::new()
         .set_title(title)
         .set_description(format!(
             "{detail}\n\nThis starts a fresh session. Save any changes first."
-        ))
+        ));
+    if cfg!(windows) {
+        // The plain Windows message box has no custom button labels.
+        return dialog.set_buttons(rfd::MessageButtons::OkCancel).show()
+            == rfd::MessageDialogResult::Ok;
+    }
+    dialog
         .set_buttons(rfd::MessageButtons::OkCancelCustom(
             action.into(),
             "Cancel".into(),
@@ -100,23 +131,30 @@ pub(super) fn change(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::{Engine, QUIT_WAIT, READY_WAIT};
+    use crate::engine::{Engine, ShutdownCause, QUIT_WAIT, READY_WAIT};
     use std::{
         process::Command,
         sync::{Arc, Mutex},
     };
 
+    /// Windows cannot start a .py directly, so a .cmd beside it does.
+    fn fixture() -> PathBuf {
+        let name = if cfg!(windows) { "mock-engine.cmd" } else { "mock-engine.py" };
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests").join(name)
+    }
+
     // Spawn a child test process to isolate the fake engine override from
     // other tests. No physical engine binary or checkout lock is used.
     #[test]
     fn round_trip_with_mock_engine() {
-        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/mock-engine.py");
+        let fixture = fixture();
         let dir = std::env::temp_dir().join(format!("laser-mode-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir(&dir).unwrap();
         let status = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "gui::mode::tests::mock_session", "--ignored"])
-            .env("HOME", dir)
+            .env("HOME", &dir)
+            .env("LOCALAPPDATA", &dir)
             .env("LASERCUBE_ENGINE", fixture)
             .status()
             .unwrap();
@@ -138,6 +176,24 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
+    fn mock_engine_pids() -> Vec<u32> {
+        let output = Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                "Get-CimInstance Win32_Process -Filter \"Name like 'py%'\" | Where-Object { $_.CommandLine -like '*mock-engine.py*' } | ForEach-Object { $_.ProcessId }",
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "process list failed: {output:?}");
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter_map(|line| line.trim().parse().ok())
+            .collect()
+    }
+
+    #[cfg(not(windows))]
     fn mock_engine_pids() -> Vec<u32> {
         let output = Command::new("ps")
             .args(["-ax", "-o", "pid=,command="])
@@ -153,7 +209,7 @@ mod tests {
     #[test]
     #[ignore = "launched in isolation by round_trip_with_mock_engine"]
     fn mock_session() {
-        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/mock-engine.py");
+        let fixture = fixture();
         assert_eq!(crate::engine::engine_path().unwrap(), fixture);
         let sim = Options {
             port: TcpListener::bind(("127.0.0.1", 0))
@@ -182,7 +238,7 @@ mod tests {
         );
         assert!(!http::port_answers(port));
         assert_eq!(
-            shared.lock().unwrap().as_mut().unwrap().shutdown(QUIT_WAIT),
+            shared.lock().unwrap().as_mut().unwrap().shutdown(ShutdownCause::Headless, QUIT_WAIT),
             Some(0)
         );
         assert!(

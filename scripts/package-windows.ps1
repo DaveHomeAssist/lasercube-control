@@ -8,11 +8,12 @@
       Laser Live.exe          the native window + tray shell (copy of lasercube-shell.exe)
       lasercube-control.exe          the engine; the shell finds it next to itself
       Launch Laser Live.cmd   starts Laser Live.exe (same as double-click)
+      PAUSE.json              the repo's hardware lock file as committed; USB mode needs it
       README.md, STATUS.md, THIRD-PARTY-NOTICES, walkthrough\, nick-pc\ (if present)
     <Artifact>.zip                   portable zip
     <Artifact>-setup.exe             per-user installer (packaging\windows\lasercube-control.iss)
 
-  Live USB is still a deliberate Terminal step:
+  Live USB: Mode > Hardware USB in the window, or from a terminal:
     lasercube-control.exe serve --allow-usb --port 8766
 
   Optional code signing: set WINDOWS_SIGN_CMD to a PowerShell command line that
@@ -101,7 +102,7 @@ Write-Host "== Staging $stage (version $Version, file version $numeric)"
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 Copy-Item -LiteralPath $EngineBin -Destination (Join-Path $stage 'lasercube-control.exe')
 Copy-Item -LiteralPath $ShellBin -Destination (Join-Path $stage 'Laser Live.exe')
-foreach ($doc in @('README.md', 'STATUS.md', 'THIRD-PARTY-NOTICES')) {
+foreach ($doc in @('README.md', 'STATUS.md', 'THIRD-PARTY-NOTICES', 'PAUSE.json')) {
   Copy-Item -LiteralPath (Join-Path $repoRoot $doc) -Destination $stage
 }
 Copy-Item -LiteralPath (Join-Path $repoRoot 'tools/walkthrough') -Destination (Join-Path $stage 'walkthrough') -Recurse
@@ -114,7 +115,7 @@ if (Test-Path -LiteralPath $nickPc) {
 $launcher = @"
 @echo off
 rem Starts the Laser Live window (simulator mode, DISARMED).
-rem For live USB hardware, run in a terminal:
+rem For live USB hardware use Mode, Hardware USB in the window, or run in a terminal:
 rem   lasercube-control.exe serve --allow-usb --port 8766
 start "" "%~dp0Laser Live.exe" %*
 "@

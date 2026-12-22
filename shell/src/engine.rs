@@ -89,6 +89,60 @@ pub fn read_exit_record(path: &Path) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// Why the shell is closing the supervisor's stdin. Diagnostic only: the
+/// supervisor sees plain EOF in every case and cannot tell them apart, so the
+/// shell records its own side in `server.log` (T227).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShutdownCause {
+    /// Tray / app-menu Quit.
+    QuitMenu,
+    /// Mode menu: the session is replaced by a Simulator or Hardware USB one.
+    #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+    ModeChange,
+    /// Windows WM_ENDSESSION (logoff / OS shutdown).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    SessionEnd,
+    /// Event loop destroyed (macOS applicationWillTerminate) and the engine was still running.
+    LoopDestroyed,
+    /// Engine did not become ready, or startup failed in the GUI.
+    StartupFailure,
+    /// `--self-test` / headless harness.
+    Headless,
+}
+
+impl ShutdownCause {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ShutdownCause::QuitMenu => "quit_menu",
+            ShutdownCause::ModeChange => "mode_change",
+            ShutdownCause::SessionEnd => "session_end",
+            ShutdownCause::LoopDestroyed => "loop_destroyed",
+            ShutdownCause::StartupFailure => "startup_failure",
+            ShutdownCause::Headless => "headless",
+        }
+    }
+}
+
+/// One `server.log` line from the shell's side of a shutdown. `phase` is
+/// `link_closed` (written right after the pipe is closed) or `done`.
+pub fn shell_shutdown_line(
+    cause: ShutdownCause,
+    phase: &str,
+    unix_ms: u128,
+    waited_ms: u128,
+    result: Option<Option<i32>>,
+) -> String {
+    let result = match result {
+        None => String::new(),
+        Some(Some(code)) => format!(" supervisor_exit={code}"),
+        Some(None) => " supervisor_exit=still_running".to_string(),
+    };
+    format!(
+        "[shell unix_ms={unix_ms}] shutdown cause={} phase={phase} waited_ms={waited_ms}{result}\n",
+        cause.as_str()
+    )
+}
+
 pub struct Engine {
     child: Child,
     /// Write end of the supervisor's stdin. Dropping it is the shutdown signal.
@@ -161,7 +215,7 @@ impl Engine {
     }
 
     /// Only an explicit native menu request may replace an owned session.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     pub fn replace_session(
         &mut self,
         next: Options,
@@ -171,7 +225,7 @@ impl Engine {
         if self.try_exit().is_some() {
             return Err("The previous engine already exited.".into());
         }
-        if self.shutdown(QUIT_WAIT) != Some(0) || http::port_answers(self.opts.port) {
+        if self.shutdown(ShutdownCause::ModeChange, QUIT_WAIT) != Some(0) || http::port_answers(self.opts.port) {
             return Err(
                 "Could not verify a clean shutdown. Check the physical E-stop and engine log."
                     .into(),
@@ -232,31 +286,60 @@ impl Engine {
 
     /// Close the supervisor's stdin (operator shutdown) and wait up to
     /// `timeout`. Never kills the supervisor. Returns its exit code, `None` if
-    /// it is still running its shutdown when the wait ends.
-    pub fn shutdown(&mut self, timeout: Duration) -> Option<i32> {
-        self.link.take();
-        let deadline = Instant::now() + timeout;
-        loop {
+    /// it is still running its shutdown when the wait ends. `cause` is logged
+    /// only; it changes no behaviour. The log appends happen after the pipe is
+    /// closed (and after the wait), never before.
+    pub fn shutdown(&mut self, cause: ShutdownCause, timeout: Duration) -> Option<i32> {
+        let started = Instant::now();
+        let first = self.link.take().is_some();
+        if first {
+            self.note(shell_shutdown_line(cause, "link_closed", unix_ms(), 0, None));
+        }
+        let deadline = started + timeout;
+        let result = loop {
             if let Some(code) = self.try_exit() {
-                return Some(code.unwrap_or(-1));
+                break Some(code.unwrap_or(-1));
             }
             if Instant::now() >= deadline {
-                return None;
+                break None;
             }
             std::thread::sleep(Duration::from_millis(20));
+        };
+        if first {
+            self.note(shell_shutdown_line(
+                cause,
+                "done",
+                unix_ms(),
+                started.elapsed().as_millis(),
+                Some(result),
+            ));
+        }
+        result
+    }
+
+    /// Best-effort append to `server.log`; never fails the shutdown.
+    fn note(&self, line: String) {
+        if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&self.log_file) {
+            let _ = io::Write::write_all(&mut f, line.as_bytes());
         }
     }
 
     /// Test-only last resort so a stuck mock engine cannot outlive the test.
     /// Production shutdown never kills the supervisor.
-    #[cfg(all(test, target_os = "macos"))]
+    #[cfg(all(test, any(windows, target_os = "macos")))]
     pub(crate) fn stop_for_test(&mut self) {
-        if self.shutdown(QUIT_WAIT).is_none() {
+        if self.shutdown(ShutdownCause::Headless, QUIT_WAIT).is_none() {
             let _ = self.child.kill();
             let _ = self.child.wait();
             self.exited = Some(None);
         }
     }
+}
+
+fn unix_ms() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis())
 }
 
 #[cfg(windows)]
@@ -304,6 +387,23 @@ mod tests {
         assert!(!a
             .iter()
             .any(|x| x.contains("allow-usb") || x.contains("allow-host")));
+    }
+
+    #[test]
+    fn shell_shutdown_lines_name_the_cause_and_result() {
+        let a = shell_shutdown_line(ShutdownCause::QuitMenu, "link_closed", 5, 0, None);
+        assert_eq!(a, "[shell unix_ms=5] shutdown cause=quit_menu phase=link_closed waited_ms=0\n");
+        let b = shell_shutdown_line(ShutdownCause::SessionEnd, "done", 9, 1234, Some(Some(70)));
+        assert!(b.contains("cause=session_end") && b.contains("waited_ms=1234") && b.contains("supervisor_exit=70"), "{b}");
+        let c = shell_shutdown_line(ShutdownCause::LoopDestroyed, "done", 9, 5000, Some(None));
+        assert!(c.contains("supervisor_exit=still_running"), "{c}");
+        for (cause, s) in [
+            (ShutdownCause::StartupFailure, "startup_failure"),
+            (ShutdownCause::Headless, "headless"),
+            (ShutdownCause::ModeChange, "mode_change"),
+        ] {
+            assert_eq!(cause.as_str(), s);
+        }
     }
 
     #[test]

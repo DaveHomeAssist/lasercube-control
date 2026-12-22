@@ -37,7 +37,7 @@ use crate::safety::OutputState;
 use std::ffi::OsString;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -253,6 +253,21 @@ pub fn config_from_env(alarm_once: Option<&str>) -> SupervisorConfig {
     cfg
 }
 
+const TRIGGER_UNKNOWN: u8 = 0;
+const TRIGGER_CTRL_C: u8 = 1;
+const TRIGGER_STDIN_EOF: u8 = 2;
+
+/// Which path set the shutdown flag first. The supervisor cannot tell *why*
+/// its stdin closed (tray Quit, session end and a killed shell all look the
+/// same: EOF), only that it did.
+fn trigger_label(v: u8) -> &'static str {
+    match v {
+        TRIGGER_CTRL_C => "ctrl_c",
+        TRIGGER_STDIN_EOF => "stdin_eof",
+        _ => "unknown",
+    }
+}
+
 /// One JSON line describing how the supervisor ended.
 pub fn exit_record(report: &Report, unix_secs: u64) -> String {
     let ending = match &report.ending {
@@ -267,6 +282,8 @@ pub fn exit_record(report: &Report, unix_secs: u64) -> String {
         "safe_off": format!("{:?}", report.safe_off),
         "alarm": report.alarm,
         "unix_time": unix_secs,
+        // Additive (T227 diagnostics): old readers ignore unknown keys.
+        "shutdown": report.shutdown.to_json(),
     })
     .to_string()
 }
@@ -605,6 +622,8 @@ pub struct Report {
     pub safe_off: SafeOff,
     /// Set when the PRESS E-STOP alarm was raised (the reason).
     pub alarm: Option<String>,
+    /// Diagnostics only (T227): why the shutdown wait ended, and the timeline.
+    pub shutdown: ShutdownDiag,
 }
 
 impl Report {
@@ -641,6 +660,66 @@ fn wait_exit(child: &mut dyn SupervisedChild, timeout: Duration) -> Option<ExitI
     }
 }
 
+/// Why the shutdown wait ended. Diagnostic only: every reason except `Exited`
+/// leads to the same forced kill as before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WaitReason {
+    /// The child exited by itself (no kill).
+    Exited,
+    /// Silent for longer than `heartbeat_timeout`; the deadline had not passed.
+    HeartbeatSilence,
+    /// `shutdown_wait` elapsed; the child was not silent.
+    Deadline,
+    /// Both were true when the loop looked.
+    HeartbeatSilenceAndDeadline,
+}
+
+impl WaitReason {
+    /// The stable string used in the log line and the exit record.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            WaitReason::Exited => "exited",
+            WaitReason::HeartbeatSilence => "heartbeat_silence",
+            WaitReason::Deadline => "deadline",
+            WaitReason::HeartbeatSilenceAndDeadline => "heartbeat_silence_and_deadline",
+        }
+    }
+}
+
+/// The shutdown wait decision, pure so it can be tested at the boundaries.
+/// `None` = keep waiting. Exit wins over both timeouts; silence is strictly
+/// greater than `heartbeat_timeout`; the deadline is reached at equality
+/// (`waited >= shutdown_wait`). Same comparisons the loop always used.
+pub fn judge_wait(
+    exited: bool,
+    since_last_beat: Option<Duration>,
+    waited: Duration,
+    cfg: &SupervisorConfig,
+) -> Option<WaitReason> {
+    if exited {
+        return Some(WaitReason::Exited);
+    }
+    let silent = since_last_beat.is_some_and(|d| d > cfg.heartbeat_timeout);
+    let expired = waited >= cfg.shutdown_wait;
+    match (silent, expired) {
+        (true, true) => Some(WaitReason::HeartbeatSilenceAndDeadline),
+        (true, false) => Some(WaitReason::HeartbeatSilence),
+        (false, true) => Some(WaitReason::Deadline),
+        (false, false) => None,
+    }
+}
+
+/// What the shutdown wait saw when it ended.
+#[derive(Clone, Debug)]
+pub struct WaitOutcome {
+    pub exit: Option<ExitInfo>,
+    pub reason: WaitReason,
+    /// From the start of the wait.
+    pub waited: Duration,
+    /// Age of the last heartbeat when the wait ended (`None`: no beat ever).
+    pub since_last_beat: Option<Duration>,
+}
+
 /// Shutdown: give the child `shutdown_wait` to black out and exit, but stop
 /// waiting as soon as it has also been silent for `heartbeat_timeout` (a hung
 /// server is killed as fast on Ctrl+C as without it).
@@ -649,22 +728,85 @@ fn wait_exit_while_beating(
     events: &Receiver<LinkEvent>,
     last_beat: &mut Option<Instant>,
     cfg: &SupervisorConfig,
-) -> Option<ExitInfo> {
-    let deadline = Instant::now() + cfg.shutdown_wait;
+) -> WaitOutcome {
+    let start = Instant::now();
     loop {
-        if let Some(info) = child.try_wait() {
-            return Some(info);
-        }
+        let exit = child.try_wait();
         for ev in events.try_iter() {
             if let LinkEvent::Beat { at, .. } = ev {
                 *last_beat = Some(at);
             }
         }
-        let silent = last_beat.is_some_and(|t| t.elapsed() > cfg.heartbeat_timeout);
-        if silent || Instant::now() >= deadline {
-            return None;
+        let now = Instant::now();
+        let waited = now.saturating_duration_since(start);
+        let since_last_beat = last_beat.map(|t| now.saturating_duration_since(t));
+        if let Some(reason) = judge_wait(exit.is_some(), since_last_beat, waited, cfg) {
+            return WaitOutcome { exit, reason, waited, since_last_beat };
         }
         std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// In-memory, monotonic shutdown timeline. `mark` only pushes to a Vec (no
+/// I/O, no locks), so it cannot delay the safety path.
+#[derive(Clone, Debug)]
+pub struct ShutdownTrace {
+    start: Instant,
+    pub steps: Vec<TraceStep>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TraceStep {
+    pub name: &'static str,
+    /// Milliseconds since the ending was decided (monotonic clock).
+    pub at_ms: u64,
+    /// Milliseconds since the last heartbeat was read (`None`: none yet).
+    pub since_beat_ms: Option<u64>,
+}
+
+impl ShutdownTrace {
+    pub fn new() -> Self {
+        Self { start: Instant::now(), steps: Vec::with_capacity(16) }
+    }
+    pub fn mark(&mut self, name: &'static str, last_beat: Option<Instant>) {
+        let now = Instant::now();
+        self.steps.push(TraceStep {
+            name,
+            at_ms: now.saturating_duration_since(self.start).as_millis() as u64,
+            since_beat_ms: last_beat.map(|t| now.saturating_duration_since(t).as_millis() as u64),
+        });
+    }
+}
+
+impl Default for ShutdownTrace {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Diagnostics for how the shutdown wait ended; additive to the exit record.
+#[derive(Clone, Debug)]
+pub struct ShutdownDiag {
+    /// `None` when the ending was a fault (no shutdown wait ran) or the child
+    /// had already exited before the wait.
+    pub wait: Option<WaitOutcome>,
+    pub heartbeat_timeout: Duration,
+    pub shutdown_wait: Duration,
+    pub steps: Vec<TraceStep>,
+}
+
+impl ShutdownDiag {
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "wait_reason": self.wait.as_ref().map(|w| w.reason.as_str()),
+            "wait_elapsed_ms": self.wait.as_ref().map(|w| w.waited.as_millis() as u64),
+            "since_last_beat_ms": self.wait.as_ref().and_then(|w| w.since_last_beat).map(|d| d.as_millis() as u64),
+            "heartbeat_timeout_ms": self.heartbeat_timeout.as_millis() as u64,
+            "shutdown_wait_ms": self.shutdown_wait.as_millis() as u64,
+            "steps": self.steps.iter().map(|s| serde_json::json!({
+                "step": s.name, "at_ms": s.at_ms, "since_beat_ms": s.since_beat_ms
+            })).collect::<Vec<_>>(),
+        })
     }
 }
 
@@ -801,6 +943,16 @@ pub fn supervise(
         }
     };
 
+    let mut trace = ShutdownTrace::new();
+    trace.mark(
+        match &ending {
+            Ending::Shutdown => "ending_shutdown",
+            Ending::ChildStopped(_) => "ending_child_stopped",
+            Ending::Fault(_) => "ending_fault",
+        },
+        last_beat,
+    );
+    let mut wait_outcome: Option<WaitOutcome> = None;
     let mut killed = false;
     let mut last_beat_to_kill = None;
     let mut kill_to_exit = None;
@@ -813,11 +965,13 @@ pub fn supervise(
             if exited.is_none() {
                 let kill_at = Instant::now();
                 last_beat_to_kill = last_beat.map(|t| kill_at.saturating_duration_since(t));
+                trace.mark("kill_issued", last_beat);
                 if let Err(e) = child.kill() {
                     log::error!("supervisor: kill of server pid {pid} failed: {e}");
                 }
                 killed = true;
                 exited = wait_exit(child, cfg.kill_wait);
+                trace.mark(if exited.is_some() { "child_exit_observed_after_kill" } else { "kill_wait_expired" }, last_beat);
                 match &exited {
                     Some(info) => {
                         kill_to_exit = Some(kill_at.elapsed());
@@ -836,20 +990,36 @@ pub fn supervise(
         }
         Ending::Shutdown | Ending::ChildStopped(_) => {
             if exited.is_none() {
+                trace.mark("close_link_start", last_beat);
                 child.close_link();
-                exited = wait_exit_while_beating(child, events, &mut last_beat, cfg);
+                trace.mark("close_link_done", last_beat);
+                let outcome = wait_exit_while_beating(child, events, &mut last_beat, cfg);
+                trace.mark(
+                    if outcome.exit.is_some() { "child_exit_observed" } else { "wait_ended_no_exit" },
+                    last_beat,
+                );
+                exited = outcome.exit.clone();
+                let reason = outcome.reason;
+                let (waited, since_beat) = (outcome.waited, outcome.since_last_beat);
+                wait_outcome = Some(outcome);
                 if exited.is_none() {
                     log::error!(
-                        "supervisor: server pid {pid} did not stop within {} ms of shutdown (or went silent); killing it",
+                        "supervisor: server pid {pid} shutdown wait ended without an exit: reason={} waited_ms={} since_last_beat_ms={} heartbeat_timeout_ms={} shutdown_wait_ms={}; killing it",
+                        reason.as_str(),
+                        waited.as_millis(),
+                        since_beat.map_or_else(|| "none".to_string(), |d| d.as_millis().to_string()),
+                        cfg.heartbeat_timeout.as_millis(),
                         cfg.shutdown_wait.as_millis()
                     );
                     let kill_at = Instant::now();
                     last_beat_to_kill = last_beat.map(|t| kill_at.saturating_duration_since(t));
+                    trace.mark("kill_issued", last_beat);
                     if let Err(e) = child.kill() {
                         log::error!("supervisor: kill of server pid {pid} failed: {e}");
                     }
                     killed = true;
                     exited = wait_exit(child, cfg.kill_wait);
+                    trace.mark(if exited.is_some() { "child_exit_observed_after_kill" } else { "kill_wait_expired" }, last_beat);
                     if exited.is_some() {
                         kill_to_exit = Some(kill_at.elapsed());
                     }
@@ -858,7 +1028,9 @@ pub fn supervise(
         }
     }
     child.close_link();
+    trace.mark("final_close_link_done", last_beat);
 
+    trace.mark("safe_off_start", last_beat);
     let safe_off = match cube {
         Some(opener) => {
             log::warn!(
@@ -868,6 +1040,7 @@ pub fn supervise(
         }
         None => SafeOff::Skipped,
     };
+    trace.mark("safe_off_end", last_beat);
     // A fault or a kill means the server may not have darkened the cube itself.
     let strict = matches!(ending, Ending::Fault(_)) || killed;
     let alarm = match &safe_off {
@@ -904,6 +1077,12 @@ pub fn supervise(
         child_exit: exited,
         safe_off,
         alarm,
+        shutdown: ShutdownDiag {
+            wait: wait_outcome,
+            heartbeat_timeout: cfg.heartbeat_timeout,
+            shutdown_wait: cfg.shutdown_wait,
+            steps: trace.steps,
+        },
     }
 }
 
@@ -946,18 +1125,26 @@ pub fn run_supervised(allow_usb: bool) -> i32 {
         }
     );
     let shutdown = Arc::new(AtomicBool::new(false));
+    // Diagnostics only: which path set the shutdown flag first.
+    let trigger = Arc::new(AtomicU8::new(TRIGGER_UNKNOWN));
     {
         let flag = shutdown.clone();
-        if let Err(e) = ctrlc::set_handler(move || flag.store(true, Ordering::SeqCst)) {
+        let trig = trigger.clone();
+        if let Err(e) = ctrlc::set_handler(move || {
+            let _ = trig.compare_exchange(TRIGGER_UNKNOWN, TRIGGER_CTRL_C, Ordering::SeqCst, Ordering::SeqCst);
+            flag.store(true, Ordering::SeqCst)
+        }) {
             log::warn!("supervisor: Ctrl+C handler not installed: {e}");
         }
     }
     if std::env::var(STDIN_WATCH_ENV).as_deref() == Ok("watch") {
         let flag = shutdown.clone();
+        let trig = trigger.clone();
         std::thread::Builder::new()
             .name("supervisor-stdin".into())
             .spawn(move || {
                 let why = watch_own_stdin(&mut io::stdin(), &flag);
+                let _ = trig.compare_exchange(TRIGGER_UNKNOWN, TRIGGER_STDIN_EOF, Ordering::SeqCst, Ordering::SeqCst);
                 log::warn!("supervisor: parent gone ({why}); shutting down the server");
             })
             .ok();
@@ -982,12 +1169,20 @@ pub fn run_supervised(allow_usb: bool) -> i32 {
         report.exit_code()
     );
     if let Some(path) = std::env::var_os(EXIT_RECORD_ENV) {
+        let flush_start = Instant::now();
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        if let Err(e) = std::fs::write(&path, exit_record(&report, now) + "\n") {
+        let mut record: serde_json::Value = serde_json::from_str(&exit_record(&report, now)).expect("serialized exit record");
+        record["shutdown"]["trigger"] = serde_json::json!(trigger_label(trigger.load(Ordering::SeqCst)));
+        if let Err(e) = std::fs::write(&path, record.to_string() + "\n") {
             log::warn!("supervisor: could not write the exit record: {e}");
         }
+        // After the cube is already dark; the record cannot contain its own write time.
+        log::info!(
+            "supervisor: exit record flushed in {} ms",
+            flush_start.elapsed().as_millis()
+        );
     }
     report.exit_code()
 }
@@ -1524,6 +1719,12 @@ mod tests {
             child_exit: None,
             safe_off: SafeOff::Skipped,
             alarm: None,
+            shutdown: ShutdownDiag {
+                wait: None,
+                heartbeat_timeout: HEARTBEAT_TIMEOUT,
+                shutdown_wait: SHUTDOWN_WAIT,
+                steps: Vec::new(),
+            },
         };
         assert_eq!(base.exit_code(), 0);
         let fault = Report { ending: Ending::Fault(Fault::LinkClosed), ..base.clone() };
@@ -1531,5 +1732,153 @@ mod tests {
         let alarm = Report { alarm: Some("x".into()), ..fault };
         assert_eq!(alarm.exit_code(), EXIT_PRESS_ESTOP);
         assert!(alarm_banner("why").contains("PRESS E-STOP NOW"));
+    }
+
+    // --- T227 diagnostics: shutdown wait decision -------------------------
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    fn wait_cfg(hb: u64, wait: u64) -> SupervisorConfig {
+        SupervisorConfig { heartbeat_timeout: ms(hb), shutdown_wait: ms(wait), ..fast_cfg() }
+    }
+
+    #[test]
+    fn judge_wait_normal_exit_and_keep_waiting() {
+        let cfg = wait_cfg(1000, 3000);
+        assert_eq!(judge_wait(true, Some(ms(10)), ms(20), &cfg), Some(WaitReason::Exited));
+        assert_eq!(judge_wait(false, Some(ms(10)), ms(20), &cfg), None);
+        assert_eq!(judge_wait(false, None, ms(20), &cfg), None, "no beat ever is not silence");
+    }
+
+    #[test]
+    fn judge_wait_exit_precedes_both_timeouts() {
+        let cfg = wait_cfg(1000, 3000);
+        assert_eq!(judge_wait(true, Some(ms(5000)), ms(9000), &cfg), Some(WaitReason::Exited));
+    }
+
+    #[test]
+    fn judge_wait_silence_is_strictly_after_the_threshold() {
+        let cfg = wait_cfg(1000, 3000);
+        assert_eq!(judge_wait(false, Some(ms(1000)), ms(1000), &cfg), None, "equal is not silent");
+        assert_eq!(judge_wait(false, Some(ms(1001)), ms(1001), &cfg), Some(WaitReason::HeartbeatSilence));
+    }
+
+    #[test]
+    fn judge_wait_deadline_is_reached_at_equality() {
+        let cfg = wait_cfg(1000, 3000);
+        assert_eq!(judge_wait(false, Some(ms(10)), ms(2999), &cfg), None);
+        assert_eq!(judge_wait(false, Some(ms(10)), ms(3000), &cfg), Some(WaitReason::Deadline));
+        assert_eq!(judge_wait(false, None, ms(3000), &cfg), Some(WaitReason::Deadline));
+    }
+
+    #[test]
+    fn judge_wait_heartbeat_timeout_equal_to_shutdown_wait() {
+        // deadline == heartbeat: at the boundary only the deadline (>=) fires,
+        // one tick later both do.
+        let cfg = wait_cfg(1000, 1000);
+        assert_eq!(judge_wait(false, Some(ms(1000)), ms(1000), &cfg), Some(WaitReason::Deadline));
+        assert_eq!(
+            judge_wait(false, Some(ms(1001)), ms(1001), &cfg),
+            Some(WaitReason::HeartbeatSilenceAndDeadline)
+        );
+    }
+
+    #[test]
+    fn judge_wait_simultaneous_reports_both() {
+        let cfg = wait_cfg(1000, 3000);
+        assert_eq!(
+            judge_wait(false, Some(ms(3500)), ms(3000), &cfg),
+            Some(WaitReason::HeartbeatSilenceAndDeadline)
+        );
+    }
+
+    #[test]
+    fn wait_reason_strings_are_stable() {
+        assert_eq!(WaitReason::Exited.as_str(), "exited");
+        assert_eq!(WaitReason::HeartbeatSilence.as_str(), "heartbeat_silence");
+        assert_eq!(WaitReason::Deadline.as_str(), "deadline");
+        assert_eq!(WaitReason::HeartbeatSilenceAndDeadline.as_str(), "heartbeat_silence_and_deadline");
+        assert_eq!(trigger_label(TRIGGER_STDIN_EOF), "stdin_eof");
+        assert_eq!(trigger_label(TRIGGER_CTRL_C), "ctrl_c");
+        assert_eq!(trigger_label(TRIGGER_UNKNOWN), "unknown");
+    }
+
+    #[test]
+    fn exit_record_carries_the_wait_reason_and_timeline_additively() {
+        // A child that never exits and never beats after the first beat: the
+        // beat goes stale, so the wait must end on heartbeat silence.
+        let mut child = FakeChild::new();
+        child.exit_on_close = None;
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let flag = shutdown.clone();
+        let (tx, rx) = mpsc::channel();
+        let driver = std::thread::spawn(move || {
+            beats_for(&tx, 2, BeatState::Disarmed);
+            flag.store(true, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(1_200));
+        });
+        let cfg = SupervisorConfig { shutdown_wait: Duration::from_secs(10), ..fast_cfg() };
+        let report = supervise(&mut child, &rx, None, &shutdown, &mut Vec::new(), &cfg);
+        driver.join().unwrap();
+        assert!(report.killed);
+        assert_eq!(report.exit_code(), EXIT_SERVER_FAULT, "exit code meaning is unchanged");
+        let rec: serde_json::Value = serde_json::from_str(&exit_record(&report, 7)).unwrap();
+        // existing keys are untouched
+        assert_eq!(rec["exit"], EXIT_SERVER_FAULT);
+        assert_eq!(rec["ending"], "shutdown");
+        assert_eq!(rec["killed"], true);
+        assert_eq!(rec["unix_time"], 7);
+        // new keys
+        assert_eq!(rec["shutdown"]["wait_reason"], "heartbeat_silence");
+        assert_eq!(rec["shutdown"]["heartbeat_timeout_ms"], 300);
+        assert_eq!(rec["shutdown"]["shutdown_wait_ms"], 10_000);
+        assert!(rec["shutdown"]["wait_elapsed_ms"].as_u64().unwrap() < 10_000);
+        let steps: Vec<&str> = rec["shutdown"]["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["step"].as_str().unwrap())
+            .collect();
+        for want in ["ending_shutdown", "close_link_start", "close_link_done", "wait_ended_no_exit", "kill_issued", "safe_off_start", "safe_off_end"] {
+            assert!(steps.contains(&want), "missing {want} in {steps:?}");
+        }
+        let times: Vec<u64> = rec["shutdown"]["steps"].as_array().unwrap().iter().map(|s| s["at_ms"].as_u64().unwrap()).collect();
+        assert!(times.windows(2).all(|w| w[0] <= w[1]), "monotonic: {times:?}");
+    }
+
+    #[test]
+    fn deadline_reason_when_the_child_keeps_beating_but_never_exits() {
+        let mut child = FakeChild::new();
+        child.exit_on_close = None;
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let flag = shutdown.clone();
+        let (tx, rx) = mpsc::channel();
+        let driver = std::thread::spawn(move || {
+            flag.store(true, Ordering::SeqCst);
+            // keep it beating well past the (short) shutdown wait
+            for _ in 0..40 {
+                let _ = tx.send(LinkEvent::Beat { state: BeatState::Disarmed, at: Instant::now() });
+                std::thread::sleep(ms(20));
+            }
+        });
+        let cfg = SupervisorConfig { shutdown_wait: ms(300), heartbeat_timeout: ms(5_000), ..fast_cfg() };
+        let report = supervise(&mut child, &rx, None, &shutdown, &mut Vec::new(), &cfg);
+        driver.join().unwrap();
+        assert!(report.killed);
+        let w = report.shutdown.wait.as_ref().expect("wait ran");
+        assert_eq!(w.reason, WaitReason::Deadline);
+        assert!(w.waited >= ms(300));
+    }
+
+    #[test]
+    fn clean_exit_records_exited_and_no_kill() {
+        let mut child = FakeChild::new(); // exits on close_link
+        let shutdown = AtomicBool::new(true);
+        let (report, _) = run(&mut child, None, &shutdown, |_tx| {});
+        assert!(!report.killed);
+        let w = report.shutdown.wait.as_ref().expect("wait ran");
+        assert_eq!(w.reason, WaitReason::Exited);
     }
 }
