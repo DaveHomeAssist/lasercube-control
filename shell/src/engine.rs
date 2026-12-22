@@ -114,6 +114,10 @@ pub fn serve_args(opts: &Options) -> Vec<String> {
 
 impl Engine {
     pub fn spawn(opts: Options) -> io::Result<Engine> {
+        Self::start(opts, None)
+    }
+
+    fn start(opts: Options, hardware_lock: Option<&Path>) -> io::Result<Engine> {
         let exe = engine_path()?;
         if !exe.exists() {
             return Err(io::Error::new(
@@ -130,7 +134,11 @@ impl Engine {
             .append(true)
             .open(&log_file)?;
         let mut cmd = Command::new(&exe);
-        cmd.args(serve_args(&opts))
+        cmd.args(serve_args(&opts));
+        if let Some(root) = hardware_lock {
+            cmd.args(["--allow-usb", "--lock-dir"]).arg(root);
+        }
+        cmd
             .env("LASERCUBE_SUPERVISOR_STDIN", "watch")
             .env("LASERCUBE_ALARM_ONCE", "1")
             .env("LASERCUBE_EXIT_RECORD", &exit_record)
@@ -151,6 +159,27 @@ impl Engine {
             log_file,
             exited: None,
         })
+    }
+
+    /// Only an explicit native menu request may replace an owned session.
+    #[cfg(target_os = "macos")]
+    pub fn replace_session(
+        &mut self,
+        next: Options,
+        lock: Option<&Path>,
+        quitting: &std::sync::atomic::AtomicBool,
+    ) -> Result<(), String> {
+        if self.try_exit().is_some() {
+            return Err("The previous engine already exited.".into());
+        }
+        if self.shutdown(QUIT_WAIT) != Some(0) || http::port_answers(self.opts.port) {
+            return Err("Could not verify a clean shutdown. Check the physical E-stop and engine log.".into());
+        }
+        if quitting.load(std::sync::atomic::Ordering::SeqCst) || http::port_answers(next.port) {
+            return Err("Quitting or the requested port is in use. No new engine started.".into());
+        }
+        *self = Self::start(next, lock).map_err(|e| e.to_string())?;
+        Ok(())
     }
 
     pub fn pid(&self) -> u32 {

@@ -38,7 +38,7 @@ OPTIONS:
   --port N        operator UI port (default $LASERCUBE_PORT or 8765)
   --osc-port N    OSC port (default $LASERCUBE_OSC_PORT or 9000)
 
-USB output is never started from here. Use the terminal command in docs/OPERATOR.md.";
+Startup always uses the simulator. On macOS use the Mode menu to change sessions.";
 
 enum Mode {
     Gui,
@@ -73,7 +73,7 @@ fn main() {
                     opts.osc_port = n;
                 }
             }
-            "--allow-usb" => fail("--allow-usb is not available in the app. Use the terminal command in docs/OPERATOR.md."),
+            "--allow-usb" => fail("USB startup is disabled. On macOS use the Mode menu."),
             // macOS adds -psn_... when launched from Finder on old systems.
             other if other.starts_with("-psn_") => {}
             other => fail(&format!("unknown argument {other:?}\n\n{HELP}")),

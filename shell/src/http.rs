@@ -147,6 +147,7 @@ mod tests {
             ("engine.rs", include_str!("engine.rs")),
             ("policy.rs", include_str!("policy.rs")),
             ("gui.rs", include_str!("gui.rs")),
+            ("gui/mode.rs", include_str!("gui/mode.rs")),
             ("session_end.rs", include_str!("session_end.rs")),
         ];
         for (name, src) in sources {

@@ -31,7 +31,11 @@ pub fn parse_state(body: &str) -> Option<EngineState> {
 
 /// Ready to show the console: a fresh simulator start, DISARMED, no USB.
 pub fn is_ready(state: &EngineState) -> bool {
-    state.output == Output::Disarmed && !state.allow_usb
+    ready_for_mode(state, false)
+}
+
+pub fn ready_for_mode(state: &EngineState, usb: bool) -> bool {
+    state.output == Output::Disarmed && state.allow_usb == usb
 }
 
 /// What a close / hide / minimize does (plan 1.6 and 2.6).
@@ -205,6 +209,17 @@ mod tests {
         );
         assert!(parse_state("not json").is_none());
         assert!(parse_state(r#"{"output_state":"disarmed"}"#).is_none());
+    }
+
+    #[test]
+    fn mode_changes_require_exact_disarmed_state() {
+        for usb in [true, false] {
+            for output in [Output::Disarmed, Output::LaserOn, Output::Armed, Output::Unknown] {
+                let state = EngineState { output, allow_usb: usb };
+                assert_eq!(ready_for_mode(&state, usb), output == Output::Disarmed);
+                assert!(!ready_for_mode(&state, !usb));
+            }
+        }
     }
 
     #[test]

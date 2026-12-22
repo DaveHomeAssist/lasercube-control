@@ -3,7 +3,7 @@
 //!
 //! Rules this file keeps (plan 5.2):
 //! - The webview loads `http://127.0.0.1:{port}/` only after `/api/state`
-//!   reports a DISARMED simulator. Navigation away from that origin is refused.
+//!   reports the requested DISARMED mode. Navigation away from that origin is refused.
 //! - Close / hide / Alt+F4 / Cmd+W hide the window and leave the engine up,
 //!   but only after a hard `POST /api/disarm` has confirmed DISARMED when the
 //!   output was not already DISARMED.
@@ -40,7 +40,9 @@ p{opacity:.85}</style></head><body><div><h1>Laser Live</h1>
 #[derive(Debug)]
 enum UserEvent {
     Ready(Result<(), String>),
-    Poll(Option<EngineState>),
+    Poll(u16, Option<EngineState>),
+    #[cfg(target_os = "macos")]
+    Switched(Result<(u16, bool), String>),
     Menu(MenuEvent),
     /// The page asked to pop a panel out, or to put it back.
     Panel(PanelAsk),
@@ -245,6 +247,11 @@ fn app_menu(ids: &mut Ids) -> Menu {
     let menu = Menu::new();
     let _ = menu.append(&app);
     let _ = menu.append(&edit);
+    let mode = Submenu::with_items("Mode", true, &[
+        &MenuItem::with_id("mode-sim", "Simulator…", true, None),
+        &MenuItem::with_id("mode-usb", "Hardware USB…", true, None),
+    ]).expect("mode menu");
+    menu.append(&mode).expect("install mode menu");
     menu
 }
 
@@ -288,7 +295,7 @@ fn build_tray(ids: &mut Ids) -> Option<Tray> {
 }
 
 fn start_poller(
-    port: u16,
+    active: Arc<std::sync::atomic::AtomicU16>,
     shared: Shared,
     quitting: Arc<AtomicBool>,
     proxy: EventLoopProxy<UserEvent>,
@@ -296,11 +303,12 @@ fn start_poller(
     std::thread::Builder::new()
         .name("state-poll".into())
         .spawn(move || loop {
+            let port = active.load(Ordering::SeqCst);
             let state = http::get_state(port, Duration::from_millis(800))
                 .ok()
                 .filter(|r| r.status == 200)
                 .and_then(|r| policy::parse_state(&r.body));
-            if proxy.send_event(UserEvent::Poll(state)).is_err() {
+            if proxy.send_event(UserEvent::Poll(port, state)).is_err() {
                 return;
             }
             if !quitting.load(Ordering::SeqCst) {
@@ -368,7 +376,7 @@ pub fn run(opts: Options) -> i32 {
                 let p = proxy.clone();
                 let port = opts.port;
                 std::thread::spawn(move || {
-                    let res = wait_ready(&s, port);
+                    let res = wait_ready(&s, port, false);
                     let _ = p.send_event(UserEvent::Ready(res));
                 });
                 Some(shared)
@@ -396,13 +404,16 @@ pub fn run(opts: Options) -> i32 {
         .expect("window");
 
     let mut web_context = WebContext::new(web_data_dir());
-    let origin = format!("http://127.0.0.1:{}", opts.port);
-    let nav_origin = origin.clone();
+    let active = Arc::new(std::sync::atomic::AtomicU16::new(opts.port));
+    let navigation = active.clone();
     let webview: WebView = WebViewBuilder::new_with_web_context(&mut web_context)
         .with_html(LOADING_HTML)
         .with_hotkeys_zoom(false)
         .with_devtools(cfg!(debug_assertions))
-        .with_navigation_handler(move |url: String| policy::allowed_url(&nav_origin, &url))
+        .with_navigation_handler(move |url: String| {
+            let origin = format!("http://127.0.0.1:{}", navigation.load(Ordering::SeqCst));
+            policy::allowed_url(&origin, &url)
+        })
         .with_new_window_req_handler(|_url, _features| NewWindowResponse::Deny)
         .with_ipc_handler(panel_ipc(&proxy))
         .build(&window)
@@ -432,9 +443,13 @@ pub fn run(opts: Options) -> i32 {
     let mut last_min_blackout = Instant::now() - Duration::from_secs(10);
     let mut exit_code = 0;
     let mut pops: Vec<PopOut> = Vec::new();
-    let port = opts.port;
+    #[cfg(target_os = "macos")]
+    let mut switching = false;
+    #[cfg(target_os = "macos")]
+    let mut ready = false;
 
     event_loop.run(move |event, target, control_flow| {
+        let port = active.load(Ordering::SeqCst);
         *control_flow = ControlFlow::Wait;
         let begin_quit = |quitting: &AtomicBool, window: &Window| {
             if quitting.swap(true, Ordering::SeqCst) {
@@ -476,7 +491,7 @@ pub fn run(opts: Options) -> i32 {
                 tray = build_tray(&mut ids);
                 if !foreign {
                     if let Some(s) = shared.clone() {
-                        start_poller(port, s, quitting.clone(), proxy.clone());
+                        start_poller(active.clone(), s, quitting.clone(), proxy.clone());
                     }
                 } else {
                     start_poller_foreign(port, proxy.clone());
@@ -485,6 +500,8 @@ pub fn run(opts: Options) -> i32 {
             Event::UserEvent(UserEvent::Ready(res)) => match res {
                 Ok(()) => {
                     let _ = webview.load_url(&opts.url());
+                    #[cfg(target_os = "macos")]
+                    { ready = true; }
                 }
                 Err(e) => {
                     dialog(rfd::MessageLevel::Error, "Laser Live could not start the engine", &e);
@@ -492,7 +509,25 @@ pub fn run(opts: Options) -> i32 {
                     begin_quit(&quitting, &window);
                 }
             },
-            Event::UserEvent(UserEvent::Poll(state)) => {
+            #[cfg(target_os = "macos")]
+            Event::UserEvent(UserEvent::Switched(result)) => {
+                switching = false;
+                if quitting.load(Ordering::SeqCst) { return; }
+                let loaded = result.and_then(|(next, usb)| {
+                    active.store(next, Ordering::SeqCst);
+                    last = None;
+                    let mode = if usb { "Hardware USB" } else { "Simulator" };
+                    window.set_title(&format!("Laser Live | {mode}"));
+                    webview.load_url(&format!("http://127.0.0.1:{next}/")).map_err(|e| e.to_string())
+                });
+                if let Err(e) = loaded {
+                    exit_code = 1;
+                    begin_quit(&quitting, &window);
+                    dialog(rfd::MessageLevel::Error, "Mode change failed", &e);
+                }
+            }
+            Event::UserEvent(UserEvent::Poll(polled, state)) => {
+                if polled != port { return; }
                 let look = policy::tray_look(state.as_ref());
                 let usb = state.as_ref().is_some_and(|s| s.allow_usb);
                 if let Some(t) = tray.as_mut() {
@@ -523,6 +558,7 @@ pub fn run(opts: Options) -> i32 {
                         p.window.set_minimized(false);
                         p.window.set_focus();
                     } else {
+                        let origin = format!("http://127.0.0.1:{port}");
                         match open_panel(panel, &origin, &mut web_context, target, &proxy) {
                             Ok(p) => {
                                 pops.push(p);
@@ -554,6 +590,39 @@ pub fn run(opts: Options) -> i32 {
             }
             Event::UserEvent(UserEvent::BlackoutDone(Ok(()))) => {}
             Event::UserEvent(UserEvent::Menu(e)) => {
+                #[cfg(target_os = "macos")]
+                if e.id.as_ref() == "mode-sim" || e.id.as_ref() == "mode-usb" {
+                    if switching || hiding || !ready || quitting.load(Ordering::SeqCst) { return; }
+                    let Some(s) = shared.clone() else {
+                        dialog(rfd::MessageLevel::Warning, "Another engine owns this session",
+                            "Quit the original Laser Live instance, then quit and reopen this app.");
+                        return;
+                    };
+                    let usb = e.id.as_ref() == "mode-usb";
+                    if last.as_ref().is_some_and(|state| state.allow_usb == usb) { return; }
+                    if !last.as_ref().is_some_and(|state| policy::ready_for_mode(state, !usb)) {
+                        dialog(rfd::MessageLevel::Warning, "Mode unavailable", "Disarm and wait for the engine to report DISARMED.");
+                        return;
+                    }
+                    let lock = if usb {
+                        match mode::lock_root() {
+                            Ok(root) => Some(root),
+                            Err(e) => { dialog(rfd::MessageLevel::Warning, "Hardware unavailable", &e); return; }
+                        }
+                    } else { None };
+                    if !mode::confirm(usb) { return; }
+                    switching = true;
+                    pops.clear();
+                    window.set_title("Laser Live | Switching mode…");
+                    let p = proxy.clone();
+                    let q = quitting.clone();
+                    let next = opts.clone();
+                    std::thread::spawn(move || {
+                        let result = mode::change(&s, port, next, lock, &q);
+                        let _ = p.send_event(UserEvent::Switched(result));
+                    });
+                    return;
+                }
                 if e.id == ids.show {
                     show_window(&window, target);
                 } else if ids.hide.contains(&e.id) {
@@ -612,15 +681,18 @@ fn start_poller_foreign(port: u16, proxy: EventLoopProxy<UserEvent>) {
             .ok()
             .filter(|r| r.status == 200)
             .and_then(|r| policy::parse_state(&r.body));
-        if proxy.send_event(UserEvent::Poll(state)).is_err() {
+        if proxy.send_event(UserEvent::Poll(port, state)).is_err() {
             return;
         }
         std::thread::sleep(POLL_EVERY);
     });
 }
 
-/// Wait for a DISARMED simulator without holding the engine lock for long.
-fn wait_ready(shared: &Shared, port: u16) -> Result<(), String> {
+#[cfg(target_os = "macos")]
+mod mode;
+
+/// Wait for the requested DISARMED mode without holding the engine lock for long.
+fn wait_ready(shared: &Shared, port: u16, usb: bool) -> Result<(), String> {
     let deadline = Instant::now() + engine::READY_WAIT;
     loop {
         let exited = shared
@@ -638,7 +710,7 @@ fn wait_ready(shared: &Shared, port: u16) -> Result<(), String> {
             .ok()
             .and_then(|r| policy::parse_state(&r.body))
         {
-            return if policy::is_ready(&s) {
+            return if policy::ready_for_mode(&s, usb) {
                 Ok(())
             } else {
                 Err(format!("The engine came up in an unexpected state: {s:?}"))

@@ -28,12 +28,13 @@ All builds are unsigned (macOS ad-hoc signed). See [Signing](#signing-and-notari
 | You do | Laser Live does |
 |---|---|
 | Open the app | Starts the supervised engine in simulator mode, DISARMED, never `--allow-usb`. Shows a loading page until `/api/state` reports a DISARMED simulator. |
+| macOS **Mode → Hardware USB** or **Mode → Simulator** | Save before changing modes. Confirming replaces an owned, disarmed session. The shell confirms disarm, waits for a clean supervisor exit and starts a fresh supervised engine. USB uses a separate loopback port and the checkout lock at `~/Code/lasercube-control` or `LASERCUBE_LOCK_DIR`. The engine attempts USB connection with output off. The console opens only on a matching DISARMED response. |
 | Close the window (X, Alt+F4, Cmd+W) | Hides it; the engine keeps running. If the output was not known to be DISARMED, it sends `POST /api/disarm` first (since T235 `/api/blackout` stays ARMED) and hides only once DISARMED is confirmed; otherwise the window stays and a warning explains why. |
 | Minimize while armed | Sends DISARM within one 250 ms poll. |
 | Tray / menu-bar icon | Shows DISARMED (grey), ARMED (yellow), LASER ON (red) or NO ANSWER (purple). Menu: Show, Hide, **DISARM (laser off)**, Quit. |
 | Quit (tray, Cmd+Q) | Closes the supervisor's stdin and waits up to 15 s for a clean exit. Never kills it. |
 | Shell crashes or is force-killed | The OS closes the pipe; the supervisor sees stdin EOF and shuts down (USB mode would run `safe_off`). No orphan engine. |
-| Engine exits on its own | Laser Live shows why and closes. Exit 70 = fault, 99 = **PRESS E-STOP**. It never restarts the engine. |
+| Engine exits on its own | Laser Live shows why and closes. Exit 70 = fault, 99 = **PRESS E-STOP**. No automatic restart. |
 | Windows logoff / shutdown | Registers "Turning laser output off" as the shutdown block reason and gives the supervisor the short (5 s) stop. |
 | macOS logout / Dock Quit | Same short stop through `applicationWillTerminate`. |
 | Port 8765 already answered | Attaches to that engine instead of starting a second one, and does not stop it on Quit. |
@@ -106,8 +107,7 @@ repository secrets later to sign:
   instead of default, so terminal runs with stdin at `/dev/null` keep working.
 - Minimize-while-armed blackout is detected by the 250 ms poll rather than a
   native minimize event.
-- No App Nap activity assertion: the app never runs USB, so nothing timing
-  critical runs while it is hidden.
+- No App Nap activity assertion. Qualify macOS sleep and wake behavior with the hardware checklist before live use.
 - No separate Laser Forge launch entry yet; Forge is reached from the
   console's mode switch.
 

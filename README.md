@@ -15,7 +15,7 @@ Custom local control interface for Dave's **LaserCube 1.2W (Gen 1 USB)** (`LC207
 
 Prebuilt **unsigned** packages of **Laser Live**, the native app, are published on the [GitHub Releases](https://github.com/DaveHomeAssist/lasercube-control/releases) page on every `v*` tag, and as workflow artifacts from the `Native apps` workflow on every push. Laser Live opens the console in its own window with a tray / menu-bar icon; no browser is needed. Details: [docs/NATIVE-APPS.md](docs/NATIVE-APPS.md).
 
-> **Laser Live starts the simulator only** (`http://127.0.0.1:8765`, DISARMED, no USB output). It never passes `--allow-usb`. To drive real LaserCube USB hardware, run the engine from a terminal with `--allow-usb` (below) and open `http://127.0.0.1:8766` in a browser.
+> **Laser Live starts disarmed in Simulator.** On macOS, choose **Mode → Hardware USB** or **Mode → Simulator** from the menu bar. Save changes before switching. Each switch replaces the current session and starts disarmed. The app never remembers a hardware selection. The Windows app still uses the separate engine command below.
 
 ### macOS (Apple Silicon)
 
@@ -32,10 +32,8 @@ Prebuilt **unsigned** packages of **Laser Live**, the native app, are published 
    ```
    or try opening the app once and then go to **System Settings > Privacy & Security > Open Anyway**.
 4. Double-click **Laser Live.app**. The window's close button (Cmd+W) hides it and keeps the engine running; the menu-bar icon shows the output state. **Quit Laser Live** (Cmd+Q or the menu-bar icon) stops the engine.
-5. For real USB hardware, run from Terminal:
-   ```bash
-   "/Applications/Laser Live.app/Contents/MacOS/lasercube-control" serve --allow-usb --port 8766
-   ```
+5. To switch, disarm first and choose the mode in the native menu. Confirm to start a fresh session. Hardware USB attempts to connect with output off. Check the link and lock indicators separately. The menu does not arm or enable output. Use the existing operator checklist before any hardware session.
+6. The Mac app reads the shared lock from the checkout at `~/Code/lasercube-control` or the configured `LASERCUBE_LOCK_DIR`. An attached window cannot replace another instance’s engine. Quit that instance and reopen Laser Live.
 
 ### Windows (x64)
 
