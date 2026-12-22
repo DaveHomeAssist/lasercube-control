@@ -44,6 +44,19 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Tag matches Cargo.toml and shell/Cargo.toml versions (T234)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          for f in Cargo.toml shell/Cargo.toml; do
+            v=$(sed -n 's/^version = "\(.*\)"/\1/p' "$f" | head -1)
+            if [ "$v" != "$tag" ]; then
+              echo "::error file=$f::version $v does not match tag v$tag; bump it before tagging"
+              exit 1
+            fi
+          done
+
       - name: Install stable Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:

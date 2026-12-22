@@ -9,8 +9,9 @@ recorded here, newest first. The format follows
 **Where versions come from.** A release is a `vX.Y.Z` git tag on `main`; the
 `Release (v* tags)` workflow builds and publishes it, and a tag with a suffix
 (`-test.N`, `-rc.N`) is published as a pre-release. The `version` fields in
-`Cargo.toml` and `shell/Cargo.toml` still read `0.1.0` and have not been bumped
-to match the tags yet; the tag is the source of truth until they are.
+`Cargo.toml` and `shell/Cargo.toml` carry the next tag's version
+(`0.9.0-test.3` now), and the release workflow refuses a tag that does not
+match them (T234). Bump both before tagging.
 
 Every entry is simulator-verified only unless it says otherwise. Live laser
 emission has been checked on hardware only where an entry names the hardware

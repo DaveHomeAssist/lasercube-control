@@ -120,7 +120,7 @@ Hardware arming order. Nothing fires without it:
 
 Every change, decision and spec version is traceable in the repo, not only in chat.
 
-- **Versions:** [Semantic Versioning](https://semver.org/). A release is a `vX.Y.Z` tag on `main`; a suffix (`-test.N`, `-rc.N`) makes it a pre-release. The tag is the source of truth until the `version` fields in `Cargo.toml` and `shell/Cargo.toml` (still `0.1.0`) are bumped to match.
+- **Versions:** [Semantic Versioning](https://semver.org/). A release is a `vX.Y.Z` tag on `main`; a suffix (`-test.N`, `-rc.N`) makes it a pre-release. The `version` fields in `Cargo.toml` and `shell/Cargo.toml` carry the next tag's version (now `0.9.0-test.3`); the release workflow refuses a tag that does not match them, so bump both before tagging.
 - **Changelog:** every push that changes behaviour, the UI, packaging or docs people rely on adds a line under `[Unreleased]` in [CHANGELOG.md](CHANGELOG.md) (Added, Changed, Fixed, Removed, Security), with the commit hash and task number. When a tag is cut, rename `[Unreleased]` to the version and date and start a new empty `[Unreleased]`.
 - **Decisions:** every call Dave makes gets a dated row at the top of [docs/DECISIONS.md](docs/DECISIONS.md): what was decided, why, and where it is recorded (commit, doc or message). Open calls stay in [docs/DECISIONS-PENDING.md](docs/DECISIONS-PENDING.md) until decided.
 - **Specs and plans:** a new version is a new file (`docs/specs/<name>-vN.md`) with a header (version, date, status, source) and a new row at the top of its change log; the old file is marked superseded and otherwise left alone. Never rewrite a spec in place under its old version. Index: [docs/specs/README.md](docs/specs/README.md).
