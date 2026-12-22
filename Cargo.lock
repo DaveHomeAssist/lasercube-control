@@ -634,7 +634,7 @@ dependencies = [
 
 [[package]]
 name = "lasercube-control"
-version = "0.9.0-test.3"
+version = "0.9.0-test.4"
 dependencies = [
  "clap",
  "cpal",

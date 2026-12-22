@@ -10,7 +10,7 @@ recorded here, newest first. The format follows
 `Release (v* tags)` workflow builds and publishes it, and a tag with a suffix
 (`-test.N`, `-rc.N`) is published as a pre-release. The `version` fields in
 `Cargo.toml` and `shell/Cargo.toml` carry the next tag's version
-(`0.9.0-test.3` now), and the release workflow refuses a tag that does not
+(`0.9.0-test.4` now), and the release workflow refuses a tag that does not
 match them (T234). Bump both before tagging.
 
 Every entry is simulator-verified only unless it says otherwise. Live laser
@@ -20,7 +20,7 @@ numbers (D1 to D6, P1, P2) to [docs/DECISIONS.md](docs/DECISIONS.md).
 
 ## [Unreleased]
 
-On `main` after `v0.9.0-test.2`.
+On `main` after `v0.9.0-test.3`.
 
 ### Changed
 - **Console finish pass, UI spec v5 (L38).** Laser Live is redrawn to the
@@ -37,6 +37,13 @@ On `main` after `v0.9.0-test.2`.
   safety rule are unchanged: starts Disarmed, two-step Arm then Laser on,
   Blackout on Space and Esc, Blind never arms, Laser on magenta apart from
   Blackout red. Simulator only.
+- Version fields in `Cargo.toml` and `shell/Cargo.toml` read `0.9.0-test.4`,
+  the next tag's version, now that `v0.9.0-test.3` is cut (T234 rule).
+
+## [0.9.0-test.3] - 2026-12-22
+
+Test pre-release, simulator-verified only except where an entry names
+hardware evidence. Tag at `c7a9ccf`.
 
 ### Fixed
 - **Watchdog no longer reads Fault while a Blind question is open (L36).**
@@ -353,6 +360,7 @@ Grouped by the day the work landed; the full list is
 - Hardware locked since 2026-12-17 19:22 UTC (`PAUSE.json`); nothing in this
   release has run on the cube since.
 
-[Unreleased]: https://github.com/DaveHomeAssist/lasercube-control/compare/v0.9.0-test.2...main
+[Unreleased]: https://github.com/DaveHomeAssist/lasercube-control/compare/v0.9.0-test.3...main
+[0.9.0-test.3]: https://github.com/DaveHomeAssist/lasercube-control/compare/v0.9.0-test.2...v0.9.0-test.3
 [0.9.0-test.2]: https://github.com/DaveHomeAssist/lasercube-control/compare/v0.9.0-test.1...v0.9.0-test.2
 [0.9.0-test.1]: https://github.com/DaveHomeAssist/lasercube-control/commits/v0.9.0-test.1

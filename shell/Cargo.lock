@@ -1102,7 +1102,7 @@ dependencies = [
 
 [[package]]
 name = "lasercube-shell"
-version = "0.9.0-test.3"
+version = "0.9.0-test.4"
 dependencies = [
  "rfd",
  "serde_json",
