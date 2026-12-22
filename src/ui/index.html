@@ -12,6 +12,7 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
 <link rel="stylesheet" href="/av/css/console.css" />
 <link rel="stylesheet" href="/av/css/timeline.css" />
 <link rel="stylesheet" href="/av/css/media.css" />
+<link rel="stylesheet" href="/av/css/motion.css" />
 <link rel="stylesheet" href="/av/css/report.css" />
 </head>
 <body data-state="disarmed" data-op="live" data-blind="off">
@@ -63,6 +64,8 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
   <section class="stage" aria-label="Post-filter beam preview">
     <div class="frame">
       <canvas id="scope" width="1024" height="1024" aria-label="Post-filter preview of the laser output"></canvas>
+      <canvas id="motionScope" width="1024" height="1024" hidden aria-label="Motion editor preview"></canvas>
+      <span id="motionTitle">Motion editor</span>
       <span class="corner tl" id="viewLabel">Live view</span>
       <div class="corner tr">
         <span class="wave">635 · 520 · 445 nm</span>
@@ -81,6 +84,20 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
         <canvas id="liveMiniCv" width="360" height="360"></canvas>
         <span class="lm-label" id="lmLabel">Live output</span>
         <span class="lm-state" id="lmState">Dark</span>
+      </div>
+      <div id="motionTimeline" hidden>
+        <div class="mt-bar">
+          <button id="btnMotionPlay" type="button" aria-keyshortcuts="P">Play</button>
+          <label><input id="motionLoop" type="checkbox" checked /> Loop</label>
+          <label>Preview
+            <select id="motionFilter">
+              <option value="source">Source</option>
+              <option value="filtered">Through output filter</option>
+            </select>
+          </label>
+          <span id="motionRead" class="mt-read mono"></span>
+        </div>
+        <div id="motionTracks"></div>
       </div>
       <div id="keysHelp" role="dialog" aria-label="Keyboard shortcuts">
         <h3>Keyboard</h3>
@@ -282,9 +299,11 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
           <span id="pickText"></span>
           <button id="pickCancel" type="button">Cancel</button>
         </div>
+        <div id="mediaPickerBody">
         <div class="media-top">
           <input id="mediaSearch" type="search" data-space="blackout" placeholder="Search media" aria-label="Search media. Space is Blackout here; spaces in names are ignored." autocomplete="off" spellcheck="false" />
           <button id="btnMediaImport" type="button" title=".ild, .svg, .llvclip or .preview. Numbered files come in as one sequence.">Import</button>
+          <button id="btnMotionNew" type="button" title="Bake a motion clip from an SVG and a recipe">New motion</button>
         </div>
         <div class="media-filter">
           <div id="mediaKinds" class="media-chips" role="group" aria-label="Kind"></div>
@@ -308,6 +327,7 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
             <button id="btnClipStop" type="button" disabled title="Fire the Blank pad">Stop</button>
             <button id="btnMediaRename" type="button">Rename</button>
             <button id="btnMediaDelete" type="button">Delete</button>
+            <button id="btnMotionEdit" type="button">Edit motion</button>
           </div>
           <form id="mediaRenameForm" class="media-inline" hidden>
             <input id="mediaName" type="text" maxlength="40" aria-label="New name" />
@@ -341,6 +361,68 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
             <option value="content">Artwork (fit all frames)</option>
             <option value="viewbox">Page (first file's viewBox)</option>
           </select>
+        </div>
+        </div>
+        <input id="motionFile" type="file" accept=".svg,image/svg+xml" hidden />
+        <div id="motionPanel" hidden>
+          <p id="motionNote" role="status"></p>
+          <div class="motion-fields">
+            <label for="motionName">Name</label>
+            <input id="motionName" type="text" maxlength="40" data-space="blackout" />
+            <label for="motionDur">Duration (s)</label>
+            <input id="motionDur" type="number" min="0.04" max="60" step="0.04" />
+            <label for="motionFps">fps</label>
+            <input id="motionFps" type="number" min="1" max="60" />
+          </div>
+          <div id="motionElements" class="motion-list" aria-label="SVG elements"></div>
+          <div id="motionTrackList" class="btn-row"></div>
+          <div class="btn-row">
+            <select id="motionAddKind" aria-label="Track kind">
+              <option value="draw_on">Draw on</option>
+              <option value="draw_off">Draw off</option>
+              <option value="trace">Trace</option>
+              <option value="transform">Transform</option>
+              <option value="fade">Fade</option>
+              <option value="color">Colour</option>
+              <option value="visible">Visible</option>
+            </select>
+            <button id="btnMotionAdd" type="button">Add track</button>
+          </div>
+          <div class="motion-fields">
+            <label for="motionKind">Kind</label>
+            <select id="motionKind">
+              <option value="draw_on">draw_on</option>
+              <option value="draw_off">draw_off</option>
+              <option value="trace">trace</option>
+              <option value="transform">transform</option>
+              <option value="fade">fade</option>
+              <option value="color">color</option>
+              <option value="visible">visible</option>
+            </select>
+            <label for="motionTarget">Target</label>
+            <input id="motionTarget" type="text" data-space="blackout" />
+            <label for="motionFrom">From (s)</label>
+            <input id="motionFrom" type="number" step="0.04" />
+            <label for="motionTo">To (s)</label>
+            <input id="motionTo" type="number" step="0.04" />
+            <label for="motionEase">Easing</label>
+            <select id="motionEase">
+              <option value="linear">linear</option>
+              <option value="ease_in">ease_in</option>
+              <option value="ease_out">ease_out</option>
+              <option value="ease_in_out">ease_in_out</option>
+              <option value="step">step</option>
+            </select>
+          </div>
+          <div class="btn-row">
+            <button id="btnMotionBake" type="button">Bake</button>
+            <button id="btnMotionClose" type="button">Close</button>
+          </div>
+          <div id="motionCloseAsk" hidden>
+            <span>Discard unsaved motion?</span>
+            <button id="motionCloseYes" type="button">Discard</button>
+            <button id="motionCloseNo" type="button">Keep editing</button>
+          </div>
         </div>
       </div>
 
@@ -1644,12 +1726,12 @@ function renderModes(s) {
   document.getElementById('modeLive').setAttribute('aria-pressed', String(!forge));
   document.getElementById('modeForge').setAttribute('aria-pressed', String(forge));
   document.getElementById('btnBlind').setAttribute('aria-pressed', String(blind));
-  document.getElementById('viewLabel').textContent = blind ? 'Blind preview' : (forge ? 'Forge view' : 'Live view');
+  document.getElementById('viewLabel').textContent = document.body.dataset.motion === 'on' ? 'Motion editor' : (blind ? 'Blind preview' : (forge ? 'Forge view' : 'Live view'));
   const edits = blind ? s.blind.edits : 0;
   document.getElementById('blindBar').hidden = !blind || edits === 0;
   const note = document.getElementById('forgeBlindNote');
   if (note) note.hidden = !blind;
-  document.getElementById('liveMini').hidden = !blind;
+  document.getElementById('liveMini').hidden = !blind && document.body.dataset.motion !== 'on';
   if (blind) {
     document.getElementById('blindEdits').textContent = plural(s.blind.edits, 'staged edit');
     document.getElementById('btnBlindApply').disabled = s.blind.edits === 0;
@@ -2201,6 +2283,7 @@ setInterval(() => { if (!document.hidden) loadLastSession(); }, 30000);
 <script src="/av/js/report.js"></script>
 <script src="/av/js/timeline.js"></script>
 <script src="/av/js/media.js"></script>
+<script src="/av/js/motion.js"></script>
 <script src="/av/js/panels.js"></script>
 </body>
 </html>

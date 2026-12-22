@@ -17,6 +17,7 @@ pub mod ilda;
 pub mod last_session;
 pub mod live;
 pub mod media;
+pub mod motion;
 pub mod midi;
 pub mod modulation;
 pub mod osc;

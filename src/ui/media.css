@@ -2,7 +2,10 @@
    only, so light and dark both work. The page never scrolls: the list scrolls
    in its own box, and the pane when it is too short for the rest. */
 #panelClips { min-height: 100%; }
-.media-top { display: flex; gap: var(--s2); }
+#mediaPickerBody { display: flex; flex-direction: column; gap: var(--s2); min-height: 0; flex: 1; }
+#motionPanel { min-height: 0; overflow: auto; }
+.media-top { display: flex; gap: var(--s2); flex-wrap: nowrap; }
+.media-top button { padding-inline: 8px; }
 .media-top input[type="search"] {
   flex: 1; min-width: 0; min-height: var(--control-md); padding: 4px 10px; font-size: 15px;
   border: 1px solid var(--av-input-border); border-radius: var(--av-radius-control);
@@ -19,7 +22,7 @@
 #mediaNote[data-bad="1"] { color: var(--av-danger); }
 
 .media-list {
-  flex: 1 1 118px; min-height: 118px; max-height: 420px; overflow: auto; overscroll-behavior: contain;
+  flex: 1 1 100px; min-height: 100px; max-height: 420px; overflow: auto; overscroll-behavior: contain;
   border: 1px solid var(--av-line); border-radius: var(--av-radius-control);
   scrollbar-color: var(--av-line-strong) transparent;
 }
@@ -34,7 +37,7 @@
 .media-warn, .media-next { color: var(--av-warning); font-weight: 650; }
 .media-empty { margin: 0; padding: var(--s4) 0; font-size: 13px; color: var(--av-muted); }
 
-.media-selected { display: flex; flex-direction: column; gap: var(--s2); }
+.media-selected { display: flex; flex-direction: column; gap: 6px; }
 .media-head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: var(--s3); }
 .media-what { display: flex; flex-direction: column; justify-content: space-between; gap: var(--s1); min-width: 0; }
 /* As tall as the text beside it: a canvas would otherwise add its own size. */

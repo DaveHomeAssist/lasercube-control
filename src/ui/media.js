@@ -19,8 +19,9 @@
     SVG: i => i.kind === 'Svg',
     Seq: i => i.kind === 'IldSeq' || i.kind === 'SvgSeq',
     Video: i => i.kind === 'Video',
+    Motion: i => i.kind === 'Motion',
   };
-  const KIND_LABEL = { Ild: 'ILD', IldSeq: 'ILD sequence', Svg: 'SVG', SvgSeq: 'SVG sequence', Video: 'Video' };
+  const KIND_LABEL = { Ild: 'ILD', IldSeq: 'ILD sequence', Svg: 'SVG', SvgSeq: 'SVG sequence', Video: 'Video', Motion: 'Motion' };
   const MODE_LABEL = { loop: 'Loop', once: 'Once', hold: 'Hold', ping_pong: 'Ping-pong' };
 
   let lib = { items: [], used_bytes: 0, limit_bytes: 0 };
@@ -478,5 +479,6 @@
 
   drawChips();
   requestAnimationFrame(tickPreview);
-  window.LCMedia = { render: render_, padClicked, pickFor };
+  window.LCMedia = { render: render_, padClicked, pickFor, selectedId: () => selected, select: id => { selected = id; drawList(); render(); } };
+  window.LCMediaReload = refresh;
 })();

@@ -50,6 +50,22 @@ pub struct SvgImport {
     pub viewbox: Option<(f64, f64, f64, f64)>,
 }
 
+/// Which element a flattened polyline came from, for motion tracks.
+#[derive(Clone, Debug, Default)]
+pub struct PathTag {
+    pub id: Option<String>,
+    pub ancestors: Vec<String>,
+}
+
+/// [`SvgImport`] plus a tag per polyline (same order).
+#[derive(Clone, Debug, Default)]
+pub struct TaggedImport {
+    pub polylines: Vec<Polyline>,
+    pub tags: Vec<PathTag>,
+    pub warnings: Vec<String>,
+    pub viewbox: Option<(f64, f64, f64, f64)>,
+}
+
 // ---------------------------------------------------------------- geometry
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -905,6 +921,7 @@ impl Warnings {
 const NOT_RENDERED: &[&str] = &[
     "defs", "symbol", "clipPath", "mask", "marker", "pattern", "linearGradient", "radialGradient",
     "title", "desc", "metadata", "style", "filter", "font", "font-face", "cursor", "view",
+    "animate", "animateTransform", "animateMotion", "animateColor", "set", "mpath",
 ];
 const UNSUPPORTED: &[&str] = &["text", "image", "foreignObject", "video", "audio", "canvas", "iframe", "script", "textPath"];
 const STYLE_PROPS: &[&str] = &[
@@ -914,6 +931,8 @@ const STYLE_PROPS: &[&str] = &[
 struct Shape {
     subpaths: Vec<Subpath>,
     rgb: (u16, u16, u16),
+    id: Option<String>,
+    ancestors: Vec<String>,
 }
 
 struct Ctx<'a> {
@@ -1200,6 +1219,18 @@ impl<'a> Ctx<'a> {
     }
 
     fn walk(&mut self, el: &'a XmlElement, ctm: Affine, parent: &Style, parent_opacity: f64, root: bool) {
+        self.walk_tagged(el, ctm, parent, parent_opacity, root, &[]);
+    }
+
+    fn walk_tagged(
+        &mut self,
+        el: &'a XmlElement,
+        ctm: Affine,
+        parent: &Style,
+        parent_opacity: f64,
+        root: bool,
+        ancestors: &[String],
+    ) {
         if self.over_budget() {
             return;
         }
@@ -1274,15 +1305,19 @@ impl<'a> Ctx<'a> {
                         }
                     }
                 }
+                let mut next = ancestors.to_vec();
+                if let Some(id) = el.attr("id") {
+                    next.push(id.to_string());
+                }
                 if name == "switch" {
                     self.warn.add("<switch> draws only its first child".into());
                     if let Some(c) = el.elements().find(|c| !NOT_RENDERED.contains(&c.local())) {
-                        self.walk(c, m, &st, opacity, false);
+                        self.walk_tagged(c, m, &st, opacity, false, &next);
                     }
                     return;
                 }
                 for c in el.elements() {
-                    self.walk(c, m, &st, opacity, false);
+                    self.walk_tagged(c, m, &st, opacity, false, &next);
                 }
             }
             "use" => {
@@ -1334,12 +1369,20 @@ impl<'a> Ctx<'a> {
                     }
                     let (sst, sop, snone) = self.style(target, &st);
                     if !snone {
+                        let mut next = ancestors.to_vec();
+                        if let Some(id) = el.attr("id") {
+                            next.push(id.to_string());
+                        }
                         for c in target.elements() {
-                            self.walk(c, sm, &sst, opacity * sop, false);
+                            self.walk_tagged(c, sm, &sst, opacity * sop, false, &next);
                         }
                     }
                 } else {
-                    self.walk(target, m, &st, opacity, false);
+                    let mut next = ancestors.to_vec();
+                    if let Some(id) = el.attr("id") {
+                        next.push(id.to_string());
+                    }
+                    self.walk_tagged(target, m, &st, opacity, false, &next);
                 }
                 self.use_stack.pop();
             }
@@ -1360,7 +1403,12 @@ impl<'a> Ctx<'a> {
                     self.note_limit(format!("SVG expands more than {MAX_EXPANDED_SHAPES} shapes"));
                     return;
                 }
-                self.shapes.push(Shape { subpaths: subs, rgb });
+                self.shapes.push(Shape {
+                    subpaths: subs,
+                    rgb,
+                    id: el.attr("id").map(|s| s.to_string()),
+                    ancestors: ancestors.to_vec(),
+                });
             }
             _ => {} // unknown or editor-specific elements (sodipodi:*, inkscape:*) are ignored
         }
@@ -1550,15 +1598,40 @@ impl<'a> Ctx<'a> {
 
 /// Read one SVG document into user-space polylines plus warnings.
 pub fn import_svg(src: &str) -> Result<SvgImport, String> {
+    let tagged = import_svg_tagged(src)?;
+    Ok(SvgImport {
+        polylines: tagged.polylines,
+        warnings: tagged.warnings,
+        viewbox: tagged.viewbox,
+    })
+}
+
+/// Like [`import_svg`], from an already parsed tree (motion bake mutates a clone).
+pub fn import_parsed(root: &XmlElement) -> Result<SvgImport, String> {
+    let tagged = import_parsed_tagged(root)?;
+    Ok(SvgImport {
+        polylines: tagged.polylines,
+        warnings: tagged.warnings,
+        viewbox: tagged.viewbox,
+    })
+}
+
+/// [`import_svg`] that also records the element id of every polyline.
+pub fn import_svg_tagged(src: &str) -> Result<TaggedImport, String> {
     let root = parse_xml(src)?;
+    import_parsed_tagged(&root)
+}
+
+/// [`import_parsed`] with path tags.
+pub fn import_parsed_tagged(root: &XmlElement) -> Result<TaggedImport, String> {
     if root.local() != "svg" {
         return Err(format!("root element is <{}>, not <svg>", root.local()));
     }
     let mut ids = HashMap::new();
-    collect_ids(&root, &mut ids);
+    collect_ids(root, &mut ids);
     let mut warn = Warnings::default();
     let mut rules = Vec::new();
-    collect_styles(&root, &mut rules, &mut warn);
+    collect_styles(root, &mut rules, &mut warn);
 
     let viewbox = match root.attr("viewBox").map(parse_viewbox) {
         Some(Ok(vb)) if vb.2 > 0.0 && vb.3 > 0.0 => Some(vb),
@@ -1581,7 +1654,7 @@ pub fn import_svg(src: &str) -> Result<SvgImport, String> {
         use_expansions: 0,
         limit_err: None,
     };
-    ctx.walk(&root, Affine::ID, &Style::default(), 1.0, true);
+    ctx.walk(root, Affine::ID, &Style::default(), 1.0, true);
     if let Some(e) = ctx.limit_err {
         return Err(e);
     }
@@ -1605,6 +1678,7 @@ pub fn import_svg(src: &str) -> Result<SvgImport, String> {
     let tol = (extent * FLATTEN_TOLERANCE).max(1e-9);
 
     let mut polylines = Vec::new();
+    let mut tags = Vec::new();
     let mut total = 0usize;
     for sh in &ctx.shapes {
         for sp in &sh.subpaths {
@@ -1619,10 +1693,11 @@ pub fn import_svg(src: &str) -> Result<SvgImport, String> {
             }
             if pts.len() >= 2 {
                 polylines.push(Polyline { points: pts, color: sh.rgb });
+                tags.push(PathTag { id: sh.id.clone(), ancestors: sh.ancestors.clone() });
             }
         }
     }
-    Ok(SvgImport { polylines, warnings: ctx.warn.finish(), viewbox })
+    Ok(TaggedImport { polylines, tags, warnings: ctx.warn.finish(), viewbox })
 }
 
 #[cfg(test)]

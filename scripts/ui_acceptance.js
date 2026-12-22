@@ -447,6 +447,88 @@ async function goLive(page) {
       await api(page, 'POST', '/api/cue', { id: 1 });
     }
 
+    // ---- T205: motion editor (spec 5.7) ----
+    {
+      const fixture = {
+        name: 'motion-logo.svg',
+        mimeType: 'image/svg+xml',
+        buffer: Buffer.from('<svg viewBox="0 0 100 100"><path id="logo" d="M 10 50 L 90 50" stroke="#00ff66"/></svg>'),
+      };
+      await api(page, 'POST', '/api/disarm');
+      await page.click('#tabClips');
+      await page.setInputFiles('#motionFile', fixture);
+      await page.waitForFunction(() => document.body.dataset.motion === 'on', null, { timeout: 5000 }).catch(() => {});
+      check('New motion opens the editor on the stage', await page.evaluate(() => document.body.dataset.motion === 'on' && document.getElementById('motionTitle').offsetParent !== null));
+      const chrome = await page.evaluate(() => {
+        const tl = document.getElementById('motionTimeline');
+        const pip = document.getElementById('liveMini');
+        const frame = getComputedStyle(document.querySelector('.frame'), '::after');
+        return {
+          tl: tl && Math.round(tl.getBoundingClientRect().height),
+          pip: pip && !pip.hidden,
+          dash: frame.borderTopStyle,
+          tracks: document.querySelectorAll('#motionTrackList button').length,
+        };
+      });
+      check('Editor shows a 160 px timeline, Live output PiP, and draw-on plus transform tracks',
+        chrome.tl === 160 && chrome.pip && chrome.tracks >= 2, JSON.stringify(chrome));
+      let drawn = 0;
+      for (let i = 0; i < 40 && drawn < 20; i++) {
+        await sleep(50);
+        drawn = await page.$eval('#motionScope', cv => {
+          const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
+          let n = 0; for (let k = 0; k < d.length; k += 4) if (Math.max(d[k], d[k + 1], d[k + 2]) > 40) n++;
+          return n;
+        });
+      }
+      check('Motion editor canvas draws the source preview', drawn > 20, `${drawn} lit px`);
+      await page.fill('#motionName', 'logo draw');
+      await page.click('#btnMotionBake');
+      await page.waitForFunction(() => document.body.dataset.motion !== 'on', null, { timeout: 8000 }).catch(() => {});
+      const baked = (await api(page, 'GET', '/api/media')).items.find(i => i.kind === 'Motion' && i.name === 'logo draw');
+      check('Bake saves a motion item to the library', !!baked && baked.frames > 1, baked ? `${baked.frames} frames` : 'missing');
+      await page.click('#tabClips');
+      if (baked) {
+        await page.locator('.media-row', { hasText: 'logo draw' }).click();
+        await page.click('#btnMediaAssign');
+        await page.click('#cue-2');
+        await api(page, 'POST', '/api/cue', { id: 2 });
+        await goLive(page);
+        let s = await waitFor(page, x => x.output_state === 'laser_on' && x.active_cue === 2);
+        check('The baked motion plays on a pad in the simulator', s.output_state === 'laser_on' && s.active_cue === 2, `cue=${s.active_cue} out=${s.output_state}`);
+        await page.click('#tabClips');
+        await page.click('#btnMotionEdit');
+        await page.waitForFunction(() => document.body.dataset.motion === 'on', null, { timeout: 5000 }).catch(() => {});
+        await page.keyboard.press('Space');
+        s = await waitFor(page, x => x.output_state !== 'laser_on', 1000);
+        check('Space blacks out from the motion editor', s.output_state === 'armed', s.output_state);
+        await page.keyboard.press('Escape');
+        s = await waitFor(page, x => x.output_state !== 'laser_on', 1000);
+        check('Esc blacks out from the motion editor', s.output_state !== 'laser_on', s.output_state);
+      } else {
+        check('The baked motion plays on a pad in the simulator', false, 'no motion item');
+        check('Space blacks out from the motion editor', false, 'skipped');
+        check('Esc blacks out from the motion editor', false, 'skipped');
+      }
+      const shots = process.env.SHOTS;
+      if (shots) fs.mkdirSync(shots, { recursive: true });
+      for (const theme of ['dark', 'light']) {
+        await page.evaluate(t => applyTheme(t), theme);
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await sleep(400);
+        const scroll = await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight + 1 && document.documentElement.scrollWidth <= innerWidth + 1);
+        check(`Motion editor ${theme}: no page scroll`, scroll);
+        if (shots) await page.screenshot({ path: `${shots}/motion-editor-${theme}-1440x900.png` });
+      }
+      await page.evaluate(() => applyTheme('dark'));
+      if (await page.evaluate(() => document.body.dataset.motion === 'on')) {
+        await page.click('#btnMotionClose');
+        if (await page.isVisible('#motionCloseAsk')) await page.click('#motionCloseYes');
+      }
+      await api(page, 'POST', '/api/disarm');
+      await api(page, 'POST', '/api/cue', { id: 1 });
+    }
+
     // ---- E-stop latch: manual check at ARM without a camera, banner with one ----
     // The simulator never runs USB, so these responses are patched in the browser:
     // /api/state claims USB mode, /api/live claims a latched cube.
