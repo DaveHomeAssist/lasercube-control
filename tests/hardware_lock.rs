@@ -6,7 +6,7 @@
 //! ARMED blacks out through the feeder, and that `pause clear` unlocks without
 //! a restart.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -67,6 +67,52 @@ fn serve(cwd: &Path, extra: &[&str], env: &[(&str, &Path)]) -> Server {
     Server { child, port }
 }
 
+/// Windows can raise WSAECONNRESET after `Connection: close` even when the
+/// body already arrived, so a reset after bytes is EOF.
+fn read_http_response(stream: &mut std::net::TcpStream) -> String {
+    use std::io::{ErrorKind, Read};
+    let mut raw = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        if http_response_complete(&raw) {
+            break;
+        }
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => raw.extend_from_slice(&chunk[..n]),
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted | ErrorKind::UnexpectedEof
+                ) && !raw.is_empty() =>
+            {
+                break;
+            }
+            Err(e) => panic!("HTTP read failed: {e}"),
+        }
+    }
+    String::from_utf8_lossy(&raw).into_owned()
+}
+
+fn http_response_complete(raw: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(raw) else {
+        return false;
+    };
+    let Some((head, body)) = text.split_once("\r\n\r\n") else {
+        return false;
+    };
+    let Some(len) = head.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.eq_ignore_ascii_case("content-length")
+            .then(|| value.trim().parse::<usize>().ok())
+            .flatten()
+    }) else {
+        return false;
+    };
+    body.len() >= len
+}
+
 fn http(port: u16, method: &str, path: &str) -> (u16, serde_json::Value) {
     let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
     s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
@@ -77,8 +123,7 @@ fn http(port: u16, method: &str, path: &str) -> (u16, serde_json::Value) {
         body.len()
     )
     .unwrap();
-    let mut out = String::new();
-    let _ = s.read_to_string(&mut out);
+    let out = read_http_response(&mut s);
     let code = out.split_whitespace().nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
     let json = out.split("\r\n\r\n").nth(1).and_then(|b| serde_json::from_str(b).ok()).unwrap_or(serde_json::Value::Null);
     (code, json)

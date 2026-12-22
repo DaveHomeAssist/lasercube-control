@@ -271,12 +271,56 @@ fn handle(mut stream: TcpStream, sh: &Mutex<Shared>, port: u16, sfx_dir: Option<
 /// between them it closes the socket with the rest of the request still
 /// arriving, which Windows answers with a reset (os error 10054).
 #[cfg(test)]
+fn read_http_response(stream: &mut TcpStream) -> String {
+    use std::io::ErrorKind;
+    let mut raw = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        if http_response_complete(&raw) {
+            break;
+        }
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => raw.extend_from_slice(&chunk[..n]),
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted | ErrorKind::UnexpectedEof
+                ) && !raw.is_empty() =>
+            {
+                break;
+            }
+            Err(e) => panic!("HTTP read failed: {e}"),
+        }
+    }
+    String::from_utf8_lossy(&raw).into_owned()
+}
+
+#[cfg(test)]
+fn http_response_complete(raw: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(raw) else {
+        return false;
+    };
+    let Some((head, body)) = text.split_once("\r\n\r\n") else {
+        return false;
+    };
+    let Some(len) = head.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.eq_ignore_ascii_case("content-length")
+            .then(|| value.trim().parse::<usize>().ok())
+            .flatten()
+    }) else {
+        return false;
+    };
+    body.len() >= len
+}
+
+#[cfg(test)]
 fn exchange(port: u16, request: &str) -> String {
     let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
     s.write_all(request.as_bytes()).unwrap();
-    let mut t = String::new();
-    s.read_to_string(&mut t).unwrap();
-    t
+    read_http_response(&mut s)
 }
 
 /// For tests: the JSON the page would see.

@@ -211,10 +211,54 @@ fn plan_and_validate_work_without_a_server() {
 
 // ---------- window prompter: drive the page's HTTP protocol without a browser ----------
 
-use std::io::{Read as _, Write as _};
+use std::io::Write as _;
 use std::net::TcpStream;
 use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
+
+fn read_http_response(stream: &mut TcpStream) -> Option<String> {
+    use std::io::{ErrorKind, Read};
+    let mut raw = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        if http_response_complete(&raw) {
+            break;
+        }
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => raw.extend_from_slice(&chunk[..n]),
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted | ErrorKind::UnexpectedEof
+                ) && !raw.is_empty() =>
+            {
+                break;
+            }
+            Err(_) => return None,
+        }
+    }
+    Some(String::from_utf8_lossy(&raw).into_owned())
+}
+
+fn http_response_complete(raw: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(raw) else {
+        return false;
+    };
+    let Some((head, body)) = text.split_once("\r\n\r\n") else {
+        return false;
+    };
+    let Some(len) = head.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.eq_ignore_ascii_case("content-length")
+            .then(|| value.trim().parse::<usize>().ok())
+            .flatten()
+    }) else {
+        return false;
+    };
+    body.len() >= len
+}
 
 fn http(port: u16, method: &str, path: &str, origin: Option<u16>, body: &str) -> Option<(u16, String)> {
     let mut s = TcpStream::connect(("127.0.0.1", port)).ok()?;
@@ -225,8 +269,7 @@ fn http(port: u16, method: &str, path: &str, origin: Option<u16>, body: &str) ->
     }
     req.push_str(&format!("Content-Length: {}\r\n\r\n{body}", body.len()));
     s.write_all(req.as_bytes()).ok()?;
-    let mut t = String::new();
-    s.read_to_string(&mut t).ok()?;
+    let t = read_http_response(&mut s)?;
     let code = t.split_whitespace().nth(1)?.parse().ok()?;
     Some((code, t.split_once("\r\n\r\n").map(|x| x.1.to_string()).unwrap_or_default()))
 }

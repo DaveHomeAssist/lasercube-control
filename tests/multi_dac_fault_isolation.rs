@@ -38,7 +38,7 @@ use lasercube_control::safety::{OutputState, SharedSafety};
 use lasercube_control::server::{serve_http, AppState};
 use lasercube_control::usb_output::{LaserCubeTransport, TransportError, UsbOutputManager};
 use std::collections::BTreeSet;
-use std::io::{Read as _, Write as _};
+use std::io::Write as _;
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -1134,6 +1134,53 @@ fn serve(state: &Arc<AppState>) -> u16 {
     port
 }
 
+/// Read one HTTP response. Windows can raise WSAECONNRESET after the server
+/// sends `Connection: close` and drops the socket, even when the body already
+/// arrived, so a reset after bytes is treated as EOF.
+fn read_http_response(stream: &mut TcpStream) -> String {
+    use std::io::ErrorKind;
+    let mut raw = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        if http_response_complete(&raw) {
+            break;
+        }
+        match std::io::Read::read(stream, &mut chunk) {
+            Ok(0) => break,
+            Ok(n) => raw.extend_from_slice(&chunk[..n]),
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted | ErrorKind::UnexpectedEof
+                ) && !raw.is_empty() =>
+            {
+                break;
+            }
+            Err(e) => panic!("HTTP read failed: {e}"),
+        }
+    }
+    String::from_utf8_lossy(&raw).into_owned()
+}
+
+fn http_response_complete(raw: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(raw) else {
+        return false;
+    };
+    let Some((head, body)) = text.split_once("\r\n\r\n") else {
+        return false;
+    };
+    let Some(len) = head.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.eq_ignore_ascii_case("content-length")
+            .then(|| value.trim().parse::<usize>().ok())
+            .flatten()
+    }) else {
+        return false;
+    };
+    body.len() >= len
+}
+
 /// POST the way the console does (same origin, JSON). Returns (status, body).
 fn post(port: u16, path: &str) -> (u16, serde_json::Value) {
     let mut s = TcpStream::connect(("127.0.0.1", port)).expect("connect");
@@ -1143,8 +1190,7 @@ fn post(port: u16, path: &str) -> (u16, serde_json::Value) {
         "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
     )
     .unwrap();
-    let mut out = String::new();
-    s.read_to_string(&mut out).unwrap();
+    let out = read_http_response(&mut s);
     let code = out.split_whitespace().nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
     let body = out.split_once("\r\n\r\n").map_or("", |(_, b)| b);
     (code, serde_json::from_str(body).unwrap_or(serde_json::Value::Null))

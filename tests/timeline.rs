@@ -51,6 +51,16 @@ fn run_for(s: &AppState, ms: u64) {
     s.tick_timeline();
 }
 
+/// Tick until `cue` is active, or 2 s have passed.
+fn wait_for_cue(s: &AppState, cue: usize) {
+    let end = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < end && active_cue(s) != cue {
+        s.tick_timeline();
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    s.tick_timeline();
+}
+
 #[test]
 fn plays_the_shared_cue_list_on_the_simulator_and_never_arms() {
     let s = sim();
@@ -68,13 +78,16 @@ fn plays_the_shared_cue_list_on_the_simulator_and_never_arms() {
     s.timeline_command(EventSource::Ui, TimelineOsc::Play)
         .unwrap();
     assert_eq!(active_cue(&s), 3, "entry at 0 fires on Play");
-    run_for(&s, 200);
+    // Poll until the playhead reaches each later entry. A fixed 200 ms sleep
+    // can exit inside the last sleep on a loaded macOS runner, before the
+    // 150 ms entry is sampled.
+    wait_for_cue(&s, 4);
     assert_eq!(active_cue(&s), 4);
     assert!(
         s.inner.lock().unwrap().crossfade.is_some(),
         "entry 2 fades in through the normal crossfade path"
     );
-    run_for(&s, 200);
+    wait_for_cue(&s, 6);
     assert_eq!(active_cue(&s), 6);
     assert_eq!(
         s.safety.output_state(),
