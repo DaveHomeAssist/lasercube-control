@@ -33,6 +33,10 @@ On `main` after `v0.9.0-test.3`.
   include the repo's hardware lock file as committed (unpaused today), beside
   `Laser Live.exe`, which is where the Windows Mode menu looks for it. The
   installer never overwrites a lock file already on the PC.
+- **In-app updates spec (proposed, not built).**
+  [docs/specs/in-app-updates-v1.md](docs/specs/in-app-updates-v1.md): a signed
+  update feed and status bar badge, then **Update and restart**. Waits on
+  Dave's decisions U1 to U4 (T189).
 - **Shutdown diagnostics (T227).** When the supervisor gives up waiting for
   the server at shutdown, the log now says why (`heartbeat_silence`,
   `deadline` or both) with the measured times, and `last-exit.json` gains a

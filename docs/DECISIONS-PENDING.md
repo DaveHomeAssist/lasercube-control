@@ -16,6 +16,10 @@ needs. Code facts only. Record the choice in the matching TASKS.md row.
 | M2 | Motion: bake at import vs live evaluation | T202 | ✅ Decided 2026-12-20: A, bake at import. Logged L27 | - |
 | M3 | Media library location | T198 | ✅ Decided 2026-12-20: A, per-user app data dir. Logged L28. Open: pull the `.lccz` bundle forward if shows move between machines often (Dave's condition) | - |
 | M4 | Assigning media to the pad that is playing | T199 | ✅ Decided 2026-12-20: A, Pending until next fire; badge names what the next fire plays and clears on reassign. Logged L29 | - |
+| U1 | Who holds the update signing key | T189 | Open. [spec](specs/in-app-updates-v1.md) section 10 | A: Dave, on Mickey, signs each release; GitHub never has the key |
+| U2 | Automatic update check on or off | T189 | Open. T189 says off. [spec](specs/in-app-updates-v1.md) section 10 | A: on, with a menu switch |
+| U3 | Add the `minisign-verify` library | T189 | Open. [spec](specs/in-app-updates-v1.md) section 10 | A: yes (MIT, no dependencies) |
+| U4 | Which update phases v1.0 needs | T189 | Open. [spec](specs/in-app-updates-v1.md) section 10 | A: phase 1 only; phases 2 and 3 when ready |
 
 ---
 

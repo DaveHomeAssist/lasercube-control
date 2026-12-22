@@ -66,3 +66,12 @@ Written in the repo for the v1 review branch. Decision L33.
 | Version | Date | Status | File | Summary |
 |---|---|---|---|---|
 | v1 | 2026-12-21 | current | [bug-reporting-flight-recorder-v1.md](bug-reporting-flight-recorder-v1.md) | 60-second flight recorder, frozen fault snapshots, disk-backed report history, Diagnostics panel and independent `/report` recovery page. Offline only. |
+
+## In-app updates spec
+
+Written in the repo. Replaces the scope of T189 once Dave approves it.
+Decisions U1 to U4 are open in [DECISIONS-PENDING.md](../DECISIONS-PENDING.md).
+
+| Version | Date | Status | File | Summary |
+|---|---|---|---|---|
+| v1 | 2026-12-22 | proposed, nothing built | [in-app-updates-v1.md](in-app-updates-v1.md) | Signed update feed, status bar badge, then **Update and restart** for the Windows installer, Windows portable ZIP and macOS app. Waits while armed, lit or in a show; never changes an existing `PAUSE.json`; keeps the previous version to go back to. |
