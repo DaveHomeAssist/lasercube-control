@@ -38,7 +38,7 @@
     },
     timeline: {
       el: $('deckSizer'), key: 'lc-deck-h', prop: '--deck-h', min: 170,
-      max: () => window.innerHeight - document.querySelector('header.status').offsetHeight - MIN_STAGE_H,
+      max: () => window.innerHeight - document.querySelector('header.status').offsetHeight - (($('statusBar') || {}).offsetHeight || 0) - MIN_STAGE_H,
       size: () => $('deck').getBoundingClientRect().height,
       at: e => $('deck').getBoundingClientRect().bottom - e.clientY, grow: 'ArrowUp', shrink: 'ArrowDown',
     },
