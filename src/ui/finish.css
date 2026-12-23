@@ -299,7 +299,7 @@ html .shell .cue.active::before { background: var(--mode); box-shadow: 0 0 12px 
 }
 
 /* ---------- Cards ---------- */
-.safety-dock details,
+:is(.safety-dock, .pn) details,
 .last-session,
 .drawer .cell,
 .monitor {

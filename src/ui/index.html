@@ -4,8 +4,8 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <script>try { var light = localStorage.getItem('lc-theme') === 'light'; document.documentElement.dataset.avTheme = light ? 'light' : 'dark'; if (light) document.documentElement.dataset.theme = 'light'; } catch (e) {}
-// A popped-out panel is this page with #pop=side or #pop=timeline (panels.js).
-var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.documentElement.dataset.pop = pop[1];</script>
+// A popped-out panel is this page with #pop=<panel> (panels.js).
+var pop = /^#pop=(preview|timeline|cues|clips|master|level|geometry|zones|color|inputs|log)$/.exec(location.hash); if (pop) document.documentElement.dataset.pop = pop[1];</script>
 <title>Laser Live</title>
 <link rel="icon" href="data:," />
 <link rel="stylesheet" href="/av/css/av-theme.css" />
@@ -20,6 +20,7 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
 <link rel="stylesheet" href="/av/css/pick.css" />
 <link rel="stylesheet" href="/av/css/link.css" />
 <link rel="stylesheet" href="/av/css/setup.css" />
+<link rel="stylesheet" href="/av/css/panels.css" />
 </head>
 <body data-state="disarmed" data-op="live" data-blind="off">
   <!-- T231: browsers slow timers in a background tab, so the UI heartbeat can
@@ -70,6 +71,7 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
       <div class="cell" id="lockCell" title="Hardware lock (PAUSE.json). The simulator is never locked."><span class="label">Lock</span><span class="v" id="tLock">Sim</span></div>
     </div>
     <div class="header-end">
+      <button id="btnLayout" class="diag-btn" type="button" aria-haspopup="menu" aria-expanded="false" title="Choose, save and undo panel layouts">Layout</button>
       <button id="btnDiag" class="diag-btn" type="button" aria-expanded="false" aria-controls="diagDrawer">Diagnostics<span id="diagDot" class="fault-dot" hidden></span></button>
       <time id="clock" class="mono">00:00:00</time>
     </div>
@@ -407,26 +409,25 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
   <div class="su-toast" id="suToast" role="status" hidden></div>
 
   <section class="deck" id="deck" aria-label="Show timeline">
-    <div id="deckSizer" class="sizer sizer-h" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="Timeline height" title="Drag to resize. Double-click to reset."></div>
-    <div class="deck-head">
-      <h2>Timeline</h2>
-      <span id="deckOut" class="hint" hidden>Open in its own window <button id="btnDockTimeline" type="button">Bring back</button></span>
-      <div class="deck-tools">
-        <button id="btnPopTimeline" type="button">Pop out</button>
-        <button id="deckToggle" type="button" aria-expanded="true" aria-controls="deckBody">Collapse</button>
-      </div>
-    </div>
     <div id="deckBody" class="deck-body"></div>
   </section>
 
+  <!-- Panels (panels.js) build the columns here on a wide window. The park keeps
+       the ones that are not showing. -->
+  <main class="ws" id="ws" aria-label="Panels" hidden></main>
+  <div id="park" hidden>
+    <button id="tabPreview" type="button" role="tab">Preview</button>
+    <button id="tabMaster" type="button" role="tab">Master</button>
+    <button id="tabInputs" type="button" role="tab">Inputs</button>
+    <button id="deckToggle" class="deck-toggle" type="button" aria-expanded="true" aria-controls="deckBody">Collapse</button>
+    <div id="panelInputs" class="in-watch" aria-label="Inputs"></div>
+  </div>
+
   <aside class="rack" aria-label="Controls">
-    <div id="rackSizer" class="sizer sizer-v" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Side panel width" title="Drag to resize. Double-click to reset."></div>
     <div class="tabs" role="tablist" aria-label="Rack">
       <button id="tabShow" class="tab active" type="button">Cues</button>
       <button id="tabClips" class="tab" type="button">Clips</button>
       <button id="tabTimeline" class="tab" type="button">Timeline</button>
-      <button id="tabBurn" class="tab burn" type="button">Forge</button>
-      <button id="btnPopSide" class="pop-btn" type="button">Pop out</button>
     </div>
     <div class="rack-pane">
       <div id="panelShow" class="section">
@@ -764,7 +765,6 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
     </div>
 
     <div class="dock">
-      <div id="sideOut" class="side-out" hidden><span>Side panel is in its own window</span><button id="btnDockSide" type="button">Bring back</button></div>
       <div id="blindBar" class="blind-bar" hidden role="region" aria-label="Blind staged edits">
         <p><span id="blindEdits">0 staged edits</span>. Staged edits stay off the laser until you apply them.</p>
         <div class="btn-row">
@@ -1308,22 +1308,17 @@ async function setOpMode(m) {
   }
   state = await post('/api/mode', { op_mode: m }); render();
 }
-let rackTab = 'cues';
-document.getElementById('tabShow').onclick = () => { rackTab = 'cues'; if (state && state.op_mode === 'burn') setOpMode('show'); else render(); };
-document.getElementById('tabClips').onclick = () => { rackTab = 'clips'; if (state && state.op_mode === 'burn') setOpMode('show'); else render(); };
-document.getElementById('tabTimeline').onclick = () => { rackTab = 'timeline'; if (state && state.op_mode === 'burn') setOpMode('show'); else render(); };
-document.getElementById('tabBurn').onclick = () => { rackTab = 'forge'; setOpMode('burn'); };
 // Live, Forge and Blind are one segmented control (UI spec v4): pressing the
 // mode you are already in while Blind is on leaves Blind. Switching between
 // Live and Forge keeps Blind and its staged edits (the engine says so too).
 document.getElementById('modeLive').onclick = () => {
-  rackTab = 'cues';
+  LCPanels.front('cues');
   if (state && state.op_mode === 'burn') setOpMode('show');
   else if (state && state.blind) leaveBlind();
   else render();
 };
 document.getElementById('modeForge').onclick = () => {
-  rackTab = 'forge';
+  LCPanels.front('cues'); // the Forge job, once the engine has switched
   if (state && state.op_mode === 'burn' && state.blind) leaveBlind(); else setOpMode('burn');
 };
 // Blind (Eos-style): enter stages edits; leaving is an explicit Apply or Discard.
@@ -2125,24 +2120,17 @@ function render() {
   document.getElementById('eventMsg').textContent = s.last_event || '';
 
   const isBurn = s.op_mode === 'burn';
-  if (isBurn) rackTab = 'forge';
-  else if (rackTab === 'forge') rackTab = 'cues';
-  const inDeck = !!window.LCPanels && LCPanels.deckActive();
-  if (window.LCPanels) LCPanels.sawEntries(s.timeline ? s.timeline.entry_count : 0);
-  if (rackTab === 'timeline' && document.getElementById('tabTimeline').hidden) rackTab = 'cues';
-  document.getElementById('tabShow').className = 'tab' + (rackTab === 'cues' ? ' active' : '');
-  document.getElementById('tabClips').className = 'tab' + (rackTab === 'clips' ? ' active' : '');
-  document.getElementById('tabBurn').className = 'tab burn' + (rackTab === 'forge' ? ' active' : '');
-  document.getElementById('panelShow').style.display = rackTab === 'cues' ? 'flex' : 'none';
-  document.getElementById('panelClips').style.display = rackTab === 'clips' ? 'flex' : 'none';
-  document.getElementById('tabTimeline').className = 'tab' + (rackTab === 'timeline' ? ' active' : '');
-  document.getElementById('panelTimeline').style.display = inDeck || rackTab === 'timeline' ? 'flex' : 'none';
-  if (window.LCTimeline) window.LCTimeline.render(s, inDeck || rackTab === 'timeline');
-  document.getElementById('panelBurn').style.display = rackTab === 'forge' ? 'flex' : 'none';
+  document.body.dataset.op = isBurn ? 'forge' : 'live';
+  if (window.LCPanels) {
+    LCPanels.mode(isBurn);
+    LCPanels.sawEntries(s.timeline ? s.timeline.entry_count : 0);
+    LCPanels.paint();
+  }
+  if (window.LCTimeline) window.LCTimeline.render(s, !!window.LCPanels && LCPanels.visible('timeline'));
   document.getElementById('burnGate').checked = s.burn.gate_confirmed;
   document.getElementById('btnFramePrev').disabled = !s.burn.gate_confirmed;
   document.getElementById('btnBurnStart').disabled = !s.burn.framing_ready;
-  if (window.LCMedia) window.LCMedia.render(s, rackTab === 'clips');
+  if (window.LCMedia) window.LCMedia.render(s, !!window.LCPanels && LCPanels.visible('clips'));
 
   tick('hudPts', s.point_count, 0);
   // Cube mode with no cube: nothing is sent, so the header shows no rate.
@@ -2470,7 +2458,11 @@ function setDiag(open) {
   d.hidden = !open;
   document.getElementById('btnDiag').setAttribute('aria-expanded', String(!!open));
 }
-document.getElementById('btnDiag').onclick = () => setDiag(document.getElementById('diagDrawer').hidden);
+document.getElementById('btnDiag').onclick = () => {
+  const open = document.getElementById('diagDrawer').hidden || !LCPanels.visible('preview');
+  if (open) LCPanels.front('preview'); // the drawer lies over the preview
+  setDiag(open);
+};
 document.getElementById('btnDiagClose').onclick = () => setDiag(false);
 // T49: 60 s of Pts/Frame and FPS, sampled every 500 ms from the state we already poll.
 const SPARK_N = 120;
@@ -2621,6 +2613,7 @@ setInterval(() => { if (!document.hidden) loadLastSession(); }, 30000);
 <script src="/av/js/media.js"></script>
 <script src="/av/js/studio.js"></script>
 <script src="/av/js/text.js"></script>
+<script src="/av/js/menu.js"></script>
 <script src="/av/js/panels.js"></script>
 <script src="/av/js/finish.js"></script>
 <script src="/av/js/controls.js"></script>

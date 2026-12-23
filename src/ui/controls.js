@@ -1,4 +1,4 @@
-// Output filter tabs, position pad and Move tool (T260).
+// Position pad and Move tool (T260).
 //
 // Layout and input only. Every edit goes through the Geometry fields and
 // pushSafety(), or the Size slider's own events, so there is one path to the
@@ -9,42 +9,6 @@
   const LIMIT = 0.8; // the engine's offset range
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const round2 = v => Math.round(v * 100) / 100 || 0; // no "-0"
-
-  // ---------- Tabs ----------
-  const tabs = [...document.querySelectorAll('.dock-tab')];
-  function showTab(name, focus) {
-    const pick = tabs.find(t => t.dataset.dock === name) || tabs[0];
-    for (const t of tabs) {
-      const on = t === pick;
-      t.setAttribute('aria-selected', String(on));
-      t.tabIndex = on ? 0 : -1;
-      const pane = $(t.getAttribute('aria-controls'));
-      pane.hidden = !on;
-      if (on) pane.scrollTop = 0; // always opens at its main controls
-    }
-    if (focus) pick.focus();
-    try { localStorage.setItem('lc-dock-tab', pick.dataset.dock); } catch (e) {}
-    paint();
-  }
-  // Same query as the stacked layout in console.css.
-  const stacked = window.matchMedia('(max-width: 899px), (orientation: portrait) and (max-width: 1100px)');
-  let open = false;
-  function setOpen(v) { open = v; document.body.dataset.dock = v ? 'open' : 'closed'; }
-  setOpen(false);
-  document.querySelectorAll('.tabs .tab').forEach(t => t.addEventListener('click', () => setOpen(false)));
-  tabs.forEach((t, i) => {
-    t.addEventListener('click', () => {
-      // On a phone an open tab takes the cue area; the same tab closes it.
-      setOpen(!(open && stacked.matches && t.getAttribute('aria-selected') === 'true'));
-      showTab(t.dataset.dock);
-    });
-    t.addEventListener('keydown', e => {
-      const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key];
-      if (to === undefined) return;
-      e.preventDefault();
-      showTab(tabs[(to + tabs.length) % tabs.length].dataset.dock, true);
-    });
-  });
 
   // ---------- Position ----------
   // The engine flips after it offsets, so on screen the offset is mirrored.
@@ -156,7 +120,8 @@
 
   window.addEventListener('keydown', e => {
     if ((e.key !== 'm' && e.key !== 'M') || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
-    if (document.documentElement.dataset.pop || document.body.dataset.studio === 'on' || document.querySelector('dialog[open]')) return;
+    const pop = document.documentElement.dataset.pop;
+    if ((pop && pop !== 'preview') || document.body.dataset.studio === 'on' || document.querySelector('dialog[open]')) return;
     const at = document.activeElement;
     if (isTextEntry(at)) return;
     e.preventDefault();
@@ -176,7 +141,5 @@
     put('moveRead', `${sx === sy ? sx + '%' : `${sx} × ${sy}%`} ${xy}`);
   }
   setInterval(paint, 150);
-  let saved = null;
-  try { saved = localStorage.getItem('lc-dock-tab'); } catch (e) {}
-  showTab(saved || 'level');
+  paint();
 })();

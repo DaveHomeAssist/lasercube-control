@@ -23,6 +23,12 @@ numbers (D1 to D6, P1, P2) to [docs/DECISIONS.md](docs/DECISIONS.md).
 On `main` after `v0.9.0-test.3`.
 
 ### Added
+- **Eleven panels you can put anywhere** (T269): Preview, Timeline, Cues, Clips,
+  Master, Level, Geometry, Zones, Color, Inputs and Session log. Drag a tab to
+  join, stack or split panels, resize any edge, fill the workspace, or give a
+  panel its own window. The **Layout** menu has four ready layouts, saves your
+  own, undoes, locks, and brings back a hidden panel. The output bar stays whole
+  in the main window, and Space and Esc black out in the middle of a drag.
 - **The next cue shows before you light it.** While the laser is off, the
   preview draws the selected cue, or the loaded Forge path, as a gray dashed
   outline marked **not sent** (T267).

@@ -147,13 +147,30 @@ pub enum PanelAsk {
     Dock(&'static str),
 }
 
+/// A panel that can have its own window: id, window title, and first size.
+/// The same list as PANELS in src/ui/panels.js. The output bar is not a panel.
+pub type Panel = (&'static str, &'static str, (f64, f64));
+pub const PANELS: [Panel; 11] = [
+    ("preview", "Preview", (720.0, 760.0)),
+    ("timeline", "Timeline", (1200.0, 460.0)),
+    ("cues", "Cues", (460.0, 620.0)),
+    ("clips", "Clips", (460.0, 760.0)),
+    ("master", "Master", (460.0, 260.0)),
+    ("level", "Level", (420.0, 220.0)),
+    ("geometry", "Geometry", (420.0, 460.0)),
+    ("zones", "Zones", (460.0, 420.0)),
+    ("color", "Color", (420.0, 420.0)),
+    ("inputs", "Inputs", (620.0, 260.0)),
+    ("log", "Session log", (460.0, 520.0)),
+];
+
 /// Exact messages only; anything else is ignored.
 pub fn panel_ask(msg: &str) -> Option<PanelAsk> {
-    match msg {
-        "pop:side" => Some(PanelAsk::Pop("side")),
-        "pop:timeline" => Some(PanelAsk::Pop("timeline")),
-        "dock:side" => Some(PanelAsk::Dock("side")),
-        "dock:timeline" => Some(PanelAsk::Dock("timeline")),
+    let (verb, id) = msg.split_once(':')?;
+    let id = PANELS.iter().find(|p| p.0 == id)?.0;
+    match verb {
+        "pop" => Some(PanelAsk::Pop(id)),
+        "dock" => Some(PanelAsk::Dock(id)),
         _ => None,
     }
 }
@@ -282,9 +299,15 @@ mod tests {
 
     #[test]
     fn the_page_can_only_ask_to_move_a_known_panel() {
-        assert_eq!(panel_ask("pop:side"), Some(PanelAsk::Pop("side")));
-        assert_eq!(panel_ask("dock:timeline"), Some(PanelAsk::Dock("timeline")));
-        for bad in ["", "pop:", "pop:dock", "arm", "pop:side;arm", "POP:side"] {
+        let page = include_str!("../../src/ui/panels.js");
+        for (id, name, (w, h)) in PANELS {
+            assert_eq!(panel_ask(&format!("pop:{id}")), Some(PanelAsk::Pop(id)));
+            assert_eq!(panel_ask(&format!("dock:{id}")), Some(PanelAsk::Dock(id)));
+            // The page lists the same panels, with the same names and sizes.
+            let line = page.lines().find(|l| l.trim_start().starts_with(&format!("{id}: ['{name}'")));
+            assert!(line.is_some_and(|l| l.contains(&format!("[{w}, {h}]"))), "{id}");
+        }
+        for bad in ["", "pop:", "pop:dock", "arm", "pop:cues;arm", "POP:cues", "arm:cues", "pop:cues:", "pop:side"] {
             assert_eq!(panel_ask(bad), None, "{bad}");
         }
     }

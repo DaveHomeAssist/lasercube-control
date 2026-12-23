@@ -180,7 +180,7 @@ async function goLive(page) {
       ['Burn SVG textarea', '#burnSvg'],
       ['speed slider', '#burnSpd'],
       ['spectrum list', '#burnSpec + button.pick'],
-      ['Burn tab button', '#tabBurn'],
+      ['Forge mode button', '#modeForge'],
     ]) {
       const s0 = await goLive(page);
       await page.focus(sel);
@@ -700,7 +700,7 @@ async function goLive(page) {
           const m = await page.evaluate(id => {
             const seen = el => { const r = el.getBoundingClientRect(); const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return r.width > 0 && r.bottom <= innerHeight && !!hit && (el.contains(hit) || hit.contains(el)); };
             return { control: seen(document.querySelector(`[data-pick="${id}"]`) || document.getElementById(id)), dimmer: seen(document.getElementById('dimmer')), blackout: seen(document.getElementById('btnBlackout')),
-              open: document.querySelectorAll('.dock-pane:not([hidden])').length, scroll: document.documentElement.scrollHeight > innerHeight + 1 };
+              open: [...document.querySelectorAll('.dock-pane')].filter(e => e.offsetParent).length, scroll: document.documentElement.scrollHeight > innerHeight + 1 };
           }, id);
           if (!m.control || !m.dimmer || !m.blackout || m.open !== 1 || m.scroll) bad.push(`${tab} ${JSON.stringify(m)}`);
         }
@@ -1106,7 +1106,7 @@ async function goLive(page) {
       await page.click('#dockTabZones');
       await sleep(200);
       const m = await page.evaluate(() => {
-        const dock = document.querySelector('.safety-dock');
+        const dock = document.getElementById('camMask').closest('.pn, .safety-dock');
         const cam = document.getElementById('camMask');
         const footer = document.querySelector('.dock');
         if (!dock || !cam || !footer) return { ok: false, reason: 'missing nodes' };
@@ -1138,7 +1138,7 @@ async function goLive(page) {
       await api(pb, 'POST', '/api/mode', { op_mode: 'show' });
       await pb.click('#dockTabZones');
       const filterBox = () => pb.evaluate(() => {
-        const dock = document.querySelector('.safety-dock');
+        const dock = document.getElementById('camMask').closest('.pn, .safety-dock');
         dock.scrollTop = 0;
         const d = dock.getBoundingClientRect(), c = document.getElementById('camMask').getBoundingClientRect();
         return { h: Math.round(d.height), camShown: c.bottom <= d.bottom && c.top >= d.top };
@@ -1221,7 +1221,7 @@ async function goLive(page) {
     await page.setViewportSize({ width: 1440, height: 900 });
 
     // ---- Gap 2: framing is mandatory before Start Burn ----
-    await page.click('#tabBurn');
+    await page.click('#modeForge');
     await waitFor(page, s => s.op_mode === 'burn');
     await page.click('#burnGate');
     let s = await waitFor(page, s => s.burn.gate_confirmed);

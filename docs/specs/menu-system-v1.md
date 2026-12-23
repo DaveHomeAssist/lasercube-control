@@ -2,13 +2,13 @@
 title: Laser Live menu system and Inputs panel
 version: 1
 date: 2026-12-23
-status: approved, not built
+status: approved, steps 0 to 3 built
 source: Dave, project thread 2026-12-23 ("redo the whole menu system", "spec components first", "digital and serious no cartoons")
 ---
 
 # Laser Live menu system v1
 
-Status: approved by Dave on 2026-12-23, Inputs first (decision card, project thread). Nothing here is built. Read from `main` at 629a6e0. The parts that ship become `laser-live-ui-spec-v7.md`; until then [UI spec v6](laser-live-ui-spec-v6.md) is current.
+Status: approved by Dave on 2026-12-23, Inputs first (decision card, project thread). Steps 0 to 3 are built (T263 to T265, T269). Read from `main` at 629a6e0. The parts that ship become `laser-live-ui-spec-v7.md`; until then [UI spec v6](laser-live-ui-spec-v6.md) is current.
 
 Clickable mockup: [prototypes/menu-system-v1/index.html](../../prototypes/menu-system-v1/index.html). It runs on sample data and talks to no engine. Where the mockup and this file differ, this file wins.
 

@@ -79,6 +79,9 @@ const CONTROLS_JS: &str = include_str!("ui/controls.js");
 // Pick lists drawn in the page, so an open list never swallows Blackout.
 const ART_JS: &str = include_str!("ui/art.js");
 const SETUP_CSS: &str = include_str!("ui/setup.css");
+// Pop-up menus and the panel layout.
+const MENU_JS: &str = include_str!("ui/menu.js");
+const PANELS_CSS: &str = include_str!("ui/panels.css");
 const SETUP_JS: &str = include_str!("ui/setup.js");
 const PICK_CSS: &str = include_str!("ui/pick.css");
 const PICK_JS: &str = include_str!("ui/pick.js");
@@ -116,6 +119,8 @@ fn static_asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/av/css/controls.css" => Some(("text/css; charset=utf-8", CONTROLS_CSS.as_bytes())),
         "/av/js/art.js" => Some(("text/javascript; charset=utf-8", ART_JS.as_bytes())),
         "/av/css/setup.css" => Some(("text/css; charset=utf-8", SETUP_CSS.as_bytes())),
+        "/av/js/menu.js" => Some(("text/javascript; charset=utf-8", MENU_JS.as_bytes())),
+        "/av/css/panels.css" => Some(("text/css; charset=utf-8", PANELS_CSS.as_bytes())),
         "/av/js/setup.js" => Some(("text/javascript; charset=utf-8", SETUP_JS.as_bytes())),
         "/av/css/pick.css" => Some(("text/css; charset=utf-8", PICK_CSS.as_bytes())),
         "/av/js/pick.js" => Some(("text/javascript; charset=utf-8", PICK_JS.as_bytes())),

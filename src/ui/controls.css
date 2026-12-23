@@ -62,7 +62,7 @@ html .shell .safety-dock .dock-tab[aria-selected="true"] {
 .geo-side .row { min-height: 26px; }
 .geo-flips { grid-template-columns: auto auto; justify-content: start; gap: var(--s4); }
 .geo-side .btn-row { flex-wrap: nowrap; }
-html .shell .safety-dock .geo-side .btn-row button { height: 36px; min-height: 36px; padding: 0 8px; font-size: 13px; }
+html .shell :is(.safety-dock, .pn) .geo-side .btn-row button { height: 36px; min-height: 36px; padding: 0 8px; font-size: 13px; }
 .pos-pad {
   position: relative;
   aspect-ratio: 1;

@@ -7,7 +7,7 @@
 // - The pages are built once and then patched, so typing and focus survive.
 (function () {
   'use strict';
-  if (document.documentElement.dataset.pop) return;
+  const POP = document.documentElement.dataset.pop;
   const A = window.LCArt;
   const $ = id => document.getElementById(id);
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -567,15 +567,18 @@
   radios('su_dmx_proto', v => editDmx('protocol', v));
 
   // ---------- Signal traces: real samples only ----------
-  const trace = { dmx: [], midi: [] };
-  let lastMidi = 0;
+  const trace = { osc: [], dmx: [], midi: [] };
+  let lastMidi = 0, lastOsc = 0;
   function sample(s) {
     const d = s.inputs.dmx, m = s.inputs.midi.last_message, at = m ? Date.now() - s.inputs.midi.last_message_age_ms : 0;
     trace.dmx.push(d.status === 'receiving' || d.status === 'two_senders' ? (d.channels ? d.channels[1] / 255 : d.gain) : null);
+    const osc = s.inputs.osc.messages[0];
+    trace.osc.push(osc && osc.id !== lastOsc ? (osc.ok ? 1 : 0.4) : null);
+    if (osc) lastOsc = osc.id;
     const hit = m && at > lastMidi + 40;
     if (hit) lastMidi = at;
     trace.midi.push(hit ? (m.value == null ? 0.15 : 0.15 + 0.85 * m.value / 127) : null);
-    for (const k of ['dmx', 'midi']) if (trace[k].length > 90) trace[k].shift();
+    for (const k of ['osc', 'dmx', 'midi']) if (trace[k].length > 90) trace[k].shift();
   }
   function drawTrace(cv, vals, c) {
     const r = window.devicePixelRatio || 1, w = Math.round(cv.clientWidth * r), h = Math.round(cv.clientHeight * r);
@@ -619,6 +622,7 @@
     root.style.setProperty('--su-floor', phone.matches && dock ? `${dock.offsetHeight}px` : '0px');
   }
   function open(n) {
+    if (POP) { LCPanels.say({ t: 'setup', page: n }); return; } // Setup is in the main window
     const from = document.activeElement;
     if (!page && from && !root.contains(from)) open.back = from;
     if (n !== page) { draft.osc = draft.dmx = null; failed.osc = failed.dmx = failed.midi = ''; stopLearn(); }
@@ -659,6 +663,19 @@
   }
   window.addEventListener('resize', () => { if (page) floor(); });
 
+  // ---------- The Inputs panel: the same lamps and traces, small ----------
+  const small = $('panelInputs');
+  small.innerHTML = Object.keys(NAME).map(n => `<button type="button" data-in="${n}" title="Open ${NAME[n]} setup"><b>${NAME[n]}</b><canvas aria-hidden="true"></canvas><span class="hw-lamp" data-l="off"></span></button>`).join('');
+  small.addEventListener('click', e => { const b = e.target.closest('button'); if (b) open(b.dataset.in); });
+  function watch(lost) {
+    if (!LCPanels.visible('inputs')) return;
+    for (const b of small.children) {
+      const n = b.dataset.in;
+      paintLamp(b.lastElementChild, n, true);
+      if (!lost) drawTrace(b.children[1], trace[n], COLOR[n]);
+    }
+  }
+
   let ticks = 0;
   setInterval(() => {
     const s = S();
@@ -667,6 +684,7 @@
     const lost = LCLink.lost();
     root.classList.toggle('lost', lost);
     if (lost) paintLost(); else { paintChain(); sample(s); }
+    watch(lost);
     if (!page) return;
     root.querySelectorAll('nav [data-lamp]').forEach(el => { const [l] = lamp(el.dataset.lamp); if (el.dataset.l !== l) el.dataset.l = l; });
     if (lost) { for (const n of Object.keys(NAME)) paintLamp($(`su_${n}_lamp`), n, true); return; }
@@ -680,5 +698,6 @@
   }, 100);
 
   setTab('mon');
+  window.LCSay = say;
   window.LCSetup = { open, close, get page() { return page; } };
 })();

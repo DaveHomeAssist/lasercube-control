@@ -94,7 +94,7 @@ async function noPageScroll(page) {
     // 1. Deck and layout (T241). An empty timeline starts collapsed.
     await page.click('#deckToggle');
     await page.waitForSelector('#tlStrip', { state: 'visible' });
-    check('Timeline has its own deck, not a rack tab', await page.isVisible('#deck #panelTimeline') && !(await page.isVisible('#tabTimeline')));
+    check('Timeline has its own panel, below the preview', await page.isVisible('#deck #panelTimeline') && await page.isVisible('.col #tabTimeline'));
     check('Cues stay visible beside the timeline', await page.isVisible('#panelShow'));
     check('No page scroll with the timeline deck open (dark)', await noPageScroll(page));
     let s = await state(page);
@@ -251,106 +251,7 @@ async function noPageScroll(page) {
     check('No page scroll at 375 x 812', await noPageScroll(page));
     if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'timeline-mobile-light.png') });
 
-    // 14. Resizable panels, sizes remembered (T240, T241).
-    const boxOf = async (p, sel) => p.locator(sel).boundingBox();
-    const dragBy = async (p, sel, dx, dy) => {
-      const b = await boxOf(p, sel);
-      const x = b.x + b.width / 2, y = b.y + b.height / 2;
-      await p.mouse.move(x, y); await p.mouse.down();
-      await p.mouse.move(x + dx / 2, y + dy / 2); await p.mouse.move(x + dx, y + dy); await p.mouse.up();
-    };
-    await page.close();
-    const m = await context.newPage();
-    await m.setViewportSize({ width: 1440, height: 900 });
-    await m.goto(BASE);
-    await m.waitForSelector('#tlRows tr');
-    const near = (a, b) => Math.abs(a - b) <= 2;
-    const w0 = (await boxOf(m, '.rack')).width;
-    await dragBy(m, '#rackSizer', -160, 0);
-    const w1 = (await boxOf(m, '.rack')).width;
-    check('Dragging the edge widens the side panel', near(w1, w0 + 160), `${w0} -> ${w1}`);
-    const h0 = (await boxOf(m, '#deck')).height;
-    await dragBy(m, '#deckSizer', 0, -80);
-    const h1 = (await boxOf(m, '#deck')).height;
-    check('Dragging the top edge makes the timeline taller', near(h1, h0 + 80), `${h0} -> ${h1}`);
-    await m.reload();
-    await m.waitForSelector('#tlRows tr');
-    check('Both sizes survive a reload', near((await boxOf(m, '.rack')).width, w1) && near((await boxOf(m, '#deck')).height, h1));
-    await dragBy(m, '#rackSizer', -2000, 0);
-    await dragBy(m, '#deckSizer', 0, -2000);
-    const st = await boxOf(m, '.stage');
-    check('The preview keeps its minimum size at the extremes', st.width >= 419 && st.height >= 199, JSON.stringify(st));
-    const onScreen = p => p.evaluate(() => ['btnBlackout', 'btnDisarm', 'btnArm', 'btnLaserOn'].every(id => {
-      const r = document.getElementById(id).getBoundingClientRect();
-      return r.width > 60 && r.height > 30 && r.top >= 0 && r.left >= 0 && r.bottom <= innerHeight && r.right <= innerWidth;
-    }));
-    check('Safety bar on screen and no page scroll at the extremes', await onScreen(m) && await noPageScroll(m));
-    await m.dblclick('#rackSizer');
-    await m.dblclick('#deckSizer');
-    check('Double-click resets both sizes', near((await boxOf(m, '.rack')).width, w0) && near((await boxOf(m, '#deck')).height, h0));
-    await m.focus('#rackSizer');
-    await m.keyboard.press('ArrowLeft');
-    check('Arrow keys resize the side panel', near((await boxOf(m, '.rack')).width, w0 + 16));
-    await m.dblclick('#rackSizer');
-    await m.click('#deckToggle');
-    check('Collapse keeps the transport and hides the strip', await m.isVisible('#tlGo') && !(await m.isVisible('#tlStrip')));
-    await m.click('#deckToggle');
-    if (SHOTS) await m.screenshot({ path: path.join(SHOTS, 'panels-docked.png') });
-
-    // 15. Pop-out windows (T242). The safety bar never leaves the main window.
-    const popped = async btn => { const [p] = await Promise.all([m.waitForEvent('popup'), m.click(btn)]); await p.waitForLoadState(); return p; };
-    const beats = [];
-    context.on('request', r => { if (r.url().endsWith('/api/heartbeat')) beats.push(r.frame().page()); });
-    const side = await popped('#btnPopSide');
-    await side.waitForSelector('#cueGrid .cue');
-    check('Side panel pops out with its cues and output filter', await side.isVisible('#panelShow') && await side.isVisible('#dimmer'));
-    check('The popped-out side panel has no safety bar of its own', !(await side.isVisible('#btnBlackout')) && !(await side.isVisible('#btnArm')));
-    check('Main window keeps Arm, Laser on, Disarm and Blackout', await onScreen(m) && !(await m.isVisible('#panelShow')) && await noPageScroll(m));
-    const tlw = await popped('#btnPopTimeline');
-    await tlw.waitForSelector('#tlRows tr');
-    check('Timeline pops out with its strip and entries', await tlw.isVisible('#tlStrip') && !(await m.isVisible('#tlStrip')));
-    check('Safety bar still on screen with both panels out', await onScreen(m) && await noPageScroll(m));
-    if (SHOTS) {
-      await m.screenshot({ path: path.join(SHOTS, 'panels-main-both-out.png') });
-      await side.setViewportSize({ width: 460, height: 860 });
-      await side.screenshot({ path: path.join(SHOTS, 'panels-side-window.png') });
-      await tlw.setViewportSize({ width: 1200, height: 460 });
-      await tlw.screenshot({ path: path.join(SHOTS, 'panels-timeline-window.png') });
-    }
-    await side.locator('#cueGrid .cue').nth(1).click();
-    s = await waitFor(m, s => s.active_cue === 2, 1500);
-    check('A cue picked in the popped-out panel fires', s.active_cue === 2, s.active_cue);
-    await side.locator('#ksEdit').evaluate(el => el.click());
-    await sleep(200);
-    check('Keystone toggle in the side window drives the main preview', await m.evaluate(() => document.getElementById('ksEdit').checked));
-    await side.locator('#ksEdit').evaluate(el => el.click());
-    const bo = [];
-    context.on('request', r => { if (r.url().endsWith('/api/blackout')) bo.push(r.frame().page()); });
-    await tlw.bringToFront();
-    await tlw.keyboard.press('Space');
-    await side.bringToFront();
-    await side.keyboard.press('Escape');
-    await sleep(300);
-    check('Space and Esc black out from popped-out windows', bo.includes(tlw) && bo.includes(side), bo.length);
-    check('Popped-out windows never send the heartbeat', beats.includes(m) && !beats.includes(side) && !beats.includes(tlw), beats.length);
-    await tlw.click('#tlAdd');
-    await tlw.click('#btnPopTimeline');
-    await sleep(300);
-    check('Unsaved entries stop the timeline from docking', !tlw.isClosed() && /Save or revert/.test(await tlw.textContent('#tlNote')));
-    await tlw.click('#tlRevert');
-    await sleep(300);
-    await m.reload();
-    await m.waitForSelector('#cueGrid .cue', { state: 'attached' });
-    await sleep(500);
-    check('After a reload the main window finds panels that are out', !(await m.isVisible('#panelShow')) && !(await m.isVisible('#tlStrip')) && await onScreen(m));
-    await Promise.all([tlw.waitForEvent('close'), m.click('#btnDockTimeline')]);
-    await m.waitForSelector('#deck #tlStrip', { state: 'visible' });
-    check('Bring back docks the timeline', true);
-    await side.close();
-    await m.waitForSelector('#panelShow', { state: 'visible' });
-    check('Closing the side window docks the side panel', true);
-    s = await state(m);
-    check('Moving panels never armed anything', s.output_state === 'disarmed', s.output_state);
+    // Resizing, moving and popping out panels: scripts/panels_acceptance.js.
   } finally {
     await browser.close();
     server.kill('SIGINT');

@@ -1,0 +1,117 @@
+/* Panels and pop-up menus (panels.js, menu.js; menu system spec S2, S7 to S10). */
+
+.lc-menu, .ws, .drop-zone, .drop-ghost { --info: #4c9dff; --p-face: var(--av-surface); --p-strip: color-mix(in srgb, var(--av-surface) 60%, var(--av-bg)); }
+#park { display: none; }
+
+/* ---------- Workspace ---------- */
+html[data-ws="on"] .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--header-h) minmax(0, 1fr); grid-template-areas: "header" "ws"; }
+.ws { grid-area: ws; display: flex; min-width: 0; min-height: 0; overflow: hidden; background: var(--av-bg); }
+.ws[hidden] { display: none; }
+.col { display: flex; flex-direction: column; min-width: 210px; min-height: 0; }
+.stacks { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden auto; scrollbar-width: thin; }
+html[data-ws="on"] .rack { min-width: 330px; border: 0; background: transparent; }
+html[data-ws="on"] .rack > :is(.tabs, .rack-pane, .safety-dock) { display: none; }
+html[data-ws="off"] .stacks { display: none; }
+.ws.tight .col { min-width: 0; }
+.stk { display: flex; flex-direction: column; min-width: 0; min-height: 72px; overflow: hidden; background: var(--p-face); box-shadow: inset 0 1px 0 var(--fx-hi-2); }
+.stk-body { flex: 1 1 0; min-height: 0; display: flex; }
+.stk.shut .stk-body { flex: 0 0 auto; }
+.pn { flex: 1 1 0; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: var(--s2) var(--s3); scrollbar-width: thin; scrollbar-color: var(--av-line-strong) transparent; container-type: inline-size; }
+.pn[hidden] { display: none; }
+.pn > .section { min-height: 100%; box-sizing: border-box; }
+.stk.shut .pn { container-type: normal; }
+@container (min-width: 480px) { .cues { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@container (min-width: 620px) { .cues { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+/* Phones keep the side panel, which measures its own width. */
+.rack-pane { container-type: inline-size; }
+
+/* ---------- Tab strip ---------- */
+.strip { flex: none; display: flex; align-items: stretch; height: 32px; background: var(--p-strip); border-bottom: 1px solid var(--av-line); }
+.strip-tabs { flex: 1 1 auto; min-width: 0; display: flex; overflow: auto hidden; scrollbar-width: none; }
+html .shell .pt { flex: 0 1 auto; min-width: 34px; height: 100%; min-height: 0; margin: 0; padding: 0 12px; border: 0; border-radius: 0; background: none; box-shadow: none; color: var(--av-muted); font-size: 13px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: grab; touch-action: none; transform: none; }
+html .shell .pt[hidden] { display: none; }
+html .shell .pt:hover { color: var(--av-text); }
+html .shell .pt[aria-selected="true"] { color: var(--av-text); background: var(--p-face); box-shadow: inset 0 2px 0 var(--mode); }
+html .shell .stk.one .pt[aria-selected="true"] { background: none; box-shadow: none; color: var(--av-text-2); }
+html .shell .pt:focus-visible, html .shell .pm:focus-visible, html .shell .deck-toggle:focus-visible { outline: 2px solid var(--av-focus); outline-offset: -3px; }
+html .shell :is(.pm, .deck-toggle) { flex: none; min-width: 34px; height: 100%; min-height: 0; margin: 0; padding: 0 9px; border: 0; border-radius: 0; background: none; box-shadow: none; color: var(--av-muted); font-size: 12px; font-weight: 600; transform: none; }
+html .shell :is(.pm, .deck-toggle):hover { color: var(--av-text); }
+html .shell .deck-toggle[hidden] { display: none; }
+.pm svg { display: block; width: 16px; height: 16px; fill: currentColor; }
+html .shell .pm.dock-back { color: var(--av-text); padding: 0 14px; }
+.ws.locked .pt { cursor: pointer; }
+.ws.locked .pm:not(.dock-back) { visibility: hidden; }
+.ws.locked .stk.one > .strip { display: none; }
+.ws.locked .stk.one:has(#deckToggle) > .strip { display: flex; }
+
+/* ---------- Resize bars ---------- */
+.bar { flex: none; position: relative; z-index: 3; touch-action: none; }
+.bar-v { width: 7px; cursor: col-resize; }
+.bar-h { height: 7px; cursor: row-resize; }
+.bar::after { content: ""; position: absolute; inset: 0; margin: auto; border-radius: 2px; background: var(--av-line-strong); }
+.bar-v::after { width: 3px; height: 44px; }
+.bar-h::after { height: 3px; width: 44px; }
+.bar:is(:hover, :focus-visible)::after, .sizing .bar:active::after { background: var(--info); }
+.shell .bar:focus-visible { outline: 2px solid var(--av-focus); outline-offset: -1px; }
+.ws.locked .bar { pointer-events: none; }
+.ws.locked .bar::after { content: none; }
+.ws.locked .bar-v { width: 2px; }
+.ws.locked .bar-h { height: 2px; }
+body:is(.sizing, .dragging-panel) { user-select: none; -webkit-user-select: none; }
+body.dragging-panel .pt { cursor: grabbing; }
+
+/* ---------- Drop target ---------- */
+.drop-zone { position: fixed; z-index: 55; pointer-events: none; display: grid; place-items: center; border: 2px solid var(--info); border-radius: 8px; background: rgba(76, 157, 255, .22); color: #fff; font-weight: 700; text-align: center; text-shadow: 0 1px 4px #000; }
+.drop-ghost { position: fixed; left: 0; top: 0; z-index: 56; pointer-events: none; padding: 6px 12px; border: 1px solid var(--info); border-radius: 7px; background: #0b0e14; color: #fff; font-size: 13px; font-weight: 650; }
+:is(.drop-zone, .drop-ghost)[hidden] { display: none; }
+
+/* ---------- What each panel holds ---------- */
+.pn:is([data-panel="preview"], [data-panel="timeline"], [data-panel="inputs"]) { padding: 0; overflow: hidden; }
+.pn > .stage { height: 100%; box-sizing: border-box; padding: 6px; }
+.pn > .deck { height: 100%; display: flex; flex-direction: column; min-width: 0; border: 0; box-shadow: none; background: none; }
+.stk.shut .pn > .deck { height: auto; }
+.deck-body { flex: 1; min-height: 0; display: flex; padding: var(--s2) var(--s3); }
+html[data-ws="on"] body[data-deck="closed"] .deck :is(.tl-strip, .tl-entries) { display: none; }
+html[data-ws="off"] .deck { display: none; }
+.pn > .dock-pane { padding-bottom: 0; overflow: visible; }
+/* The tab names the panel, so its own first title would repeat it. */
+:is(#panelShow, #panelClips, #panelBurn) > h2.pane-title:first-child { display: none; }
+.pn[data-panel="master"] { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 0 var(--s3); align-content: center; align-items: center; }
+.pn[data-panel="master"][hidden] { display: none; }
+.pn[data-panel="master"] > .dim-pin { grid-area: 1 / 2; }
+.pn[data-panel="master"] > .monitor { display: contents; }
+.pn[data-panel="master"] .out-ring { grid-area: 1 / 1 / 3 / 2; width: 100%; }
+.pn[data-panel="master"] .mon-side { grid-area: 2 / 2; gap: 2px; }
+.pn[data-panel="master"] :is(.mon-title, .mon-sub) { display: none; }
+@container (max-width: 330px) { .pn .dim-pin .row label { display: none; } }
+.stk.job { min-height: 200px; }
+
+/* Inputs, small: the same signal the Setup pages show. */
+.in-watch { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; height: 100%; box-sizing: border-box; padding: 8px; }
+html .shell .in-watch button { display: grid; grid-template-rows: auto minmax(18px, 1fr) auto; gap: 6px; height: 100%; min-height: 0; min-width: 0; padding: 8px; text-align: left; border-radius: 9px; }
+.in-watch b { font-size: 13px; }
+.in-watch canvas { width: 100%; height: 100%; min-height: 0; border-radius: 5px; background: #050608; }
+.in-watch .hw-lamp { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- Own window: one panel, no output bar ---------- */
+html[data-pop] .shell { height: 100dvh; grid-template-rows: minmax(0, 1fr); grid-template-areas: "ws"; }
+html[data-pop] :is(header.status, .rack) { display: none; }
+html[data-pop] .ws .col { flex: 1 1 0; min-width: 0; }
+
+/* ---------- Over the panels: Setup, Browse, the studio, the text editor ---------- */
+html[data-ws="on"] .shell > :is(.setup, .browser, .studio, .su-toast) { grid-column: 1; grid-row: 2 / -1; margin-left: var(--ov-l, 0px); margin-right: var(--ov-r, 0px); margin-bottom: var(--ov-b, 0px); }
+html[data-ws="on"] .shell > .su-toast { margin-bottom: calc(var(--ov-b, 0px) + 18px); }
+html[data-pop] .shell > :is(.setup, .browser, .studio, .su-toast) { grid-row: 1; margin: 0; }
+
+/* ---------- Menus ---------- */
+.lc-menu { position: fixed; z-index: 70; box-sizing: border-box; min-width: 230px; max-width: calc(100vw - 12px); overflow: hidden auto; padding: 5px; border: 1px solid var(--av-line-strong); border-radius: 10px; background: var(--av-surface); color: var(--av-text); box-shadow: 0 20px 50px -12px #000; scrollbar-width: thin; }
+.lc-menu button { display: grid; grid-template-columns: 16px 1fr auto; gap: 8px; align-items: center; width: 100%; min-height: 32px; padding: 0 10px 0 6px; border: 0; border-radius: 6px; background: none; color: inherit; font: 600 13px/1.2 inherit; font-family: inherit; text-align: left; cursor: pointer; }
+.lc-menu button:disabled { color: var(--av-muted); opacity: .6; cursor: default; }
+.lc-menu button:not(:disabled):is(:hover, :focus) { outline: 0; background: color-mix(in srgb, var(--info) 22%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--info) 65%, transparent); }
+.lc-menu [aria-checked="true"] i::before { content: ""; display: block; width: 5px; height: 10px; margin: -3px 0 0 5px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.lc-menu small { color: var(--av-muted); font-size: 12px; font-weight: 500; }
+.lc-menu hr { margin: 5px 4px; border: 0; border-top: 1px solid var(--av-line); }
+@media (pointer: coarse) { .lc-menu button { min-height: 44px; } }
+/* A phone has fixed tabs, so there is no layout to choose. */
+html[data-ws="off"] #btnLayout, html[data-pop] #btnLayout { display: none; }
+.pn[data-panel="master"] .level-chain:not([hidden]) { margin: 0 0 4px; }

@@ -141,12 +141,12 @@ function check(name, ok, detail = '') {
     // ---- Forge buttons ----
     for (const [w, h] of [[1440, 900], [1280, 720], [900, 640], [375, 812], [720, 450], [320, 568]]) {
       await page.setViewportSize({ width: w, height: h });
-      await page.click('#tabBurn');
+      await page.click('#modeForge');
       await page.waitForSelector('#btnBurnStop', { state: 'visible' });
       await sleep(200);
       const bad = await page.evaluate(() => {
         const out = id => { const r = document.getElementById(id).getBoundingClientRect(); const el = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return !el || !el.closest('#' + id); };
-        const pane = document.querySelector('.rack-pane');
+        const pane = document.getElementById('panelBurn').parentElement;
         const res = [];
         // Under 600 px high there is only room for the output bar.
         for (const at of innerHeight < 600 ? [] : [0, pane.scrollHeight]) { pane.scrollTop = at; res.push(...['btnFramePrev', 'btnBurnStart', 'btnBurnStop', 'burnStatus'].filter(out)); }
@@ -156,7 +156,7 @@ function check(name, ok, detail = '') {
       });
       check(`Forge buttons, job status and the whole output bar stay in view at ${w}x${h}`, bad.length === 0, bad.join(' '));
       await shot(`forge-${w}`);
-      await page.click('#tabShow');
+      await page.click('#modeLive');
       await page.waitForSelector('#cue-1', { state: 'visible' });
     }
     await page.setViewportSize({ width: 1440, height: 900 });

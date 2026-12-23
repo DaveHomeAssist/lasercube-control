@@ -22,7 +22,7 @@
 .shell .section .tl-edit button { height: 32px; min-height: 32px; font-size: 13px; padding: 0 10px; }
 .tl-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); flex: none; font-size: 13px; font-weight: 650; color: var(--av-text); }
 .tl-table-wrap > .hint { margin: 8px; }
-.tl-table-wrap { max-height: 240px; overflow: auto; border: 1px solid var(--av-line); border-radius: var(--av-radius-control); }
+.tl-table-wrap { position: relative; max-height: 240px; overflow: auto; border: 1px solid var(--av-line); border-radius: var(--av-radius-control); }
 .tl-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .tl-table th { position: sticky; top: 0; background: var(--av-surface-2); color: var(--av-muted); font-weight: 600; text-align: left; padding: 4px; }
 .tl-table td { padding: 2px 4px; border-top: 1px solid var(--av-line); vertical-align: middle; }

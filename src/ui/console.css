@@ -649,7 +649,7 @@ body[data-state="laser_on"] .c-cam[data-cam="dark"] { box-shadow: inset 0 -2px 0
 .row { flex-direction: row; align-items: center; justify-content: space-between; gap: var(--s2); min-height: 32px; }
 .row label, .field label { font-size: 13px; color: var(--av-text-2); }
 .btn-row { display: flex; flex-wrap: wrap; gap: var(--s2); }
-.shell .btn-row button, .shell .section button:not(.cue), .shell .safety-dock button {
+.shell .btn-row button, .shell .section button:not(.cue), .shell :is(.safety-dock, .pn-tool) button {
   min-height: var(--control-md);
   height: var(--control-md);
   font-size: 15px;
@@ -1160,93 +1160,6 @@ body[data-blind="on"] .watermark { opacity: 0; }
 }
 /* The rack tab already names its panel; the panel's own first title would repeat it. */
 :is(#panelShow, #panelClips, #panelBurn) > h2.pane-title:first-child { display: none; }
-
-/* ---------- Panels: resizable, dockable (T240 to T242, panels.js) ----------
-   Two columns: the preview over the timeline deck, beside the side panel.
-   The safety bar (.dock) is always in the main window. */
-.shell {
-  grid-template-rows: var(--header-h) minmax(0, 1fr) auto;
-  grid-template-areas:
-    "header header"
-    "stage rack"
-    "deck rack";
-}
-:root { --deck-h: clamp(230px, 36dvh, 360px); }
-.rack { position: relative; }
-.deck {
-  grid-area: deck;
-  position: relative;
-  min-width: 0;
-  min-height: 0;
-  height: var(--deck-h);
-  display: flex;
-  flex-direction: column;
-  background: var(--av-surface);
-  border-top: 1px solid var(--av-line);
-}
-.deck-head { flex: none; display: flex; align-items: center; gap: var(--s3); min-height: 40px; padding: 4px var(--s3) 0; }
-.deck-head h2 { margin: 0; font-size: 12px; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase; color: var(--av-muted); }
-.deck-tools { display: flex; gap: var(--s2); margin-left: auto; }
-.shell .deck-head button, .shell .side-out button { height: 32px; min-height: 32px; padding: 0 10px; font-size: 13px; }
-.deck-body { flex: 1; min-height: 0; display: flex; padding: var(--s1) var(--s3) var(--s3); }
-body[data-deck="closed"] .deck, body[data-deck="out"] .deck { height: auto; }
-body[data-deck="closed"] .deck :is(.tl-strip, .tl-entries),
-body[data-deck="closed"] #deckSizer,
-body[data-deck="out"] :is(#deckSizer, .deck-tools, .deck-body) { display: none; }
-/* Forge has no timeline (the engine refuses it there), so the preview takes the space. */
-html:not([data-pop]) body[data-op="forge"] .deck { display: none; }
-
-.sizer { position: absolute; z-index: 8; touch-action: none; }
-.sizer-v { left: -5px; top: 0; bottom: 0; width: 10px; cursor: col-resize; }
-.sizer-h { top: -5px; left: 0; right: 0; height: 10px; cursor: row-resize; }
-.sizer::after { content: ""; position: absolute; border-radius: 2px; background: var(--av-line-strong); transition: background-color var(--fast) var(--ease); }
-.sizer-v::after { left: 3px; width: 4px; height: 48px; top: calc(50% - 24px); }
-.sizer-h::after { top: 3px; height: 4px; width: 48px; left: calc(50% - 24px); }
-.sizer:hover::after, .sizer:focus-visible::after, .sizing .sizer:active::after { background: var(--mode); }
-.shell .sizer:focus-visible { outline: 2px solid var(--av-focus); outline-offset: -1px; }
-body.sizing { user-select: none; -webkit-user-select: none; }
-
-.shell .pop-btn { flex: none; align-self: center; height: 32px; min-height: 32px; margin-left: 6px; padding: 0 10px; font-size: 13px; }
-
-/* A wider side panel shows more cues per row. */
-.rack-pane { container-type: inline-size; }
-@container (min-width: 480px) { .cues { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-@container (min-width: 620px) { .cues { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
-
-/* Side panel popped out: the safety bar stays, full width along the bottom. */
-.side-out { display: flex; align-items: center; gap: var(--s2); font-size: 13px; color: var(--av-text-2); }
-body[data-side="out"] .shell {
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr) auto auto;
-  grid-template-areas: "header" "stage" "deck" "rack";
-}
-body[data-side="out"] .rack { border-left: 0; }
-body[data-side="out"] .rack > :not(.dock) { display: none; }
-body[data-side="out"] .dock { height: auto; min-height: 0; flex-flow: row wrap; align-items: center; gap: var(--s2); }
-body[data-side="out"] .dock .arming { flex: 1 1 380px; }
-body[data-side="out"] .dock .btn-blackout { flex: 1 1 380px; width: auto; }
-body[data-side="out"] .dock .blind-bar { flex: 1 1 100%; }
-
-/* The popped-out window itself: one panel, no safety bar. */
-html[data-pop] .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
-html[data-pop="side"] .shell { grid-template-areas: "rack"; }
-html[data-pop="timeline"] .shell { grid-template-areas: "deck"; }
-html[data-pop] :is(header.status, .stage, .sizer, .dock, #deckToggle),
-html[data-pop="side"] .deck,
-html[data-pop="timeline"] .rack { display: none; }
-html[data-pop] .deck { height: auto; border-top: 0; }
-html[data-pop] .rack { border: 0; }
-
-@media (max-width: 899px), (orientation: portrait) and (max-width: 1100px) {
-  html:not([data-pop]) .shell {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(150px, 32dvh) minmax(0, 1fr);
-    grid-template-areas: "header" "stage" "rack";
-  }
-  /* Too narrow for a deck: the timeline is a rack tab, and nothing pops out. */
-  html:not([data-pop]) :is(.deck, .sizer, .pop-btn) { display: none; }
-  html:not([data-pop]) body[data-side="out"] .shell { grid-template-rows: auto minmax(0, 1fr) auto; }
-}
 
 /* T231: background-tab warning. Fixed so it never adds page height. */
 .bg-warn {

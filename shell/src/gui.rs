@@ -50,7 +50,7 @@ enum UserEvent {
     Stopped(Option<i32>),
 }
 
-/// A panel popped out into its own window (console T242). It shows one panel of
+/// A panel popped out into its own window (T242, T269). It shows one panel of
 /// the same page and sends no heartbeat; the safety bar stays in the main
 /// window. The webview is declared first so it drops before its window.
 struct PopOut {
@@ -75,13 +75,10 @@ fn open_panel(
     target: &EventLoopWindowTarget<UserEvent>,
     proxy: &EventLoopProxy<UserEvent>,
 ) -> Result<PopOut, String> {
-    let (title, size, min) = if panel == "side" {
-        ("Side panel - Laser Live", (460.0, 860.0), (340.0, 420.0))
-    } else {
-        ("Timeline - Laser Live", (1200.0, 460.0), (560.0, 300.0))
-    };
+    let (_, name, size) = policy::PANELS.into_iter().find(|p| p.0 == panel).ok_or("unknown panel")?;
+    let min = (320.0, 200.0);
     let window = WindowBuilder::new()
-        .with_title(title)
+        .with_title(format!("{name} - Laser Live"))
         .with_inner_size(LogicalSize::new(size.0, size.1))
         .with_min_inner_size(LogicalSize::new(min.0, min.1))
         .build(target)

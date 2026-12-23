@@ -205,7 +205,7 @@
   function select(id) {
     if (assigning !== null) assigning = id;
     // The details are in the Clips panel, next to the browser.
-    else if (browsing && rackTab !== 'clips') { rackTab = 'clips'; if (state) render(); }
+    else if (browsing && !LCPanels.visible('clips')) { LCPanels.front('clips'); if (state) render(); }
     if (id === selected) return;
     selected = id;
     confirmDelete(false);
@@ -458,7 +458,7 @@
   }
   function showClips() {
     if (assigning !== null || target !== null) return;
-    rackTab = 'clips';
+    LCPanels.front('clips');
     if (state) render();
   }
   /// The Video studio or the text editor saved a clip: show it, ready to go on a pad.
@@ -525,10 +525,10 @@
   // ---------- Assign ----------
   async function assignTo(pad, id) {
     const next = await attempt(() => call('/api/cue_media', item(id) && item(id).pattern ? { cue: pad, pattern: item(id).pattern } : { cue: pad, media: id }));
-    if (!next) { assigning = null; rackTab = 'clips'; render(); return; }
+    if (!next) { assigning = null; LCPanels.front('clips'); render(); return; }
     assigning = null; target = null;
     state = next;
-    rackTab = 'cues';
+    LCPanels.front('cues');
     render();
   }
   function startAssign() {
@@ -536,14 +536,14 @@
     if (!i) return;
     if (target !== null) { assignTo(target, i.id); return; }
     assigning = i.id;
-    rackTab = 'cues';
+    LCPanels.front('cues');
     render();
     $('assignCancel').focus({ preventScroll: true });
   }
   function cancelAssign() {
     const back = assigning !== null;
     assigning = null; target = null;
-    if (back) rackTab = 'clips';
+    if (back) LCPanels.front('clips');
     render();
   }
   /// A pad was clicked. True when that click chose the pad for an item.
@@ -556,7 +556,7 @@
   function pickFor(pad) {
     if (padClicked(pad)) return;
     target = pad;
-    rackTab = 'clips';
+    LCPanels.front('clips');
     refresh();
     render();
     $('mediaList').focus({ preventScroll: true });
@@ -588,8 +588,8 @@
 
   function render_(s, isVisible) {
     if (browsing && s.op_mode === 'burn') browse(false);
-    if (assigning !== null && rackTab !== 'cues') assigning = null;
-    if (target !== null && rackTab !== 'clips') target = null;
+    if (assigning !== null && !LCPanels.visible('cues')) assigning = null;
+    if (target !== null && !LCPanels.visible('clips')) target = null;
     const shows = isVisible || browsing;
     if (shows && (!visible || s.events_rev !== seenRev)) {
       // Another window or an import elsewhere may have changed the library.
@@ -765,7 +765,7 @@
       drag.ghost = ghost;
       $('mediaList').setPointerCapture(e.pointerId);
       selected = assigning = drag.id; target = null;
-      rackTab = 'cues';
+      LCPanels.front('cues');
       drawList(); render();
     }
     drag.ghost.style.transform = `translate(${e.clientX - 48}px, ${e.clientY - 48}px)`;
