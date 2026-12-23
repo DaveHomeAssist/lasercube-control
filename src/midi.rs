@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub const LEARN_TIMEOUT_MS: u64 = 10_000;
 pub const MAX_MIDI_MAPPINGS: usize = 64;
@@ -614,7 +614,7 @@ pub fn run_virtual_midi_stress(port_name: &str, seconds: u64) -> Result<(), Stri
         .create_virtual(port_name)
         .map_err(|e| format!("failed to create virtual MIDI output '{port_name}': {e}"))?;
 
-    let start = Instant::now();
+    let start = std::time::Instant::now();
     let dur = Duration::from_secs(seconds.max(1));
     // 140 BPM * 24 PPQN = 56 ticks/s (~17.857 ms per clock tick).
     let tick_dur = Duration::from_secs_f64(60.0 / (140.0 * 24.0));
