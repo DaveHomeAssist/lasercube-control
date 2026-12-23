@@ -18,8 +18,16 @@ on `9435d17`: 504 library tests passed on each system, 0 failed.
 
 The browser job of that run failed on two attempts, on a different check each
 time: a 4 ms frame build reading in the simulator (11.8 ms, a single worst
-case), then a 30 s click timeout in the Video studio. Both checks passed in the
-T203 run below, which contains this commit, and nothing calls the bake yet.
+case), then a click that timed out in the media browser checks, on a pad that
+stayed hidden after **Assign to pad**. Both checks passed in the T203 run
+below, which contains this commit.
+
+The second one also stopped the T204 run once, and run
+[51310125144](https://github.com/DaveHomeAssist/lasercube-control/actions/runs/51310125144)
+at the same line on a branch without any of this code. It was a real fault in
+the console, not in the bake: WebKit, the Mac app's engine, drops a click when
+the button's label is written again before the release. It is fixed on main
+(T248, `ade5e8c`).
 
 | Check from the task row | Test in `src/motion.rs` unless named |
 | --- | --- |
@@ -55,3 +63,19 @@ with 520 library tests on each system. Rules in `src/smil.rs`; the bake reads th
 
 Not supported, each with a warning: starts that wait for a click or another
 animation, `accumulate="sum"`, `animateColor`, and CSS animations.
+
+## T204: checks and `POST /api/motion`
+
+Run [51324147526](https://github.com/DaveHomeAssist/lasercube-control/actions/runs/51324147526)
+on `995b068`: every job passed, with 529 library tests on each system.
+
+| Check from the task row | Test |
+| --- | --- |
+| A tiny draw-on head is flagged | `the_dry_run_names_the_frames_a_guard_would_blank`, `a_motion_bake_reports_the_dry_run_and_plays_on_a_pad` |
+| Nothing changes output state, safety settings, scan rate or pads (S2, S3) | `motion_actions_never_touch_output_state_safety_or_pads`, disarmed and with the simulated laser on |
+| A frame over 8,000 points is refused (S6) | `frames_with_too_many_points_are_refused_or_warned_about`, `motion_refusals_say_why` |
+| A preview is the frame the bake makes | `a_preview_is_the_baked_frame` |
+| A motion clip comes back from its SVG and recipe | `a_motion_item_is_kept_with_its_recipe_and_baked_again_from_it` |
+
+The dry run is advice and never clears a frame: the output filter runs on every
+frame at play time, whatever the dry run said.
