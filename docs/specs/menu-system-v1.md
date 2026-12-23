@@ -123,8 +123,8 @@ A rack unit, not a settings page. Revised 2026-12-23 after Dave turned down the 
 | Part | Drawn as |
 |---|---|
 | Panels and keys | Black metal with a top highlight and a real edge. Corners 6 to 12 px |
-| Controls you move | Metal fader caps on a lit track, the ring knob |
-| Values coming in | Lit segment meters and black glass readouts, never a fader cap, so nothing looks draggable that is not |
+| Controls you move | Metal fader caps on a lit track |
+| Values you only read | Lit segment meters, black glass readouts and a plain ring with no pointer or knob face, so nothing looks draggable that is not |
 | Cues | Each pad shows its own pattern as line art in beam colors, with a colored bar. The same art marks the cue on the MIDI map and the Stream Deck keys |
 | Icons | One set of 24 px line icons, one weight, always beside a word or a number |
 | Preview | Beam with a soft glow and a white core |
@@ -132,7 +132,7 @@ A rack unit, not a settings page. Revised 2026-12-23 after Dave turned down the 
 
 - DM Sans for words, IBM Plex Mono for values, addresses and times. Sentence case. Nothing under 11 px.
 - State colors keep their meaning: green receiving, blue waiting or selected, amber armed, limited or lost, red error, magenta Laser on, violet Blind. Only Blackout is a red key.
-- OSC is cyan, DMX is amber and MIDI is violet in the page list and headings. The lamp beside each name carries the state, and its shape changes too: round, hollow, diamond, square.
+- OSC is cyan, DMX is lime and MIDI is violet in the page list and headings. The lamp beside each name carries the state, and its shape changes too: round, hollow, diamond, square.
 - Motion only shows something live: the beam and the signal trace. Reduced motion stops both.
 
 This extends the mixer finish of v5 (L38) to the header, menus, Setup and status bar. The silver theme replaces Warm Paper in the console. Its tokens are in the mockup.
@@ -168,7 +168,7 @@ Sizes: rows and controls 32 px, 44 px with a touch screen. Every component has a
 | C6 Pick list | Drawn in the page, never a browser list (finding 1) | Closed, open, empty, item missing |
 | C7 Number field | Keeps what was typed; says the allowed range | Normal, invalid, disabled |
 | C8 Signal readout | Level, sender, time since the last packet | Receiving, waiting, lost, off |
-| C9 Channel strips | One meter per DMX channel, with its value and what it means. Channels 1 to 4 wide, 5 to 16 narrow and gray | Live, no signal, not applied |
+| C9 Channel strips | One meter per DMX channel, with its value and what it means. Channels 1 to 4 by default. 5 to 16 open on request, narrow and gray | Live, no signal, not applied |
 | C10 Message list | Newest OSC messages with the result | Empty, live, ignored |
 | C11 Status target list | Where OSC feedback goes | Empty, sending, off, refused |
 | C12 Control map | One tile per action, laid out as pads, a level meter and three keys | None, mapped, listening, captured, already used, waiting for pickup |
@@ -220,7 +220,7 @@ Close setup returns to the preview. Esc does not close Setup, so a Blackout neve
 
 ### OSC
 
-- **Connection:** Listen port (1024 to 65535, default 9000). Accept from: This computer (default) or Network.
+- **Connection:** Listen port (1024 to 65535, default 9000). Accept from: This computer. The Network choice appears only if Dave approves N2.
 - **Stream Deck XL:** the layout from [the Companion page](../../tools/osc-templates/README.md), drawn as keys. It shows what the buttons will look like. It cannot tell whether a Stream Deck is plugged in, and must not say so.
 - **Last messages:** time, sender, address, value, result. Ignored messages show why. Dropped count.
 - **Send status to:** computer, port, state, Remove, Add. Helper text gives the Companion values, 127.0.0.1 and 12321. The state reads "Sending", never "Connected": OSC feedback is one-way.
@@ -230,7 +230,7 @@ Close setup returns to the preview. Esc does not close Setup, so a Blackout neve
 
 - **Connection:** Art-Net or sACN, universe (0 to 32767, or 1 to 63999), start address (1 to 497), network.
 - **Signal:** level, sender, last packet, and "Dark after 2.5 s, disarm after 10 s".
-- **Channels:** all 16 as strips. 5 to 14 are gray and say "read, but not applied yet", 15 and 16 say "not used", because the engine reads them and does nothing with them.
+- **Channels:** 1 to 4 as strips. Show 5 to 16 opens the rest: 5 to 14 are gray and say "read, but not applied yet", 15 and 16 say "not used", because the engine reads them and does nothing with them.
 
 ### MIDI
 
