@@ -1055,12 +1055,16 @@ mod tests {
         crate::midi::apply_midi_actions(&state, &acts);
         assert!((bpm(&state) - 140.0).abs() < 1.0, "{}", bpm(&state));
         learn(&state, MidiTarget::TapTempo, &[0x90, 50, 127]);
+        // A busy machine sleeps longer than asked, so go by the beats as they fell.
+        let mut taps = Vec::new();
         for _ in 0..5 {
+            taps.push(std::time::Instant::now());
             receive_midi(&state, PAD, &[0x90, 50, 127]);
             receive_midi(&state, PAD, &[0x80, 50, 0]);
             std::thread::sleep(Duration::from_millis(400));
         }
-        assert!((bpm(&state) - 150.0).abs() < 12.0, "{}", bpm(&state));
+        let want = 60.0 * 4.0 / (taps[4] - taps[0]).as_secs_f32();
+        assert!((bpm(&state) - want).abs() < 5.0, "{} of {want}", bpm(&state));
     }
 
     fn http(port: u16, method: &str, path: &str, body: &str, host: &str) -> (u16, Vec<u8>) {
