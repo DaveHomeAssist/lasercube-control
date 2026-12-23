@@ -292,7 +292,8 @@ const osc = a => Buffer.concat([pad(Buffer.from(a)), pad(Buffer.from(','))]);
     await sleep(250);
     check('lamps, level and page say unknown', await txt('#su_dmx_lamp') === 'Unknown' && await txt('#outRing b') === '--' && !/\d/.test(await txt('#levelChain')) && await page.locator('.setup.lost').count() === 1,
       [await txt('#su_dmx_lamp'), await txt('#outRing b'), await txt('#levelChain')]);
-    await page.click('#su_dmx_on');
+    await page.focus('#su_dmx_on'); // the engine warning may lie over the switch
+    await page.keyboard.press('Enter');
     check('nothing is sent meanwhile', /Nothing was sent/.test(await txt('#suToast')));
     server.kill('SIGCONT');
     await page.waitForFunction(() => !LCLink.lost() && document.getElementById('su_dmx_lamp').textContent === 'Off', null, { timeout: 8000 });

@@ -60,5 +60,5 @@ body[data-next="on"]:not([data-engine="lost"]) .watermark span { font-size: 12px
 
 /* A short stacked window gives up preview height before the output bar. */
 @media (max-width: 899px) and (max-height: 600px) {
-  html:not([data-pop]) body:not([data-side="out"]) .shell { grid-template-rows: auto clamp(64px, calc(100dvh - 445px), 32dvh) minmax(0, 1fr); }
+  html:not([data-pop]) body:not([data-side="out"]) .shell { grid-template-rows: auto clamp(64px, calc(100dvh - 445px - var(--sb-h)), 32dvh) minmax(0, 1fr); }
 }
