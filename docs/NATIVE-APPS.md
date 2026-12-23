@@ -28,7 +28,7 @@ All builds are unsigned (macOS ad-hoc signed). See [Signing](#signing-and-notari
 | You do | Laser Live does |
 |---|---|
 | Open the app | Starts the supervised engine in simulator mode, DISARMED, never `--allow-usb`. Shows a loading page until `/api/state` reports a DISARMED simulator. |
-| **Mode → Hardware USB** or **Mode → Simulator** (macOS menu bar, Windows window menu) | Save before changing modes. Confirming replaces an owned, disarmed session. The shell confirms disarm, waits for a clean supervisor exit and starts a fresh supervised engine. USB uses a separate loopback port. The lock folder is `LASERCUBE_LOCK_DIR`, else the checkout at `~/Code/lasercube-control` on macOS and the folder holding `Laser Live.exe` on Windows (the package ships the repo's `PAUSE.json` as committed; the installer never overwrites one already there). The engine attempts USB connection with output off. The console opens only on a matching DISARMED response. |
+| **Source → Hardware USB** or **Source → Simulator** (macOS menu bar, Windows window menu) | Save before changing modes. Confirming replaces an owned, disarmed session. The shell confirms disarm, waits for a clean supervisor exit and starts a fresh supervised engine. USB uses a separate loopback port. The lock folder is `LASERCUBE_LOCK_DIR`, else the checkout at `~/Code/lasercube-control` on macOS and the folder holding `Laser Live.exe` on Windows (the package ships the repo's `PAUSE.json` as committed; the installer never overwrites one already there). The engine attempts USB connection with output off. The console opens only on a matching DISARMED response. |
 | Close the window (X, Alt+F4, Cmd+W) | Hides it; the engine keeps running. If the output was not known to be DISARMED, it sends `POST /api/disarm` first (since T235 `/api/blackout` stays ARMED) and hides only once DISARMED is confirmed; otherwise the window stays and a warning explains why. |
 | Minimize while armed | Sends DISARM within one 250 ms poll. |
 | Tray / menu-bar icon | Shows DISARMED (grey), ARMED (yellow), LASER ON (red) or NO ANSWER (purple). Menu: Show, Hide, **DISARM (laser off)**, Quit. |
@@ -117,7 +117,7 @@ repository secrets later to sign:
   against the real engine (port closed 21 ms after `kill -9`, no orphan).
 - Shell type-checks and passes clippy `-D warnings` for
   `x86_64-pc-windows-msvc` and `aarch64-apple-darwin`.
-- The Windows Mode menu (12-22) is covered by the device-free round trip test
+- The Windows Source menu (named Mode until 12-23) is covered by the device-free round trip test
   on the Windows CI runner; nobody has clicked it in a real window on this line yet.
 - The window, tray, dialogs, installer and DMG are exercised only by the
   Windows and macOS CI runners; nobody has clicked through them on a real

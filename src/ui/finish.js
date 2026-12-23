@@ -30,8 +30,7 @@
     return { src: $('lv' + c), val: $('led' + c + 'v'), segs, last: -1 };
   }).filter(Boolean);
 
-  // ---- Status bar, from the header readouts.
-  const text = id => { const el = $(id); return el ? el.textContent.trim() : ''; };
+  // ---- Status bar: the engine in words.
   const put = (id, v) => { const el = $(id); if (el && el.textContent !== v) el.textContent = v; };
   function tick() {
     ranges().forEach(fillRange);
@@ -50,11 +49,6 @@
       const health = lost ? 'fault' : wd && wd.classList.contains('tripped') ? 'fault' : wd && wd.classList.contains('late') ? 'late' : 'ok';
       if (bar.dataset.health !== health) bar.dataset.health = health;
       put('sbEngine', lost ? 'Engine not answering' : health === 'fault' ? 'Watchdog fault' : health === 'late' ? 'Heartbeat late' : 'Engine running');
-      put('sbState', text('statePill'));
-      put('sbSrc', text('unitLine1'));
-      put('sbLink', text('tLink'));
-      put('sbLock', text('tLock'));
-      put('sbFps', text('hudFps'));
     }
   }
   setInterval(tick, 250);

@@ -11,8 +11,9 @@
    gradient, so the contrast audit reads the real face colour.
 
    The raw hex values below are the finish tokens: the near-black ground for
-   the dark theme, the fader cap metal and the decorative pad accents. Warm
-   Paper (light) keeps the theme's own tokens. */
+   the dark theme, the fader cap metal and the decorative pad accents. Light is
+   the same unit in silver (menu system spec, section 5); it replaces Warm
+   Paper in the console. */
 
 html[data-av-theme="dark"] {
   --av-bg: #08090c;
@@ -32,11 +33,23 @@ html[data-av-theme="dark"] {
   --fx-well: #050608;
   --fx-chip: #0a0c0f;
 }
+html[data-av-theme="light"] {
+  --av-bg: #b9bdc4; --av-surface: #d9dce1; --av-surface-2: #e6e8ec; --av-surface-3: #f4f5f7; --av-raised: #f4f5f7; --av-control: #f4f5f7;
+  --av-line: #a9aeb7; --av-line-strong: #808792; --av-input-border: #59606c;
+  --av-text: #14171c; --av-text-2: #343a44; --av-muted: #434a55; --av-dim: #4b525e;
+  --av-accent: #0f55a8; --av-accent-strong: #0b4180; --av-primary-ink: #ffffff; --av-focus: #0f55a8;
+  --av-success: #0a5c35; --av-warning: #6b4300; --av-danger: #97251a; --av-info: #0f4f9c; --av-purple: #5b35a8; --av-brand: #0a5c35;
+  --av-accent-soft: rgba(15, 85, 168, .10); --av-accent-line: rgba(15, 85, 168, .42);
+  --av-focus-soft: rgba(15, 85, 168, .11); --av-focus-line: rgba(15, 85, 168, .45);
+  --av-success-soft: rgba(10, 92, 53, .10); --av-success-line: rgba(10, 92, 53, .42);
+  --av-warning-soft: rgba(107, 67, 0, .10); --av-warning-line: rgba(107, 67, 0, .42);
+  --av-danger-soft: rgba(151, 37, 26, .10); --av-danger-line: rgba(151, 37, 26, .45);
+  --av-overlay: rgba(30, 35, 44, .5); --av-shadow: 0 10px 30px -20px rgba(30, 36, 46, .6); --av-shadow-pop: 0 28px 80px -26px rgba(20, 24, 32, .6);
+}
 :root {
-  --sb-h: 26px;
   --fx-hi: rgba(255, 255, 255, .55);
   --fx-hi-2: rgba(255, 255, 255, .25);
-  --fx-low: rgba(60, 40, 20, .18);
+  --fx-low: rgba(40, 46, 56, .22);
   --fx-well: var(--av-surface-3);
   --fx-chip: var(--av-surface-2);
   /* Fader cap metal. */
@@ -173,10 +186,7 @@ html .shell .msw-blind[aria-pressed="true"] {
   box-shadow: inset 0 2px 6px rgba(0, 0, 0, .55);
   transform: translateY(1px);
 }
-.shell .diag-btn { border-radius: 999px; padding: 0 14px; }
-html .shell .overlay-tools button,
-html .shell .keys-btn,
-html .shell .theme-btn { border-radius: 999px; box-shadow: inset 0 1px 0 var(--fx-hi-2); }
+html .shell .overlay-tools button { border-radius: 999px; box-shadow: inset 0 1px 0 var(--fx-hi-2); }
 
 /* ---------- Rack tabs ---------- */
 .tabs { border-bottom: 1px solid var(--av-line); background: transparent; }
@@ -216,11 +226,6 @@ html .shell .cue {
   box-shadow: inset 0 1px 0 var(--fx-hi-2), 0 3px 0 var(--fx-low), 0 10px 18px -12px rgba(0, 0, 0, .9);
   --acc: var(--acc-crimson);
 }
-.cues > .cue:nth-child(6n + 2) { --acc: var(--acc-emerald); }
-.cues > .cue:nth-child(6n + 3) { --acc: var(--acc-cyan); }
-.cues > .cue:nth-child(6n + 4) { --acc: var(--acc-blue); }
-.cues > .cue:nth-child(6n + 5) { --acc: var(--acc-amber); }
-.cues > .cue:nth-child(6n + 6) { --acc: var(--acc-violet); }
 html .shell .cue::before {
   content: "";
   position: absolute;
@@ -301,16 +306,12 @@ html .shell .cue.active::before { background: var(--mode); box-shadow: 0 0 12px 
 /* ---------- Cards ---------- */
 :is(.safety-dock, .pn) details,
 .last-session,
-.drawer .cell,
+.su-sys .cell,
 .monitor {
   background-color: var(--av-surface-2);
   background-image: linear-gradient(180deg, var(--fx-hi-2), transparent 80px);
   border-color: var(--av-line);
   box-shadow: inset 0 1px 0 var(--fx-hi-2), 0 8px 18px -14px rgba(0, 0, 0, .9);
-}
-.drawer {
-  background-color: var(--av-surface);
-  background-image: linear-gradient(180deg, var(--fx-hi-2), transparent 160px);
 }
 .safety-dock { box-shadow: 0 -12px 18px -14px rgba(0, 0, 0, .95); }
 
@@ -429,7 +430,7 @@ html .shell .blind-bar button.apply {
 }
 
 /* ---------- Dialogs ---------- */
-#askDlg, #estopDlg {
+#askDlg, #estopDlg, #showDlg {
   background-color: var(--av-surface);
   background-image: linear-gradient(180deg, var(--fx-hi-2), transparent 120px);
   box-shadow: var(--av-shadow-pop);
@@ -477,8 +478,7 @@ html[data-pop] .statusbar { display: none; }
 @media (max-width: 899px), (orientation: portrait) and (max-width: 1100px) {
   /* The lamps are the way into Setup, so a phone keeps them and the engine state. */
   html:not([data-pop]) { --sb-h: 36px; }
-  .statusbar .sb-item:not(:first-child) { display: none; }
-  .statusbar { padding-bottom: 0; }
+    .statusbar { padding-bottom: 0; }
   /* Full height here would stretch the wrapped header and push its telemetry row out. */
   .modesw { height: 44px; }
   .monitor { grid-template-columns: 104px minmax(0, 1fr); }

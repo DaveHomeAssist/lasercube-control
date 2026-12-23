@@ -23,7 +23,7 @@ body[data-engine="lost"] :is(#outCell, #fpsCell, #linkCell, #lockCell) { opacity
 /* A question is open: everything but it, Blackout and Disarm is off. */
 body[data-asking="on"] [inert]:not(header, select),
 body[data-asking="on"] .shell .arming [inert] { opacity: 0.45; }
-#askDlg, #estopDlg { position: fixed; inset: 0; z-index: 80; height: fit-content; }
+#askDlg, #estopDlg, #showDlg { position: fixed; inset: 0; z-index: 80; height: fit-content; }
 
 /* Forge: framing, Start and Stop stay at the bottom of the panel. */
 .forge-run {

@@ -8,7 +8,7 @@ Operator guide for `lasercube-control`, driving the **Wicked Lasers / X-Laser La
 
 Prebuilt **unsigned** packages of **Laser Live**, the native app, are published on the [GitHub Releases](https://github.com/DaveHomeAssist/lasercube-control/releases) page on every `v*` tag, and as workflow artifacts from the `Native apps` workflow on every push. Laser Live opens the console in its own window with a tray / menu-bar icon; no browser is needed. Details: [docs/NATIVE-APPS.md](NATIVE-APPS.md).
 
-> **Laser Live starts disarmed in Simulator.** Choose **Mode → Hardware USB** or **Mode → Simulator** from the menu bar (macOS) or the window's menu bar (Windows). Save changes before switching. Each switch replaces the current session and starts disarmed. The app never remembers a hardware selection.
+> **Laser Live starts disarmed in Simulator.** Choose **Source → Hardware USB** or **Source → Simulator** from the menu bar (macOS) or the window's menu bar (Windows). Save changes before switching. Each switch replaces the current session and starts disarmed. The app never remembers a hardware selection.
 
 ### macOS (Apple Silicon)
 
@@ -38,7 +38,7 @@ Two downloads, same app: `laser-live-windows-x64-setup.exe` (per-user installer,
    Unblock-File .\laser-live-windows-x64.zip
    ```
 3. Start **Laser Live** from the Start Menu, or double-click **Laser Live.exe** (or **Launch Laser Live.cmd**) in the extracted folder. Closing the window hides it to the tray and keeps the engine running; **Quit Laser Live** in the tray menu stops the engine.
-4. For real USB hardware, disarm, then choose **Mode → Hardware USB** in the window's menu bar and confirm. It starts a fresh session with output off; it does not arm. **Mode → Simulator** switches back. The app reads the hardware lock from the `PAUSE.json` beside `Laser Live.exe` (or `LASERCUBE_LOCK_DIR`), so keep that file in the folder: without it Hardware USB is refused. The package carries the repo's file as committed, and the installer keeps a file that is already there.
+4. For real USB hardware, disarm, then choose **Source → Hardware USB** in the window's menu bar and confirm. It starts a fresh session with output off; it does not arm. **Source → Simulator** switches back. The app reads the hardware lock from the `PAUSE.json` beside `Laser Live.exe` (or `LASERCUBE_LOCK_DIR`), so keep that file in the folder: without it Hardware USB is refused. The package carries the repo's file as committed, and the installer keeps a file that is already there.
 5. The engine command still works from PowerShell or Command Prompt in the install folder (`%LOCALAPPDATA%\Programs\Laser Live`) or the extracted zip:
    ```powershell
    .\lasercube-control.exe serve --allow-usb --port 8766
@@ -288,4 +288,4 @@ Both the Clips tab and Forge read SVG through the same importer (`src/svg_doc.rs
 
 ## 13. Bug reports
 
-Open **Diagnostics** and use **Bug reports**, or open `/report` if the console fails to load. Opening the composer freezes the last 60 seconds immediately. Save a report, then **Copy for Support**. Reports stay on this machine. Record what you physically saw; the engine never treats USB or software state as proof of physical safety. Space and Esc still Blackout on the live console. The `/report` recovery page does not send laser or engine commands.
+Choose **Help, Report a problem**, or open `/report` if the console fails to load. Opening the composer freezes the last 60 seconds immediately. Save a report, then **Copy for Support**. Reports stay on this machine. Record what you physically saw; the engine never treats USB or software state as proof of physical safety. Space and Esc still Blackout on the live console. The `/report` recovery page does not send laser or engine commands.

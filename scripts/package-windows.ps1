@@ -13,7 +13,7 @@
     <Artifact>.zip                   portable zip
     <Artifact>-setup.exe             per-user installer (packaging\windows\lasercube-control.iss)
 
-  Live USB: Mode > Hardware USB in the window, or from a terminal:
+  Live USB: Source > Hardware USB in the window, or from a terminal:
     lasercube-control.exe serve --allow-usb --port 8766
 
   Optional code signing: set WINDOWS_SIGN_CMD to a PowerShell command line that
@@ -115,7 +115,7 @@ if (Test-Path -LiteralPath $nickPc) {
 $launcher = @"
 @echo off
 rem Starts the Laser Live window (simulator mode, DISARMED).
-rem For live USB hardware use Mode, Hardware USB in the window, or run in a terminal:
+rem For live USB hardware use Source, Hardware USB in the window, or run in a terminal:
 rem   lasercube-control.exe serve --allow-usb --port 8766
 start "" "%~dp0Laser Live.exe" %*
 "@

@@ -76,12 +76,13 @@ async function waitUp() {
       }
     });
     await page.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
-    await page.click('#btnDiag');
+    await page.click('[data-menu="help"]');
+    await page.click('[data-item="report"]');
     await page.waitForSelector('#reportPanel');
     await sleep(250);
-    check('Diagnostics drawer has the bug report panel', await page.isVisible('#reportPanel'));
+    check('Problem reports page has the report form', await page.isVisible('#reportPanel'));
     const scroll = await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1);
-    check('Console stays viewport-locked with Diagnostics open', scroll);
+    check('Console stays viewport-locked with Problem reports open', scroll);
     check('Recent Incidents list is present', await page.isVisible('#incidentList'));
     check('Expected, frequency and impact fields are present', await page.isVisible('#reportExpected') && await page.isVisible('#reportFrequency') && await page.isVisible('#reportImpact'));
     check('Storage usage indicator is present', /reports/.test(await page.textContent('#storageStat')));
@@ -160,7 +161,7 @@ async function waitUp() {
     await page.click('#btnSaveReport');
     await page.waitForFunction(() => /Saved LL-BUG-|Draft kept|frozen|pinned/.test(document.getElementById('reportNote').textContent || ''), { timeout: 8000 }).catch(() => {});
     const note = await page.textContent('#reportNote');
-    check('Saving a report from Diagnostics succeeds', /Saved LL-BUG-/.test(note), note);
+    check('Saving a report from Setup succeeds', /Saved LL-BUG-/.test(note), note);
     check('Saving a report resets screenshot consent', !(await page.isChecked('#reportShotApproved')));
 
     const listed = await api(page, 'GET', '/api/reports');

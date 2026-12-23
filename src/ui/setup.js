@@ -1,5 +1,6 @@
-// Setup and the Inputs pages: OSC, DMX and MIDI (menu system spec, sections 4,
-// 6 and 7), the input lamps in the status bar and the Level chain.
+// Setup: the Inputs pages OSC, DMX and MIDI, and the shell around the Output and
+// System pages, whose markup is in index.html (menu system spec, sections 4, 6
+// and 7). Also the input lamps in the status bar and the Level chain.
 //
 // - Setup covers the preview and timeline. The output bar stays live beside it.
 // - Nothing here arms or turns the laser on.
@@ -130,11 +131,13 @@
   const root = $('setup');
   root.innerHTML = `
   <nav aria-label="Setup pages"><p>Inputs</p>${['osc', 'dmx', 'midi'].map(n => `<button type="button" data-page="${n}" style="--c:${COLOR[n]}">${A.icon(n)}<span>${NAME[n]}</span><span class="hw-lamp" data-lamp="${n}" aria-hidden="true"></span></button>`).join('')}
+    ${[['Output', [['usb', 'cube', 'Cube and USB']]], ['System', [['diag', 'diag', 'Diagnostics'], ['log', 'log', 'Session log'], ['reports', 'report', 'Problem reports'], ['keys', 'keys', 'Keyboard'], ['about', 'about', 'About']]]].map(([g, l]) => `<p>${g}</p>${l.map(([n, i, t]) => `<button type="button" data-page="${n}">${A.icon(i)}<span>${t}</span></button>`).join('')}`).join('')}
     <canvas id="suLive" width="320" height="240" aria-label="Live output" hidden></canvas></nav>
   <div class="su-page" data-for="osc" hidden>${head('osc', 'Stream Deck, QLab, Millumin')}
     <div class="su-body osc">
       <div class="su-box"><div class="bb"><div class="su-f">
         <div style="width:110px"><label for="su_osc_port">Listen port</label><input id="su_osc_port" type="text" inputmode="numeric" autocomplete="off" aria-describedby="su_osc_hint"></div>
+        <div id="oscCell"><span class="l">Listening on</span><b class="rd one" id="oscStat">--</b></div>
         <div><span class="l">Accept from</span><span class="rd one">This computer</span></div>
         <div class="grow"><span class="l">&nbsp;</span><span class="hint" id="su_osc_hint"></span></div>
         <div><span class="l">&nbsp;</span>${apply('osc')}</div></div></div></div>
@@ -166,6 +169,21 @@
       <div class="su-box map"><div class="bh"><h3>Control map</h3><span class="hint">Saved in the show file. Opening a show replaces it.</span><span class="sp"></span><span class="hint">MIDI cannot arm or turn the laser on.</span></div>
         <div class="surf"><div class="tiles" id="suCues"></div><div class="side" id="suSide"></div></div></div>
     </div></div>`;
+
+  // The Output and System pages.
+  root.append(...$('setupPages').children);
+  $('setupPages').remove();
+  const isInput = n => n in NAME;
+  let about = null; // GET /api/flight, for the version
+  $('suLogExport').onclick = () => $('btnLogExport').click();
+  function paintSystem(s) {
+    if (page === 'log' && $('suLog').innerHTML !== $('logList').innerHTML) {
+      $('suLog').innerHTML = $('logList').innerHTML;
+      for (const e of $('suLog').querySelectorAll('[id]')) e.removeAttribute('id');
+    }
+    if (page === 'usb') text($('usbSource'), s.allow_usb ? 'Source: the LaserCube on USB. Change it in the app menu, Source.' : 'Source: Simulator, so no cube is used. To drive the cube, choose Hardware USB in the app menu, Source.');
+    if (page === 'about' && about) text($('aboutBuild'), `Version ${about.app_version} · build ${about.build_sha} · ${about.platform}`);
+  }
 
   // ---------- Engine calls ----------
   async function call(url, body) {
@@ -385,7 +403,8 @@
     paintForm('dmx', !!draft.dmx && DMX.some(k => String(d[k]) !== String(info.settings.dmx[k])), uok && aok);
   }
   function options(sel, items, v) {
-    if (window.pickBusy && window.pickBusy(sel)) return;
+    // A list that is still empty fills even with the operator on it.
+    if (sel.options.length && window.pickBusy && window.pickBusy(sel)) return;
     const key = JSON.stringify(items);
     if (sel.dataset.key !== key) { sel.dataset.key = key; sel.replaceChildren(...items.map(([k, t]) => new Option(t, k))); sel.value = v; } else if (sel.value !== v) sel.value = v;
   }
@@ -510,6 +529,11 @@
       }
     } catch (err) { failed.midi = err.message; paint(); }
   }
+  // From a pad's menu: open the MIDI page and listen for a control for it.
+  async function learn(target) {
+    open('midi');
+    try { await call('/api/midi/learn', { action: 'start', target }); } catch (err) { failed.midi = err.message; paint(); }
+  }
   $('suCues').addEventListener('click', onTile);
   $('suSide').addEventListener('click', onTile);
 
@@ -535,7 +559,9 @@
   // ---------- Paint ----------
   function paint() {
     const s = S();
-    if (!page || !info || !s || !s.inputs) return;
+    if (!page || !s) return;
+    if (!isInput(page)) { paintSystem(s); return; }
+    if (!info || !s.inputs) return;
     const sw = $(`su_${page}_on`), on = info.settings[page].enabled;
     sw.setAttribute('aria-checked', String(on));
     text(sw, busy[page] ? 'Working' : on ? 'On' : 'Off');
@@ -631,9 +657,11 @@
     floor();
     for (const el of root.querySelectorAll('.su-page')) show(el, el.dataset.for === n);
     for (const b of root.querySelectorAll('nav button')) { if (b.dataset.page === n) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
+    if (n === 'about' && !about) call('/api/flight').then(f => { about = f; paint(); }).catch(() => {});
     paint();
     refresh();
     root.querySelector(`[data-for="${n}"] h2`).focus({ preventScroll: true });
+    document.dispatchEvent(new CustomEvent('lc-setup', { detail: n }));
   }
   function close() {
     if (!page) return;
@@ -699,5 +727,5 @@
 
   setTab('mon');
   window.LCSay = say;
-  window.LCSetup = { open, close, get page() { return page; } };
+  window.LCSetup = { open, close, learn, copy, lamp, get page() { return page; } };
 })();

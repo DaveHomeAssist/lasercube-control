@@ -64,8 +64,8 @@ function check(name, ok, detail = '') {
     await page.click('#geoOffX');
     await page.keyboard.press('Space');
     check('Space in a number field blacks out', await until('armed') === 'armed');
-    await page.click('#dockTabShow');
-    await page.click('#btnShowSave');
+    await page.click('[data-menu="show"]');
+    await page.click('[data-item="save"]');
     await page.fill('#showName', '');
     await light();
     await page.keyboard.type('a b');
@@ -194,8 +194,8 @@ function check(name, ok, detail = '') {
     const t0 = Date.now();
     check('A stopped engine is reported', await seen('Engine not answering'), `${Date.now() - t0} ms`);
     await sleep(400);
-    const dead = await page.evaluate(() => ({ pill: statePill.textContent, bar: sbEngine.textContent, out: sbState.textContent, wd: wdStat.textContent, scroll: document.documentElement.scrollHeight > innerHeight, blackout: btnBlackout.disabled }));
-    check('Nothing still reads Laser on, Engine running or OK', dead.pill === 'No answer' && dead.bar === 'Engine not answering' && dead.out === 'No answer' && dead.wd === 'Unknown' && !dead.scroll && !dead.blackout, JSON.stringify(dead));
+    const dead = await page.evaluate(() => ({ pill: statePill.textContent, bar: sbEngine.textContent, wd: wdStat.textContent, scroll: document.documentElement.scrollHeight > innerHeight, blackout: btnBlackout.disabled }));
+    check('Nothing still reads Laser on, Engine running or OK', dead.pill === 'No answer' && dead.bar === 'Engine not answering' && dead.wd === 'Unknown' && !dead.scroll && !dead.blackout, JSON.stringify(dead));
     await shot('engine-stopped');
     await page.keyboard.press('Space');
     check('Blackout with no engine says to press the E-stop', await seen('Blackout not confirmed\\. Press the E-stop'));

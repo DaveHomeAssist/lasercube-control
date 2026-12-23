@@ -21,6 +21,7 @@ var pop = /^#pop=(preview|timeline|cues|clips|master|level|geometry|zones|color|
 <link rel="stylesheet" href="/av/css/link.css" />
 <link rel="stylesheet" href="/av/css/setup.css" />
 <link rel="stylesheet" href="/av/css/panels.css" />
+<link rel="stylesheet" href="/av/css/menubar.css" />
 </head>
 <body data-state="disarmed" data-op="live" data-blind="off">
   <!-- T231: browsers slow timers in a background tab, so the UI heartbeat can
@@ -45,6 +46,16 @@ var pop = /^#pop=(preview|timeline|cues|clips|master|level|geometry|zones|color|
       <span class="brand-name" id="brandName">Laser Live</span>
       <span class="visually-hidden" id="brandSub">Operator console</span>
     </div>
+    <nav id="menubar" class="menubar" role="menubar" aria-label="Main menu">
+      <button type="button" class="mb" data-menu="show" role="menuitem" aria-haspopup="menu" aria-expanded="false">Show</button>
+      <button type="button" class="mb" data-menu="media" role="menuitem" aria-haspopup="menu" aria-expanded="false" tabindex="-1">Media</button>
+      <button type="button" class="mb" data-menu="view" role="menuitem" aria-haspopup="menu" aria-expanded="false" tabindex="-1">View</button>
+      <button type="button" class="mb" data-menu="layout" id="btnLayout" role="menuitem" aria-haspopup="menu" aria-expanded="false" tabindex="-1">Layout</button>
+      <button type="button" class="mb" data-menu="output" role="menuitem" aria-haspopup="menu" aria-expanded="false" tabindex="-1">Output</button>
+      <button type="button" class="mb" data-menu="inputs" role="menuitem" aria-haspopup="menu" aria-expanded="false" tabindex="-1">Inputs</button>
+      <button type="button" class="mb" data-menu="help" role="menuitem" aria-haspopup="menu" aria-expanded="false" tabindex="-1">Help</button>
+    </nav>
+    <button id="btnMenu" class="mb burger" type="button" aria-haspopup="menu" aria-expanded="false">Menu</button>
     <div class="modesw" role="group" aria-label="Console mode">
       <button id="modeLive" class="msw msw-live" type="button" aria-pressed="true" title="Laser Live: shows and cues. Switching modes always disarms the laser.">Live</button>
       <button id="modeForge" class="msw msw-forge" type="button" aria-pressed="false" title="Laser Forge: burn and engrave. Switching modes always disarms the laser.">Forge</button>
@@ -59,20 +70,8 @@ var pop = /^#pop=(preview|timeline|cues|clips|master|level|geometry|zones|color|
         </span>
       </span>
     </div>
-    <div class="telemetry" aria-label="Header telemetry">
-      <div class="cell" id="outCell"><span class="label">Output</span><span class="v"><b id="hudPps">25000</b><small>pps</small></span></div>
-      <div class="cell has-spark" id="fpsCell" title="Frames per second, last 60 s">
-        <span class="label">Frame rate</span>
-        <span class="v"><b id="hudFps">0</b><span id="flickerPill" class="pill pill-flicker" title="Frame rate below 20 Hz: the frame will visibly flicker. Use fewer points or a higher pps." hidden>Flicker</span></span>
-        <svg class="spark" id="sparkFps" viewBox="0 0 120 20" preserveAspectRatio="none" aria-hidden="true"><polyline points="" /></svg>
-      </div>
-      <div class="cell c-wd" id="wdCell"><span class="label">Watchdog</span><span class="v"><span class="hb" id="hbDot" aria-hidden="true"></span><b id="wdStat">OK</b></span></div>
-      <div class="cell" id="linkCell"><span class="label">Link</span><span class="v" id="tLink">Sim</span></div>
-      <div class="cell" id="lockCell" title="Hardware lock (PAUSE.json). The simulator is never locked."><span class="label">Lock</span><span class="v" id="tLock">Sim</span></div>
-    </div>
+    <button id="hdrFault" class="hdr-fault" type="button" hidden></button>
     <div class="header-end">
-      <button id="btnLayout" class="diag-btn" type="button" aria-haspopup="menu" aria-expanded="false" title="Choose, save and undo panel layouts">Layout</button>
-      <button id="btnDiag" class="diag-btn" type="button" aria-expanded="false" aria-controls="diagDrawer">Diagnostics<span id="diagDot" class="fault-dot" hidden></span></button>
       <time id="clock" class="mono">00:00:00</time>
     </div>
   </header>
@@ -86,8 +85,6 @@ var pop = /^#pop=(preview|timeline|cues|clips|master|level|geometry|zones|color|
         <span class="wave">635 · 520 · 445 nm</span>
         <div class="overlay-tools" role="group" aria-label="View tools">
           <button id="btnMove" class="move-btn" type="button" aria-pressed="false" aria-keyshortcuts="M" title="Move tool (M): drag the preview to place the picture, scroll to size it">Move</button>
-          <button id="btnTheme" class="theme-btn" type="button" aria-pressed="false" title="Switch between Stage Slate and Warm Paper">Light</button>
-          <button id="btnKeys" class="keys-btn" type="button" aria-controls="keysHelp" aria-expanded="false" aria-keyshortcuts="?" title="Keyboard shortcuts (?)">Keys</button>
         </div>
       </div>
       <span class="corner bl mono" id="zoneRead">±0.50</span>
@@ -107,166 +104,8 @@ var pop = /^#pop=(preview|timeline|cues|clips|master|level|geometry|zones|color|
         <span class="lm-label" id="lmLabel">Live output</span>
         <span class="lm-state" id="lmState">Dark</span>
       </div>
-      <div id="keysHelp" role="dialog" aria-label="Keyboard shortcuts">
-        <h3>Keyboard</h3>
-        <dl>
-          <dt><span class="kbd">Space</span><span class="kbd">Esc</span></dt><dd>Blackout. Laser off at once, the console stays armed: Laser on relights it. Esc works everywhere. Space types normally inside a text field. To disarm, click Disarm (no shortcut).</dd>
-          <dt><span class="kbd">Tab</span><span class="kbd">Shift Tab</span></dt><dd>Move between controls. The focused control has a ring.</dd>
-          <dt><span class="kbd">Enter</span></dt><dd>Press the focused button, or flip the focused toggle.</dd>
-          <dt><span class="kbd">Left</span><span class="kbd">Right</span></dt><dd>Adjust the focused slider.</dd>
-          <dt><span class="kbd">M</span></dt><dd>Move tool on or off. Drag the preview to place the picture, scroll to size it, double-click to center it, arrow keys to nudge.</dd>
-          <dt><span class="kbd">?</span></dt><dd>Show or hide this list.</dd>
-        </dl>
-      </div>
     </div>
 
-    <aside id="diagDrawer" class="drawer" hidden aria-label="Diagnostics">
-      <div class="drawer-head">
-        <h2>Diagnostics</h2>
-        <button id="btnDiagClose" type="button">Close</button>
-      </div>
-      <div class="drawer-body" id="diagBody">
-        <h3>Engine</h3>
-        <section class="live" id="live" aria-label="Live monitor">
-          <div class="live-verdict" title="Plain-English read of what the cube is doing. Key switch, E-stop and interlock are hardware-only and cannot be read over USB.">
-            <span class="label">Live</span>
-            <b id="lvVerdict" role="status" aria-live="polite">Waiting for telemetry</b>
-          </div>
-        </section>
-        <div class="grid-read">
-          <div class="cell meter-cell c-pts has-spark" title="Points per frame against the budget for 30 fps at the current pps">
-            <span class="label">Points / frame</span>
-            <span class="v"><b id="hudPts">0</b><small>/ <span id="tBudget">833</span></small></span>
-            <span class="meter" id="ptsMeter" aria-hidden="true"><i></i></span>
-            <svg class="spark" id="sparkPts" viewBox="0 0 120 20" preserveAspectRatio="none" aria-hidden="true"><line class="ceil" x1="0" x2="120" y1="2" y2="2" /><polyline points="" /></svg>
-          </div>
-          <div class="cell c-zone"><span class="label">Zone / dwell</span><span class="v"><b id="hudClip">0</b><small>/</small> <b id="hudDwell">0</b></span></div>
-          <div class="cell c-mask"><span class="label">Mask blanked</span><span class="v"><b id="hudMask">0</b></span></div>
-        </div>
-
-        <h3>Output</h3>
-        <div class="grid-read">
-          <div class="cell" title="CMD_GET_OUTPUT (0x81) read back from the cube"><span class="label">Cube output</span><span class="v" id="lvOut">-</span></div>
-          <div class="cell" title="Highest R / G / B byte sent over the last second (0-255)"><span class="label">Peak RGB</span>
-            <span class="v"><span class="sw" id="lvSwR"></span><b id="lvR">0</b><span class="sw" id="lvSwG"></span><b id="lvG">0</b><span class="sw" id="lvSwB"></span><b id="lvB">0</b></span></div>
-          <div class="cell" title="Share of samples with any colour in the last USB write"><span class="label">Lit points</span><span class="v" id="lvLit">-</span></div>
-        </div>
-
-        <h3>USB and DAC</h3>
-        <div class="grid-read">
-          <div class="cell"><span class="label">USB</span><span class="v" id="lvUsb">-</span></div>
-          <div class="cell c-lring" title="Cube ring buffer: used samples / capacity, and whether the cube is consuming them">
-            <span class="label">Cube buffer</span>
-            <span class="v" id="lvRing">-</span>
-            <span class="meter" id="lvRingMeter" aria-hidden="true"><i></i></span>
-          </div>
-          <div class="cell c-lsps"><span class="label">Samples / s</span><span class="v" id="lvSps">-</span></div>
-          <div class="cell c-lrate"><span class="label">DAC rate</span><span class="v" id="lvRate">-</span></div>
-          <div class="cell c-lerr"><span class="label">Last USB error</span><span class="v" id="lvErr">none</span></div>
-          <div class="cell c-lcam" id="lvCamCell" style="display:none" title="Camera verdict from --camwatch-log"><span class="label">Cam log</span><span class="v" id="lvCam">-</span></div>
-        </div>
-        <div id="usbSection" class="section" style="display:none">
-          <div class="row">
-            <span class="mono" id="usbState">Disconnected</span>
-            <div class="usb-btns">
-              <button id="btnUsbConn" type="button">Connect</button>
-              <button id="btnUsbDisc" type="button">Disconnect</button>
-            </div>
-          </div>
-          <p id="usbHelp" class="usb-help" role="status" hidden></p>
-          <label class="row hint" title="Auto-reconnect USB after a drop (always disarmed; flap limit 3 in 10 min)">
-            <input type="checkbox" id="usbAutoReconn">
-            <span>Auto-reconnect (disarmed)</span>
-          </label>
-        </div>
-        <div id="dacSection" class="section" style="display:none">
-          <ul id="dacList" aria-label="Multi-DAC outputs"></ul>
-          <div class="hint mono" id="dacNote" role="status" aria-live="polite"></div>
-        </div>
-
-        <h3>Inputs</h3>
-        <div class="grid-read">
-          <div class="cell c-osc" id="oscCell"><span class="label">OSC</span><span class="v"><b id="oscStat">9000</b></span></div>
-          <div class="cell c-cam" id="camTile" data-cam="nocam" title="Room camera (camwatch). Light = beam seen, Dark = nothing seen, No cam = no fresh camera reading.">
-            <span class="label">Camera</span><span class="v"><span class="camdot" aria-hidden="true"></span><b id="camStat">No cam</b></span>
-          </div>
-        </div>
-
-        <h3>Last session</h3>
-        <div class="last-session" id="lastSection">
-          <div class="last-head"><span class="label">Walkthrough</span> <b id="lastResult" class="last-res">None yet</b></div>
-          <div class="last-meta" id="lastMeta">No walkthrough report in this engine's verification folder.</div>
-          <table class="last-stages" id="lastStages" aria-label="Stages of the last walkthrough session"><tbody></tbody></table>
-        </div>
-
-        <h3>Bug reports</h3>
-        <div class="report-panel" id="reportPanel">
-          <p class="report-note">Reports stay on this machine. Nothing is uploaded. Physical safety is never inferred from software or USB state. If this console fails, open <a href="/report">/report</a>.</p>
-          <p class="report-meta" id="flightStat">Flight recorder</p>
-          <p class="report-meta" id="storageStat">Storage</p>
-          <div id="incidentBox">
-            <h4>Recent Incidents</h4>
-            <ul class="report-list" id="incidentList"></ul>
-            <div class="report-actions">
-              <button id="btnReportIncident" type="button">Report selected incident</button>
-              <button id="btnCaptureCurrent" type="button">Capture current state</button>
-            </div>
-          </div>
-          <label>Title <input id="reportTitle" type="text" maxlength="120" value="Bug report" /></label>
-          <label>What happened <textarea id="reportDesc" maxlength="4000"></textarea></label>
-          <label>Expected behavior <textarea id="reportExpected" maxlength="2000"></textarea></label>
-          <label>Frequency
-            <select id="reportFrequency">
-              <option value="once">Once</option>
-              <option value="sometimes" selected>Sometimes</option>
-              <option value="always">Always</option>
-            </select>
-          </label>
-          <label>Impact
-            <select id="reportImpact">
-              <option value="show_stopping">Show stopping</option>
-              <option value="major">Major</option>
-              <option value="minor" selected>Minor</option>
-              <option value="cosmetic">Cosmetic</option>
-            </select>
-          </label>
-          <p class="report-meta" id="buildMeta">Build</p>
-          <label>Physical source <input id="physSource" type="text" value="operator" /></label>
-          <label>Physical observation
-            <select id="physObs">
-              <option value="not_recorded">Not recorded</option>
-              <option value="no_beam">No beam seen</option>
-              <option value="beam_seen">Beam seen</option>
-              <option value="other">Other</option>
-            </select>
-          </label>
-          <label>Physical note <input id="physNote" type="text" placeholder="Optional note. Never inferred from USB." /></label>
-          <div class="report-actions">
-            <button id="btnPhys" type="button">Record observation</button>
-          </div>
-          <p class="report-meta" id="physRead">source none · observation not recorded · stale</p>
-          <div class="report-actions">
-            <button id="btnCaptureShot" type="button">Capture screenshot</button>
-            <button id="btnRemoveShot" type="button">Remove screenshot</button>
-            <button id="btnApproveShot" type="button" hidden>Approve screenshot</button>
-          </div>
-          <img id="reportShot" class="report-shot" alt="Screenshot preview" hidden />
-          <label><input id="reportShotApproved" type="checkbox" /> I reviewed this screenshot</label>
-          <div class="report-actions">
-            <button id="btnSaveReport" type="button">Save report</button>
-            <button id="btnExportDraft" type="button">Export JSON</button>
-            <button id="btnReportRefresh" type="button">Refresh history</button>
-          </div>
-          <p class="report-note" id="reportNote"></p>
-          <h4>Copy for Support preview</h4>
-          <pre id="supportPreview" class="support-preview"></pre>
-          <textarea id="reportFallback" class="report-fallback" hidden readonly></textarea>
-          <label>Search reports <input id="reportSearch" type="text" placeholder="Filter by title or ID" /></label>
-          <ul class="report-list" id="reportList"></ul>
-          <pre id="reportDetail" class="support-preview" hidden></pre>
-        </div>
-      </div>
-    </aside>
   </section>
 
   <!-- Media browser (media.js): the Clips finder, large. It covers the preview
@@ -403,7 +242,193 @@ var pop = /^#pop=(preview|timeline|cues|clips|master|level|geometry|zones|color|
     </div>
   </section>
 
-  <!-- Setup (setup.js): the Inputs pages. It covers the preview and timeline;
+  <!-- Setup's other pages. setup.js moves them into Setup. -->
+  <div id="setupPages" hidden>
+    <div class="su-page su-sys" data-for="usb" hidden>
+      <div class="su-head"><div><h2 tabindex="-1">Cube and USB</h2><small>The LaserCube on this computer</small></div><span class="sp"></span><button type="button" class="su-close">Close setup</button></div>
+      <div class="su-body">
+        <p class="hint" id="usbSource"></p>
+        <div class="grid-read">
+          <div class="cell"><span class="label">USB</span><span class="v" id="lvUsb">-</span></div>
+          <div class="cell c-lring" title="Cube ring buffer: used samples / capacity, and whether the cube is consuming them">
+            <span class="label">Cube buffer</span>
+            <span class="v" id="lvRing">-</span>
+            <span class="meter" id="lvRingMeter" aria-hidden="true"><i></i></span>
+          </div>
+          <div class="cell c-lsps"><span class="label">Samples / s</span><span class="v" id="lvSps">-</span></div>
+          <div class="cell c-lrate"><span class="label">DAC rate</span><span class="v" id="lvRate">-</span></div>
+          <div class="cell c-lerr"><span class="label">Last USB error</span><span class="v" id="lvErr">none</span></div>
+        </div>
+        <div id="usbSection" class="section" style="display:none">
+          <div class="row">
+            <span class="mono" id="usbState">Disconnected</span>
+            <div class="usb-btns">
+              <button id="btnUsbConn" type="button">Connect</button>
+              <button id="btnUsbDisc" type="button">Disconnect</button>
+            </div>
+          </div>
+          <p id="usbHelp" class="usb-help" role="status" hidden></p>
+          <label class="row hint" title="Auto-reconnect USB after a drop (always disarmed; flap limit 3 in 10 min)">
+            <input type="checkbox" id="usbAutoReconn">
+            <span>Auto-reconnect (disarmed)</span>
+          </label>
+        </div>
+        <div id="dacSection" class="section" style="display:none">
+          <ul id="dacList" aria-label="Multi-DAC outputs"></ul>
+          <div class="hint mono" id="dacNote" role="status" aria-live="polite"></div>
+        </div>
+
+      </div>
+    </div>
+    <div class="su-page su-sys" data-for="diag" hidden>
+      <div class="su-head"><div><h2 tabindex="-1">Diagnostics</h2><small>Engine, output, camera and the last walkthrough</small></div><span class="sp"></span><button type="button" class="su-close">Close setup</button></div>
+      <div class="su-body" id="diagBody">
+        <h3>Engine</h3>
+        <section class="live" id="live" aria-label="Live monitor">
+          <div class="live-verdict" title="Plain-English read of what the cube is doing. Key switch, E-stop and interlock are hardware-only and cannot be read over USB.">
+            <span class="label">Live</span>
+            <b id="lvVerdict" role="status" aria-live="polite">Waiting for telemetry</b>
+          </div>
+        </section>
+        <div class="grid-read">
+          <div class="cell meter-cell c-pts has-spark" title="Points per frame against the budget for 30 fps at the current pps">
+            <span class="label">Points / frame</span>
+            <span class="v"><b id="hudPts">0</b><small>/ <span id="tBudget">833</span></small></span>
+            <span class="meter" id="ptsMeter" aria-hidden="true"><i></i></span>
+            <svg class="spark" id="sparkPts" viewBox="0 0 120 20" preserveAspectRatio="none" aria-hidden="true"><line class="ceil" x1="0" x2="120" y1="2" y2="2" /><polyline points="" /></svg>
+          </div>
+          <div class="cell c-zone"><span class="label">Zone / dwell</span><span class="v"><b id="hudClip">0</b><small>/</small> <b id="hudDwell">0</b></span></div>
+          <div class="cell c-mask"><span class="label">Mask blanked</span><span class="v"><b id="hudMask">0</b></span></div>
+        </div>
+
+        <h3>Output</h3>
+        <div class="grid-read">
+          <div class="cell" title="CMD_GET_OUTPUT (0x81) read back from the cube"><span class="label">Cube output</span><span class="v" id="lvOut">-</span></div>
+          <div class="cell" title="Highest R / G / B byte sent over the last second (0-255)"><span class="label">Peak RGB</span>
+            <span class="v"><span class="sw" id="lvSwR"></span><b id="lvR">0</b><span class="sw" id="lvSwG"></span><b id="lvG">0</b><span class="sw" id="lvSwB"></span><b id="lvB">0</b></span></div>
+          <div class="cell" title="Share of samples with any colour in the last USB write"><span class="label">Lit points</span><span class="v" id="lvLit">-</span></div>
+        </div>
+
+        <h3>Camera</h3>
+        <div class="grid-read">
+          <div class="cell c-cam" id="camTile" data-cam="nocam" title="Room camera (camwatch). Light = beam seen, Dark = nothing seen, No cam = no fresh camera reading.">
+            <span class="label">Camera</span><span class="v"><span class="camdot" aria-hidden="true"></span><b id="camStat">No cam</b></span>
+          </div>
+          <div class="cell c-lcam" id="lvCamCell" style="display:none" title="Camera verdict from --camwatch-log"><span class="label">Cam log</span><span class="v" id="lvCam">-</span></div>
+        </div>
+        <h3>Last session</h3>
+        <div class="last-session" id="lastSection">
+          <div class="last-head"><span class="label">Walkthrough</span> <b id="lastResult" class="last-res">None yet</b></div>
+          <div class="last-meta" id="lastMeta">No walkthrough report in this engine's verification folder.</div>
+          <table class="last-stages" id="lastStages" aria-label="Stages of the last walkthrough session"><tbody></tbody></table>
+        </div>
+
+      </div>
+    </div>
+    <div class="su-page su-sys" data-for="log" hidden>
+      <div class="su-head"><div><h2 tabindex="-1">Session log</h2><small>Newest first</small></div><span class="sp"></span><button type="button" class="su-close">Close setup</button></div>
+      <div class="su-body">
+        <ol id="suLog" class="log" tabindex="0" aria-label="Session event log, newest first"></ol>
+        <div><button id="suLogExport" type="button">Export log</button></div>
+      </div>
+    </div>
+    <div class="su-page su-sys" data-for="reports" hidden>
+      <div class="su-head"><div><h2 tabindex="-1">Problem reports</h2><small>Saved on this computer only</small></div><span class="sp"></span><button type="button" class="su-close">Close setup</button></div>
+      <div class="su-body">
+        <div class="report-panel" id="reportPanel">
+          <p class="report-note">Reports stay on this machine. Nothing is uploaded. Physical safety is never inferred from software or USB state. If this console fails, open <a href="/report">/report</a>.</p>
+          <p class="report-meta" id="flightStat">Flight recorder</p>
+          <p class="report-meta" id="storageStat">Storage</p>
+          <div id="incidentBox">
+            <h4>Recent Incidents</h4>
+            <ul class="report-list" id="incidentList"></ul>
+            <div class="report-actions">
+              <button id="btnReportIncident" type="button">Report selected incident</button>
+              <button id="btnCaptureCurrent" type="button">Capture current state</button>
+            </div>
+          </div>
+          <label>Title <input id="reportTitle" type="text" maxlength="120" value="Bug report" /></label>
+          <label>What happened <textarea id="reportDesc" maxlength="4000"></textarea></label>
+          <label>Expected behavior <textarea id="reportExpected" maxlength="2000"></textarea></label>
+          <label>Frequency
+            <select id="reportFrequency">
+              <option value="once">Once</option>
+              <option value="sometimes" selected>Sometimes</option>
+              <option value="always">Always</option>
+            </select>
+          </label>
+          <label>Impact
+            <select id="reportImpact">
+              <option value="show_stopping">Show stopping</option>
+              <option value="major">Major</option>
+              <option value="minor" selected>Minor</option>
+              <option value="cosmetic">Cosmetic</option>
+            </select>
+          </label>
+          <p class="report-meta" id="buildMeta">Build</p>
+          <label>Physical source <input id="physSource" type="text" value="operator" /></label>
+          <label>Physical observation
+            <select id="physObs">
+              <option value="not_recorded">Not recorded</option>
+              <option value="no_beam">No beam seen</option>
+              <option value="beam_seen">Beam seen</option>
+              <option value="other">Other</option>
+            </select>
+          </label>
+          <label>Physical note <input id="physNote" type="text" placeholder="Optional note. Never inferred from USB." /></label>
+          <div class="report-actions">
+            <button id="btnPhys" type="button">Record observation</button>
+          </div>
+          <p class="report-meta" id="physRead">source none · observation not recorded · stale</p>
+          <div class="report-actions">
+            <button id="btnCaptureShot" type="button">Capture screenshot</button>
+            <button id="btnRemoveShot" type="button">Remove screenshot</button>
+            <button id="btnApproveShot" type="button" hidden>Approve screenshot</button>
+          </div>
+          <img id="reportShot" class="report-shot" alt="Screenshot preview" hidden />
+          <label><input id="reportShotApproved" type="checkbox" /> I reviewed this screenshot</label>
+          <div class="report-actions">
+            <button id="btnSaveReport" type="button">Save report</button>
+            <button id="btnExportDraft" type="button">Export JSON</button>
+            <button id="btnReportRefresh" type="button">Refresh history</button>
+          </div>
+          <p class="report-note" id="reportNote"></p>
+          <h4>Copy for Support preview</h4>
+          <pre id="supportPreview" class="support-preview"></pre>
+          <textarea id="reportFallback" class="report-fallback" hidden readonly></textarea>
+          <label>Search reports <input id="reportSearch" type="text" placeholder="Filter by title or ID" /></label>
+          <ul class="report-list" id="reportList"></ul>
+          <pre id="reportDetail" class="support-preview" hidden></pre>
+        </div>
+      </div>
+    </div>
+    <div class="su-page su-sys" data-for="keys" hidden>
+      <div class="su-head"><div><h2 tabindex="-1">Keyboard</h2><small>No key fires a cue, arms, turns the laser on or disarms</small></div><span class="sp"></span><button type="button" class="su-close">Close setup</button></div>
+      <div class="su-body" id="keysHelp">
+        <dl>
+          <dt><span class="kbd">Space</span><span class="kbd">Esc</span></dt><dd>Blackout. Laser off at once, the console stays armed: Laser on relights it. Esc works everywhere. Space types normally inside a text field. To disarm, click Disarm (no shortcut).</dd>
+          <dt><span class="kbd">Tab</span><span class="kbd">Shift Tab</span></dt><dd>Move between controls. The focused control has a ring.</dd>
+          <dt><span class="kbd">Enter</span></dt><dd>Press the focused button, or flip the focused toggle.</dd>
+          <dt><span class="kbd">Left</span><span class="kbd">Right</span></dt><dd>Adjust the focused slider.</dd>
+          <dt><span class="kbd">M</span></dt><dd>Move tool on or off. Drag the preview to place the picture, scroll to size it, double-click to center it, arrow keys to nudge.</dd>
+          <dt><span class="kbd">?</span></dt><dd>Open this page.</dd>
+          <dt><span class="kbd">Cmd or Ctrl</span><span class="kbd">O</span></dt><dd>Open a show.</dd>
+          <dt><span class="kbd">Cmd or Ctrl</span><span class="kbd">S</span></dt><dd>Save the show.</dd>
+          <dt><span class="kbd">Cmd or Ctrl</span><span class="kbd">B</span></dt><dd>Browse media.</dd>
+        </dl>
+      </div>
+    </div>
+    <div class="su-page su-sys" data-for="about" hidden>
+      <div class="su-head"><div><h2 tabindex="-1">About Laser Live</h2><small></small></div><span class="sp"></span><button type="button" class="su-close">Close setup</button></div>
+      <div class="su-body">
+        <p id="aboutBuild">Build</p>
+        <p>Control console for a LaserCube on USB. It runs on this computer and sends nothing to the internet.</p>
+        <p>The LaserCube is a Class 4 laser. Software is never the only safety control: use the keys, the interlock and the E-stop.</p>
+        <p class="hint">If this window fails to load, open <a href="/report">/report</a> to save a problem report.</p>
+      </div>
+    </div>
+  </div>
+  <!-- Setup (setup.js): Inputs, Output and System pages. It covers the preview and timeline;
        the safety bar and side panel stay in reach. -->
   <section class="setup" id="setup" aria-label="Setup" hidden></section>
   <div class="su-toast" id="suToast" role="status" hidden></div>
@@ -420,6 +445,7 @@ var pop = /^#pop=(preview|timeline|cues|clips|master|level|geometry|zones|color|
     <button id="tabMaster" type="button" role="tab">Master</button>
     <button id="tabInputs" type="button" role="tab">Inputs</button>
     <button id="deckToggle" class="deck-toggle" type="button" aria-expanded="true" aria-controls="deckBody">Collapse</button>
+    <input id="showBlank" type="checkbox" aria-label="Blanked jumps" />
     <div id="panelInputs" class="in-watch" aria-label="Inputs"></div>
   </div>
 
@@ -628,7 +654,7 @@ var pop = /^#pop=(preview|timeline|cues|clips|master|level|geometry|zones|color|
         <button id="dockTabGeometry" class="dock-tab" type="button" role="tab" data-dock="geometry" aria-controls="dockGeometry" aria-selected="false" tabindex="-1" title="Size, position, flip, trim and keystone">Geometry</button>
         <button id="dockTabZones" class="dock-tab" type="button" role="tab" data-dock="zones" aria-controls="dockZones" aria-selected="false" tabindex="-1" title="Keep-in horizon, keep-out masks and guards">Zones</button>
         <button id="dockTabColor" class="dock-tab" type="button" role="tab" data-dock="color" aria-controls="dockColor" aria-selected="false" tabindex="-1" title="Color balance">Color</button>
-        <button id="dockTabShow" class="dock-tab" type="button" role="tab" data-dock="show" aria-controls="dockShow" aria-selected="false" tabindex="-1" title="Show file and session log">Show</button>
+        <button id="dockTabShow" class="dock-tab" type="button" role="tab" data-dock="show" aria-controls="dockShow" aria-selected="false" tabindex="-1" title="Session log">Log</button>
       </div>
       <div id="dockLevel" class="dock-pane" role="tabpanel" aria-labelledby="dockTabLevel">
       <!-- UI spec v5: master monitor. The LED meters read the Peak RGB readout.
@@ -695,7 +721,6 @@ var pop = /^#pop=(preview|timeline|cues|clips|master|level|geometry|zones|color|
       <div class="toggles two-up">
         <div class="toggle"><label><input id="camMask" type="checkbox" /> Camera keep-out</label></div>
         <div class="toggle"><label><input id="dwellGuard" type="checkbox" checked /> Dwell guard</label></div>
-        <div class="toggle"><label><input id="showBlank" type="checkbox" /> Blanked jumps</label></div>
         <div class="toggle"><label title="Off: the preview is zoomed to the keep-in zone."><input id="scopeFull" type="checkbox" /> Preview the whole field</label></div>
       </div>
       <div id="maskDetails">
@@ -738,28 +763,15 @@ var pop = /^#pop=(preview|timeline|cues|clips|master|level|geometry|zones|color|
       </div>
       </div>
       <div id="dockShow" class="dock-pane" role="tabpanel" aria-labelledby="dockTabShow" hidden>
-      <div id="showSection" class="section">
-        <h2 class="pane-title">Show file</h2>
-        <input id="showFileInput" type="file" accept=".lcc,application/json" aria-label="Choose a .lcc show file" style="display:none" />
-        <div class="btn-row">
-          <button id="btnShowSave" type="button">Save show</button>
-          <button id="btnShowLoad" type="button">Load show</button>
-        </div>
-        <form id="showSaveForm" class="btn-row" style="display:none">
-          <input id="showName" type="text" maxlength="80" value="LaserCube show" aria-label="Show name" />
-          <button id="btnShowSaveGo" type="submit">Save</button>
-          <button id="btnShowSaveCancel" type="button">Cancel</button>
-        </form>
-        <div class="hint mono" id="showStatus" role="status">Loading a show blacks out. Re-arm on purpose.</div>
-      </div>
       <div id="logSection" class="section">
         <h2 class="pane-title">Session log <span class="hint" id="logCount">0 events</span></h2>
-        <ol id="logList" class="log" tabindex="0" aria-label="Session event log, newest first">
-          <li class="log-empty" id="logEmpty">No events yet</li>
-        </ol>
+        <div class="hint mono" id="showStatus" role="status"></div>
         <div class="btn-row">
           <button id="btnLogExport" type="button">Export log</button>
         </div>
+        <ol id="logList" class="log" tabindex="0" aria-label="Session event log, newest first">
+          <li class="log-empty" id="logEmpty">No events yet</li>
+        </ol>
       </div>
       </div>
     </div>
@@ -782,14 +794,20 @@ var pop = /^#pop=(preview|timeline|cues|clips|master|level|geometry|zones|color|
   </aside>
 </div>
 
-<!-- UI spec v5: status bar. Reads the header readouts; no engine call of its own. -->
+<!-- Status bar: every readout, always in sight. A fault also shows in the header. -->
 <footer class="statusbar" id="statusBar" data-health="ok" aria-label="Status bar">
   <span class="sb-item"><span class="sb-dot" aria-hidden="true"></span><b id="sbEngine">Engine running</b></span>
-  <span class="sb-item">Output <b id="sbState">Disarmed</b></span>
-  <span class="sb-item">Source <b id="sbSrc">Simulator</b></span>
-  <span class="sb-item sb-hide-md">Link <b id="sbLink">Sim</b></span>
-  <span class="sb-item sb-hide-md">Lock <b id="sbLock">Sim</b></span>
-  <span class="sb-item sb-hide-md">Frame rate <b id="sbFps">0</b> fps</span>
+  <div class="telemetry" aria-label="Readouts">
+    <div class="cell c-wd" id="wdCell"><span class="label">Watchdog</span><span class="v"><span class="hb" id="hbDot" aria-hidden="true"></span><b id="wdStat">OK</b></span></div>
+    <div class="cell" id="outCell"><span class="label">Scan rate</span><span class="v"><b id="hudPps">25000</b><small>pps</small></span></div>
+    <div class="cell has-spark" id="fpsCell" title="Frames per second, last 60 s">
+      <span class="label">Frame rate</span>
+      <span class="v"><b id="hudFps">0</b><span id="flickerPill" class="pill pill-flicker" title="Frame rate below 20 Hz: the frame will visibly flicker. Use fewer points or a higher pps." hidden>Flicker</span></span>
+      <svg class="spark" id="sparkFps" viewBox="0 0 120 20" preserveAspectRatio="none" aria-hidden="true"><polyline points="" /></svg>
+    </div>
+    <div class="cell" id="linkCell"><span class="label">Link</span><span class="v" id="tLink">Sim</span></div>
+    <div class="cell" id="lockCell" title="Hardware lock (PAUSE.json). The simulator is never locked."><span class="label">Lock</span><span class="v" id="tLock">Sim</span></div>
+  </div>
   <span class="sb-lamps" role="group" aria-label="Inputs">
     <button type="button" data-input-lamp="osc"><span class="hw-lamp" data-l="off">OSC</span></button>
     <button type="button" data-input-lamp="dmx"><span class="hw-lamp" data-l="off">DMX</span></button>
@@ -803,6 +821,20 @@ var pop = /^#pop=(preview|timeline|cues|clips|master|level|geometry|zones|color|
   <h2 id="askTitle"></h2>
   <p id="askBody"></p>
   <div class="row" id="askBtns"></div>
+</dialog>
+
+<!-- Save show asks for the name in the page: prompt() would stall the heartbeat (T78). -->
+<input id="showFileInput" type="file" accept=".lcc,application/json" aria-label="Choose a .lcc show file" style="display:none" />
+<dialog id="showDlg" aria-labelledby="showDlgTitle">
+  <h2 id="showDlgTitle">Save show</h2>
+  <form id="showSaveForm">
+    <label for="showName">Name</label>
+    <input id="showName" type="text" maxlength="80" value="LaserCube show" autocomplete="off" />
+    <div class="row">
+      <button id="btnShowSaveCancel" type="button">Cancel</button>
+      <button id="btnShowSaveGo" class="go" type="submit">Save</button>
+    </div>
+  </form>
 </dialog>
 
 <dialog id="estopDlg" aria-labelledby="estopDlgTitle">
@@ -1165,19 +1197,19 @@ let pausedReason = null;
 // Simulator mode always has a link.
 function noCubeLink(s) { return !!(s && s.allow_usb && !(s.usb && s.usb.connected)); }
 // Why there is no link and what to do. The console never opens USB by itself:
-// Connect in Diagnostics (or auto-reconnect) does, and the cube comes up DISARMED.
+// Output, Connect cube (or auto-reconnect) does, and the cube comes up DISARMED.
 function noCubeHelp(s) {
   const err = (s && s.usb && s.usb.last_error) || (s && s.live && s.live.last_usb_error) || '';
   const pending = s && s.usb_reconnect_pending;
   return 'No LaserCube on USB' + (err ? ` (${err})` : '') + '. '
-    + 'Plug the cube\'s USB cable into this computer and power the cube on, then press Connect in Diagnostics. '
+    + 'Plug the cube\'s USB cable into this computer and power the cube on, then choose Connect cube in the Output menu. '
     + (s && s.usb_auto_reconnect ? (pending ? 'Auto-reconnect is trying now. ' : 'Auto-reconnect is on. ') : '')
     + 'It always comes up DISARMED.';
 }
 function armBlockReason() {
   if (state && state.output_state !== 'disarmed') return '';
   if (pausedReason) return pausedReason + '. ARM stays disabled until the lock is cleared (lasercube-control pause clear).';
-  if (noCubeLink(state)) return 'No cube linked over USB. ARM stays disabled until the cube connects: plug in its USB, then press Connect in Diagnostics.';
+  if (noCubeLink(state)) return 'No cube linked over USB. ARM stays disabled until the cube connects: plug in its USB, then choose Connect cube in the Output menu.';
   return '';
 }
 function syncPauseArm() {
@@ -1234,31 +1266,11 @@ function applyTheme(t) {
   const light = t === 'light';
   document.documentElement.dataset.avTheme = light ? 'light' : 'dark';
   if (light) document.documentElement.dataset.theme = 'light'; else delete document.documentElement.dataset.theme;
-  const b = document.getElementById('btnTheme');
-  b.setAttribute('aria-pressed', String(light));
-  b.textContent = light ? 'Dark' : 'Light';
   try { localStorage.setItem('lc-theme', light ? 'light' : 'dark'); } catch (e) {}
 }
 applyTheme(document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
-document.getElementById('btnTheme').addEventListener('click', () =>
-  applyTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'));
-
-// Keyboard help (T48): ? toggles it. Esc closes it AND still blacks out (below).
-function setKeysHelp(open) {
-  document.getElementById('keysHelp').classList.toggle('show', open);
-  document.getElementById('btnKeys').setAttribute('aria-expanded', String(open));
-}
-document.getElementById('btnKeys').addEventListener('click', () =>
-  setKeysHelp(!document.getElementById('keysHelp').classList.contains('show')));
-window.addEventListener('keydown', e => {
-  if (e.key === '?' && !isTextEntry(document.activeElement)) {
-    e.preventDefault();
-    setKeysHelp(!document.getElementById('keysHelp').classList.contains('show'));
-  }
-});
 window.addEventListener('keydown', e => {
   const isEsc = e.code === 'Escape' || e.key === 'Escape' || e.key === 'Esc';
-  if (isEsc) setKeysHelp(false);
   const isSpace = e.code === 'Space' || e.key === ' ';
   // The media search field gives Space up to Blackout (media spec S9).
   const at = document.activeElement;
@@ -1846,7 +1858,7 @@ function decorate(s) {
   const sub = document.getElementById('stageMsgSub');
   if (st === 'armed') { head.textContent = 'Armed'; sub.textContent = 'Output blanked · Laser On ready'; }
   else if (pausedReason) { head.textContent = 'Hardware locked'; sub.textContent = 'ARM disabled'; }
-  else if (noCubeLink(s)) { head.textContent = 'No cube linked'; sub.textContent = 'ARM disabled · plug in the cube\'s USB, then Connect in Diagnostics'; }
+  else if (noCubeLink(s)) { head.textContent = 'No cube linked'; sub.textContent = 'ARM disabled · plug in the cube\'s USB, then Output, Connect cube'; }
   else { head.textContent = 'Disarmed'; sub.textContent = 'Output blanked'; }
   // The dashed outline is on screen: say what it is, below the drawing.
   const next = st !== 'laser_on' && !s.blind && (s.next_preview || []).length > 0;
@@ -2020,6 +2032,7 @@ function render() {
       const c = byId.get(id);
       const b = document.createElement('button');
       b.type = 'button';
+      b.dataset.pad = id;
       if (!c || (c.pattern === 'clip' && !c.media)) {
         b.className = 'cue empty';
         b.textContent = '+';
@@ -2035,6 +2048,9 @@ function render() {
         name.className = 'cue-name';
         name.textContent = c.label;
         b.append(num, name);
+        // The pattern as line art, the same mark Setup uses for this cue.
+        b.insertAdjacentHTML('beforeend', LCArt.glyph(c.pattern));
+        b.style.setProperty('--acc', LCArt.color(c.pattern));
         const fx = c.effects || [];
         if (fx.length) {
           name.textContent += ' · FX';
@@ -2061,7 +2077,8 @@ function render() {
     const own = c.media && c.media.name !== c.label ? c.label : '';
     const line = next || lost || own;
     const name = (c.media ? c.media.name : c.label) + ((c.effects || []).length ? ' · FX' : '');
-    if (el.lastElementChild.textContent !== name) el.lastElementChild.textContent = name;
+    const nameEl = el.querySelector('.cue-name');
+    if (nameEl.textContent !== name) nameEl.textContent = name;
     el.className = 'cue' + (e.active_cue === c.id ? ' active' : '') + (next || lost ? ' note' : '');
     const num = line ? `${c.id} · ${line}` : String(c.id);
     if (el.firstElementChild.textContent !== num) {
@@ -2081,14 +2098,13 @@ function render() {
   const fb = s.osc_feedback || [];
   const oscFailed = !s.osc_listening && !!s.osc_error;
   oscEl.textContent = (s.osc_listening ? s.osc_port : oscFailed ? 'Bind fail' : 'Off') + (fb.length ? ' ⇄' : '');
-  oscEl.parentElement.classList.toggle('warn', oscFailed);
-  oscEl.parentElement.parentElement.classList.toggle('warn', oscFailed);
-  oscEl.parentElement.parentElement.classList.toggle('fault', oscFailed);
-  oscEl.parentElement.parentElement.title = oscFailed
+  const oscCell = document.getElementById('oscCell');
+  oscCell.classList.toggle('fault', oscFailed);
+  oscCell.title = oscFailed
     ? `${s.osc_error} · OSC cues, blackout, dimmer and mode are NOT being received`
     : fb.length
-    ? `OSC in on udp ${s.osc_port} · status feedback to ${fb.join(', ')}`
-    : `OSC in on udp ${s.osc_port} · no status feedback (start with --osc-feedback HOST:PORT)`;
+    ? `OSC in on udp ${s.osc_port} · status sent to ${fb.join(', ')}`
+    : `OSC in on udp ${s.osc_port} · no status is sent back`;
 
   // Header unit box: never claim hardware the engine is not driving.
   const unitBox = document.getElementById('unitBox');
@@ -2163,7 +2179,6 @@ function render() {
   decorate(s);
   renderGcode(s);
   drawScope(s);
-  syncDiagDot();
   LCLink.repaint(); // a render while the engine is lost must not bring old readouts back
 }
 
@@ -2249,18 +2264,22 @@ document.getElementById('btnLogExport').onclick = () => {
 // Inline name field: a blocking prompt() would stall the heartbeat and trip
 // the watchdog on an armed cube (T78).
 const showSaveForm = document.getElementById('showSaveForm');
-document.getElementById('btnShowSave').onclick = () => {
-  showSaveForm.style.display = '';
+const showDlg = document.getElementById('showDlg');
+// The result stays above the session log, and shows once as a notice.
+function showNote(t) { document.getElementById('showStatus').textContent = t; if (window.LCSay) LCSay(t); }
+function saveShow() {
+  if (showDlg.open) return;
+  LCLink.openDialog(showDlg);
   const inp = document.getElementById('showName');
   inp.focus(); inp.select();
-};
-document.getElementById('btnShowSaveCancel').onclick = () => { showSaveForm.style.display = 'none'; };
+}
+document.getElementById('btnShowSaveCancel').onclick = () => LCLink.closeDialog(showDlg);
+showDlg.addEventListener('close', () => LCLink.closeDialog(showDlg));
 showSaveForm.onsubmit = async (ev) => {
   ev.preventDefault();
-  const status = document.getElementById('showStatus');
   const name = document.getElementById('showName').value.trim();
-  if (!name) { status.textContent = 'Type a show name first'; return; }
-  showSaveForm.style.display = 'none';
+  if (!name) { document.getElementById('showName').focus(); return; }
+  LCLink.closeDialog(showDlg);
   try {
     const res = await fetch('/api/show?name=' + encodeURIComponent(name));
     if (!res.ok) throw new Error(res.status);
@@ -2271,14 +2290,13 @@ showSaveForm.onsubmit = async (ev) => {
     a.download = name.replace(/[^A-Za-z0-9 _-]+/g, '').trim().replace(/\s+/g, '-') + '.lcc';
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-    status.textContent = `Saved ${a.download} (${show.cues.length} cues)`;
+    showNote(`Saved ${a.download} (${show.cues.length} cues)`);
   } catch (e) {
-    status.textContent = 'Save failed: ' + e.message;
+    showNote('Save failed: ' + e.message);
   }
 };
-document.getElementById('btnShowLoad').onclick = () => document.getElementById('showFileInput').click();
+const openShow = () => document.getElementById('showFileInput').click();
 document.getElementById('showFileInput').onchange = async (ev) => {
-  const status = document.getElementById('showStatus');
   const f = ev.target.files[0];
   ev.target.value = '';
   if (!f) return;
@@ -2295,10 +2313,9 @@ document.getElementById('showFileInput').onchange = async (ev) => {
     state = body;
     render();
     const lost = body.show_missing_media || [];
-    status.textContent = `Loaded ${show.name || f.name}: DISARMED, re-arm to output`
-      + (lost.length ? `. Missing media, plays blank: ${lost.join(', ')}` : '');
+    showNote(`Loaded ${show.name || f.name}: DISARMED, re-arm to output` + (lost.length ? `. Missing media, plays blank: ${lost.join(', ')}` : ''));
   } catch (e) {
-    status.textContent = 'Not loaded: ' + e.message;
+    showNote('Not loaded: ' + e.message);
   }
 };
 
@@ -2442,28 +2459,7 @@ function renderLive(t) {
     err.title = '';
     err.classList.remove('err');
   }
-  syncDiagDot();
 }
-function syncDiagDot() {
-  const live = document.getElementById('live');
-  const oscFault = document.getElementById('oscCell') && document.getElementById('oscCell').classList.contains('fault');
-  const usbErr = document.getElementById('lvErr') && document.getElementById('lvErr').classList.contains('err');
-  const stuck = (document.getElementById('lvRing').textContent || '').includes('STUCK');
-  const fault = !!(live && live.classList.contains('fault')) || !!oscFault || !!usbErr || stuck;
-  const dot = document.getElementById('diagDot');
-  if (dot) dot.hidden = !fault;
-}
-function setDiag(open) {
-  const d = document.getElementById('diagDrawer');
-  d.hidden = !open;
-  document.getElementById('btnDiag').setAttribute('aria-expanded', String(!!open));
-}
-document.getElementById('btnDiag').onclick = () => {
-  const open = document.getElementById('diagDrawer').hidden || !LCPanels.visible('preview');
-  if (open) LCPanels.front('preview'); // the drawer lies over the preview
-  setDiag(open);
-};
-document.getElementById('btnDiagClose').onclick = () => setDiag(false);
 // T49: 60 s of Pts/Frame and FPS, sampled every 500 ms from the state we already poll.
 const SPARK_N = 120;
 const sparkHist = { pts: [], fps: [] };
@@ -2498,8 +2494,7 @@ async function pollLive() {
   } catch (_) {
     document.getElementById('lvVerdict').textContent = 'Console server not responding';
     document.getElementById('live').classList.add('fault');
-    syncDiagDot();
-  } finally {
+    } finally {
     liveBusy = false;
   }
 }
@@ -2619,5 +2614,6 @@ setInterval(() => { if (!document.hidden) loadLastSession(); }, 30000);
 <script src="/av/js/controls.js"></script>
 <script src="/av/js/art.js"></script>
 <script src="/av/js/setup.js"></script>
+<script src="/av/js/menubar.js"></script>
 </body>
 </html>

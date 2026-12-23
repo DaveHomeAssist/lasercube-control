@@ -456,13 +456,10 @@
     if (document.body && document.body.classList.contains('report-page')) {
       openComposer(true).catch(() => {});
     }
-    const drawer = document.getElementById('diagDrawer');
-    if (drawer) {
-      const obs = new MutationObserver(() => {
-        if (!drawer.hidden) openComposer(false).catch(() => {});
-      });
-      obs.observe(drawer, { attributes: true, attributeFilter: ['hidden'] });
-    }
+    // Setup opened its Problem reports page (setup.js).
+    document.addEventListener('lc-setup', (e) => {
+      if (e.detail === 'reports') openComposer(false).catch(() => {});
+    });
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind);

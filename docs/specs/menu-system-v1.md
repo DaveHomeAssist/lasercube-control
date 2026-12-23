@@ -2,13 +2,13 @@
 title: Laser Live menu system and Inputs panel
 version: 1
 date: 2026-12-23
-status: approved, steps 0 to 3 built
+status: approved, steps 0 to 5 built, E8 open
 source: Dave, project thread 2026-12-23 ("redo the whole menu system", "spec components first", "digital and serious no cartoons")
 ---
 
 # Laser Live menu system v1
 
-Status: approved by Dave on 2026-12-23, Inputs first (decision card, project thread). Steps 0 to 3 are built (T263 to T265, T269). Read from `main` at 629a6e0. The parts that ship become `laser-live-ui-spec-v7.md`; until then [UI spec v6](laser-live-ui-spec-v6.md) is current.
+Status: approved by Dave on 2026-12-23, Inputs first (decision card, project thread). Steps 0 to 5 are built (T263 to T266, T269), except E8, OSC from other computers, which waits for N2. As built, the header is 48 px and the status bar 28 px, so the Clips picker keeps its room at 1440 x 900. Read from `main` at 629a6e0. The parts that ship become `laser-live-ui-spec-v7.md`; until then [UI spec v6](laser-live-ui-spec-v6.md) is current.
 
 Clickable mockup: [prototypes/menu-system-v1/index.html](../../prototypes/menu-system-v1/index.html). It runs on sample data and talks to no engine. Where the mockup and this file differ, this file wins.
 

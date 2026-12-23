@@ -1,0 +1,104 @@
+/* Menu bar, mode switch, header fault line, status bar readouts and Setup's
+   Output and System pages (menu system spec, sections 4 and 5). */
+:root { --header-h: 48px; }
+header.status { gap: 14px; overflow: visible; box-shadow: inset 0 1px 0 var(--fx-hi), 0 8px 20px -12px #000; }
+.menubar { display: flex; align-self: stretch; flex: none; }
+html .shell .mb {
+  height: 100%; min-height: 0; padding: 0 12px; border: 0; border-radius: 0; background: none; box-shadow: none;
+  color: var(--av-text-2); font-size: 15px; font-weight: 600;
+}
+html .shell .mb:is(:hover, [aria-expanded="true"]) { background: none; color: var(--av-text); }
+html .shell .mb[aria-expanded="true"] { box-shadow: inset 0 -3px 0 #4c9dff, inset 0 -22px 22px -20px #4c9dff; }
+html .shell .mb:active:not(:disabled) { transform: none; }
+html .shell .mb:focus-visible { outline: 2px solid var(--av-focus); outline-offset: -4px; border-radius: 8px; }
+html .shell .burger { display: none; }
+
+/* Live, Forge and Blind sit in a well, so they do not read as menus. */
+.modesw { height: 38px; gap: 3px; padding: 3px; border: 0; border-radius: 9px; background: #050608; box-shadow: inset 0 2px 5px rgba(0,0,0,.85), 0 1px 0 var(--fx-hi-2); }
+html .shell .msw, html .shell .msw:last-child { height: 100%; border: 1px solid transparent; border-radius: 6px; color: #a3abba; }
+html .shell .msw:hover { color: #fff; }
+html .shell .msw[aria-pressed="true"] { --s: var(--mode); border-color: #3b4352; background-color: #242a35; background-image: linear-gradient(180deg, rgba(255,255,255,.06), transparent); color: #fff; box-shadow: inset 0 1px 0 rgba(255,255,255,.12), inset 0 -2px 0 var(--s), 0 5px 12px -5px var(--s); }
+html .shell .msw-blind[aria-pressed="true"] { --s: #a77bff; }
+.badges { margin-left: auto; }
+.header-end { margin-left: 0; }
+html .shell .hdr-fault { flex: 0 1 auto; min-width: 0; height: 34px; min-height: 0; padding: 0 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 1px solid var(--av-danger); border-radius: 8px; background: none; box-shadow: none; color: var(--av-danger); font-size: 13.5px; font-weight: 700; }
+html .shell .hdr-fault[hidden] { display: none; }
+
+/* ---------- Status bar readouts ---------- */
+:root { --sb-h: 28px; }
+.statusbar { gap: 0; }
+.statusbar .sb-item { flex: none; padding-right: 14px; }
+.statusbar .telemetry { flex: 1 1 0; gap: 0; padding: 0; border: 0; overflow-x: auto; scrollbar-width: none; }
+.statusbar .telemetry::-webkit-scrollbar { display: none; }
+.statusbar .telemetry .cell { flex: none; flex-direction: row; align-items: center; gap: 7px; height: 100%; padding: 0 14px; border: 0; border-left: 1px solid var(--av-line); border-radius: 0; background: none; box-shadow: none; }
+.statusbar .telemetry .cell .label { font-size: 13px; font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--av-text-2); }
+.statusbar .telemetry .cell .v { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; }
+.statusbar .telemetry .cell .v small { margin: 0; }
+.statusbar .telemetry .spark { position: static; width: 70px; height: 16px; }
+.statusbar .pill-flicker { height: 18px; min-height: 0; padding: 0 7px; font-size: 11px; }
+
+/* ---------- Menus ---------- */
+.lc-menu .hw-i { width: 16px; height: 16px; color: var(--av-text-2); }
+.lc-menu i { display: grid; place-items: center; font-style: normal; }
+.lc-menu p { margin: 0; padding: 7px 10px; max-width: 270px; color: var(--av-text-2); font-size: 12.5px; line-height: 1.35; }
+.lc-menu [role="menuitemcheckbox"][aria-checked="false"] i::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--av-line-strong); }
+
+/* ---------- Setup: Output and System pages ---------- */
+.su-sys > .su-body { display: block; padding-bottom: 24px; }
+.su-sys > .su-body > * { max-width: 860px; }
+.su-sys .grid-read { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+.su-sys .grid-read + *, .su-sys .last-session, .su-sys .hint + .grid-read { margin-top: 12px; }
+.setup .su-sys .grid-read > .cell:last-child:nth-child(odd) { grid-column: auto; }
+.su-sys .cell { min-height: 46px; }
+.setup .su-sys h3 { font-size: 14px; letter-spacing: 0; text-transform: none; color: var(--tx); }
+.su-sys .log { max-height: none; margin: 0 0 12px; }
+#keysHelp dl { gap: 12px 20px; font-size: 15px; line-height: 1.45; }
+#keysHelp dt { white-space: nowrap; }
+#keysHelp .kbd { padding: 3px 9px; border-color: var(--line2); background: var(--key); font-size: 13px; }
+.su-sys[data-for="about"] p { margin: 0 0 12px; font-size: 15px; }
+#aboutBuild { font-family: "IBM Plex Mono", monospace; }
+.setup nav p:not(:first-child) { margin-top: 6px; }
+
+/* Save show */
+#showDlg { width: min(420px, 92vw); }
+#showDlg label { display: block; margin-bottom: 6px; font-size: 13px; font-weight: 600; color: var(--av-text-2); }
+#showDlg input { width: 100%; height: 42px; box-sizing: border-box; font-size: 16px; }
+#showStatus:empty { display: none; }
+
+@media (max-width: 1240px) {
+  header.status { gap: 8px; }
+  html .shell .mb { padding: 0 8px; font-size: 14px; }
+  .brand::after, #clock { display: none; }
+}
+@media (max-width: 899px), (orientation: portrait) and (max-width: 1100px) {
+  .menubar { display: none; }
+  header.status { height: auto; gap: 8px; padding-inline: 12px; }
+  html .shell .msw, html .shell .msw:last-child { padding: 0 9px; font-size: 14px; }
+  header.status #statePill { padding: 0 11px; font-size: 15px; }
+  html .shell .burger { display: inline-flex; align-items: center; height: 44px; padding: 0 9px; border: 1px solid var(--av-line-strong); border-radius: 8px; background: var(--av-surface-2); }
+  /* Engine state and lamps first; swipe for the readouts. */
+  .statusbar { overflow-x: auto; scrollbar-width: none; }
+  .sb-lamps { order: 1; margin: 0; flex: none; }
+  .statusbar .telemetry { order: 2; flex: none; height: 100%; overflow: visible; }
+  .statusbar .telemetry .spark { display: none; }
+  html:not([data-pop]) { --sb-h: 36px; }
+  .shell .setup > nav button { flex: none; white-space: nowrap; }
+}
+
+/* ---------- Pads: the pattern as line art ---------- */
+.cue .hw-g { position: absolute; top: 7px; right: 8px; width: 30px; height: 20px; pointer-events: none; }
+.cues.assigning .cue .hw-g, .cue.note .hw-g { display: none; }
+
+/* Pads, meters and readouts stay black glass in the silver theme, so lit
+   colors read the same in both. */
+html[data-av-theme="light"] .cue:not(.empty) {
+  --av-surface-2: #10131a; --av-line: #2a303c; --av-text: #f3f5f9; --av-muted: #a3abba; --av-warning: #ffb937; --mode: #2fe08c;
+  --fx-hi: rgba(255,255,255,.09); --fx-hi-2: rgba(255,255,255,.04); --fx-low: rgba(40,46,56,.3);
+}
+html[data-av-theme="light"] body[data-op="forge"] .cue:not(.empty) { --mode: #4c9dff; }
+html[data-av-theme="light"] body[data-blind="on"] .cue:not(.empty) { --mode: #a77bff; }
+html[data-av-theme="light"] .leds i { background: #14171d; box-shadow: none; }
+html[data-av-theme="light"] .leds i.on { background: #2fe08c; }
+html[data-av-theme="light"] .leds i.on.hot { background: #ffb937; }
+html[data-av-theme="light"] .leds i.on.peak { background: #ff5a48; }
+html[data-av-theme="light"] .safety-dock { box-shadow: none; }

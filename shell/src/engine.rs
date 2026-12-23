@@ -91,7 +91,7 @@ pub fn read_exit_record(path: &Path) -> Option<String> {
 pub enum ShutdownCause {
     /// Tray / app-menu Quit.
     QuitMenu,
-    /// Mode menu: the session is replaced by a Simulator or Hardware USB one.
+    /// Source menu: the session is replaced by a Simulator or Hardware USB one.
     #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
     ModeChange,
     /// Windows WM_ENDSESSION (logoff / OS shutdown).

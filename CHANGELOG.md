@@ -23,6 +23,17 @@ numbers (D1 to D6, P1, P2) to [docs/DECISIONS.md](docs/DECISIONS.md).
 On `main` after `v0.9.0-test.3`.
 
 ### Added
+- **A menu bar for everything** (T266): Show, Media, View, Layout, Output, Inputs
+  and Help, with arrow keys and shortcuts for open, save, browse media and help.
+  Live readouts moved to the bottom bar. Setup gained Cube and USB, Diagnostics,
+  Session log, Problem reports, Keyboard and About, so the Diagnostics drawer is
+  gone. The first fault shows in words in the header and opens its page. No menu
+  arms, lights or changes the mode.
+- **Right-click or long press a cue pad** to fire it, put media on it, learn a
+  MIDI control or copy its OSC address. Each pad shows its pattern as line art
+  (T266).
+- **Silver light theme** in View, with pads and meters kept black (T266). The
+  native app menu that picks Simulator or Hardware USB is now called **Source**.
 - **Eleven panels you can put anywhere** (T269): Preview, Timeline, Cues, Clips,
   Master, Level, Geometry, Zones, Color, Inputs and Session log. Drag a tab to
   join, stack or split panels, resize any edge, fill the workspace, or give a

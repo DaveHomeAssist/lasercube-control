@@ -457,7 +457,6 @@
     0,
     ...IDS.map(id => ({ label: nameOf(id), id: `show:${id}`, checked: !!find(id), note: out.has(id) ? 'Own window' : '', disabled: locked, run: () => (find(id) ? hide(id) : show(id)) })),
   ];
-  $('btnLayout').onclick = () => LCMenu.open($('btnLayout'), menu());
 
   // ---------- Resize bars ----------
   function sizer(v) {
@@ -777,6 +776,6 @@
   stacked.addEventListener('change', () => { max = guest = null; place(); redraw(); });
   window.addEventListener('resize', fit);
   new ResizeObserver(() => { if (wide() && !POP) region(); }).observe(side.querySelector('.dock'));
-  window.LCPanels = { front, visible, setOut, sawEntries, mode, paint: paintTabs, menu, say };
+  window.LCPanels = { front, visible, setOut, sawEntries, mode, paint: paintTabs, layouts: menu, say };
   place();
 })();

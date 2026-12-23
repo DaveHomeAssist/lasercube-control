@@ -82,6 +82,9 @@ const SETUP_CSS: &str = include_str!("ui/setup.css");
 // Pop-up menus and the panel layout.
 const MENU_JS: &str = include_str!("ui/menu.js");
 const PANELS_CSS: &str = include_str!("ui/panels.css");
+// Menu bar, status bar readouts and the silver theme.
+const MENUBAR_JS: &str = include_str!("ui/menubar.js");
+const MENUBAR_CSS: &str = include_str!("ui/menubar.css");
 const SETUP_JS: &str = include_str!("ui/setup.js");
 const PICK_CSS: &str = include_str!("ui/pick.css");
 const PICK_JS: &str = include_str!("ui/pick.js");
@@ -105,6 +108,8 @@ fn static_asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/av/css/console.css" => Some(("text/css; charset=utf-8", CONSOLE_CSS.as_bytes())),
         "/av/css/media.css" => Some(("text/css; charset=utf-8", MEDIA_CSS.as_bytes())),
         "/av/css/timeline.css" => Some(("text/css; charset=utf-8", TIMELINE_CSS.as_bytes())),
+        "/av/js/menubar.js" => Some(("text/javascript; charset=utf-8", MENUBAR_JS.as_bytes())),
+        "/av/css/menubar.css" => Some(("text/css; charset=utf-8", MENUBAR_CSS.as_bytes())),
         "/av/js/panels.js" => Some(("text/javascript; charset=utf-8", PANELS_JS.as_bytes())),
         "/av/js/media.js" => Some(("text/javascript; charset=utf-8", MEDIA_JS.as_bytes())),
         "/av/js/timeline.js" => Some(("text/javascript; charset=utf-8", TIMELINE_JS.as_bytes())),

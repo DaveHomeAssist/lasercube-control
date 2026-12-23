@@ -264,7 +264,7 @@ header.status {
 .cell.idle .spark, .cell.idle .pill-flicker, .cell.idle small { display: none; }
 /* Hardware lock set: amber, never the BLACKOUT red or the LASER ON magenta. */
 .cell.lock-on .v { color: var(--av-primary-ink); background: var(--av-warning); padding: 0 6px; border-radius: 4px; font-weight: 700; }
-.hb, .camdot, .fault-dot, .sw {
+.hb, .camdot, .sw {
   width: var(--dot); height: var(--dot);
   border-radius: 50%;
   display: inline-block;
@@ -284,28 +284,6 @@ header.status {
   gap: var(--s2);
   flex: none;
   margin-left: auto;
-}
-.shell .diag-btn {
-  position: relative;
-  height: var(--control-sm);
-  min-height: var(--control-sm);
-  padding: 0 12px;
-  font-size: 13px;
-  background: var(--av-surface-2);
-  color: var(--av-text);
-  border-color: var(--av-line-strong);
-}
-.shell .diag-btn[aria-expanded="true"] {
-  border-color: var(--av-focus);
-  box-shadow: inset 0 0 0 1px var(--av-focus);
-}
-.fault-dot {
-  position: absolute;
-  top: 4px; right: 4px;
-  width: var(--dot); height: var(--dot);
-  margin: 0;
-  background: var(--av-danger);
-  border: 1px solid var(--av-surface);
 }
 #clock {
   font-size: 15px;
@@ -400,9 +378,7 @@ body[data-blind="on"] .frame::before {
 .edge-note[hidden] { display: none; }
 .wave { font-size: 11px; color: var(--av-stage-muted); letter-spacing: 0; white-space: nowrap; }
 .overlay-tools { display: flex; gap: 2px; }
-.shell .frame .overlay-tools button,
-.shell .keys-btn,
-.shell .theme-btn {
+.shell .frame .overlay-tools button {
   pointer-events: auto;
   height: var(--control-sm);
   min-height: var(--control-sm);
@@ -465,23 +441,6 @@ body[data-state="laser_on"] .live-mini { border-color: var(--emit); }
 body[data-state="laser_on"] .live-mini .lm-state { background: var(--emit); color: var(--emit-ink); }
 body[data-blind="on"] .corner.br { bottom: calc(min(25cqw, 30cqh) + 28px); }
 
-#keysHelp {
-  position: absolute;
-  z-index: 6;
-  top: 44px;
-  left: var(--s3);
-  right: var(--s3);
-  max-height: calc(100% - 56px);
-  overflow: auto;
-  display: none;
-  padding: var(--s3) var(--s4);
-  border-radius: var(--av-radius-card);
-  background: var(--av-stage-bg);
-  border: 1px solid var(--av-stage-line);
-  color: var(--av-stage-ink);
-}
-#keysHelp.show { display: block; }
-#keysHelp h3 { margin: 0 0 8px; font-size: 15px; font-weight: 650; letter-spacing: 0; }
 #keysHelp dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 0; font-size: 13px; }
 #keysHelp dd { margin: 0; }
 #keysHelp .kbd, kbd {
@@ -497,39 +456,8 @@ body[data-blind="on"] .corner.br { bottom: calc(min(25cqw, 30cqh) + 28px); }
   text-align: center;
 }
 
-/* Diagnostics drawer, over the stage only */
-.drawer {
-  position: absolute;
-  z-index: 7;
-  top: var(--s4);
-  right: var(--s4);
-  bottom: var(--s4);
-  width: min(360px, calc(33% - 32px));
-  display: flex;
-  flex-direction: column;
-  background: var(--av-surface);
-  color: var(--av-text);
-  border: 1px solid var(--av-line-strong);
-  border-radius: var(--av-radius-card);
-  box-shadow: var(--av-shadow-pop);
-  color-scheme: dark;
-}
-html[data-av-theme="light"] .drawer,
-html[data-theme="light"] .drawer { color-scheme: light; }
-.drawer[hidden] { display: none !important; }
-.drawer-head {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--s2);
-  height: 48px;
-  padding: 0 var(--s3);
-  border-bottom: 1px solid var(--av-line);
-}
-.drawer-head h2 { margin: 0; font-size: 20px; font-weight: 650; letter-spacing: 0; }
-.drawer-body { flex: 1; min-height: 0; overflow: auto; padding: var(--s3); }
-.drawer-body h3 {
+/* Setup, Diagnostics and the other System pages */
+.su-sys > .su-body h3 {
   margin: var(--s4) 0 var(--s2);
   font-size: 13px;
   font-weight: 650;
@@ -537,25 +465,25 @@ html[data-theme="light"] .drawer { color-scheme: light; }
   text-transform: uppercase;
   color: var(--av-muted);
 }
-.drawer-body h3:first-child { margin-top: 0; }
-.drawer .live, .drawer .grid-read {
+.su-sys > .su-body h3:first-child { margin-top: 0; }
+.su-sys .live, .su-sys .grid-read {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: var(--s2);
 }
-.drawer .live { display: block; margin-bottom: var(--s2); }
-.drawer .live-verdict b { font-size: 15px; font-weight: 650; letter-spacing: 0; color: var(--av-text); }
-.drawer .live.fault .live-verdict b { color: var(--av-danger); }
-.drawer .live.paused, .drawer .live.relatch, .drawer .live.latched {
+.su-sys .live { display: block; margin-bottom: var(--s2); }
+.su-sys .live-verdict b { font-size: 15px; font-weight: 650; letter-spacing: 0; color: var(--av-text); }
+.su-sys .live.fault .live-verdict b { color: var(--av-danger); }
+.su-sys .live.paused, .su-sys .live.relatch, .su-sys .live.latched {
   padding: var(--s2);
   border-radius: var(--av-radius-control);
   background: var(--av-warning-soft);
   border: 1px solid var(--av-warning-line);
 }
-.drawer .live.paused .live-verdict b,
-.drawer .live.relatch .live-verdict b,
-.drawer .live.latched .live-verdict b { color: var(--av-warning); }
-.drawer .cell { border: 1px solid var(--av-line); border-radius: var(--av-radius-control); padding: 6px 8px; background: var(--av-surface-2); }
+.su-sys .live.paused .live-verdict b,
+.su-sys .live.relatch .live-verdict b,
+.su-sys .live.latched .live-verdict b { color: var(--av-warning); }
+.su-sys .cell { border: 1px solid var(--av-line); border-radius: var(--av-radius-control); padding: 6px 8px; background: var(--av-surface-2); }
 .spark { width: 100%; height: 18px; display: block; }
 .spark polyline { fill: none; stroke: var(--av-info); stroke-width: 1.2; }
 .meter { position: relative; height: 4px; width: 100%; background: var(--av-surface-3); border-radius: 2px; overflow: hidden; margin-top: 4px; }
@@ -847,7 +775,7 @@ body[data-state="laser_on"] .shell .btn-on:disabled {
 }
 
 /* Dialog */
-#estopDlg, #askDlg {
+#estopDlg, #askDlg, #showDlg {
   margin: auto;
   max-width: min(460px, 92vw);
   padding: var(--s5);
@@ -856,11 +784,11 @@ body[data-state="laser_on"] .shell .btn-on:disabled {
   border: 1px solid var(--av-warning);
   border-radius: var(--av-radius-card);
 }
-#estopDlg::backdrop, #askDlg::backdrop { background: var(--av-overlay); }
-#askDlg { border-color: var(--av-line-strong); }
-#askDlg h2 { margin: 0 0 10px; font-size: 20px; letter-spacing: 0; text-transform: none; color: var(--av-text); }
+#estopDlg::backdrop, #askDlg::backdrop, #showDlg::backdrop { background: var(--av-overlay); }
+#askDlg, #showDlg { border-color: var(--av-line-strong); }
+#askDlg h2, #showDlg h2 { margin: 0 0 10px; font-size: 20px; letter-spacing: 0; text-transform: none; color: var(--av-text); }
 #askDlg p { margin: 0; font-size: 15px; color: var(--av-text-2); }
-#askDlg .row { display: flex; gap: 10px; justify-content: flex-end; margin-top: 14px; }
+#askDlg .row, #showDlg .row { display: flex; gap: 10px; justify-content: flex-end; margin-top: 14px; }
 body[data-blind="on"] #askDlg { border-color: var(--av-purple); }
 #askDlg button.apply { border-color: var(--av-purple); background: var(--av-purple); color: var(--av-primary-ink); }
 #askDlg button.go { border-color: var(--av-warning); background: var(--av-warning); color: var(--av-primary-ink); }
@@ -869,7 +797,7 @@ body[data-blind="on"] #askDlg { border-color: var(--av-purple); }
 #estopDlg ol { margin: 0; padding-left: 20px; display: grid; gap: 6px; font-size: 15px; }
 #estopDlg .why { color: var(--av-muted); font-size: 13px; }
 #estopDlg .row { display: flex; gap: 10px; justify-content: flex-end; margin-top: 14px; }
-.shell #estopDlg button, #estopDlg button, #askDlg button {
+.shell #estopDlg button, #estopDlg button, #askDlg button, #showDlg button {
   min-height: var(--control-md);
   font-size: 15px;
   border-radius: var(--av-radius-control);
@@ -1053,7 +981,7 @@ body[data-blind="on"] #askDlg { border-color: var(--av-purple); }
 
 /* Scroll edges: classic scrollbars and a lip on the dock, so a pane that
    continues never looks cut off (audit item 3). */
-.rack-pane, .safety-dock, .drawer-body, .log, .gcode-report {
+.rack-pane, .safety-dock, .su-sys > .su-body, .log, .gcode-report {
   scrollbar-width: thin;
   scrollbar-color: var(--av-line-strong) transparent;
   overscroll-behavior: contain;
@@ -1100,8 +1028,8 @@ body[data-blind="on"] .watermark { opacity: 0; }
 }
 
 /* Diagnostics: an odd last cell spans the row; colour swatches get an edge. */
-.drawer .grid-read > .cell:last-child:nth-child(odd) { grid-column: 1 / -1; }
-.drawer .sw { border: 1px solid var(--av-line-strong); }
+.su-sys .grid-read > .cell:last-child:nth-child(odd) { grid-column: 1 / -1; }
+.su-sys .sw { border: 1px solid var(--av-line-strong); }
 
 /* Blind bar: the mockup's pending-changes strip, in Blind purple. */
 .blind-bar { border-radius: var(--av-radius-control); padding: 6px 10px; }
@@ -1116,13 +1044,10 @@ body[data-blind="on"] .watermark { opacity: 0; }
   .brand-name { display: none; }
   .wave { display: none; }
   .telemetry .cell { padding: 0 8px; }
-  #lockCell { display: none; }
-  .drawer { width: min(360px, calc(100% - 32px)); }
 }
 @media (max-width: 1100px) {
   :root { --header-h: 52px; }
   .stage { padding: var(--s2); }
-  #linkCell { display: none; }
   .shell .msw { min-width: 0; padding: 0 10px; }
   #statePill { font-size: 17px; }
 }
@@ -1143,19 +1068,16 @@ body[data-blind="on"] .watermark { opacity: 0; }
     overflow-x: auto;
     scrollbar-width: none;
   }
-  #linkCell, #lockCell { display: flex; }
   .telemetry .cell { flex: none; height: 36px; }
   .telemetry .spark { display: none; }
   .header-end { margin-left: auto; }
   .rack { border-left: 0; border-top: 1px solid var(--av-line); }
   .safety-dock { flex-basis: 45%; }
   .rack-pane { flex-basis: auto; } /* stacked: the cue grid keeps its share on a phone */
-  .drawer { width: calc(100% - 16px); top: var(--s2); right: var(--s2); bottom: var(--s2); }
   .shell .btn-blackout { font-size: 24px; }
 }
 @media (max-width: 480px) {
   #modePill { display: none; }
-  #clock { display: none; }
   .shell .msw { padding: 0 8px; font-size: 14px; }
 }
 /* The rack tab already names its panel; the panel's own first title would repeat it. */
@@ -1163,7 +1085,7 @@ body[data-blind="on"] .watermark { opacity: 0; }
 
 /* T231: background-tab warning. Fixed so it never adds page height. */
 .bg-warn {
-  position: fixed; top: 8px; left: 50%; transform: translateX(-50%); z-index: 60;
+  position: fixed; top: calc(var(--header-h) + 8px); left: 50%; transform: translateX(-50%); z-index: 60;
   display: flex; gap: 12px; align-items: center; max-width: min(720px, calc(100vw - 24px));
   padding: 10px 14px; border-radius: var(--av-radius-card);
   background: var(--av-warning-soft); color: var(--av-text);
@@ -1174,4 +1096,5 @@ body[data-blind="on"] .watermark { opacity: 0; }
   flex: none; padding: 6px 12px; border-radius: 8px; font: inherit; font-weight: 600; cursor: pointer;
   background: var(--av-surface); color: var(--av-text); border: 1px solid var(--av-warning-line);
 }
-.bg-warn:not([hidden]) ~ .bg-warn { top: 76px; } /* two banners at once */
+.bg-warn:not([hidden]) ~ .bg-warn { top: calc(var(--header-h) + 76px); } /* two banners at once */
+#showDlg button.go { border-color: var(--av-text); background: var(--av-text); color: var(--av-surface-1, var(--av-bg)); }

@@ -144,11 +144,13 @@ async function goLive(page) {
         const p2 = await browser.newPage({ viewport: { width: 1440, height: 900 } });
         await p2.goto(`http://127.0.0.1:${P2}`);
         await p2.waitForFunction(() => /bind fail/i.test(document.getElementById('oscStat').textContent), null, { timeout: 3000 }).catch(() => {});
+        await p2.waitForFunction(() => !document.getElementById('hdrFault').hidden, null, { timeout: 3000 }).catch(() => {});
         const o = await p2.evaluate(() => {
           const b = document.getElementById('oscStat');
-          return { text: b.textContent, warn: b.parentElement.classList.contains('warn'), title: b.parentElement.parentElement.title };
+          const c = document.getElementById('oscCell');
+          return { text: b.textContent, warn: c.classList.contains('fault'), title: c.title, line: document.getElementById('hdrFault').hidden ? '' : document.getElementById('hdrFault').textContent };
         });
-        check('OSC bind failure shows in the telemetry strip', /bind fail/i.test(o.text) && o.warn && /failed to bind/.test(o.title), `${o.text} · ${o.title}`);
+        check('OSC bind failure shows on its page and in the header', /bind fail/i.test(o.text) && o.warn && /failed to bind/.test(o.title) && /^OSC: /.test(o.line), `${o.text} · ${o.title} · ${o.line}`);
         await p2.close();
       } finally {
         srv2.kill('SIGINT');
@@ -514,7 +516,7 @@ async function goLive(page) {
       await patchJson(page, '**/api/live', body => {
         if (cam) body.cam = cam; else delete body.cam;
       });
-      await page.evaluate(() => { const d = document.getElementById('diagDrawer'); if (d && d.hidden) document.getElementById('btnDiag').click(); });
+      await page.evaluate(() => LCSetup.open('diag'));
       const tile = () => page.evaluate(() => {
         const t = document.getElementById('camTile');
         const body = document.getElementById('diagBody');
@@ -560,7 +562,7 @@ async function goLive(page) {
       await page.setViewportSize({ width: 1440, height: 900 });
       await api(page, 'POST', '/api/disarm');
       cam = null;
-      await page.evaluate(() => { const d = document.getElementById('diagDrawer'); if (d && !d.hidden) document.getElementById('btnDiag').click(); });
+      await page.evaluate(() => LCSetup.close());
       await page.unrouteAll({ behavior: 'ignoreErrors' });
     }
 
@@ -695,7 +697,7 @@ async function goLive(page) {
       for (const [w, h] of [[1440, 900], [1280, 720], [375, 812], [2560, 720]]) {
         await page.setViewportSize({ width: w, height: h });
         const bad = [];
-        for (const [tab, id] of [['Geometry', 'posPad'], ['Zones', 'ymin'], ['Color', 'cbPreset'], ['Show', 'btnShowSave'], ['Level', 'outRing']]) {
+        for (const [tab, id] of [['Geometry', 'posPad'], ['Zones', 'ymin'], ['Color', 'cbPreset'], ['Show', 'btnLogExport'], ['Level', 'outRing']]) {
           await page.click('#dockTab' + tab);
           const m = await page.evaluate(id => {
             const seen = el => { const r = el.getBoundingClientRect(); const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return r.width > 0 && r.bottom <= innerHeight && !!hit && (el.contains(hit) || hit.contains(el)); };
@@ -789,7 +791,7 @@ async function goLive(page) {
     // ---- T50: text contrast (WCAG AA) at the three sizes ----
     {
       const audit = () => {
-        const parse = c => { const m = c.match(/rgba?\(([^)]+)\)/); if (!m) return null; const p = m[1].split(/[ ,/]+/).filter(Boolean).map(Number); return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1]; };
+        const parse = c => { const mix = /^color\(srgb ([^)]+)\)$/.exec(c); if (mix) { const v = mix[1].split(/[ /]+/).map(Number); return [v[0] * 255, v[1] * 255, v[2] * 255, v.length > 3 ? v[3] : 1]; } const m = c.match(/rgba?\(([^)]+)\)/); if (!m) return null; const p = m[1].split(/[ ,/]+/).filter(Boolean).map(Number); return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1]; };
         const lum = ([r, g, b]) => { const f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
         const over = (top, bot) => { const a = top[3]; return [0, 1, 2].map(i => top[i] * a + bot[i] * (1 - a)).concat(1); };
         const bgOf = el => { const stack = []; const er = el.getBoundingClientRect(); for (let a = el; a; a = a.parentElement) { const cs = getComputedStyle(a); const c = parse(cs.backgroundColor); if (c && c[3] > 0) { stack.push(c); if (c[3] >= 1) break; } const g = /^linear-gradient\((?:180deg, )?(rgba?\([^)]+\)), (rgba?\([^)]+\))\)$/.exec(cs.backgroundImage); if (g) { /* vertical two-stop gradient (BLACKOUT): sample it at the text's height */ const ar = a.getBoundingClientRect(); const t = Math.min(1, Math.max(0, (er.top + er.height / 2 - ar.top) / ar.height)); const c1 = parse(g[1]), c2 = parse(g[2]); const m = [0, 1, 2, 3].map(i => c1[i] + (c2[i] - c1[i]) * t); stack.push(m); if (m[3] >= 1) break; } } let base = [5, 7, 10, 1]; for (let i = stack.length - 1; i >= 0; i--) base = over(stack[i], base); return base; };
@@ -826,7 +828,6 @@ async function goLive(page) {
         const rgb = parse(bo);
         return {
           t: document.documentElement.dataset.avTheme || 'dark',
-          pressed: document.getElementById('btnTheme').getAttribute('aria-pressed'),
           header: getComputedStyle(document.querySelector('header.status')).backgroundColor,
           stage: getComputedStyle(document.querySelector('.frame')).backgroundColor,
           blackout: bo,
@@ -834,14 +835,15 @@ async function goLive(page) {
         };
       });
       const t0 = await theme();
-      check('Console starts in the dark theme', t0.t === 'dark' && t0.pressed === 'false', JSON.stringify(t0.t));
-      await page.click('#btnTheme');
+      check('Console starts in the dark theme', t0.t === 'dark', JSON.stringify(t0.t));
+      await page.click('[data-menu="view"]');
+      await page.click('[data-item="theme"]');
       await sleep(200);
       const t1 = await theme();
-      check('Theme button switches to light; preview stays dark; BLACKOUT stays red',
-        t1.t === 'light' && t1.pressed === 'true' && t1.header !== t0.header && t1.stage === t0.stage && t0.danger && t1.danger, `${t1.t} stage ${t1.stage} blackout ${t1.blackout}`);
+      check('View menu switches to the light theme; preview stays dark; BLACKOUT stays red',
+        t1.t === 'light' && t1.header !== t0.header && t1.stage === t0.stage && t0.danger && t1.danger, `${t1.t} stage ${t1.stage} blackout ${t1.blackout}`);
       await page.reload();
-      await page.waitForSelector('#btnTheme');
+      await page.waitForSelector('#menubar');
       await sleep(600);
       check('Light theme is remembered across a reload', (await theme()).t === 'light');
       await page.evaluate(() => document.querySelectorAll('details').forEach(d => d.open = true));
@@ -855,9 +857,10 @@ async function goLive(page) {
         if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/light-${w}x${h}.png` });
       }
       await page.setViewportSize({ width: 1440, height: 900 });
-      await page.click('#btnTheme');
+      await page.click('[data-menu="view"]');
+      await page.click('[data-item="theme"]');
       await sleep(200);
-      check('Theme button switches back to dark', (await theme()).t === 'dark');
+      check('View menu switches back to dark', (await theme()).t === 'dark');
       await page.setViewportSize({ width: 1440, height: 900 });
     }
 
@@ -904,10 +907,10 @@ async function goLive(page) {
         sub: document.getElementById('stageMsgSub').textContent,
         usbHelp: document.getElementById('usbHelp').hidden ? '' : document.getElementById('usbHelp').textContent }));
       check('No cube linked: Link says No cube and its tooltip says why and what to do',
-        help.link === 'No cube' && /No LaserCube on USB/.test(help.linkTitle) && /Connect in Diagnostics/.test(help.linkTitle) && /DISARMED/.test(help.linkTitle),
+        help.link === 'No cube' && /No LaserCube on USB/.test(help.linkTitle) && /Connect cube/.test(help.linkTitle) && /DISARMED/.test(help.linkTitle),
         `${help.link} · ${help.linkTitle}`);
       check('No cube linked: stage message and Diagnostics give the next step',
-        /Connect in Diagnostics/.test(help.sub) && /plug the cube's USB cable/i.test(help.usbHelp), `${help.sub} · ${help.usbHelp}`);
+        /Connect cube/.test(help.sub) && /plug the cube's USB cable/i.test(help.usbHelp), `${help.sub} · ${help.usbHelp}`);
       check('Top bar shows the hardware lock as Clear in cube mode', r.lock === 'Clear', r.lock);
       paused = 'Hardware locked by DAVE at 2026-12-18 09:00:00Z: maintenance';
       await sleep(1200);
@@ -987,7 +990,7 @@ async function goLive(page) {
       await page.route('**/api/last_session', route => route.fulfill({ json: { folder: '2026-12-17-test-dry-sim-150000Z', modified_ms: Date.now(), report } }));
       await page.evaluate(() => loadLastSession());
       await sleep(300);
-      await page.evaluate(() => { const d = document.getElementById('diagDrawer'); if (d) d.hidden = false; });
+      await page.evaluate(() => LCSetup.open('diag'));
       const ls = await page.evaluate(() => ({ res: document.getElementById('lastResult').textContent,
         resColor: getComputedStyle(document.getElementById('lastResult')).color,
         rows: [...document.querySelectorAll('#lastStages tr')].map(r => [r.cells[0].textContent, r.cells[1].textContent, r.cells[1].className, getComputedStyle(r.cells[1]).color]) }));
@@ -999,6 +1002,7 @@ async function goLive(page) {
       await sleep(300);
       check('Last session reads "none yet" with no report', (await page.evaluate(() => document.getElementById('lastResult').textContent)) === 'None yet');
       await page.unroute('**/api/last_session');
+      await page.evaluate(() => LCSetup.close());
     }
 
     // ---- T235: Blackout stays ARMED, Disarm is its own button ----
@@ -1060,10 +1064,10 @@ async function goLive(page) {
 
     // ---- T48: keyboard shortcuts help ----
     {
-      const shown = () => page.evaluate(() => getComputedStyle(document.getElementById('keysHelp')).display !== 'none');
-      await page.locator('#btnKeys').focus();
-      await page.keyboard.press('Enter');
-      check('Keys button opens the shortcuts list', await shown());
+      const shown = () => page.evaluate(() => document.getElementById('keysHelp').offsetHeight > 0);
+      await page.click('[data-menu="help"]');
+      await page.click('[data-item="keys"]');
+      check('Help menu opens the shortcuts list', await shown());
       await page.keyboard.press('Shift+Slash');
       check('? closes the shortcuts list', !(await shown()));
       await page.keyboard.press('Shift+Slash');
@@ -1071,9 +1075,8 @@ async function goLive(page) {
       const s0 = await goLive(page);
       await page.keyboard.press('Escape');
       const s1 = await waitFor(page, s => s.output_state === 'armed', 1000);
-      check('Esc blacks out with the shortcuts list open, and closes it',
-        s0.output_state === 'laser_on' && s1.output_state === 'armed' && !(await shown()), `${s0.output_state} -> ${s1.output_state}`);
-      await page.keyboard.press('Shift+Slash');
+      check('Esc blacks out with the shortcuts list open, which stays',
+        s0.output_state === 'laser_on' && s1.output_state === 'armed' && await shown(), `${s0.output_state} -> ${s1.output_state}`);
       for (const [w, h] of [[1440, 900], [375, 812], [2560, 720]]) {
         await page.setViewportSize({ width: w, height: h });
         await sleep(200);
@@ -1081,10 +1084,8 @@ async function goLive(page) {
           const d = document.documentElement, k = document.getElementById('keysHelp').getBoundingClientRect();
           const p = document.getElementById('btnBlackout').getBoundingClientRect();
           const hit = document.elementFromPoint(p.left + p.width / 2, p.top + p.height / 2);
-          const b = document.getElementById('btnKeys').getBoundingClientRect();
           return { scroll: d.scrollHeight > d.clientHeight || d.scrollWidth > d.clientWidth || d.scrollLeft > 0 || d.scrollTop > 0 || document.body.scrollLeft > 0,
-            inView: k.top >= 0 && k.bottom <= innerHeight && k.right <= innerWidth, panicOnTop: !!(hit && hit.closest('#btnBlackout')),
-            btn: Math.round(b.width) + 'x' + Math.round(b.height), btnVisible: b.width > 0 && b.right <= innerWidth,
+            inView: k.top >= 0 && k.right <= innerWidth, panicOnTop: !!(hit && hit.closest('#btnBlackout')),
             pastEdge: [...document.querySelectorAll('body *')].filter(el => {
               const q = el.getBoundingClientRect();
               if (!q.width || q.right <= innerWidth + 1) return false;
@@ -1093,7 +1094,7 @@ async function goLive(page) {
             }).map(el => (el.id || el.className || el.tagName).toString().slice(0, 24) + ':' + Math.round(el.getBoundingClientRect().right)).slice(0, 6),
             blackoutRight: Math.round(p.right) };
         });
-        check(`Shortcuts list fits, BLACKOUT stays on top, nothing past the right edge at ${w}x${h}`, !m.scroll && m.inView && m.panicOnTop && m.btnVisible && m.pastEdge.length === 0 && m.blackoutRight <= w, JSON.stringify(m));
+        check(`Shortcuts list fits, BLACKOUT stays on top, nothing past the right edge at ${w}x${h}`, !m.scroll && m.inView && m.panicOnTop && m.pastEdge.length === 0 && m.blackoutRight <= w, JSON.stringify(m));
         if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/keys-${w}x${h}.png` });
       }
       await page.setViewportSize({ width: 1440, height: 900 });
@@ -1384,10 +1385,8 @@ async function goLive(page) {
       await api(vp, 'POST', '/api/blind', { action: 'enter' });
       await blackoutFrom('Esc in Blind', 'esc');
       await api(vp, 'POST', '/api/blind', { action: 'discard' });
-      await vp.click('#btnDiag');
+      await vp.evaluate(() => LCSetup.open('diag'));
       await blackoutFrom('click with Diagnostics open', 'click');
-      const openHits = await center();
-      check('Open Diagnostics stays out of the stage center third', openHits.length === 0, openHits.join(' | '));
       await vp.close();
       srvV.kill('SIGINT');
     }

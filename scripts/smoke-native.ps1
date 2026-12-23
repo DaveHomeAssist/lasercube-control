@@ -129,7 +129,7 @@ function Invoke-BinDirSmoke([string]$Dir) {
   if (Test-Path -LiteralPath $cmd) { Write-Pass 'Launch Laser Live.cmd present' } else { Write-Fail "Missing $cmd" }
   $lock = Join-Path $Dir 'PAUSE.json'
   if (-not (Test-Path -LiteralPath $lock -PathType Leaf)) {
-    Write-Fail "Missing $lock (Mode > Hardware USB needs it)"
+    Write-Fail "Missing $lock (Source > Hardware USB needs it)"
   } else {
     $committed = Get-Content -Raw -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) 'PAUSE.json') | ConvertFrom-Json
     $packaged = Get-Content -Raw -LiteralPath $lock | ConvertFrom-Json

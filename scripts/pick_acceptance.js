@@ -65,6 +65,8 @@ function check(name, ok, detail = '') {
       const key = await page.locator(sel).evaluate(e => e.id || 'timeline row');
       tested.add(key);
       await btn.scrollIntoViewIfNeeded();
+      // Setup's lists fill with the engine's first answer.
+      await page.waitForFunction(s => document.querySelector(s).options.length > 0, sel);
       const value = await page.inputValue(sel);
       for (const k of ['Space', 'Escape']) {
         const lit = await light();
@@ -157,9 +159,9 @@ function check(name, ok, detail = '') {
     await page.click('[data-for="midi"] .su-close');
 
     // ---------- Problem report ----------
-    await page.click('#btnDiag');
+    await page.evaluate(() => LCSetup.open('reports'));
     for (const id of ['reportFrequency', 'reportImpact', 'physObs']) await each(`#${id}`);
-    await page.click('#btnDiagClose');
+    await page.evaluate(() => LCSetup.close());
 
     // ---------- Video studio: shown without a movie, only its lists matter here ----------
     await page.evaluate(() => { for (const id of ['studio', 'vsWork']) document.getElementById(id).hidden = false; });

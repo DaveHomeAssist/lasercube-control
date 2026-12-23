@@ -243,11 +243,11 @@ fn app_menu(ids: &mut Ids) -> Menu {
     let menu = Menu::new();
     let _ = menu.append(&app);
     let _ = menu.append(&edit);
-    let mode = Submenu::with_items("Mode", true, &[
+    let mode = Submenu::with_items("Source", true, &[
         &MenuItem::with_id("mode-sim", "Simulator…", true, None),
         &MenuItem::with_id("mode-usb", "Hardware USB…", true, None),
-    ]).expect("mode menu");
-    menu.append(&mode).expect("install mode menu");
+    ]).expect("source menu");
+    menu.append(&mode).expect("install source menu");
     menu
 }
 
@@ -255,7 +255,7 @@ fn build_tray(ids: &mut Ids) -> Option<Tray> {
     let status = MenuItem::new(policy::tray_text(TrayLook::NoAnswer, false), false, None);
     let show = MenuItem::with_id("tray-show", "Show Laser Live", true, None);
     let hide = MenuItem::with_id("tray-hide", "Hide Window", true, None);
-    let blackout = MenuItem::with_id("tray-blackout", "DISARM (laser off)", true, None);
+    let blackout = MenuItem::with_id("tray-blackout", "Disarm (laser off)", true, None);
     let quit = MenuItem::with_id(
         "tray-quit",
         "Quit Laser Live (stops the engine)",
@@ -405,17 +405,17 @@ pub fn run(opts: Options) -> i32 {
         use tao::platform::windows::WindowExtWindows;
         use tray_icon::menu::Submenu;
         let modes = Submenu::with_items(
-            "&Mode",
+            "&Source",
             true,
             &[
                 &MenuItem::with_id("mode-sim", "&Simulator...", true, None),
                 &MenuItem::with_id("mode-usb", "&Hardware USB...", true, None),
             ],
         )
-        .expect("mode submenu");
+        .expect("source submenu");
         let menu = Menu::with_items(&[&modes]).expect("window menu");
         // SAFETY: hwnd is the live top-level window owned by this thread.
-        unsafe { menu.init_for_hwnd(window.hwnd()) }.expect("install Mode menu");
+        unsafe { menu.init_for_hwnd(window.hwnd()) }.expect("install Source menu");
         menu
     };
 

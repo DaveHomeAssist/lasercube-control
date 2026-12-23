@@ -50,8 +50,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
     let dialogs = 0;
     page.on('dialog', d => { dialogs++; d.dismiss(); });
-    await page.click('#dockTabShow');
-    await page.click('#btnShowSave');
+    await page.click('[data-menu="show"]');
+    await page.click('[data-item="save"]');
     await page.fill('#showName', 'Club night');
     const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#btnShowSaveGo')]);
     check('save uses the inline name field, no blocking dialog', dialogs === 0, `dialogs=${dialogs}`);
