@@ -608,7 +608,9 @@
     $('mediaSelected').hidden = !i;
     if (!i) return;
     $('btnMediaEdit').hidden = i.kind !== 'Text';
-    $('btnMediaAssign').textContent = target === null ? 'Assign to pad…' : `Assign to pad ${target}`;
+    // Only when it changes: WebKit drops a click whose label is replaced mid press.
+    const label = target === null ? 'Assign to pad…' : `Assign to pad ${target}`;
+    if ($('btnMediaAssign').textContent !== label) $('btnMediaAssign').textContent = label;
     if (dragging !== 'clipFps' && document.activeElement !== $('clipFpsNum')) {
       $('clipFps').value = $('clipFpsNum').value = String(Math.round(i.fps));
     }
