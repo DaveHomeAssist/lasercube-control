@@ -62,7 +62,8 @@
   let assigning = null;    // item waiting for a pad to be clicked
   let visible = false;
   let seenRev = -1;
-  let refreshing = false;
+  let refreshing = null;   // the library read under way
+  let waiting = null;      // the one after it
   let shownKey = '';
 
   async function call(url, body) {
@@ -87,16 +88,24 @@
   const item = id => all().find(i => i.id === id) || null;
   const mib = n => (n / 1048576).toFixed(n < 10 * 1048576 ? 1 : 0);
 
-  async function refresh() {
-    if (refreshing) return;
-    refreshing = true;
+  /// Read the library again. A read already under way may be older than the
+  /// change the caller just made, so the caller waits for one that starts now.
+  function refresh() {
+    if (!waiting) {
+      waiting = (refreshing || Promise.resolve()).then(() => {
+        waiting = null;
+        refreshing = reload().finally(() => { refreshing = null; });
+        return refreshing;
+      });
+    }
+    return waiting;
+  }
+  async function reload() {
     try {
       lib = await call('/api/media');
       loaded = true;
     } catch (e) {
       note(e.message, true);
-    } finally {
-      refreshing = false;
     }
     if (selected && !item(selected)) selected = null;
     drawList();

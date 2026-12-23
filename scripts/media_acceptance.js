@@ -109,6 +109,24 @@ const star = n => svg(`<polygon points="${Array.from({ length: 10 }, (_, i) => {
     check('Arrow keys move between the tabs', (await names()).includes('Poster'));
     await tab('Scanner');
 
+    // A slow library read that began before an import must not hide the import.
+    let held = 0;
+    await page.route('**/api/media', async r => {
+      if (r.request().method() !== 'GET' || held++) return r.continue();
+      const old = await r.fetch();
+      await sleep(1500);
+      await r.fulfill({ response: old });
+    });
+    await tab('Images & video');
+    await page.click('#tabShow');
+    await page.click('#tabClips');
+    await page.waitForTimeout(150);
+    await page.setInputFiles('#clipFiles', [{ name: 'Late.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(svg('<path d="M10 10 L90 50 L10 90 Z"/>')) }]);
+    await said('1 imported');
+    check('An import shows even while an older library read is slow', held > 0 && (await names()).includes('Late.svg'), `${held} reads, ${(await names()).join()}`);
+    await page.unroute('**/api/media');
+    await tab('Scanner');
+
     // ---------- Built-in patterns on pads ----------
     await chip('Built-in');
     const before = await state();
