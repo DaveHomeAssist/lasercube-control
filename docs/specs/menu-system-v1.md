@@ -263,7 +263,7 @@ Close setup returns to the preview. Esc does not close Setup, so a Blackout neve
 
 ### OSC
 
-- **Connection:** Listen port (1024 to 65535, default 9000). Accept from: This computer. Network is the second choice, off by default (N2).
+- **Connection:** Listen port (1024 to 65535, default 9000). Accept from: This computer. The Network choice appears only if Dave approves N2.
 - **Stream Deck XL:** the layout from [the Companion page](../../tools/osc-templates/README.md), drawn as keys. It shows what the buttons will look like. It cannot tell whether a Stream Deck is plugged in, and must not say so.
 - **Last messages:** time, sender, address, value, result. Ignored messages show why. Dropped count.
 - **Send status to:** computer, port, state, Remove, Add. Helper text gives the Companion values, 127.0.0.1 and 12321. The state reads "Sending", never "Connected": OSC feedback is one-way.
@@ -338,7 +338,7 @@ All of it is tested on the simulator. A real desk, MIDI controller and Stream De
 | # | Question | Recommended | If unanswered |
 |---|---|---|---|
 | N1 | Build this structure? | **Decided 2026-12-23: yes, in the order above, Inputs first** | |
-| N2 | May OSC accept commands from other computers? | **Going with this under Dave's "go, stop asking" (2026-12-23); he can reverse it.** Yes, off by default. OSC has no password, so any device on that network could fire cues, change the dimmer or black out. It could not arm | Built in step 5, off by default |
+| N2 | May OSC accept commands from other computers? | Yes, off by default. OSC has no password, so any device on that network could fire cues, change the dimmer or black out. It could not arm | E8 waits; the choice is left out. Still open: it lets other machines control the laser, so it needs Dave's own yes |
 | N3 | DMX strobe cap (T105) | Yours to set. Today it runs 1 to 25 Hz with no cap | No cap; the page shows the rate in Hz |
 
 Later, with a place kept under Inputs: audio and timecode. Both exist in the engine behind flags; audio is v1.5 scope.
