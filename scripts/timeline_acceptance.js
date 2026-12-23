@@ -91,7 +91,8 @@ async function noPageScroll(page) {
     await page.goto(BASE);
     await page.waitForFunction(() => document.getElementById('statePill').textContent.length > 0);
 
-    // 1. Deck and layout (T241).
+    // 1. Deck and layout (T241). An empty timeline starts collapsed.
+    await page.click('#deckToggle');
     await page.waitForSelector('#tlStrip', { state: 'visible' });
     check('Timeline has its own deck, not a rack tab', await page.isVisible('#deck #panelTimeline') && !(await page.isVisible('#tabTimeline')));
     check('Cues stay visible beside the timeline', await page.isVisible('#panelShow'));

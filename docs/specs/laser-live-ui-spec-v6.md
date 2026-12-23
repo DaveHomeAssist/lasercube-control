@@ -137,7 +137,9 @@ Everything else lives in the drawer: points per frame, OSC port, zone and dwell,
 
 - Canvas fills the zone. Keep-in zone and horizon floor drawn as thin lines, not hatching.
 - **Overlays pinned to corners only:** top left view name (Live view, Blind preview); top right wavelength legend and the Light and Keys toggles as one small button group; bottom left coordinates; bottom right status text.
-- **Disarmed:** a quiet watermark in the center at 40% opacity, not a boxed badge.
+- **Zoom:** the preview is zoomed to the keep-in zone. **Preview the whole field** (Zones tab) shows all of it, and so does editing keystone corners. Lines are at least 1.25 screen pixels.
+- **Laser not on:** the selected cue, or the loaded Forge path, is a gray dashed outline, with the state and **not sent** in one line under it. With nothing to draw, a quiet watermark in the center at 40% opacity.
+- **Engine not answering:** after about 1 s without an answer, the state readouts say so, the picture goes gray and a red bordered banner names the E-stop. An unconfirmed Blackout or Disarm uses the same banner. Buttons stay enabled.
 - **Blind:** the stage shows the staged edit inside a striped **violet** 2 px inset frame. The live output picture-in-picture sits in the bottom right corner at 25% of stage width, labeled Live output, and never covers the center third.
 
 ## Rack: Cues
@@ -167,7 +169,7 @@ Burn safety confirmation, spectrum, speed (with the SLOW band), passes, cooldown
 - Edits from sliders and fields go to the engine one at a time, in the order they were made, per setting group (Output filter, Forge job, clip rate). A newer edit replaces a queued older one. While an edit is on its way, the console does not repaint the controls from a state poll, so a control never jumps back to an old value.
 - Switching between Live and Forge disarms. Blind never arms and blocks Forge start, framing and resume.
 - Live, Forge and Blind are one segmented control. Blind sits on top of Live or Forge: a Live/Forge switch keeps Blind and its staged edits, and the event line says so. Pressing the mode you are already in while Blind is on (Live in Live, Forge in Forge) leaves Blind. With staged edits it asks Apply to live, Discard or Keep editing, with Keep editing focused. A staged edit is never dropped without that choice.
-- Every question is an in-page dialog. Never the browser's `confirm()`, `alert()` or `prompt()`: they freeze the page and its heartbeat, and the watchdog blacks out a lit cube while the question is open.
+- Every question is an in-page dialog, and Blackout and Disarm keep working while it is open; the rest of the page is off. Never the browser's `confirm()`, `alert()` or `prompt()`: they freeze the page and its heartbeat, and the watchdog blacks out a lit cube while the question is open.
 - Watchdog readout: OK while the heartbeat is fresh; a late heartbeat reads amber while Disarmed (it trips nothing) and red only when Armed or Laser on.
 - Cube mode with no cube linked: the Link readout says No cube, and its tooltip, the stage message, the Arm tooltip and the Diagnostics USB section say why (the last USB error) and what to do (plug in the cube's USB, press Connect in Diagnostics; it comes up Disarmed). The console never opens USB by itself.
 - Blackout is reachable with one click or key from every state, including with Diagnostics open.

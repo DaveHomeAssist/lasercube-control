@@ -18,6 +18,7 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
 <link rel="stylesheet" href="/av/css/controls.css" />
 <link rel="stylesheet" href="/av/css/text.css" />
 <link rel="stylesheet" href="/av/css/pick.css" />
+<link rel="stylesheet" href="/av/css/link.css" />
 </head>
 <body data-state="disarmed" data-op="live" data-blind="off">
   <!-- T231: browsers slow timers in a background tab, so the UI heartbeat can
@@ -27,6 +28,8 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
     <span id="bgWarnText"></span>
     <button id="bgWarnClose" type="button" aria-label="Dismiss background tab warning">OK</button>
   </div>
+  <!-- The engine stopped answering, or a Blackout or Disarm was not confirmed (link.js). -->
+  <div id="linkWarn" class="link-warn" role="alert" hidden><b id="linkWarnHead"></b><span id="linkWarnSub"></span></div>
 <div class="shell">
   <header class="status" aria-label="Status">
     <div class="brand">
@@ -542,11 +545,6 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
             <div class="row"><label for="burnMaxJob">Job watchdog (s)</label><span class="mono" id="burnMaxJobVal">60</span></div>
             <input id="burnMaxJob" type="range" min="5" max="300" step="5" value="60" />
           </div>
-          <div class="btn-row">
-            <button id="btnFramePrev" type="button" disabled>Framing (12%)</button>
-            <button id="btnBurnStart" class="btn-burn" type="button" disabled>Start burn</button>
-            <button id="btnBurnStop" type="button">Stop</button>
-          </div>
           <textarea id="burnSvg" placeholder="Paste SVG vector paths..." aria-label="SVG vector paths"></textarea>
           <div class="btn-row">
             <button id="btnLoadSvg" type="button">Load SVG path</button>
@@ -583,10 +581,20 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
             <button id="btnClearGcode" type="button">Use SVG path</button>
           </div>
           <pre id="gcodeReport" class="gcode-report">No G-code loaded. Framing and Start use the SVG path.</pre>
-          <div class="row"><span class="label">Framing</span><span class="burn-status" id="burnFraming">required before Start</span></div>
           <div class="row"><span class="label">Framing level</span><span class="mono" id="burnFramingByte" title="Green byte the outline sends at the current dimmer (outline never exceeds the dimmer)">--</span></div>
-          <div class="row"><span class="label">Job</span><span class="burn-status" id="burnStatus">idle</span></div>
-          <div class="meter" id="burnMeter" aria-label="Pass progress"><i style="width:0%"></i></div>
+          <!-- Stays in view while the settings above scroll. -->
+          <div class="forge-run" role="group" aria-label="Framing and burn">
+            <div class="forge-stat">
+              <span>Framing <b class="burn-status" id="burnFraming">required before Start</b></span>
+              <span>Job <b class="burn-status" id="burnStatus">idle</b></span>
+            </div>
+            <div class="meter" id="burnMeter" role="group" aria-label="Pass progress"><i style="width:0%"></i></div>
+            <div class="btn-row">
+              <button id="btnFramePrev" type="button" disabled>Framing (12%)</button>
+              <button id="btnBurnStart" class="btn-burn" type="button" disabled>Start burn</button>
+              <button id="btnBurnStop" type="button">Stop</button>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -687,6 +695,7 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
         <div class="toggle"><label><input id="camMask" type="checkbox" /> Camera keep-out</label></div>
         <div class="toggle"><label><input id="dwellGuard" type="checkbox" checked /> Dwell guard</label></div>
         <div class="toggle"><label><input id="showBlank" type="checkbox" /> Blanked jumps</label></div>
+        <div class="toggle"><label title="Off: the preview is zoomed to the keep-in zone."><input id="scopeFull" type="checkbox" /> Preview the whole field</label></div>
       </div>
       <div id="maskDetails">
         <h3 class="dock-sub">Keep-out masks (<span id="maskCount">0</span>/8)</h3>
@@ -807,6 +816,7 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
 </dialog>
 
 <script src="/av/js/pick.js"></script>
+<script src="/av/js/link.js"></script>
 <script>
 const canvas = document.getElementById('scope');
 const ctx = canvas.getContext('2d');
@@ -1125,11 +1135,11 @@ function needsEstopCheck(s) {
 function estopCheck() {
   const dlg = document.getElementById('estopDlg');
   return new Promise(resolve => {
-    const done = ok => { dlg.onclose = null; if (dlg.open) dlg.close(); resolve(ok); };
+    const done = ok => { dlg.onclose = null; LCLink.closeDialog(dlg); resolve(ok); };
     document.getElementById('estopOk').onclick = () => done(true);
     document.getElementById('estopCancel').onclick = () => done(false);
     dlg.onclose = () => done(false);
-    dlg.showModal();
+    LCLink.openDialog(dlg);
     document.getElementById('estopCancel').focus();
   });
 }
@@ -1188,13 +1198,19 @@ document.getElementById('btnArm').onclick = async () => {
 document.getElementById('btnLaserOn').onclick = async () => { state = await post('/api/laser_on'); render(); };
 // T235: Blackout cuts the light and stays ARMED (Laser on relights).
 // Disarm is the separate full stop (Arm, then Laser on, to relight).
-async function blackout() { state = await post('/api/blackout'); render(); }
+// Either one that the engine does not confirm says so on screen (link.js).
+async function stopOutput(name, url) {
+  const next = await LCLink.stop(name, () => post(url));
+  if (next) { state = next; render(); }
+}
+const blackout = () => stopOutput('Blackout', '/api/blackout');
 document.getElementById('btnBlackout').onclick = blackout;
-document.getElementById('btnDisarm').onclick = async () => { state = await post('/api/disarm'); render(); };
+document.getElementById('btnDisarm').onclick = () => stopOutput('Disarm', '/api/disarm');
 // Blackout keys. Registered in the capture phase on window so no focused
 // element (textarea, select, slider, button) can swallow them first.
 // Esc ALWAYS blacks out, from every focus. Space blacks out everywhere except
-// while typing in a text field, where it must still insert a space.
+// while typing in a text field, where it must still insert a space. A number
+// field has no use for a space, so Space blacks out there too.
 function isTextEntry(el) {
   if (!el) return false;
   if (el.tagName === 'TEXTAREA' || el.isContentEditable) return true;
@@ -1233,7 +1249,7 @@ window.addEventListener('keydown', e => {
   const isSpace = e.code === 'Space' || e.key === ' ';
   // The media search field gives Space up to Blackout (media spec S9).
   const at = document.activeElement;
-  const typing = isTextEntry(at) && at.dataset.space !== 'blackout';
+  const typing = isTextEntry(at) && at.type !== 'number' && at.dataset.space !== 'blackout';
   if (isEsc || (isSpace && !typing)) {
     e.preventDefault(); e.stopPropagation(); blackout();
   }
@@ -1253,7 +1269,7 @@ function ask(title, body, buttons) {
   const row = document.getElementById('askBtns');
   row.textContent = '';
   return new Promise(resolve => {
-    const done = v => { askDone = null; dlg.onclose = null; if (dlg.open) dlg.close(); resolve(v); };
+    const done = v => { askDone = null; dlg.onclose = null; LCLink.closeDialog(dlg); resolve(v); };
     askDone = done;
     let first = null;
     for (const b of buttons) {
@@ -1265,7 +1281,7 @@ function ask(title, body, buttons) {
       if (b.focus) first = el;
     }
     dlg.onclose = () => done(null);
-    dlg.showModal();
+    LCLink.openDialog(dlg);
     (first || row.firstElementChild).focus();
   });
 }
@@ -1506,7 +1522,26 @@ async function clearDacFault(id) {
   }
 }
 
-function toPx(x, y) { return [(x + 1) * 0.5 * canvas.width, (1 - (y + 1) * 0.5) * canvas.height]; }
+// The part of the scan field the preview shows: a square around the keep-in zone,
+// because nothing lights outside it. `h` is half its width in field units. The
+// whole field (h = 1) while "Whole field" is on or keystone corners are edited.
+const VIEW_ALL = { cx: 0, cy: 0, h: 1 };
+let view = VIEW_ALL;
+const scopeFull = document.getElementById('scopeFull');
+try { scopeFull.checked = localStorage.getItem('lc-scope-full') === '1'; } catch (e) {}
+scopeFull.addEventListener('change', () => {
+  try { localStorage.setItem('lc-scope-full', scopeFull.checked ? '1' : '0'); } catch (e) {}
+  if (state) drawScope(state);
+});
+function fitView(z) {
+  if (scopeFull.checked || document.getElementById('ksEdit').checked) return VIEW_ALL;
+  const h = Math.min(1, Math.max(0.1, Math.max(z.x_max - z.x_min, z.y_max - z.y_min) / 2 * 1.12));
+  const mid = (a, b) => Math.max(h - 1, Math.min(1 - h, (a + b) / 2)); // stay inside the field
+  return { cx: mid(z.x_min, z.x_max), cy: mid(z.y_min, z.y_max), h };
+}
+function toPx(x, y) {
+  return [((x - view.cx) / view.h + 1) * 0.5 * canvas.width, (1 - ((y - view.cy) / view.h + 1) * 0.5) * canvas.height];
+}
 
 // ---------- Display-only helpers (no engine traffic) ----------
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -1567,11 +1602,19 @@ function stagePaint(name) {
 
 function drawScope(s) {
   const W = canvas.width, H = canvas.height;
+  // Canvas pixels per screen pixel. Lines are at least 1.25 screen pixels wide,
+  // or a small window loses whole edges of the zone.
+  const px = W / (canvas.clientWidth || W);
+  const thin = Math.max(1, 1.25 * px);
+  const v = fitView(s.safety);
+  const moved = v.cx !== view.cx || v.cy !== view.cy || v.h !== view.h;
+  view = v;
 
-  // 1. Fade the previous beams (trails), or clear them when motion is reduced.
+  // 1. Fade the previous beams (trails), or clear them when motion is reduced
+  // or the view moved.
   bctx.globalCompositeOperation = 'source-over';
   bctx.globalAlpha = 1;
-  if (reduceMotion.matches) {
+  if (reduceMotion.matches || moved) {
     bctx.clearRect(0, 0, W, H);
   } else {
     bctx.globalCompositeOperation = 'destination-out';
@@ -1615,19 +1658,20 @@ function drawScope(s) {
   ctx.globalAlpha = 1;
   ctx.fillStyle = stagePaint('--av-stage-bg');
   ctx.fillRect(0, 0, W, H);
-  ctx.lineWidth = 1;
+  ctx.lineWidth = thin;
   ctx.strokeStyle = 'rgba(150,170,200,0.055)';
   ctx.beginPath();
-  for (let i = 1; i < 10; i++) {
-    const p = Math.round((i / 10) * W) + 0.5;
-    ctx.moveTo(p, 0); ctx.lineTo(p, H);
-    ctx.moveTo(0, p); ctx.lineTo(W, p);
+  for (let i = -4; i < 5; i++) {
+    const [gx, gy] = toPx(i / 5, i / 5);
+    ctx.moveTo(gx, 0); ctx.lineTo(gx, H);
+    ctx.moveTo(0, gy); ctx.lineTo(W, gy);
   }
   ctx.stroke();
   ctx.strokeStyle = 'rgba(170,190,220,0.12)';
   ctx.beginPath();
-  ctx.moveTo(W / 2 + 0.5, 0); ctx.lineTo(W / 2 + 0.5, H);
-  ctx.moveTo(0, H / 2 + 0.5); ctx.lineTo(W, H / 2 + 0.5);
+  const [ox, oy] = toPx(0, 0);
+  ctx.moveTo(ox, 0); ctx.lineTo(ox, H);
+  ctx.moveTo(0, oy); ctx.lineTo(W, oy);
   ctx.stroke();
   ctx.font = CANVAS_FONT;
 
@@ -1635,7 +1679,6 @@ function drawScope(s) {
   const [, hy] = toPx(0, s.safety.y_min);
   if (hy < H) {
     ctx.strokeStyle = stagePaint('--av-stage-line');
-    ctx.lineWidth = 1;
     ctx.setLineDash([]);
     ctx.beginPath(); ctx.moveTo(0, hy + 0.5); ctx.lineTo(W, hy + 0.5); ctx.stroke();
   }
@@ -1644,16 +1687,16 @@ function drawScope(s) {
   const [x0, y0] = toPx(s.safety.x_min, s.safety.y_max);
   const [x1, y1] = toPx(s.safety.x_max, s.safety.y_min);
   ctx.strokeStyle = stagePaint('--av-stage-muted');
-  ctx.lineWidth = 1;
   ctx.setLineDash([]);
-  ctx.strokeRect(x0 + 0.5, y0 + 0.5, x1 - x0, y1 - y0);
+  // Kept inside the canvas, so a zone as wide as the field still shows its edges.
+  const inset = p => Math.max(thin / 2, Math.min(W - thin / 2, p));
+  ctx.strokeRect(inset(x0), inset(y0), inset(x1) - inset(x0), inset(y1) - inset(y0));
 
   // 6. Keep-out masks: thin outline, no hatch.
   (s.safety.keep_out_masks || []).forEach(m => {
     const [mx0, my0] = toPx(m.x_min, m.y_max);
     const [mx1, my1] = toPx(m.x_max, m.y_min);
     ctx.strokeStyle = stagePaint('--av-stage-ink');
-    ctx.lineWidth = 1;
     ctx.strokeRect(mx0, my0, mx1 - mx0, my1 - my0);
     ctx.fillStyle = stagePaint('--av-stage-muted');
     ctx.fillText(m.label ? 'Keep out ' + m.label : 'Keep out', mx0 + 6, my0 + 18);
@@ -1675,6 +1718,28 @@ function drawScope(s) {
     }
     ctx.stroke();
     ctx.setLineDash([]);
+  }
+
+  // 7b. Laser not on: the look the next Laser on would send, as a gray dashed
+  // outline. The engine sends it only while nothing is lit (next_preview).
+  const next = s.blind ? [] : (s.next_preview || []);
+  if (next.length) {
+    ctx.strokeStyle = stagePaint('--av-stage-ink');
+    ctx.globalAlpha = 0.6;
+    ctx.lineWidth = Math.max(1.5, 1.5 * px);
+    ctx.setLineDash([7 * px, 5 * px]);
+    ctx.beginPath();
+    let pen = false;
+    for (let i = 1; i < next.length; i++) {
+      if (!next[i].lit) { pen = false; continue; }
+      if (!pen) ctx.moveTo(...toPx(next[i - 1].x, next[i - 1].y));
+      ctx.lineTo(...toPx(next[i].x, next[i].y));
+      pen = true;
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.globalAlpha = 1;
+    ctx.lineWidth = thin;
   }
 
   // 8. Composite the glowing beams on top.
@@ -1720,7 +1785,7 @@ function canvasPoint(e) {
   const r = canvas.getBoundingClientRect();
   const px = (e.clientX - r.left) / r.width * canvas.width;
   const py = (e.clientY - r.top) / r.height * canvas.height;
-  return { px, py, x: px / canvas.width * 2 - 1, y: 1 - py / canvas.height * 2 };
+  return { px, py, x: view.cx + (px / canvas.width * 2 - 1) * view.h, y: view.cy + (1 - py / canvas.height * 2) * view.h };
 }
 async function pushKeystone(k) {
   if (!state) return;
@@ -1775,6 +1840,10 @@ function decorate(s) {
   else if (pausedReason) { head.textContent = 'Hardware locked'; sub.textContent = 'ARM disabled'; }
   else if (noCubeLink(s)) { head.textContent = 'No cube linked'; sub.textContent = 'ARM disabled · plug in the cube\'s USB, then Connect in Diagnostics'; }
   else { head.textContent = 'Disarmed'; sub.textContent = 'Output blanked'; }
+  // The dashed outline is on screen: say what it is, below the drawing.
+  const next = st !== 'laser_on' && !s.blind && (s.next_preview || []).length > 0;
+  document.body.dataset.next = next ? 'on' : 'off';
+  if (next) sub.textContent += s.op_mode === 'burn' ? ' · Path loaded, not sent' : ' · Next cue, not sent';
   syncPauseArm();
 
   const linkEl = document.getElementById('tLink');
@@ -2046,6 +2115,7 @@ function render() {
   if (isBurn) rackTab = 'forge';
   else if (rackTab === 'forge') rackTab = 'cues';
   const inDeck = !!window.LCPanels && LCPanels.deckActive();
+  if (window.LCPanels) LCPanels.sawEntries(s.timeline ? s.timeline.entry_count : 0);
   if (rackTab === 'timeline' && document.getElementById('tabTimeline').hidden) rackTab = 'cues';
   document.getElementById('tabShow').className = 'tab' + (rackTab === 'cues' ? ' active' : '');
   document.getElementById('tabClips').className = 'tab' + (rackTab === 'clips' ? ' active' : '');
@@ -2093,6 +2163,7 @@ function render() {
   renderGcode(s);
   drawScope(s);
   syncDiagDot();
+  LCLink.repaint(); // a render while the engine is lost must not bring old readouts back
 }
 
 // ---------- Session event log ----------
@@ -2222,12 +2293,34 @@ document.getElementById('showFileInput').onchange = async (ev) => {
   }
 };
 
+// One poll at a time: a hung engine must not collect requests that would keep a
+// Blackout waiting for a free connection.
+const POLL_TIMEOUT_MS = 1000;
+let polling = false;
 async function poll() {
+  if (polling) return;
+  polling = true;
   const seq = editSeq;
   const done0 = configDone;
+  const t0 = performance.now();
+  const cut = new AbortController();
+  const timer = setTimeout(() => cut.abort(), POLL_TIMEOUT_MS);
+  let next;
   try {
-    const res = await fetch('/api/state');
-    const next = await res.json();
+    const res = await fetch('/api/state', { signal: cut.signal });
+    next = await res.json();
+  } catch (_) {
+    LCLink.missed(t0);
+    return;
+  } finally {
+    clearTimeout(timer);
+    polling = false;
+  }
+  const back = LCLink.lost();
+  LCLink.seen();
+  LCLink.settle(next);
+  try {
+    if (back && state) render(); // take the "not answering" readouts down
     // A poll answered while a config edit is still on its way would paint the
     // old values back over the operator's edit (e.g. a checkbox flipping back).
     if (seq !== editSeq || configPending > 0 || done0 !== configDone) return;

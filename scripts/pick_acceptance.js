@@ -145,6 +145,7 @@ function check(name, ok, detail = '') {
     await page.click('#mbClose');
 
     // ---------- Timeline rows are built later ----------
+    await page.click('#deckToggle'); // an empty timeline starts collapsed
     await page.click('#tlAdd');
     await each('#tlRows tr:first-child select');
 

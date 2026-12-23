@@ -81,6 +81,9 @@ const PICK_JS: &str = include_str!("ui/pick.js");
 /// DMX fixture files for the lighting desk (E7).
 const FIXTURE_GDTF: &[u8] = include_bytes!("../tools/fixtures/LaserCube_Control_16ch.gdtf");
 const FIXTURE_MA2: &[u8] = include_bytes!("../tools/fixtures/LaserCube_Control_16ch_MA2.xml");
+// Engine link warning, unconfirmed stops, in-page questions.
+const LINK_CSS: &str = include_str!("ui/link.css");
+const LINK_JS: &str = include_str!("ui/link.js");
 const FONT_DM_SANS: &[u8] = include_bytes!("ui/vendor/fonts/dm-sans.woff2");
 const FONT_PLEX_REG: &[u8] = include_bytes!("ui/vendor/fonts/IBMPlexMono-Regular.woff2");
 const FONT_PLEX_MED: &[u8] = include_bytes!("ui/vendor/fonts/IBMPlexMono-Medium.woff2");
@@ -107,6 +110,8 @@ fn static_asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/av/css/controls.css" => Some(("text/css; charset=utf-8", CONTROLS_CSS.as_bytes())),
         "/av/css/pick.css" => Some(("text/css; charset=utf-8", PICK_CSS.as_bytes())),
         "/av/js/pick.js" => Some(("text/javascript; charset=utf-8", PICK_JS.as_bytes())),
+        "/av/css/link.css" => Some(("text/css; charset=utf-8", LINK_CSS.as_bytes())),
+        "/av/js/link.js" => Some(("text/javascript; charset=utf-8", LINK_JS.as_bytes())),
         "/av/js/controls.js" => Some(("text/javascript; charset=utf-8", CONTROLS_JS.as_bytes())),
         "/av/fonts/dm-sans.woff2" => Some(("font/woff2", FONT_DM_SANS)),
         "/av/fonts/IBMPlexMono-Regular.woff2" => Some(("font/woff2", FONT_PLEX_REG)),
@@ -2634,6 +2639,68 @@ impl AppState {
         ))
     }
 
+    /// What the next LASER ON would draw, for the preview while nothing is lit:
+    /// the cue on deck, or in Forge the loaded path. Display only. It runs
+    /// through its own copy of the output filter at full dimmer, so geometry,
+    /// zones and masks show as they will land, and it reads but never changes
+    /// the output state, the feeder's frame or the telemetry. `None` while
+    /// LASER ON, and in Blind, which has a preview of its own.
+    fn next_preview_frame(&self) -> Option<Vec<LaserPoint>> {
+        if self.safety.is_laser_on() {
+            return None;
+        }
+        enum Look {
+            Pattern(PatternKind, f32),
+            Media(Arc<Clip>, f32),
+            Gcode(Arc<Vec<LaserPoint>>),
+            Paths(Vec<Polyline>, BurnConfig),
+        }
+        // Copy what the drawing needs under the lock and draw unlocked: this
+        // runs on every state read and must not hold up the output path.
+        let (look, effects, fx_t, pps) = {
+            let inner = self.inner.lock().unwrap();
+            if inner.blind.is_some() {
+                return None;
+            }
+            let look = match inner.op_mode {
+                OperatorMode::Show => match inner.on_air_media() {
+                    Some(m) => Look::Media(m.clip.clone(), m.started_at.elapsed().as_secs_f32()),
+                    None => Look::Pattern(inner.pattern, (inner.start_time.elapsed().as_secs_f32() * 0.25) % 1.0),
+                },
+                OperatorMode::Burn => match inner.gcode.as_ref().filter(|g| g.result.preflight.runnable) {
+                    Some(g) => Look::Gcode(g.result.points.clone()),
+                    None => Look::Paths(inner.burn_polylines.clone(), inner.burn.config.clone()),
+                },
+            };
+            (look, inner.active_effects(), inner.start_time.elapsed().as_secs_f64(), inner.output_pps())
+        };
+        let mut pts = match look {
+            Look::Media(clip, secs) => apply_effects(clip.frame_at(secs), &effects, fx_t),
+            Look::Pattern(kind, phase) => {
+                let now_ms = crate::live::now_ms();
+                let (shaped, scene) = {
+                    let mod_src = self.modulation.lock().unwrap();
+                    (modulated_phase(mod_src.as_ref(), phase, now_ms), mod_src.scene(now_ms))
+                };
+                let mut pts = apply_effects(generate_pattern(kind, shaped), &effects, fx_t);
+                apply_scene_geometry(&mut pts, scene);
+                pts
+            }
+            // A long job is thinned to what a drawing needs.
+            Look::Gcode(points) => crate::media::down_sample(&points, 2_000),
+            Look::Paths(polylines, cfg) => crate::blind::forge_preview(&polylines, &cfg),
+        };
+        let copy = SharedSafety::new(SafetyConfig {
+            brightness_cap: 1.0,
+            // A drawing has no dwell time: the guard would cut corners out of it.
+            dwell_guard_enabled: false,
+            ..self.safety.config()
+        });
+        copy.set_output_state(OutputState::LaserOn); // this copy drives nothing
+        SafetyFilter::new(copy).apply(&mut pts, pps);
+        Some(pts)
+    }
+
     /// Advance the burn controller by the wall time since the last tick.
     pub fn tick_burn(&self) {
         let (running, pps) = {
@@ -3263,6 +3330,9 @@ struct StateResponse {
     blind: Option<BlindSnapshot>,
     /// Blind preview: the staged look, never output (empty when Blind is off).
     blind_preview: Vec<PreviewPoint>,
+    /// What the next LASER ON would draw, never output. Empty while LASER ON,
+    /// in Blind, and when it would draw nothing.
+    next_preview: Vec<PreviewPoint>,
     /// Show timeline transport (entries only in `GET /api/timeline`).
     timeline: crate::timeline::TimelineSnapshot,
 }
@@ -4964,6 +5034,12 @@ fn build_state_response(state: &AppState) -> StateResponse {
     let preview = preview_points(&raw);
     let blind_preview = state.blind_preview_frame().map(|f| preview_points(&f)).unwrap_or_default();
 
+    let next_preview = state
+        .next_preview_frame()
+        .filter(|f| f.iter().any(is_lit))
+        .map(|f| preview_points(&f))
+        .unwrap_or_default();
+
     let usb = state.usb.lock().unwrap().status();
     let osc_feedback = state.osc_feedback.lock().unwrap().clone();
     let events_rev = state.events.lock().unwrap().rev();
@@ -4988,6 +5064,7 @@ fn build_state_response(state: &AppState) -> StateResponse {
         timeline,
         blind: inner.blind.as_ref().map(|b| b.snapshot()),
         blind_preview,
+        next_preview,
         mode: if state.allow_usb && usb.connected {
             "usb-live"
         } else if state.allow_usb {
@@ -6675,6 +6752,44 @@ mod tests {
         state.feeder_tick();
         assert_eq!(state.safety.output_state(), OutputState::Disarmed);
         assert!(state.blind_on());
+    }
+
+    /// The next look shows while nothing is lit, follows the cue and the zone,
+    /// and leaves the output, its state and the telemetry alone.
+    #[test]
+    fn next_preview_shows_the_next_cue_and_never_reaches_the_output() {
+        let state = AppState::new(false, 0);
+        state.trigger_cue_by(EventSource::Ui, 2);
+        let before = state.safety.telemetry();
+        let view = build_state_response(&state);
+        assert!(view.preview.is_empty(), "nothing is being sent");
+        assert!(view.next_preview.iter().any(|p| p.lit));
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+        assert!(state.recent_output().unwrap().points.is_empty());
+        assert_eq!(
+            serde_json::to_value(state.safety.telemetry()).unwrap()["zone_clipped_points"],
+            serde_json::to_value(before).unwrap()["zone_clipped_points"]
+        );
+
+        // Shown at any dimmer, and only where the keep-in zone lets it land.
+        let mut cfg = state.safety.config();
+        cfg.brightness_cap = 0.0;
+        cfg.x_max = 0.1;
+        state.safety.set_config(cfg);
+        let view = build_state_response(&state);
+        assert!(view.next_preview.iter().any(|p| p.lit));
+        assert!(view.next_preview.iter().filter(|p| p.lit).all(|p| p.x <= 0.1));
+        assert_eq!(state.safety.brightness_cap(), 0.0);
+
+        state.trigger_cue_by(EventSource::Ui, 9);
+        assert!(build_state_response(&state).next_preview.is_empty(), "Blank / Park draws nothing");
+
+        state.trigger_cue_by(EventSource::Ui, 2);
+        state.blind_enter_by(EventSource::Ui);
+        assert!(build_state_response(&state).next_preview.is_empty(), "Blind has its own preview");
+        state.blind_discard_by(EventSource::Ui);
+        go_live(&state);
+        assert!(build_state_response(&state).next_preview.is_empty(), "LASER ON shows what is sent");
     }
 
     /// Apply merges Blind's edits and does not put an older cue back over a

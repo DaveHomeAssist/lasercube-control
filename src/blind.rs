@@ -378,7 +378,7 @@ impl BlindStage {
 }
 
 /// The Forge path drawn as lines between its vertices, with blanked jumps.
-fn forge_preview(polylines: &[Polyline], cfg: &BurnConfig) -> Vec<LaserPoint> {
+pub(crate) fn forge_preview(polylines: &[Polyline], cfg: &BurnConfig) -> Vec<LaserPoint> {
     let blue_only = cfg.spectrum == crate::burn::BeamSpectrum::BlueOnly445nm;
     let mut out = Vec::new();
     for pl in burn_paths(polylines, cfg.hatch_spacing, cfg.hatch_angle_deg) {

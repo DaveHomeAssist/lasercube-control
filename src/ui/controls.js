@@ -116,8 +116,9 @@
   });
   scope.addEventListener('pointermove', e => {
     if (!grab) return;
-    const r = scope.getBoundingClientRect(); // the preview is 2 units across
-    place(grab.from.x + (e.clientX - grab.x) / r.width * 2, grab.from.y - (e.clientY - grab.y) / r.height * 2);
+    const across = 2 * view.h; // field units the preview shows
+    const r = scope.getBoundingClientRect();
+    place(grab.from.x + (e.clientX - grab.x) / r.width * across, grab.from.y - (e.clientY - grab.y) / r.height * across);
   });
   ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(t => scope.addEventListener(t, () => {
     grab = null;

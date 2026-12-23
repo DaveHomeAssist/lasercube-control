@@ -88,8 +88,16 @@
   }
 
   // ---------- Timeline deck ----------
-  let open = store.get('lc-deck-open') !== '0';
-  function setOpen(v) { open = v; store.set('lc-deck-open', v ? '1' : '0'); layout(); }
+  // Until the operator picks, an empty timeline stays collapsed so the preview
+  // gets the space; it opens once there are entries.
+  let picked = store.get('lc-deck-open');
+  let open = picked === '1';
+  function sawEntries(n) {
+    if (open || picked !== null || !n) return;
+    open = true;
+    layout();
+  }
+  function setOpen(v) { open = v; picked = v ? '1' : '0'; store.set('lc-deck-open', v ? '1' : '0'); layout(); }
   $('deckToggle').onclick = () => setOpen(!open);
 
   // True when the timeline lives in the deck here rather than in a rack tab.
@@ -185,6 +193,6 @@
 
   stacked.addEventListener('change', layout);
   window.addEventListener('resize', restoreSizes);
-  window.LCPanels = { deckActive, setOut };
+  window.LCPanels = { deckActive, setOut, sawEntries };
   layout();
 })();

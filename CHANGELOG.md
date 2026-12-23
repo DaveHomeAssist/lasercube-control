@@ -23,6 +23,9 @@ numbers (D1 to D6, P1, P2) to [docs/DECISIONS.md](docs/DECISIONS.md).
 On `main` after `v0.9.0-test.3`.
 
 ### Added
+- **The next cue shows before you light it.** While the laser is off, the
+  preview draws the selected cue, or the loaded Forge path, as a gray dashed
+  outline marked **not sent** (T267).
 - **Take off pad** in the Clips tab takes a clip off a pad. The pad is blank from
   its next fire; nothing on air changes (T248).
 - **Inputs that change while the engine runs.** OSC, DMX and MIDI can be turned
@@ -96,6 +99,9 @@ On `main` after `v0.9.0-test.3`.
   are unchanged, and the cause of the exit 70 is still unknown.
 
 ### Changed
+- **Bigger preview.** It zooms to the keep-in zone; **Zones, Preview the whole
+  field** goes back. An empty timeline starts collapsed. Forge keeps Framing,
+  Start burn, Stop and the job status in view (T267).
 - **Console finish pass, UI spec v5 (L38).** Laser Live is redrawn to the
   finish of a pro audio mixer, from Dave's screenshots of December 22:
   near-black layered panels, text mode tabs with a glowing underline, chunky
@@ -119,6 +125,13 @@ On `main` after `v0.9.0-test.3`.
   10 s, whatever else is on the network (T264).
 - **MIDI Blackout left the level at zero.** With no MIDI level control mapped,
   Laser on stayed dark until a restart (T264).
+- **A stopped engine no longer looks live.** After about a second without an
+  answer the console reads **Engine not answering**, in place of Laser on and
+  Engine running. A Blackout or Disarm the engine does not confirm says to press
+  the E-stop (T267).
+- **Blackout works in more places.** The button works while a question is open,
+  Space works in number fields, and small windows keep it on screen (T267).
+- The safety zone outline keeps all four edges in small windows (T267).
 - **Blackout with a drop-down list open.** Space and Esc now black out on the
   first press while any list in the console is open. A browser list used to
   take the key. Every list is now drawn in the page (T263).

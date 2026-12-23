@@ -722,7 +722,8 @@ async function goLive(page) {
 
       const sc = await page.locator('#scope').boundingBox();
       const mid = [sc.x + sc.width / 2, sc.y + sc.height / 2];
-      const dragBy = async (dx, dy) => { await page.mouse.move(...mid); await page.mouse.down(); await page.mouse.move(mid[0] + dx * sc.width / 2, mid[1] - dy * sc.height / 2, { steps: 5 }); await page.mouse.up(); };
+      const unit = sc.width / 2 / await page.evaluate(() => view.h); // screen px per field unit: the preview is zoomed to the zone
+      const dragBy = async (dx, dy) => { await page.mouse.move(...mid); await page.mouse.down(); await page.mouse.move(mid[0] + dx * unit, mid[1] - dy * unit, { steps: 5 }); await page.mouse.up(); };
       await dragBy(0.3, 0.2);
       await sleep(250);
       s = await state(page);

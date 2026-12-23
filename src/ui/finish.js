@@ -129,9 +129,10 @@
     const bar = $('statusBar');
     if (bar) {
       const wd = $('wdStat');
-      const health = wd && wd.classList.contains('tripped') ? 'fault' : wd && wd.classList.contains('late') ? 'late' : 'ok';
+      const lost = LCLink.lost();
+      const health = lost ? 'fault' : wd && wd.classList.contains('tripped') ? 'fault' : wd && wd.classList.contains('late') ? 'late' : 'ok';
       if (bar.dataset.health !== health) bar.dataset.health = health;
-      put('sbEngine', health === 'fault' ? 'Watchdog fault' : health === 'late' ? 'Heartbeat late' : 'Engine running');
+      put('sbEngine', lost ? 'Engine not answering' : health === 'fault' ? 'Watchdog fault' : health === 'late' ? 'Heartbeat late' : 'Engine running');
       put('sbState', text('statePill'));
       put('sbSrc', text('unitLine1'));
       put('sbLink', text('tLink'));
