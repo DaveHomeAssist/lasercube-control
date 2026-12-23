@@ -531,5 +531,5 @@
     if (files.length) take(files);
   });
 
-  window.LCMedia = { render: render_, padClicked, pickFor, added, assignItem, plot };
+  window.LCMedia = { render: render_, padClicked, pickFor, added, assignItem, plot, say: msg => note(msg, true) };
 })();

@@ -37,6 +37,7 @@
   let asked = 0;          // newest preview request
   let visible = false;
   let busy = false;
+  let opening = 0;        // newest request to open a clip
   let t0 = 0, shown = -1;
 
   async function call(url, body) {
@@ -201,21 +202,40 @@
   async function open(it) {
     if (pop) { if (chan) chan.postMessage({ item: it || null }); return; }
     show(true);
+    const mine = ++opening;
     if (it) {
+      // Nothing can be typed or saved until the clip is here: its words would
+      // replace what was typed.
+      clearTimeout(timer);
+      asked++;
+      baked = null;
+      buttons();
+      $('txWork').inert = true;
+      let problem = '';
       try {
         const r = await call(`/api/text?id=${it.id}`);
+        if (mine !== opening) return;
         item = it;
         recipe = { ...START, ...r.recipe };
         ownSecs = true;
         // A name that was only the words follows them.
         $('txName').value = it.name === recipe.text.trim().split(/\s+/).join(' ').slice(0, 40).trim() ? '' : it.name;
-      } catch (e) { status(e.message, 'bad'); return; }
+      } catch (e) {
+        if (mine !== opening) return;
+        problem = e.message;
+      }
+      $('txWork').inert = false;
+      // The clip could not be read: do not show the last text as if it were it.
+      if (problem) { show(false); window.LCMedia.say(problem); return; }
     }
+    $('txWork').inert = false;
     changed();
     $('txText').focus({ preventScroll: true });
     $('txText').select();
   }
   function fresh() {
+    opening++;
+    $('txWork').inert = false;
     // The look stays: the next text usually goes with the last one.
     item = null;
     recipe.text = '';

@@ -38,7 +38,9 @@ On `main` after `v0.9.0-test.3`.
   a motion (Still, Scroll, Words, Type, Write, Wave, Spin or Pulse), then
   **Put on a pad**. **Edit** changes a text clip later and every pad that holds
   it follows; one that is on air changes from its next fire. Editing never arms
-  or changes the output. Simulator-verified only (T256).
+  or changes the output. The editor waits for a clip to load before it takes
+  typing, so a slow computer cannot overwrite new words. Simulator-verified
+  only (T256).
 - **Video studio.** The video converter is now part of Laser Live. Press
   **Video** or **Import** in the Clips tab, or drop a movie anywhere on the
   console, mark up to 30 seconds, pick a look (Outline, Shape or Moving) and

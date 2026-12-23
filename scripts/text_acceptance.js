@@ -112,12 +112,15 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
     // Change it while it plays.
     await page.click('#tabClips');
+    // A slow engine: nothing typed may be overwritten when the clip arrives.
+    await page.route('**/api/text?id=*', async r => { await sleep(600); await r.continue(); });
     await page.click('#btnMediaEdit');
+    check('the editor waits for the clip', await page.isDisabled('#txSave') && await page.evaluate(() => document.querySelector('.tx-work').inert));
     await seen();
     check('Edit brings the words and the look back', await page.inputValue('#txText') === 'HAPPY NEW YEAR'
       && await page.getAttribute('#txMotions [data-v="wave"]', 'aria-checked') === 'true'
       && await page.getAttribute('#txColours [data-v="rainbow"]', 'aria-checked') === 'true');
-    check('the live output stays in view', await page.isVisible('#txLive'));
+    check('the live output stays in view', await page.waitForSelector('#txLive', { timeout: 4000 }).then(() => true, () => false));
     await type('GOODBYE');
     await pick('txMotions', 'still');
     await pick('txColours', '#ff0000');

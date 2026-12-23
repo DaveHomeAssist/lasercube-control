@@ -352,7 +352,7 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
       <button id="txNew" type="button">New text</button>
       <button id="txClose" type="button" title="Close the editor. What you typed stays until you reload.">Close</button>
     </header>
-    <div class="vs-work tx-work">
+    <div class="vs-work tx-work" id="txWork">
       <figure class="vs-mon tx-mon">
         <canvas id="txOut" aria-label="Laser lines, before the output filter"></canvas>
         <canvas id="txLive" class="vs-live" width="240" height="240" aria-label="Live output" hidden></canvas>
