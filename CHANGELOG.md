@@ -23,6 +23,11 @@ numbers (D1 to D6, P1, P2) to [docs/DECISIONS.md](docs/DECISIONS.md).
 On `main` after `v0.9.0-test.3`.
 
 ### Added
+- **Moving SVGs (engine).** An animated SVG, or a still one with a motion
+  recipe (draw on, draw off, trace, move, fade, color), can be baked into a
+  clip for any pad through `POST /api/motion`. The bake warns about frames that
+  would flicker or that the safety filter would blank. There is no editor
+  screen yet (T202 to T204).
 - **Media browser.** **Browse** in the Clips tab opens the library large, with
   tiles that move under the pointer, sorting, and drag to a pad. The safety
   controls and live picture stay in view (T259).

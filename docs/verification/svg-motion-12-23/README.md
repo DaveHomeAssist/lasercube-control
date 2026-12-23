@@ -55,3 +55,19 @@ with 520 library tests on each system. Rules in `src/smil.rs`; the bake reads th
 
 Not supported, each with a warning: starts that wait for a click or another
 animation, `accumulate="sum"`, `animateColor`, and CSS animations.
+
+## T204: checks and `POST /api/motion`
+
+Run [51314006886](https://github.com/DaveHomeAssist/lasercube-control/actions/runs/51314006886) on `3982d10`: 529 library tests passed on each system,
+0 failed.
+
+| Check from the task row | Test |
+| --- | --- |
+| A tiny draw-on head is flagged | `the_dry_run_names_the_frames_a_guard_would_blank`, `a_motion_bake_reports_the_dry_run_and_plays_on_a_pad` |
+| Nothing changes output state, safety settings, scan rate or pads (S2, S3) | `motion_actions_never_touch_output_state_safety_or_pads`, disarmed and with the simulated laser on |
+| A frame over 8,000 points is refused (S6) | `frames_with_too_many_points_are_refused_or_warned_about`, `motion_refusals_say_why` |
+| A preview is the frame the bake makes | `a_preview_is_the_baked_frame` |
+| A motion clip comes back from its SVG and recipe | `a_motion_item_is_kept_with_its_recipe_and_baked_again_from_it` |
+
+The dry run is advice and never clears a frame: the output filter runs on every
+frame at play time, whatever the dry run said.

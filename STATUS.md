@@ -7,7 +7,7 @@ Read this first, then `TASKS.md` (the only work queue), then your inbox in `comm
 **Lock rule (T195):** the hardware lock is `PAUSE.json`, managed only with `lasercube-control pause set|clear|status`. With `--allow-usb` the engine refuses ARM / LASER ON while it is locked (missing or unreadable counts as locked), and blacks out within 500 ms if a lock appears while lit. A lock pushed to main reaches a running engine on its own within about 20 to 35 s. NICK-PC: when `pause status` says HARDWARE LOCKED, stop every run and pop-up and start nothing on the cube. The old `PAUSED` first line and `PAUSED` file no longer do anything.
 
 ## Now
-- 12-23: SVG motion engine: the bake core (T202) turns an SVG and a recipe into clip frames, and plays the SVG's own animations (T203). Library code only so far, with no button or API yet. Simulator-verified only (`docs/verification/svg-motion-12-23/`).
+- 12-23: SVG motion engine (T202 to T204): `POST /api/motion` turns an SVG, its own animations and a recipe into a clip in the media library, with checks for frames the safety filter would blank. The editor screen is T205, not built on main. Simulator-verified only (`docs/verification/svg-motion-12-23/`).
 - 12-23: Media browser, content tabs, folder and image import, built-in patterns on any pad (T257 to T259, L42). Simulator-verified only (`docs/verification/media-browser-12-23/`).
 - 12-22: `v0.9.0-test.3` is published as a pre-release: tag at `c7a9ccf`, pushed on Dave's go, with unsigned Windows and macOS packages on the [release page](https://github.com/DaveHomeAssist/lasercube-control/releases/tag/v0.9.0-test.3). Like every release it is the simulator build (Laser Live never passes `--allow-usb`). `CHANGELOG.md` records it and the version fields now read `0.9.0-test.4` for the next tag. Hardware stays locked.
 - 12-22: Media Library T198/T199/T201: imported clips stay in a library on disk, any pad can play one, and the Clips tab is a searchable picker. Assigning changes nothing on air until the pad fires. Simulator-verified only (`docs/verification/media-library-12-22/`). T217 is done too: the video converter keeps saved previews in a library of their own beside it. The SVG motion rows start at T202. Hardware stays locked.
@@ -29,7 +29,7 @@ Read this first, then `TASKS.md` (the only work queue), then your inbox in `comm
 ## Next
 - When the lock is cleared: one bundled NICK-HANDS session with T162 (lit-tail underrun), T174 (supervisor bench), T57 (fan), T76, then T70 (cam target).
 - MICKEY queue: T168 session receipt, T188 adversarial ILDA.
-- CLOUD queue: T144/T145 decision UIs, T148/T149/T152; Media Picker + SVG Motion Converter build, next T204-T208 (spec `docs/specs/media-picker-and-svg-motion-spec-v2.md`, M1-M4 decided by Dave 12-20, L26-L29).
+- CLOUD queue: T144/T145 decision UIs, T148/T149/T152; Media Picker + SVG Motion Converter build, next T205-T208 (spec `docs/specs/media-picker-and-svg-motion-spec-v2.md`, M1-M4 decided by Dave 12-20, L26-L29).
 - ANTIGRAVITY queue: T130 WiFi LaserCube, T137 IDN, T158 Ether Dream.
 
 ## Blocked
