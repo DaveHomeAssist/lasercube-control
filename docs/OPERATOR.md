@@ -88,10 +88,14 @@ If the clip is playing while you save, the output stays as it is until you fire 
 
 ### Media library (Clips tab)
 
-- **Import** adds `.ild`, `.svg`, `.llvclip` and `.preview` files to the library; a movie opens the Video studio. Files can also be dropped anywhere on the console. Numbered files come in as one sequence. Importing never changes a pad or the output. The library stays between runs, in a per-user folder or the one given with `--media-dir`.
-- **Find:** type in the search field or press a kind (ILD, SVG, Seq, Video, Text). Space is Blackout in the search field, so search ignores spaces in names.
+- **Two tabs.** **Scanner** holds content made for a laser: `.ild`, `.svg`, sequences, text and the built-in patterns. **Images & video** holds content traced from pictures.
+- **Add** has four choices. **Import files** takes `.ild`, `.svg`, `.llvclip`, `.preview` and images (PNG, JPG, GIF, WebP); a movie opens the Video studio. **Import folder** takes everything usable in a folder and the folders inside it, up to 500 files, and says how many files it left out. **Convert a movie** opens the Video studio. **Write text** opens the text editor.
+- **Drop files or folders** anywhere on the console. Numbered laser files in one folder come in as one sequence. Importing never changes a pad or the output. The library stays between runs, in a per-user folder or the one given with `--media-dir`.
+- **Images** are traced by their outlines, in the image's own hues at full drive. A GIF gives its first picture. An image with no clear edges is refused.
+- **Browse** opens the library large, over the preview and timeline. A tile moves while the pointer is on it. Drag a tile to a pad, or select it and press Assign. Blackout, Arm and the pads stay where they are, and the live picture shows in the corner while the laser is on.
+- **Find:** type in the search field or press a kind. Space is Blackout in the search field, so search ignores spaces in names.
 - **Assign to pad:** select an item, press **Assign to pad**, then press a pad. Or press an empty **+** pad and choose the item for it. The output does not change. If the pad is the one playing, it reads "Next fire: name" until you fire it.
-- **Assigning replaces the pad's pattern.** To get a built-in pattern back, load a show that has it.
+- **Assigning replaces the pad's pattern.** To get a built-in pattern back, assign it from the Scanner tab, kind **Built-in**. The pad takes the pattern's name. Pad 10, the Clip Player, does not take patterns.
 - **Play** puts the item on pad 10 and fires that pad. **Stop** fires the Blank pad.
 - **Rate and Playback** belong to the item and act at once on every pad that holds it, also while it plays. In Blind they are staged.
 - **Delete** is refused while a pad uses the item.

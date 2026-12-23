@@ -1,0 +1,206 @@
+PASS  Header says SIMULATOR, not the unit serial/firmware  (Simulator / No hardware)
+PASS  Colour-floor badge hidden at default balance
+PASS  Colour-floor badge shows when a min floor is above 0 and says the dimmer caps it  (Colour floor B 12% · capped by dimmer)
+PASS  No amber FLOOR pill in the header (D2: the dimmer is a hard cap)
+PASS  Colour-floor badge clears when the floor returns to 0
+PASS  FLICKER pill hidden at 25 kpps
+PASS  FLICKER pill shows (amber) when est_fps < 20 Hz  (est_fps=5.1546392 pps=1000)
+PASS  FLICKER pill clears when pps returns
+PASS  OSC cell shows the port when listening  (29000)
+PASS  OSC bind failure shows in the telemetry strip  (Bind fail · OSC receiver failed to bind 127.0.0.1:29001: Address already in use (os error 98) · OSC cues, blackout, dimmer and mode are NOT being received)
+PASS  Cue pad 11 is the ILDA Test pattern
+PASS  ILDA Test cue selects ilda_test  (pattern=ilda_test cue=11)
+PASS  ILDA Test frame is lit, within budget and inside +/-0.45  (points=297 lit=257 max|xy|=0.450)
+PASS  Esc blacks out with Burn SVG textarea focused  (laser_on -> armed in 26 ms)
+PASS  Esc blacks out with speed slider focused  (laser_on -> armed in 38 ms)
+PASS  Esc blacks out with spectrum select focused  (laser_on -> armed in 25 ms)
+PASS  Esc blacks out with Burn tab button focused  (laser_on -> armed in 27 ms)
+PASS  Space still types inside the SVG textarea  (value="a b")
+PASS  Space blacks out with a slider focused
+PASS  Empty library says so and offers no item controls
+PASS  Numbered .svg sequence imports as one 3-frame item  (seq_#.svg 3 fr)
+PASS  Import only adds to the library: no pad or output changes
+PASS  Play selects the Clip Player cue  (pattern=clip cue=10)
+PASS  Sequence advances through all frames at 5 fps  (frames seen 0,1,2)
+PASS  Switching a looping clip to Once restarts rather than blanking  (playback=once done=false frame=0)
+PASS  Playback Once finishes and goes blank  (playback=once done=true info=seq_#.svg · 3 fr · ≤500 pts · done, blank · on pad 10)
+PASS  Playback Loop restarts the sequence  (playback=loop)
+PASS  Clip frames reach the post-filter preview while LASER ON  (494 lit of 500 state=laser_on)
+PASS  .ild file imports all frames  (demo.ild)
+PASS  Bad .ild is refused with a message and nothing is lost  (bad.ild: ILDA file is only 4 bytes, shorter than one 32-byte header)
+PASS  OSC /lasercube/cue/10 plays the clip  (cue=10)
+PASS  Converted .llvclip imports as a 2-frame item  (ui logo 10 fps)
+PASS  Video import leaves the console DISARMED  (disarmed)
+PASS  Play puts the video on pad 10 without arming  (pattern=clip cue=10 out=disarmed)
+PASS  Esc blacks out with focus in the clip rate field
+PASS  Clips tab with a video clip does not page-scroll
+PASS  Picker lists every imported item, each in one tab  (seq_#.svg, demo.ild | ui logo)
+PASS  Kind chip filters the list  (ui logo)
+PASS  Search filters the list  (demo.ild)
+PASS  Search with no match says so
+PASS  Space blacks out from the media search field  (armed)
+PASS  Escape blacks out from the media search field  (armed)
+PASS  Source preview draws the selected item, labeled as before the filter  (364 lit px)
+PASS  Assign mode shows the pads and a Cancel
+PASS  Cancel leaves assign mode with nothing changed
+PASS  Assigning to the playing pad changes nothing on air (S3)  (pattern=test_grid pending={"cue":1,"next":"demo.ild","id":"fd879695b319"})
+PASS  The pad says what its next fire plays  (1 · Next fire: demo.ild)
+PASS  Firing the pad plays the item and clears the note  ({"playing":{"id":"fd879695b319","name":"demo.ild","cue":1,"frame":0,"frames":2,"done":false},"pending":null,"missing":[]})
+PASS  An empty pad opens the picker for it  (Choose media for pad 12)
+PASS  The empty pad now holds the item  (pad 12)
+PASS  Rename takes a name with a space  (big logo)
+PASS  Delete asks inline first
+PASS  An item a pad uses is not deleted, and the message says why  (in use by cue 10 (Clip Player), cue 12 (ui logo): clear it there first)
+PASS  An unused item is deleted after the confirm
+PASS  Picker at 1440x900 dark: preview and Assign show without scrolling the pane  ({"assign":400,"pane":401,"list":309,"chips":183})
+PASS  Picker at 1440x900 dark: no page scroll, list scrolls in its own box  ({"page":true,"list":true,"row":56,"wide":true,"pane":"525/312"})
+PASS  Picker at 1920x1080 dark: preview and Assign show without scrolling the pane  ({"assign":400,"pane":509,"list":309,"chips":183})
+PASS  Picker at 1920x1080 dark: no page scroll, list scrolls in its own box  ({"page":true,"list":true,"row":56,"wide":true,"pane":"503/420"})
+PASS  Picker at 1440x900 light: preview and Assign show without scrolling the pane  ({"assign":400,"pane":401,"list":309,"chips":183})
+PASS  Picker at 1440x900 light: no page scroll, list scrolls in its own box  ({"page":true,"list":true,"row":56,"wide":true,"pane":"503/312"})
+PASS  Picker at 1920x1080 light: preview and Assign show without scrolling the pane  ({"assign":400,"pane":509,"list":309,"chips":183})
+PASS  Picker at 1920x1080 light: no page scroll, list scrolls in its own box  ({"page":true,"list":true,"row":56,"wide":true,"pane":"503/420"})
+PASS  No camera: ARM opens the E-stop check
+PASS  Cancel on the E-stop check keeps the console DISARMED  (disarmed)
+PASS  Done on the E-stop check ARMs  (armed)
+PASS  Fresh camera: ARM skips the manual check  (dialog=false state=armed)
+PASS  Latched cube shows the press-green banner  (No light on camera: press the green RESET button once (after the white light flashes twice))
+PASS  CAM tile reads NO CAM without --camwatch-log  (No cam)
+PASS  CAM tile reads LIGHT  (Light)
+PASS  CAM tile reads DARK with output ON, and is not red  (Dark rgb(244, 240, 232))
+PASS  Stale camera reads NO CAM  (No cam)
+PASS  Camera NO SIGNAL reads NO CAM  (No cam)
+PASS  CAM tile visible with no page scroll at 1440x900  ({"scroll":false,"inView":true})
+PASS  CAM tile visible with no page scroll at 375x812  ({"scroll":false,"inView":true})
+PASS  CAM tile visible with no page scroll at 2560x720  ({"scroll":false,"inView":true})
+PASS  Add Mask creates a keep-out mask  ([{"label":"Mask 1","x_min":-0.1,"x_max":0.1,"y_min":-0.1,"y_max":0.1}])
+PASS  Editing a mask updates the engine  ({"label":"Door","x_min":-0.1,"x_max":0.4,"y_min":-0.1,"y_max":0.1})
+PASS  Camera Keep-Out adds a preset alongside custom masks  (["Camera","Door"])
+PASS  Removing masks empties keep_out_masks  ([])
+PASS  Scale/offset controls reach the engine  (scale_x=0.5 offset_y=0.2)
+PASS  Scale X 50% narrows the post-filter preview  (max|x| 0.450 -> 0.225 · cue=1)
+PASS  Reset Geometry restores 100% / 0  (scale_x=1 offset_y=0)
+PASS  Size 50% scales X and Y together and keeps the shape  (x=0.5 y=0.5 w/h 1.00 -> 1.00)
+PASS  Size keeps an X/Y trim in proportion, and the readout shows both  (X 100% Y 50% -> x=0.8 y=0.4)
+PASS  Edge note shows only while the safety zone cuts the picture  (calm=true cut=true gone=true)
+PASS  Reset Geometry wins over a late stale offset POST  (delayed=1 offset_y=0 scale_x=1 field=0)
+PASS  Keystone: dragging the TR handle sets the corner in the engine  ({"tl":[-1,1],"tr":[0.5,0.5],"br":[1,-1],"bl":[-1,-1]})
+PASS  Keystone readout shows the corners  (TL -1.00,1.00  TR 0.50,0.50  BR 1.00,-1.00  BL -1.00,-1.00)
+PASS  Keystone: a concave quad is refused by the engine (no warp)  (null)
+PASS  Reset Keystone clears to no warp
+PASS  Each Output filter tab opens in one click, dimmer and Blackout stay, at 1440x900
+PASS  Each Output filter tab opens in one click, dimmer and Blackout stay, at 1280x720
+PASS  Each Output filter tab opens in one click, dimmer and Blackout stay, at 375x812
+PASS  Each Output filter tab opens in one click, dimmer and Blackout stay, at 2560x720
+PASS  Position pad places the picture  (0.4 0.4)
+PASS  Center puts the picture back in the middle
+PASS  Dragging the preview does nothing while the Move tool is off
+PASS  Move tool: the picture follows the pointer  (0.3 0.2)
+PASS  Move tool: right is still right with Flip X on  (offset -0.3 centre 0.22)
+PASS  Move tool: scrolling down makes the picture smaller, same shape  (0.73 0.73 laser_on)
+PASS  Space is still Blackout with the Move tool on  (armed)
+PASS  Move tool Reset restores size and position
+PASS  M turns the Move tool off again
+PASS  Colour presets load from /api/color_presets  (,default,white_power,white_power_soft,blue_tamed)
+PASS  White balance preset sends R 100% / G 67% / B 29%  ({"r":{"min":0,"max":1,"gamma":1},"g":{"min":0,"max":0.67,"gamma":1},"b":{"min":0,"max":0.29,"gamma":1}})
+PASS  Picking a preset never arms or moves the dimmer  (disarmed dimmer 0.1)
+PASS  Editing a field shows Custom
+PASS  Default preset restores identity colour balance  ({"r":{"min":0,"max":1,"gamma":1},"g":{"min":0,"max":1,"gamma":1},"b":{"min":0,"max":1,"gamma":1}})
+PASS  All visible text meets WCAG AA contrast at 1440x900  (none below AA)
+PASS  All visible text meets WCAG AA contrast at 375x812  (none below AA)
+PASS  All visible text meets WCAG AA contrast at 2560x720  (none below AA)
+PASS  Console starts in the dark theme  ("dark")
+PASS  Theme button switches to light; preview stays dark; BLACKOUT stays red  (light stage rgb(6, 8, 12) blackout rgb(200, 38, 31))
+PASS  Light theme is remembered across a reload
+PASS  Light theme: all text meets WCAG AA, no page scroll at 1440x900  (none below AA)
+PASS  Light theme: all text meets WCAG AA, no page scroll at 375x812  (none below AA)
+PASS  Light theme: all text meets WCAG AA, no page scroll at 2560x720  (none below AA)
+PASS  Theme button switches back to dark
+PASS  Pts/Frame and FPS sparklines fill from the polled state, inside their cells  ([{"id":"sparkPts","n":6,"h":0,"inCell":true,"stroke":"rgb(114, 184, 255)"},{"id":"sparkFps","n":6,"h":12,"inCell":true,"stroke":"rgb(114, 184, 255)"}])
+PASS  Sparklines are not red  (rgb(114, 184, 255) rgb(114, 184, 255))
+PASS  No cube linked: Output and Frame rate show a dash, not a rate  (— / —)
+PASS  No cube linked: ARM is disabled and says why  (true No cube linked)
+PASS  No cube linked: clicking ARM does not arm
+PASS  No cube linked: Link says No cube and its tooltip says why and what to do  (No cube · No LaserCube on USB. Plug the cube's USB cable into this computer and power the cube on, then press Connect in Diagnostics. Auto-reconnect is on. It always comes up DISARMED.)
+PASS  No cube linked: stage message and Diagnostics give the next step  (ARM disabled · plug in the cube's USB, then Connect in Diagnostics · No LaserCube on USB. Plug the cube's USB cable into this computer and power the cube on, then press Connect in Diagnostics. Auto-reconnect is on. It always comes up DISARMED.)
+PASS  Top bar shows the hardware lock as Clear in cube mode  (Clear)
+PASS  Top bar shows Locked with who/why when PAUSE.json is set  (Locked · Hardware locked by DAVE at 2026-12-18 09)
+PASS  Simulator: top bar Lock cell reads Sim
+PASS  Watchdog late shows the heartbeat age and a reason  (Late 1.5 s · cell c-wd warn · No UI heartbeat for 1480 ms (limit 1230 ms). This )
+PASS  LASER ON colour is not the BLACKOUT red  (rgb(255, 79, 216) vs rgb(200, 38, 31))
+PASS  Hardware lock shows who/when/why in the live strip, in amber not red  (Hardware locked by DAVE at 2026-12-18 09)
+PASS  Hardware lock keeps ARM disabled and the preview says Hardware locked  (arm disabled=true head=Hardware locked)
+PASS  Clicking ARM while locked does not arm
+PASS  Lock banner fits with BLACKOUT on screen at 1440x900  ({"scroll":false,"blackout":true})
+PASS  Lock banner fits with BLACKOUT on screen at 375x812  ({"scroll":false,"blackout":true})
+PASS  Clearing the lock re-enables ARM
+PASS  Relatch note shows in amber after a hard BLACKOUT and blocks nothing  (Check: Hard BLACKOUT sent SET_OUTPUT(0). A US cube)
+PASS  Relatch note clears when /api/live drops it
+PASS  Last session shows the report result and every stage  (["PREFLIGHT:Pass","FIRST LIGHT:needed attention","KILL SWITCHES:stopped here"])
+PASS  Last session marks problems amber and passes calm, never red  (rgb(240, 195, 111))
+PASS  Last session reads "none yet" with no report
+PASS  Disarm button is disabled while DISARMED
+PASS  Blackout, Disarm, Laser on and Arm read differently, and say what they do  (BlackoutLaser off · stays armedSpaceEsc | Disarmneeds Arm again | Laser on | Arm)
+PASS  Blackout while DISARMED stays DISARMED
+PASS  Blackout button: laser off, stays ARMED  (armed)
+PASS  After Blackout, Laser on is enabled and Disarm is enabled
+PASS  Laser on relights after Blackout without Arm  (laser_on)
+PASS  Disarm button: laser off and DISARMED, Laser on needs Arm again  (disarmed)
+PASS  The event log tells Blackout (stays ARMED) and Disarm apart  (Blackout · nothing lit, stays DISARMED | ARMED (output still blanked) | LASER ON | Blackout · laser off, stays ARMED (LASER ON to relight) · was LASER ON | LASER ON | Disarm · DISARMED (ARM, then LASER ON, to relight) · was LASER ON)
+PASS  Disarm from ARMED disarms
+PASS  Disarm, Laser on and Blackout all on screen and apart at 1440x900  ({"disarm":true,"blackout":true,"on":true,"apart":true,"disarmH":56,"smallH":72})
+PASS  Disarm, Laser on and Blackout all on screen and apart at 375x812  ({"disarm":true,"blackout":true,"on":true,"apart":true,"disarmH":48,"smallH":60})
+PASS  Disarm, Laser on and Blackout all on screen and apart at 2560x720  ({"disarm":true,"blackout":true,"on":true,"apart":true,"disarmH":56,"smallH":72})
+PASS  Keys button opens the shortcuts list
+PASS  ? closes the shortcuts list
+PASS  ? opens the shortcuts list
+PASS  Esc blacks out with the shortcuts list open, and closes it  (laser_on -> armed)
+PASS  Shortcuts list fits, BLACKOUT stays on top, nothing past the right edge at 1440x900  ({"scroll":false,"inView":true,"panicOnTop":true,"btn":"52x32","btnVisible":true,"pastEdge":[],"blackoutRight":1428})
+PASS  Shortcuts list fits, BLACKOUT stays on top, nothing past the right edge at 375x812  ({"scroll":false,"inView":true,"panicOnTop":true,"btn":"52x32","btnVisible":true,"pastEdge":[],"blackoutRight":363})
+PASS  Shortcuts list fits, BLACKOUT stays on top, nothing past the right edge at 2560x720  ({"scroll":false,"inView":true,"panicOnTop":true,"btn":"52x32","btnVisible":true,"pastEdge":[],"blackoutRight":2548})
+PASS  Camera keep-out sits fully above the Arm footer with breathing room  ({"ok":true,"camBottom":546,"dockBottom":652,"footTop":652,"gapDock":106,"gapFoot":106,"pageScroll":true})
+PASS  Blind: the Live output box is square, so the picture is not stretched  (1.00 1.00 1.00)
+PASS  Output filter keeps its height in Blind with a staged edit (Camera keep-out shows as in Live)  (live {"h":331,"camShown":true} blind {"h":331,"camShown":true})
+PASS  Live/Forge switch keeps the staged Blind edit and the event line says so  (1 · Switched to Live (auto-disarmed) · Blind still on, 1 staged edit kept · bar=true)
+PASS  Live in Blind with a staged edit asks Apply, Discard or Keep editing  ( Leave Blind? 1 staged edit is not on the laser yet. Apply never arms. Keep editingDiscardApply to live )
+PASS  Keep editing stays in Blind with the edit
+PASS  Discard question open for 1.8 s: this tab keeps its heartbeat, laser stays ON  (open=true beats=7 laser_on hb=98 ms)
+PASS  Discard answered: Blind closes, live output untouched  (laser_on cue=1 was 1)
+PASS  Late heartbeat while disarmed is amber, not red  ({"stat":"late","dot":"hb late","cell":"cell c-wd warn","text":"Late 1.6 s"})
+PASS  No page scroll at 1440x900  ({"sh":900,"ch":900,"sw":1440,"cw":1440})
+PASS  No page scroll at 375x812  ({"sh":812,"ch":812,"sw":375,"cw":375})
+PASS  No page scroll at 2560x720  ({"sh":720,"ch":720,"sw":2560,"cw":2560})
+PASS  Start Burn button disabled with gate on but no framing
+PASS  API start refused without framing  (status=idle event="Start refused: run the Framing preview with LASER ON for at least 2 s first")
+PASS  Framing button shows the real level and the green byte  (Framing (12%) | 12% · G 26/255)
+PASS  Framing while DISARMED does not unlock Start  (framing_secs=0.00)
+PASS  Framing with LASER ON for 2 s unlocks Start  (framing_secs=2.01)
+PASS  UI sends passes and cooldown  (passes=2 cooldown=0.5)
+PASS  Passes run 1 -> cooldown -> 2 -> completed  (completed:2 · Burn job started (pass 1) > Pass 1/2 complete, cooling down 0.5 s > Pass 2/2 started > Burn complete (2 passes) in 8.4 s)
+PASS  Job status shows completed passes  (completed · 2/2 passes)
+PASS  T22: 0.05 units/s is not flagged slow  (0.05)
+PASS  T22: 0.03 units/s shows SLOW and runs at 3 kpps  (0.03 · SLOW · job_pps=3000)
+PASS  T22: API request below the floor runs at 0.02 units/s, 2 kpps  (speed=0.02 planned=0.02 pps=2000)
+PASS  No text under 11 px at 1440x900  ([])
+PASS  No all-caps sentences at 1440x900
+PASS  Nothing covers the stage center third at 1440x900
+PASS  No text under 11 px at 1920x1080  ([])
+PASS  No all-caps sentences at 1920x1080
+PASS  Nothing covers the stage center third at 1920x1080
+PASS  Blackout via click (laser off, stays ARMED)  (laser_on -> armed)
+PASS  Blackout via Space (laser off, stays ARMED)  (laser_on -> armed)
+PASS  Blackout via Esc (laser off, stays ARMED)  (laser_on -> armed)
+PASS  Blackout via Esc in Forge (laser off, stays ARMED)  (laser_on -> armed)
+PASS  Blackout via Esc in Blind (laser off, stays ARMED)  (laser_on -> armed)
+PASS  Blackout via click with Diagnostics open (laser off, stays ARMED)  (laser_on -> armed)
+PASS  Open Diagnostics stays out of the stage center third
+PASS  Hidden tab while LASER ON: the title warns  (⚠ ARMED - keep Laser Live in front)
+PASS  Back in front: banner explains background tabs and the watchdog  ({"shown":true,"text":"This tab was in the background for 0.3 s while armed. Browsers slow background tabs, and a late heartbeat makes the watchdog black out. Keep this window in front while armed.","title":"Laser Live"})
+PASS  Short background stay keeps LASER ON (watchdog untouched)
+PASS  Banner dismisses
+PASS  Banner adds no page scroll
+PASS  Late heartbeats while hidden still trip the watchdog (fail-safe unchanged)  (out=disarmed after 1158 ms)
+PASS  Back in front after a watchdog blackout: banner says it blacked out  (The watchdog blacked out and disarmed the laser while this tab was in the background (1.2 s). Browsers slow background tabs, so the heartbeat arrived late. Keep this window in front while armed.)
+PASS  Slow burn running  (status=running out=laser_on points=385030 event=null)
+PASS  Watchdog disarms within 1.5 s of the last heartbeat during a heavy burn  (1191 ms after the tab closed (last heartbeat was 0-250 ms earlier))
+205/205 UI checks passed

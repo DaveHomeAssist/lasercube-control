@@ -44,7 +44,7 @@ const star = n => svg(`<polygon points="${Array.from({ length: 10 }, (_, i) => {
   try {
     for (let i = 0; i < 100; i++) { try { await fetch(`${BASE}/api/state`); break; } catch { await sleep(100); } }
     browser = await playwright[BROWSER].launch();
-    const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+    const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: SHOTS ? 2 : 1 })).newPage();
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
     page.on('dialog', d => { errors.push(`dialog: ${d.message()}`); d.dismiss(); });

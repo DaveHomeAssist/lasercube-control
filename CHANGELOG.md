@@ -23,6 +23,14 @@ numbers (D1 to D6, P1, P2) to [docs/DECISIONS.md](docs/DECISIONS.md).
 On `main` after `v0.9.0-test.3`.
 
 ### Added
+- **Media browser.** **Browse** in the Clips tab opens the library large, with
+  tiles that move under the pointer, sorting, and drag to a pad. The safety
+  controls and live picture stay in view (T259).
+- **Import folders and images.** Pick a folder or drop one on the console.
+  PNG, JPG, GIF and WebP images are traced into one-frame clips (T258).
+- **Content tabs.** Clips are split into **Scanner** and **Images & video**.
+  The built-in patterns are in the Scanner tab and go on any pad, by the same
+  rule as clips: nothing on air changes until the pad fires (T257).
 - **Size control.** Geometry has one **Size** slider that scales width and
   height together, so the picture keeps its shape. X and Y stay for trim. The
   preview says **Edges cut by the safety zone** while lit points fall outside
