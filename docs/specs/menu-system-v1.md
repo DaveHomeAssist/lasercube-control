@@ -37,11 +37,12 @@ One place for every command, one place for every setting, and nothing in either 
 1. **Navigation never changes the output or the mode.** Only the Live, Forge and Blind control changes mode.
 2. **Arm and Laser on exist in one place**, the output bar. No menu, shortcut, pad menu or input has them.
 3. **Space and Esc are Blackout everywhere**, also with a menu, list or question open. Esc also closes what is open. Space never activates a menu item; Enter does.
-4. **Nothing covers the output bar.** Menus, lists, messages and Setup stay clear of Arm, Laser on, Disarm and Blackout.
+4. **Nothing covers the output bar.** Menus, lists, messages, floating panels and Setup stay clear of Arm, Laser on, Disarm and Blackout.
 5. **Each command has one menu.** A shortcut or a button beside the work may repeat it; a second menu may not.
 6. **If output is limited, the console says by what.** See Level chain.
 7. **A click that would raise the light asks first.** It never refuses.
-8. Hardware USB is still chosen only in the native menu. The page can explain that, never request it ([mode.rs](../../shell/src/gui/mode.rs)).
+8. **Panels stay movable.** Everything except the header, status bar and output bar is a panel the operator can place. See Panels.
+9. Hardware USB is still chosen only in the native menu. The page can explain that, never request it ([mode.rs](../../shell/src/gui/mode.rs)).
 
 ## 4. Structure
 
@@ -56,10 +57,8 @@ Approaches considered:
 | Zone | Holds |
 |---|---|
 | Header, 56 px | Name, menu bar, Live / Forge / Blind, output state, source, clock |
-| Preview and timeline | As today. Setup covers this area when open |
-| Side panel | Live: Cues, Clips. Forge: Forge job. No tab changes the mode |
-| Output filter dock | Dimmer, Level chain, then Level, Geometry, Zones, Color. The Show tab goes |
-| Output bar | Arm, Laser on, Disarm, Blackout. Unchanged |
+| Workspace | Eleven panels in columns. Setup covers the columns beside the output bar when open |
+| Output bar | Arm, Laser on, Disarm, Blackout. At the bottom of one column, always in the main window |
 | Status bar, 30 px | Engine, watchdog, scan rate, frame rate, link, lock, then OSC, DMX and MIDI lamps |
 
 The header readouts move to the status bar, which is always visible. A readout in fault turns red there and also shows as one short line in the header, left of the mode control. That line is a button to the page that explains it.
@@ -70,16 +69,55 @@ The header readouts move to the status bar, which is always visible. A readout i
 |---|---|
 | Show | Open show…, Save show…, Session log, Export log… |
 | Media | Browse media, Import files…, Import folder…, Convert a movie…, Write text… |
-| View | Cues, Clips, Timeline, Move tool, Blanked jumps, Pop out side panel, Pop out timeline, Reset panel sizes, Light theme |
+| View | Move tool, Blanked jumps, Light theme |
+| Layout | Show, Program, Big preview, Inputs watch, your saved layouts, Save this layout, Undo layout change, Lock panels, then every panel with a check when it is showing |
 | Output | Source (text), Connect cube, Disconnect cube, Cube and USB, Level, Geometry, Zones, Color, Reset geometry, Reset keystone |
 | Inputs | OSC, DMX, MIDI (each with its state), Map MIDI controls…, Stream Deck buttons…, Save fixture files… |
 | Help | Keyboard shortcuts, Diagnostics, Report a problem…, About Laser Live |
 
 Shortcuts: Cmd or Ctrl with O, S and B for Open show, Save show and Browse media; M for the Move tool; ? for the keyboard page. No key fires a cue, arms, turns the laser on or disarms.
 
+### Panels
+
+Dave, 2026-12-23: "make sure the panels stay reconfigurable though, if anything increase that by a factor of 3, definitely don't take it out".
+
+| Today | New |
+|---|---|
+| 2 panels: side panel and timeline | 11 panels: Preview, Timeline, Cues, Clips, Master, Level, Geometry, Zones, Color, Inputs, Session log |
+| Resize each on one edge | Resize every column and every panel in it |
+| Collapse the timeline | Hide or show any panel, or let one fill the workspace |
+| Pop out 2 | Pop out any panel |
+| Fixed places | Drag a tab to add it to another panel, place it above or below, or start a new column |
+| Reset sizes | Four built-in layouts, any number of saved ones, and undo |
+
+**Moving a panel**
+
+| Drop on | Result |
+|---|---|
+| A tab strip or the middle of a panel | Joins it as a tab |
+| Top or bottom third | Its own panel above or below |
+| Left or right edge | A new column, when there is room |
+| Outside the workspace | Pops out |
+
+The target lights up blue and says what will happen before you let go. Each panel also has a menu button with Fill the workspace, Pop out, Move up, down, left and right, and Hide, so nothing needs a drag. Resize bars take arrow keys (Shift for bigger steps) and double-click to even out.
+
+**Rules**
+
+1. Arranging panels never changes the output, the mode or a cue.
+2. The output bar cannot be moved out of the main window, hidden or covered. A floating panel slides off it.
+3. Space and Esc black out during a drag, during a resize and from a popped-out window. Esc also drops the drag and leaves the layout as it was. Use pointer events, not browser drag and drop, which held back the keys in WebKit.
+4. Hiding a panel never turns anything off. Hiding Inputs leaves DMX running. If Master is hidden, the reason for a dark output still shows over the preview.
+5. In Forge, the Cues tab becomes Forge job and comes to the front. If it is hidden, choosing Forge shows it.
+6. In the desktop app a popped-out panel is its own window and can go to another screen, as today. It never sends the UI heartbeat. Closing it docks the panel where it was. The mockup floats it inside the page.
+7. Unsaved timeline edits still stop the timeline from moving to another window.
+8. Layouts are saved on this computer, not in the show file. A saved side panel width and timeline height carry over the first time. A layout that no longer loads falls back to Show.
+9. Smallest column 210 px, or 330 px for the one with the output bar. Smallest panel 72 px high. A panel too small for its content scrolls inside itself.
+10. Below 900 px the panels stack in fixed tabs, and saved layouts are left alone.
+11. Lock panels is off unless chosen. It only stops accidental drags; it has nothing to do with the laser.
+
 ### Setup
 
-Opens over the preview and timeline, as the media browser does. The side panel and output bar stay live. While the laser is on, a small live output view sits at the bottom of the page list.
+Opens over the preview and timeline, as the media browser does. The column with the output bar stays live. While the laser is on, a small live output view sits at the bottom of the page list.
 
 | Group | Pages |
 |---|---|
@@ -109,16 +147,17 @@ Native menus stay this short on purpose. An open system menu probably takes the 
 | Diagnostics: bug reports | Setup, Problem reports. `/report` stays as the fallback |
 | Preview: Light, Keys | View menu, Help menu |
 | Preview: Move | Stays, and in the View menu |
-| Side panel tab: Forge | Shown by Forge mode, not a tab |
+| Side panel, timeline and Output filter dock | Panels, see above. The Show layout starts close to today's arrangement |
+| Side panel tab: Forge | The Cues tab becomes Forge job in Forge mode |
 | Side panel tab: Timeline (phone) | Stays on phones; stops changing the mode |
 | Clips: Add, Browse | Stay, and in the Media menu |
 | Dock tab Show: show file, log | Show menu; log also in Setup |
 | Zones: Blanked jumps | View menu. It is a preview overlay, not a filter |
-| Pop out buttons | Stay, and in the View menu |
+| Pop out buttons, timeline collapse | Each panel's menu button, and dragging. The Layout menu shows and hides |
 
 ## 5. Look
 
-A rack unit, not a settings page. Revised 2026-12-23 after Dave turned down the first, flat version. The reference is his Redline mixer: black panels, lit meters, machined controls, colored channel marks. Still digital and serious: no emoji, mascot or cartoon.
+A rack unit, not a settings page. Revised 2026-12-23 after Dave turned down the first, flat version; he likes this one. The reference is his Redline mixer: black panels, lit meters, machined controls, colored channel marks. Still digital and serious: no emoji, mascot or cartoon.
 
 | Part | Drawn as |
 |---|---|
@@ -131,7 +170,7 @@ A rack unit, not a settings page. Revised 2026-12-23 after Dave turned down the 
 | Light theme | The same unit in silver. Readouts, pads and meters stay black glass, so lit colors read the same |
 
 - DM Sans for words, IBM Plex Mono for values, addresses and times. Sentence case. Nothing under 11 px.
-- State colors keep their meaning: green receiving, blue waiting or selected, amber armed, limited or lost, red error, magenta Laser on, violet Blind. Only Blackout is a red key.
+- State colors keep their meaning: green receiving, blue waiting or selected, amber armed, limited or lost, red error, magenta Laser on, violet Blind. Only Blackout is a red key. It stays the largest control, with medium weight letters, a thin edge and little glow (Dave: "a tad less bold").
 - OSC is cyan, DMX is lime and MIDI is violet in the page list and headings. The lamp beside each name carries the state, and its shape changes too: round, hollow, diamond, square.
 - Motion only shows something live: the beam and the signal trace. Reduced motion stops both.
 
@@ -201,7 +240,7 @@ Sizes: rows and controls 32 px, 44 px with a touch screen. Every component has a
 
 While learning, no MIDI control does anything, Blackout included. That is how the engine works today. The tile must say "MIDI is paused" while listening. Space and Esc still black out.
 
-**C14** sits under the master dimmer in the dock, always visible. It is what answers "why is it dark?". When output is at 0% with the laser on, the preview says the cause: Waiting for DMX, DMX signal lost, DMX level is 0%, MIDI level is 0% or Dimmer is 0%.
+**C14** sits under the master dimmer in the Master panel. It is what answers "why is it dark?". When output is at 0% with the laser on, the preview says the cause: Waiting for DMX, DMX signal lost, DMX level is 0%, MIDI level is 0% or Dimmer is 0%.
 
 ### Shell components
 
@@ -213,6 +252,10 @@ While learning, no MIDI control does anything, Blackout included. That is how th
 | S4 Pad menu | Right-click, long press or the menu key on a cue pad: Fire, Put media on this pad…, Learn MIDI control…, Copy OSC address |
 | S5 Question | Sits over the preview, not modal, so Blackout can still be clicked. Today's question blocks the mouse everywhere else. The first choice listed has focus, and Tab stays inside |
 | S6 Message | One line for 3.5 s, bottom of the preview area. Never over the output bar |
+| S7 Panel | Tab strip, menu button, body. States: docked, tabbed, filling, floating or own window, hidden, being dragged |
+| S8 Resize bar | 7 px, column or row. Focusable, unless panels are locked |
+| S9 Drop target | Blue outline with the result in words |
+| S10 Layout | Named list of columns, panels, tabs, sizes and floating panels. Built in ones cannot be overwritten |
 
 Close setup returns to the preview. Esc does not close Setup, so a Blackout never loses the operator's place.
 
@@ -282,10 +325,11 @@ These come from reading the code and have not been reproduced. Reproduce each wi
 | 0 | Replace the browser lists with C6 (finding 1) | A test opens each list, presses Space and Esc once each, and sees Blackout, in Chromium and in the Mac web view engine |
 | 1 | E1 to E7 and B1 to B3 | Rust tests with synthetic Art-Net, sACN, MIDI bytes and OSC; each new route proven unable to arm |
 | 2 | Setup with the three Inputs pages, lamps and Level chain, opened from the status bar | UI test covers every C1 state, both themes, 1440, 1920 and phone |
-| 3 | Menu bar, header and status bar, Setup's other pages; the drawer, Show tab and Forge tab go | Every row of "Where everything goes" has a test that reaches it. No navigation click changes mode or output state |
-| 4 | Pad menu, native menu names, E8 | Shell self-test passes on Mac and Windows |
+| 3 | Panels (S7 to S10): replaces `panels.js` and extends its native pop out windows from two panels to all | Every row of both Panels tables has a test, in Chromium and in the Mac web view engine. Blackout is tested mid drag and from a popped-out window. Today's panel tests still pass or have a named replacement |
+| 4 | Menu bar, header and status bar, Setup's other pages; the drawer, Show tab and Forge tab go | Every row of "Where everything goes" has a test that reaches it. No navigation click changes mode or output state |
+| 5 | Pad menu, native menu names, E8 | Shell self-test passes on Mac and Windows |
 
-Steps 0 and 2 can ship alone. Step 2 gives DMX, MIDI and Stream Deck setup without waiting for the rest. Existing control ids stay when a control moves, so the current tests keep their meaning.
+Steps 0, 2 and 3 can each ship alone. Step 2 gives DMX, MIDI and Stream Deck setup without waiting for the rest. Existing control ids stay when a control moves, so the current tests keep their meaning.
 
 All of it is tested on the simulator. A real desk, MIDI controller and Stream Deck still need a check by a person before any page is called verified.
 
