@@ -19,6 +19,7 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
 <link rel="stylesheet" href="/av/css/text.css" />
 <link rel="stylesheet" href="/av/css/pick.css" />
 <link rel="stylesheet" href="/av/css/link.css" />
+<link rel="stylesheet" href="/av/css/setup.css" />
 </head>
 <body data-state="disarmed" data-op="live" data-blind="off">
   <!-- T231: browsers slow timers in a background tab, so the UI heartbeat can
@@ -71,6 +72,7 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
   <section class="stage" aria-label="Post-filter beam preview">
     <div class="frame">
       <canvas id="scope" width="1024" height="1024" aria-label="Post-filter preview of the laser output"></canvas>
+      <div class="dark-why" id="darkWhy" role="status" hidden><b>Dark</b><span></span></div>
       <span class="corner tl" id="viewLabel">Live view</span>
       <div class="corner tr">
         <span class="wave">635 · 520 · 445 nm</span>
@@ -393,6 +395,11 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
     </div>
   </section>
 
+  <!-- Setup (setup.js): the Inputs pages. It covers the preview and timeline;
+       the safety bar and side panel stay in reach. -->
+  <section class="setup" id="setup" aria-label="Setup" hidden></section>
+  <div class="su-toast" id="suToast" role="status" hidden></div>
+
   <section class="deck" id="deck" aria-label="Show timeline">
     <div id="deckSizer" class="sizer sizer-h" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="Timeline height" title="Drag to resize. Double-click to reset."></div>
     <div class="deck-head">
@@ -606,35 +613,22 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
       <div class="field dim-pin">
         <div class="row"><label for="dimmer">Master dimmer</label>
           <input id="dimmer" type="range" min="0" max="100" value="10" /><span class="mono" id="dimVal">10%</span></div>
+        <div class="level-chain" id="levelChain" role="group" aria-label="What sets the output level" hidden></div>
         <div class="floor-badge" id="floorBadge" role="status" aria-live="polite" hidden></div>
       </div>
       <div class="dock-tabs" role="tablist" aria-label="Output filter">
-        <button id="dockTabLevel" class="dock-tab" type="button" role="tab" data-dock="level" aria-controls="dockLevel" aria-selected="true" title="Peak colour meters, master knob and scan rate">Level</button>
+        <button id="dockTabLevel" class="dock-tab" type="button" role="tab" data-dock="level" aria-controls="dockLevel" aria-selected="true" title="Output level, peak colour meters and scan rate">Level</button>
         <button id="dockTabGeometry" class="dock-tab" type="button" role="tab" data-dock="geometry" aria-controls="dockGeometry" aria-selected="false" tabindex="-1" title="Size, position, flip, trim and keystone">Geometry</button>
         <button id="dockTabZones" class="dock-tab" type="button" role="tab" data-dock="zones" aria-controls="dockZones" aria-selected="false" tabindex="-1" title="Keep-in horizon, keep-out masks and guards">Zones</button>
         <button id="dockTabColor" class="dock-tab" type="button" role="tab" data-dock="color" aria-controls="dockColor" aria-selected="false" tabindex="-1" title="Color balance">Color</button>
         <button id="dockTabShow" class="dock-tab" type="button" role="tab" data-dock="show" aria-controls="dockShow" aria-selected="false" tabindex="-1" title="Show file and session log">Show</button>
       </div>
       <div id="dockLevel" class="dock-pane" role="tabpanel" aria-labelledby="dockTabLevel">
-      <!-- UI spec v5: master monitor. The knob drives #dimmer (same edit, same
-           queue); the LED meters read the Peak RGB readout. Display only. -->
+      <!-- UI spec v5: master monitor. The LED meters read the Peak RGB readout.
+           Display only. -->
       <div class="monitor" id="monitorCard">
-        <div class="knob" id="dimKnob" role="slider" tabindex="0" aria-label="Master dimmer" aria-controls="dimmer" aria-valuemin="0" aria-valuemax="100" aria-valuenow="10" aria-valuetext="10%" title="Master dimmer. Drag up or down, scroll, or use the arrow keys.">
-          <svg viewBox="0 0 132 132" aria-hidden="true">
-            <defs>
-              <radialGradient id="kFace" cx="50%" cy="30%" r="75%">
-                <stop offset="0" stop-color="currentColor" stop-opacity="0.16" />
-                <stop offset="1" stop-color="currentColor" stop-opacity="0" />
-              </radialGradient>
-            </defs>
-            <g id="kTicks"></g>
-            <circle class="k-track" cx="66" cy="66" r="50" pathLength="100" stroke-dasharray="75 100" transform="rotate(135 66 66)" />
-            <circle class="k-val" id="kVal" cx="66" cy="66" r="50" pathLength="100" stroke-dasharray="0 100" transform="rotate(135 66 66)" />
-            <circle class="k-face" cx="66" cy="66" r="38" />
-            <line class="k-ptr" id="kPtr" x1="66" y1="34" x2="66" y2="42" transform="rotate(-135 66 66)" />
-          </svg>
-          <div class="k-read" aria-hidden="true"><b id="knobVal">10</b><span>% DIM</span></div>
-        </div>
+        <!-- Reads the level after DMX and MIDI. The fader above sets the dimmer. -->
+        <div class="out-ring" id="outRing" role="img" aria-label="Output level"></div>
         <div class="mon-side">
           <p class="mon-title">Master</p>
           <p class="mon-sub">Peak colour to the cube, 1 s</p>
@@ -790,7 +784,11 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
   <span class="sb-item sb-hide-md">Link <b id="sbLink">Sim</b></span>
   <span class="sb-item sb-hide-md">Lock <b id="sbLock">Sim</b></span>
   <span class="sb-item sb-hide-md">Frame rate <b id="sbFps">0</b> fps</span>
-  <span class="sb-item sb-end">Blackout <b>Space</b> or <b>Esc</b></span>
+  <span class="sb-lamps" role="group" aria-label="Inputs">
+    <button type="button" data-input-lamp="osc"><span class="hw-lamp" data-l="off">OSC</span></button>
+    <button type="button" data-input-lamp="dmx"><span class="hw-lamp" data-l="off">DMX</span></button>
+    <button type="button" data-input-lamp="midi"><span class="hw-lamp" data-l="off">MIDI</span></button>
+  </span>
 </footer>
 
 <!-- In-page questions. A browser confirm() freezes the page, which stops the
@@ -2571,5 +2569,7 @@ setInterval(() => { if (!document.hidden) loadLastSession(); }, 30000);
 <script src="/av/js/panels.js"></script>
 <script src="/av/js/finish.js"></script>
 <script src="/av/js/controls.js"></script>
+<script src="/av/js/art.js"></script>
+<script src="/av/js/setup.js"></script>
 </body>
 </html>

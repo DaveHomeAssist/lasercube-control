@@ -77,6 +77,9 @@ const FINISH_JS: &str = include_str!("ui/finish.js");
 const CONTROLS_CSS: &str = include_str!("ui/controls.css");
 const CONTROLS_JS: &str = include_str!("ui/controls.js");
 // Pick lists drawn in the page, so an open list never swallows Blackout.
+const ART_JS: &str = include_str!("ui/art.js");
+const SETUP_CSS: &str = include_str!("ui/setup.css");
+const SETUP_JS: &str = include_str!("ui/setup.js");
 const PICK_CSS: &str = include_str!("ui/pick.css");
 const PICK_JS: &str = include_str!("ui/pick.js");
 /// DMX fixture files for the lighting desk (E7).
@@ -85,6 +88,8 @@ const FIXTURE_MA2: &[u8] = include_bytes!("../tools/fixtures/LaserCube_Control_1
 // Engine link warning, unconfirmed stops, in-page questions.
 const LINK_CSS: &str = include_str!("ui/link.css");
 const LINK_JS: &str = include_str!("ui/link.js");
+/// The OSC address list, for the Setup page.
+const OSC_ADDRESSES: &[u8] = include_bytes!("../tools/osc-templates/addresses.json");
 const FONT_DM_SANS: &[u8] = include_bytes!("ui/vendor/fonts/dm-sans.woff2");
 const FONT_PLEX_REG: &[u8] = include_bytes!("ui/vendor/fonts/IBMPlexMono-Regular.woff2");
 const FONT_PLEX_MED: &[u8] = include_bytes!("ui/vendor/fonts/IBMPlexMono-Medium.woff2");
@@ -109,6 +114,9 @@ fn static_asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/av/css/finish.css" => Some(("text/css; charset=utf-8", FINISH_CSS.as_bytes())),
         "/av/js/finish.js" => Some(("text/javascript; charset=utf-8", FINISH_JS.as_bytes())),
         "/av/css/controls.css" => Some(("text/css; charset=utf-8", CONTROLS_CSS.as_bytes())),
+        "/av/js/art.js" => Some(("text/javascript; charset=utf-8", ART_JS.as_bytes())),
+        "/av/css/setup.css" => Some(("text/css; charset=utf-8", SETUP_CSS.as_bytes())),
+        "/av/js/setup.js" => Some(("text/javascript; charset=utf-8", SETUP_JS.as_bytes())),
         "/av/css/pick.css" => Some(("text/css; charset=utf-8", PICK_CSS.as_bytes())),
         "/av/js/pick.js" => Some(("text/javascript; charset=utf-8", PICK_JS.as_bytes())),
         "/av/css/link.css" => Some(("text/css; charset=utf-8", LINK_CSS.as_bytes())),
@@ -4292,6 +4300,7 @@ pub(crate) fn handle_connection(
                 Err(e) => send_json_status(&mut stream, "400 Bad Request", &serde_json::json!({ "error": e })),
             }
         }
+        ("GET", "/api/osc/addresses") => send_response(&mut stream, "200 OK", "application/json", OSC_ADDRESSES),
         ("GET", "/api/fixtures/gdtf") => send_response(&mut stream, "200 OK", "application/octet-stream", FIXTURE_GDTF),
         ("GET", "/api/fixtures/ma2") => send_response(&mut stream, "200 OK", "application/xml", FIXTURE_MA2),
         ("POST", "/api/config") => {

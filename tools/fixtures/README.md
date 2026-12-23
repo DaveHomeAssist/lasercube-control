@@ -3,6 +3,8 @@
 These fixture profiles match the 16-channel DMX decoder in `src/dmx.rs` (Art-Net 4 and sACN E1.31-2018).
 `tests/dmx_fixtures.rs` validates `LaserCube_Control_16ch.gdtf`, `description.xml`, and `LaserCube_Control_16ch_MA2.xml` against `src/dmx.rs` in CI so the files cannot drift from the engine.
 
+Turn DMX on in the console: click **DMX** in the status bar, pick the protocol, universe, address and network, then **Apply**. Channels 5 to 16 are read but not applied yet. The same page downloads these fixture files.
+
 ## Safety rules
 
 - **DMX can never ARM or turn LASER ON.** Arming stays strictly in the local operator console (`1. ARM -> 2. LASER ON`) after the physical hardware order (keys ON, E-stop OUT, two white flashes, GREEN once).

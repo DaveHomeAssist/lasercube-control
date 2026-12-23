@@ -695,7 +695,7 @@ async function goLive(page) {
       for (const [w, h] of [[1440, 900], [1280, 720], [375, 812], [2560, 720]]) {
         await page.setViewportSize({ width: w, height: h });
         const bad = [];
-        for (const [tab, id] of [['Geometry', 'posPad'], ['Zones', 'ymin'], ['Color', 'cbPreset'], ['Show', 'btnShowSave'], ['Level', 'dimKnob']]) {
+        for (const [tab, id] of [['Geometry', 'posPad'], ['Zones', 'ymin'], ['Color', 'cbPreset'], ['Show', 'btnShowSave'], ['Level', 'outRing']]) {
           await page.click('#dockTab' + tab);
           const m = await page.evaluate(id => {
             const seen = el => { const r = el.getBoundingClientRect(); const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return r.width > 0 && r.bottom <= innerHeight && !!hit && (el.contains(hit) || hit.contains(el)); };

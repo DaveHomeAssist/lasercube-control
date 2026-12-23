@@ -10,7 +10,7 @@ Every address here is listed in [`addresses.json`](addresses.json). The test `os
 - **`/lasercube/blackout` always works**, from any state: the laser goes dark and the console stays ARMED, so LASER ON in the console relights it.
 - **`/lasercube/disarm` always works**, from any state: blackout plus DISARM, so the console needs ARM, then LASER ON.
 - **Status feedback is read-only.** Everything under `/lasercube/status/` is ignored as a command, so a feedback loop can't fire anything.
-- The engine listens on UDP port `9000` by default (`--osc-port`). Feedback is off unless you start the engine with `--osc-feedback HOST:PORT`.
+- The engine listens on UDP port `9000` by default (change it in the console: click **OSC** in the status bar). Status feedback is off until you add a target on that page, under **Send status to**. `--osc-port` and `--osc-feedback HOST:PORT` do the same for one session.
 
 ## Commands
 
@@ -27,7 +27,7 @@ Cue pads: 1 Test Grid · 2 RGB Circle · 3 Horizon Fan · 4 Tunnel · 5 Liquid S
 
 ## Bitfocus Companion, Stream Deck XL page (8 × 4)
 
-1. Add a **Generic OSC** connection: target host `127.0.0.1` (or the engine's machine), target port `9000`. If you started the engine with `--osc-feedback 127.0.0.1:12321`, turn on **Listen for feedback** on port `12321`.
+1. Add a **Generic OSC** connection: target host `127.0.0.1` (or the engine's machine), target port `9000`. To light the keys, add `127.0.0.1` port `12321` under **Send status to** in Laser Live, then turn on **Listen for feedback** on port `12321`.
 2. Build one page with this layout. Each button's press action is the connection's **Send message without arguments** (cues, blackout), **Send float** (dimmer) or **Send string** (mode) action.
 
 ```

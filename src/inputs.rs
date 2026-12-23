@@ -1107,6 +1107,7 @@ mod tests {
             ("POST", "/api/midi/unmap", r#"{"target":{"kind":"blackout"}}"#, 400),
             ("POST", "/api/inputs", r#"{"input":"midi","enabled":false}"#, 200),
             ("POST", "/api/inputs", r#"{"input":"laser","enabled":true}"#, 400),
+            ("GET", "/api/osc/addresses", "", 200),
             ("GET", "/api/fixtures/gdtf", "", 200),
             ("GET", "/api/fixtures/ma2", "", 200),
         ];

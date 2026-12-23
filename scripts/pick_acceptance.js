@@ -149,6 +149,13 @@ function check(name, ok, detail = '') {
     await page.click('#tlAdd');
     await each('#tlRows tr:first-child select');
 
+    // ---------- Setup ----------
+    await page.click('[data-input-lamp="dmx"]');
+    await each('#suDmxNet');
+    await page.click('.setup nav [data-page="midi"]');
+    await each('#suMidiDev');
+    await page.click('[data-for="midi"] .su-close');
+
     // ---------- Problem report ----------
     await page.click('#btnDiag');
     for (const id of ['reportFrequency', 'reportImpact', 'physObs']) await each(`#${id}`);

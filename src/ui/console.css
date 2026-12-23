@@ -827,8 +827,8 @@ body[data-state="laser_on"] .shell .btn-on:disabled {
   border-radius: var(--av-radius-control);
   background: var(--stop);
   color: var(--stop-ink);
-  font-size: 28px;
-  font-weight: 750;
+  font-size: 24px;
+  font-weight: 650;
   letter-spacing: 0;
   line-height: 1;
 }

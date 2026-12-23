@@ -28,10 +28,17 @@ On `main` after `v0.9.0-test.3`.
   outline marked **not sent** (T267).
 - **Take off pad** in the Clips tab takes a clip off a pad. The pad is blank from
   its next fire; nothing on air changes (T248).
+- **Setup, with OSC, DMX and MIDI pages.** Click an input lamp in the status bar
+  to turn an input on, pick its port, universe or device, and watch its signal.
+  OSC has a Stream Deck XL layout and status targets for lit keys, DMX has live
+  channel strips and fixture files, and MIDI has a learn tile for each cue,
+  Level, Blackout, Disarm and tap tempo. A level chain under the master dimmer
+  shows what holds output down, and the preview says why it is dark. Nothing in
+  Setup can arm or turn the laser on. Tested in the simulator only (T265, T114).
 - **Inputs that change while the engine runs.** OSC, DMX and MIDI can be turned
   on, off and set up without a restart, and the settings are saved for the next
   start (`inputs.json` in the user data folder). A refused port or device
-  changes nothing. Engine only for now: the Setup pages that use it come next.
+  changes nothing.
   Command line flags still win for one session and are not saved (T264).
 - **MIDI learn over the console API,** with listen, confirm, cancel and remove.
   MIDI clock and a mapped tap pad now set the show tempo (T264, T109).
