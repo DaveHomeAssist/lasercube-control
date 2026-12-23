@@ -6,7 +6,7 @@ Simulator only, Linux container, 2026-12-23. No cube, no `--allow-usb`.
 |---|---|
 | `cargo clippy --all-targets` | 0 warnings |
 | `cargo test` | all pass, 0 failed |
-| `node scripts/media_acceptance.js` | 47 of 47 ([log](media_acceptance.txt)) |
+| `node scripts/media_acceptance.js` | 49 of 49 ([log](media_acceptance.txt)) |
 | `node scripts/ui_acceptance.js` | 205 of 205 ([log](ui_acceptance.txt)) |
 | `text_acceptance.js`, `video_acceptance.js` | all pass |
 | `timeline_acceptance.js`, `report_acceptance.js`, `show_file_check.js` | 53, 34 and 11, all pass |

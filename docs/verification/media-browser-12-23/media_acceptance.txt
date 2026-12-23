@@ -2,7 +2,7 @@ PASS  Scanner is the first tab and holds the built-in patterns  (Test Grid,RGB C
 PASS  An SVG imports as scanner content  (Ring.svg)
 PASS  A PNG imports from the same button  (1 imported)
 PASS  It opens the Images & video tab and is alone there  (Poster)
-PASS  The image is a one-frame clip  ({"id":"25f009cd71a2","name":"Poster","kind":"Video","files":["Poster.llvclip"],"fps":10,"playback":"loop","framing":"content","frames":1,"max_points":471,"warnings":[],"created_utc":"1798004112","bytes":11751,"rev":0})
+PASS  The image is a one-frame clip  ({"id":"25f009cd71a2","name":"Poster","kind":"Video","files":["Poster.llvclip"],"fps":10,"playback":"loop","framing":"content","frames":1,"max_points":471,"warnings":[],"created_utc":"1798005383","bytes":11751,"rev":0})
 PASS  The traced lines sit where the shapes are  (-0.313,0.387,0.237)
 PASS  An image shows no rate or playback
 PASS  Black art on a clear background is found  (1 imported)
@@ -40,9 +40,11 @@ PASS  A drag dropped elsewhere assigns nothing
 PASS  Dragging never changed what is on air
 PASS  Selecting a tile shows its details in the panel
 PASS  The live picture shows over the browser while the laser is on  (laser_on)
+PASS  Esc blacks out in the middle of a drag  (armed)
+PASS  Letting go away from the pads leaves nothing behind
 PASS  Space is still Blackout in the browser  (armed)
 PASS  The live picture goes away after Blackout
 PASS  A narrow window goes back to the panel list
 PASS  Close puts the list back in the panel
 PASS  No page errors
-47 passed, 0 failed
+49 passed, 0 failed
