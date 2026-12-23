@@ -271,6 +271,18 @@ const star = n => svg(`<polygon points="${Array.from({ length: 10 }, (_, i) => {
     await page.waitForFunction(() => !document.getElementById('mbLive').hidden, null, { timeout: 4000 }).catch(() => {});
     check('The live picture shows over the browser while the laser is on', (await state()).output_state === 'laser_on' && await page.isVisible('#mbLive'), (await state()).output_state);
     await shot('browser-live-dark');
+    // Blackout has to work in the middle of a drag too.
+    const ring = await page.locator('.media-row:has-text("Ring")').boundingBox();
+    await page.mouse.move(ring.x + 40, ring.y + 40);
+    await page.mouse.down();
+    await page.mouse.move(ring.x + 90, ring.y + 90, { steps: 4 });
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(300);
+    check('Esc blacks out in the middle of a drag', await page.isVisible('.media-ghost') && (await state()).output_state !== 'laser_on', (await state()).output_state);
+    await page.mouse.up();
+    check('Letting go away from the pads leaves nothing behind', await page.locator('.media-ghost').count() === 0 && await page.isHidden('#assignBar'));
+    await api('POST', '/api/laser_on');
+    await page.waitForFunction(() => state.output_state === 'laser_on', null, { timeout: 4000 });
     await page.focus('#mediaList');
     await page.keyboard.press('Space');
     await page.waitForTimeout(300);

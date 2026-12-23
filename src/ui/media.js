@@ -185,7 +185,6 @@
       row.ondblclick = () => startAssign();
       row.onpointerenter = () => play(i, thumb);
       row.onpointerleave = () => play(null);
-      row.draggable = browsing;
       thumbs.observe(thumb);
       return row;
     }));
@@ -704,44 +703,64 @@
   const narrow = matchMedia('(max-width: 899px), (orientation: portrait) and (max-width: 1100px)');
   narrow.addEventListener('change', () => { if (narrow.matches) browse(false); });
 
-  // Drag a tile to a pad. The pads come up as soon as the drag starts.
-  let dragged = null;
-  $('mediaList').addEventListener('dragstart', e => {
-    const row = e.target.closest && e.target.closest('.media-row');
-    if (!row || !browsing) return;
-    dragged = row.id.slice(6);
-    e.dataTransfer.effectAllowed = 'link';
-    e.dataTransfer.setData('text/plain', item(dragged).name);
-    const thumb = row.querySelector('canvas');
-    e.dataTransfer.setDragImage(thumb, thumb.clientWidth / 2, thumb.clientHeight / 2);
-    // Changing the page inside dragstart ends the drag in some web views.
-    setTimeout(() => {
-      if (dragged === null) return;
-      selected = assigning = dragged; target = null;
+  // Drag a tile to a pad. This follows the pointer itself: the web view's own
+  // drag differs between systems and takes the keyboard, so Space and Esc would
+  // not reach Blackout until the drag ends. A finger scrolls the tiles instead.
+  let drag = null;         // { id, x, y, ghost, pointer }
+  const padAt = e => {
+    const el = document.elementFromPoint(e.clientX, e.clientY);
+    return el && el.closest('#cueGrid > *');
+  };
+  const mark = pad => { for (const p of $('cueGrid').children) p.classList.toggle('drop', p === pad); };
+  function endDrag(pad) {
+    const d = drag;
+    drag = null;
+    if (!d || !d.ghost) return;
+    d.ghost.remove();
+    const n = pad ? [...$('cueGrid').children].indexOf(pad) + 1 : 0;
+    mark(null);
+    document.body.classList.remove('dragging-tile');
+    if (n) assignTo(n, d.id); else cancelAssign();
+  }
+  $('mediaList').addEventListener('pointerdown', e => {
+    const row = e.target.closest('.media-row');
+    if (!row || !browsing || e.button !== 0 || e.pointerType === 'touch') return;
+    drag = { id: row.id.slice(6), x: e.clientX, y: e.clientY, ghost: null, pointer: e.pointerId };
+  });
+  window.addEventListener('pointermove', e => {
+    if (!drag || e.pointerId !== drag.pointer) return;
+    if (!(e.buttons & 1)) { endDrag(null); return; }   // released outside the window
+    if (!drag.ghost) {
+      if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
+      const from = $('media-' + drag.id);
+      if (!from) { drag = null; return; }
+      const ghost = document.createElement('canvas');
+      ghost.className = 'media-ghost';
+      ghost.width = ghost.height = 192;
+      ghost.getContext('2d').drawImage(from.querySelector('canvas'), 0, 0, 192, 192);
+      document.body.append(ghost);
+      document.body.classList.add('dragging-tile');
+      drag.ghost = ghost;
+      $('mediaList').setPointerCapture(e.pointerId);
+      selected = assigning = drag.id; target = null;
       rackTab = 'cues';
       drawList(); render();
-    }, 0);
+    }
+    drag.ghost.style.transform = `translate(${e.clientX - 48}px, ${e.clientY - 48}px)`;
+    mark(padAt(e));
   });
-  const padUnder = e => dragged !== null && e.target.closest('#cueGrid > *');
-  $('cueGrid').addEventListener('dragover', e => {
-    const pad = padUnder(e);
-    for (const p of $('cueGrid').children) p.classList.toggle('drop', p === pad);
-    if (pad) { e.preventDefault(); e.dataTransfer.dropEffect = 'link'; }
+  window.addEventListener('pointerup', e => {
+    if (!drag || e.pointerId !== drag.pointer) return;
+    if (drag.ghost) {
+      // The click that follows belongs to the drag, not to a tile or a pad.
+      const eat = c => { c.stopPropagation(); c.preventDefault(); };
+      window.addEventListener('click', eat, { capture: true, once: true });
+      setTimeout(() => window.removeEventListener('click', eat, true), 0);
+    }
+    endDrag(padAt(e));
   });
-  $('cueGrid').addEventListener('drop', e => {
-    const pad = padUnder(e);
-    if (!pad) return;
-    e.preventDefault();
-    const id = dragged;
-    dragged = null;
-    assignTo([...$('cueGrid').children].indexOf(pad) + 1, id);
-  });
-  window.addEventListener('dragend', () => {
-    for (const p of $('cueGrid').children) p.classList.remove('drop');
-    if (dragged === null) return;
-    dragged = null;
-    cancelAssign();
-  });
+  window.addEventListener('pointercancel', () => endDrag(null));
+  window.addEventListener('blur', () => endDrag(null));
 
   // ---------- Wiring ----------
   const menu = on => {
