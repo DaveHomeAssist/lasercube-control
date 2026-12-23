@@ -340,7 +340,29 @@
         }
         return list;
       };
+      // Wait until a known picture, and exactly that one, is up.
+      const show = async mark => {
+        await seek(v, mark.t);
+        ok();
+        return near(await until(x => near(x, mark.rgb), 4000), mark.rgb);
+      };
+      // A new player can be blank at first and then show its first picture
+      // late, which looks like the answer to the next seek. So before the
+      // first read, learn the known pictures and get each one back in the
+      // opposite order: late pictures cannot fit both orders.
+      const wake = async () => {
+        for (let tries = 0; ; tries++) {
+          marks = await learn();
+          if (marks.every(m => near(m.rgb, marks[0].rgb))) break;
+          let good = true;
+          for (const m of [...marks].reverse()) if (good) good = await show(m);
+          if (good) break;
+          if (tries === 2) throw new Error('timeout');
+        }
+        last = marks[0].rgb;
+      };
       try {
+        await wake();
         // Hop between the two halves of the part. Neighbours are often the
         // same movie frame; pictures from far apart are not, so an old one
         // shows itself.
@@ -356,18 +378,15 @@
           // A slow computer can report the seek and still show the old picture,
           // so one that equals the last is either late or a real repeat.
           const other = () => marks.find(m => !near(m.rgb, last));
-          if (same(rgb, last) && !(marks && !other())) rgb = await until(x => !same(x, last), 100);
+          if (same(rgb, last) && other()) rgb = await until(x => !same(x, last), 100);
           if (same(rgb, last)) {
             // Go to a known, different picture and wait until exactly that one
             // is up. Then nothing older is still on its way, and the next
             // change is this sample. With no different picture the clip is
             // still, and a late picture does no harm.
-            marks = marks || await learn();
             let mark = other();
             for (let tries = 0; mark; tries++) {
-              await seek(v, mark.t);
-              ok();
-              if (near(await until(x => near(x, mark.rgb), 4000), mark.rgb)) break;
+              if (await show(mark)) break;
               // The known picture was itself a late one.
               if (tries === 2) throw new Error('timeout');
               marks = await learn();

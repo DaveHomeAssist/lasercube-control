@@ -156,8 +156,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     const want = got.map((n, k) => (k % 3 === 2 ? k - 1 : k));
     check('Uneven frame times keep the movie in time', got.length >= 98 && got.every((n, k) => n === want[k]), `wrong: ${got.map((n, k) => (n === want[k] ? '' : `${k} shows ${n}`)).filter(Boolean).join(', ') || 'none'}`);
     // A busy computer: the picture trails the seeks, so several old pictures
-    // can still be on their way, in order. Its first real seek hangs for
-    // three seconds.
+    // can still be on their way, in order. Each player is blank at
+    // first, and its first real seek hangs for three seconds.
     await page.evaluate(() => {
       const proto = CanvasRenderingContext2D.prototype, draw = proto.drawImage, players = new WeakMap();
       let seed = 7;
@@ -172,17 +172,20 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
           const c = document.createElement('canvas');
           c.width = v.videoWidth; c.height = v.videoHeight;
           draw.call(c.getContext('2d'), v, 0, 0);
-          p.due = p.t < 0 ? 0 : Math.max(p.due, now + (++p.seeks === 1 ? 3000 : random() < 0.3 ? random() * 700 : 0));
+          p.due = p.t < 0 ? now + 250 : Math.max(p.due, now + (++p.seeks === 1 ? 3000 : random() < 0.3 ? random() * 700 : 0));
           p.queue.push({ c, due: p.due });
           p.t = v.currentTime;
         }
         while (p.queue.length && p.queue[0].due <= now) p.shown = p.queue.shift().c;
-        return draw.call(this, p.shown, ...rest);
+        if (p.shown) draw.call(this, p.shown, ...rest);
       };
     });
     await open(path.join(FIX, `coded.${ext}`));
     await page.evaluate(() => window.unstick());
     got = codes();
+    // Frame 0 has the code of a black picture, so look for its light too.
+    const blank = [...sent.values()].filter(x => !x.some(v => v >= 100)).length;
+    check('A player that starts blank puts no blank frame in the clip', blank === 0, `blank: ${blank}`);
     check('Pictures that trail the seeks put no wrong frame in the clip', got.length === 100 && got.every((n, k) => n === k), `wrong: ${got.map((n, k) => (n === k ? '' : `${k} shows ${n}`)).filter(Boolean).join(', ') || 'none'}`);
     if (ext === 'mp4') {
       await open(path.join(FIX, 'turned.mp4'));
