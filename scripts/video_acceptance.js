@@ -155,28 +155,34 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     got = codes();
     const want = got.map((n, k) => (k % 3 === 2 ? k - 1 : k));
     check('Uneven frame times keep the movie in time', got.length >= 98 && got.every((n, k) => n === want[k]), `wrong: ${got.map((n, k) => (n === want[k] ? '' : `${k} shows ${n}`)).filter(Boolean).join(', ') || 'none'}`);
-    // A busy computer: after a seek the old picture stays up for a while.
+    // A busy computer: the picture trails the seeks, so several old pictures
+    // can still be on their way, in order.
     await page.evaluate(() => {
-      const proto = CanvasRenderingContext2D.prototype, draw = proto.drawImage, shown = new WeakMap();
+      const proto = CanvasRenderingContext2D.prototype, draw = proto.drawImage, players = new WeakMap();
       let seed = 7;
       const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
       window.unstick = () => { proto.drawImage = draw; };
       proto.drawImage = function (v, ...rest) {
         if (v.className !== 'vs-finder') return draw.call(this, v, ...rest);
-        let s = shown.get(v);
-        if (!s) { s = { held: document.createElement('canvas'), t: -1, late: 0 }; shown.set(v, s); }
-        if (v.currentTime !== s.t) { s.late = s.t < 0 || random() < 0.7 ? 0 : 1 + Math.floor(random() * 5); s.t = v.currentTime; }
-        if (s.late-- <= 0) {
-          s.held.width = v.videoWidth; s.held.height = v.videoHeight;
-          draw.call(s.held.getContext('2d'), v, 0, 0);
+        const now = performance.now();
+        let p = players.get(v);
+        if (!p) { p = { queue: [], shown: null, t: -1, due: 0 }; players.set(v, p); }
+        if (v.currentTime !== p.t) {
+          const c = document.createElement('canvas');
+          c.width = v.videoWidth; c.height = v.videoHeight;
+          draw.call(c.getContext('2d'), v, 0, 0);
+          p.due = p.t < 0 ? 0 : Math.max(p.due, now + (random() < 0.3 ? random() * 700 : 0));
+          p.queue.push({ c, due: p.due });
+          p.t = v.currentTime;
         }
-        return draw.call(this, s.held, ...rest);
+        while (p.queue.length && p.queue[0].due <= now) p.shown = p.queue.shift().c;
+        return draw.call(this, p.shown, ...rest);
       };
     });
     await open(path.join(FIX, `coded.${ext}`));
     await page.evaluate(() => window.unstick());
     got = codes();
-    check('A picture that comes late puts no wrong frame in the clip', got.length === 100 && got.every((n, k) => n === k), `wrong: ${got.map((n, k) => (n === k ? '' : `${k} shows ${n}`)).filter(Boolean).join(', ') || 'none'}`);
+    check('Pictures that trail the seeks put no wrong frame in the clip', got.length === 100 && got.every((n, k) => n === k), `wrong: ${got.map((n, k) => (n === k ? '' : `${k} shows ${n}`)).filter(Boolean).join(', ') || 'none'}`);
     if (ext === 'mp4') {
       await open(path.join(FIX, 'turned.mp4'));
       check('A phone video filmed upright stays upright', opened.content.h === 180 && opened.content.w < 110, JSON.stringify(opened.content));

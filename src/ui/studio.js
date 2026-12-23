@@ -245,6 +245,12 @@
     return true;
   };
 
+  /// The same movie frame, give or take rounding in the web view's colours.
+  const near = (a, b) => {
+    for (let i = 0; i < a.length; i++) if (Math.abs(a[i] - b[i]) > 4) return false;
+    return true;
+  };
+
   /// Send frames in runs, a few requests at a time.
   function sender(job, batch, mine) {
     const wait = new Map();
@@ -301,16 +307,31 @@
     const part = async n => {
       await turn(n);
       const { v, drop } = await finder(movie.url);
-      let last = null, flat = false;
-      // Wait for a picture other than old, but not forever: it may be the same.
-      const fresh = async old => {
+      let last = null, marks = null;
+      // Look until the picture passes, or the time is up.
+      const until = async (pass, ms) => {
+        const stop = performance.now() + ms;
         let rgb = grab(b, v);
-        for (let i = 0; i < 10 && same(rgb, old); i++) {
-          await sleep(10 + 10 * i);
-          ok();
-          rgb = grab(b, v);
-        }
+        while (!pass(rgb) && performance.now() < stop) { await sleep(20); ok(); rgb = grab(b, v); }
         return rgb;
+      };
+      // Known pictures: the start, middle and end of the clip, each left up
+      // until it has stopped changing.
+      const learn = async () => {
+        const list = [];
+        for (const t of [c.in, mid, end]) {
+          await seek(v, t);
+          ok();
+          let rgb = grab(b, v), since = performance.now();
+          while (performance.now() - since < 800) {
+            await sleep(40);
+            ok();
+            const now = grab(b, v);
+            if (!same(now, rgb)) { rgb = now; since = performance.now(); }
+          }
+          list.push({ t, rgb });
+        }
+        return list;
       };
       try {
         // Hop between the two halves of the part. Neighbours are often the
@@ -325,25 +346,25 @@
           await seek(v, t);
           ok();
           let rgb = grab(b, v);
-          if (same(rgb, last)) { await sleep(20); ok(); rgb = grab(b, v); }
+          // A slow computer can report the seek and still show the old picture,
+          // so one that equals the last is either late or a real repeat.
+          const other = () => marks.find(m => !near(m.rgb, last));
+          if (same(rgb, last) && !(marks && !other())) rgb = await until(x => !same(x, last), 100);
           if (same(rgb, last)) {
-            // A slow computer can report the seek and still show the old
-            // picture. So go to another part of the clip until the picture
-            // changes, and come back: the same one again is a real repeat.
-            // Clips often start and end on black, so try the middle too. All of
-            // them alike is a still clip, where a late picture does no harm.
-            const far = Math.abs(t - mid) > (end - c.in) / 4 ? [mid, t > mid ? c.in : end] : [c.in, end];
-            let away;
-            for (const spot of far) {
-              await seek(v, spot);
+            // Go to a known, different picture and wait until exactly that one
+            // is up. Then nothing older is still on its way, and the next
+            // change is this sample. With no different picture the clip is
+            // still, and a late picture does no harm.
+            marks = marks || await learn();
+            const mark = other();
+            if (mark) {
+              await seek(v, mark.t);
               ok();
-              away = flat ? grab(b, v) : await fresh(last);
-              if (!same(away, last)) break;
+              if (!near(await until(x => near(x, mark.rgb), 4000), mark.rgb)) throw new Error('timeout');
             }
-            flat = same(away, last);
             await seek(v, t);
             ok();
-            rgb = flat ? grab(b, v) : await fresh(away);
+            rgb = mark ? await until(x => !near(x, mark.rgb), 2000) : grab(b, v);
           }
           last = rgb;
           out.put(k, rgb);
