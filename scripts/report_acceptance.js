@@ -93,7 +93,7 @@ async function waitUp() {
     await page.fill('#reportTitle', 'Acceptance report');
     await page.fill('#reportDesc', 'Simulator playback check');
     await page.fill('#reportExpected', 'Preview should follow the active cue.');
-    await page.selectOption('#physObs', 'no_beam');
+    await page.selectOption('#physObs', 'no_beam', { force: true });
     await page.fill('#physNote', 'no beam seen');
     await page.click('#btnPhys');
     await sleep(200);

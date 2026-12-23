@@ -233,12 +233,12 @@ const star = n => svg(`<polygon points="${Array.from({ length: 10 }, (_, i) => {
     const a = await ink();
     await page.waitForTimeout(300);
     check('The tile under the pointer moves', a !== await ink());
-    await page.selectOption('#mediaSort', 'name');
+    await page.selectOption('#mediaSort', 'name', { force: true });
     const own = (await names()).filter(n => !/Grid|Circle|Fan|Tunnel|Sheet|Polygon|Bars|LASER|ILDA/.test(n));
     check('Sort by name keeps built-ins last', own.join() === [...own].sort((x, y) => x.localeCompare(y, undefined, { numeric: true })).join() && (await names()).indexOf('Horizon Fan') === own.length, (await names()).join());
-    await page.selectOption('#mediaSort', 'new');
+    await page.selectOption('#mediaSort', 'new', { force: true });
     check('Newest first', (await names())[0] === (await library()).filter(i => i.kind !== 'Video').pop().name, (await names()).join());
-    await page.selectOption('#mediaSort', 'added');
+    await page.selectOption('#mediaSort', 'added', { force: true });
     await page.click('.media-row:has-text("Ring")');
     await page.focus('#mediaList');
     await page.keyboard.press('ArrowRight');

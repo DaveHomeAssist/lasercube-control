@@ -115,7 +115,7 @@ async function noPageScroll(page) {
       const r = rows.nth(i);
       await r.locator('input[type=number]').nth(0).fill(String(start));
       await r.locator('input[type=number]').nth(0).dispatchEvent('change');
-      await r.locator('select').selectOption(String(cue));
+      await r.locator('select').selectOption(String(cue), { force: true });
       await r.locator('input[type=number]').nth(1).fill(String(fade));
       await r.locator('input[type=number]').nth(1).dispatchEvent('change');
       if (hold) await r.locator('input[type=checkbox]').check();

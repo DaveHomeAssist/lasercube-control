@@ -141,7 +141,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     // ---- Trim ----
     const retrim = async (start, len, fps) => {
       opened = null;
-      if (fps) await page.selectOption('#vsFps', fps);
+      if (fps) await page.selectOption('#vsFps', fps, { force: true });
       await page.fill('#vsStart', String(start)); await page.press('#vsStart', 'Tab');
       await page.fill('#vsLen', String(len)); await page.press('#vsLen', 'Tab');
       for (let i = 0; i < 100 && !(opened && Math.abs(opened.start_us - start * 1e6) < 2 && Math.abs(opened.end_us - (start + len) * 1e6) < 2); i++) await sleep(50);

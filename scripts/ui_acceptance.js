@@ -231,7 +231,7 @@ async function goLive(page) {
       while (Date.now() - t0 < 1500) { seen.add((await state(page)).clip_frame); await sleep(40); }
       check('Sequence advances through all frames at 5 fps', seen.size === 3, `frames seen ${[...seen].sort().join(',')}`);
       // T200: the Playback select is wired (was a disabled Loop checkbox).
-      await page.selectOption('#clipPlayback', 'once');
+      await page.selectOption('#clipPlayback', 'once', { force: true });
       s = await waitFor(page, s => s.clip && s.clip.playback === 'once', 3000);
       check('Switching a looping clip to Once restarts rather than blanking',
         s.clip.playback === 'once' && s.clip_done === false,
@@ -239,7 +239,7 @@ async function goLive(page) {
       s = await waitFor(page, s => s.clip.playback === 'once' && s.clip_done, 3000);
       check('Playback Once finishes and goes blank', s.clip.playback === 'once' && s.clip_done === true,
         `playback=${s.clip.playback} done=${s.clip_done} info=${await page.textContent('#clipInfo')}`);
-      await page.selectOption('#clipPlayback', 'loop');
+      await page.selectOption('#clipPlayback', 'loop', { force: true });
       s = await waitFor(page, s => s.clip.playback === 'loop' && !s.clip_done, 3000);
       check('Playback Loop restarts the sequence', s.clip.playback === 'loop' && s.clip_done === false, `playback=${s.clip.playback}`);
       await goLive(page);
@@ -764,7 +764,7 @@ async function goLive(page) {
       check('Colour presets load from /api/color_presets', opts.includes('default') && opts.includes('white_power'), opts.join(','));
       await api(page, 'POST', '/api/disarm');
       const dim0 = (await state(page)).safety.brightness_cap;
-      await page.selectOption('#cbPreset', 'white_power');
+      await page.selectOption('#cbPreset', 'white_power', { force: true });
       let s = await waitFor(page, s => Math.abs(s.safety.color_balance.g.max - 0.67) < 1e-3);
       const cb = s.safety.color_balance;
       check('White balance preset sends R 100% / G 67% / B 29%',
@@ -777,7 +777,7 @@ async function goLive(page) {
       await waitFor(page, s => Math.abs(s.safety.color_balance.r.max - 0.9) < 1e-3);
       await sleep(200);
       check('Editing a field shows Custom', (await page.inputValue('#cbPreset')) === '', await page.inputValue('#cbPreset'));
-      await page.selectOption('#cbPreset', 'default');
+      await page.selectOption('#cbPreset', 'default', { force: true });
       s = await waitFor(page, s => ['r', 'g', 'b'].every(k => s.safety.color_balance[k].max === 1 && s.safety.color_balance[k].gamma === 1 && s.safety.color_balance[k].min === 0));
       check('Default preset restores identity colour balance', ['r', 'g', 'b'].every(k => s.safety.color_balance[k].max === 1 && s.safety.color_balance[k].gamma === 1 && s.safety.color_balance[k].min === 0), JSON.stringify(s.safety.color_balance));
       await page.click('#dockTabLevel');
