@@ -397,7 +397,7 @@ impl<'a> Scan<'a> {
 }
 
 /// Every number in a list; `Err` names the byte offset of the first bad one.
-fn number_list(s: &str) -> Result<Vec<f64>, usize> {
+pub(crate) fn number_list(s: &str) -> Result<Vec<f64>, usize> {
     let mut sc = Scan::new(s);
     let mut out = Vec::new();
     sc.ws();
@@ -412,7 +412,7 @@ fn number_list(s: &str) -> Result<Vec<f64>, usize> {
 }
 
 /// A length in user units: unitless, px, mm, cm, in, pt, pc (CSS, 96 dpi).
-fn length(s: &str) -> Result<f64, String> {
+pub(crate) fn length(s: &str) -> Result<f64, String> {
     let t = s.trim();
     let mut sc = Scan::new(t);
     let v = sc.number().ok_or_else(|| format!("'{t}' is not a length"))?;
@@ -634,10 +634,100 @@ fn parse_path(d: &str) -> (Vec<Subpath>, Option<String>) {
     (subs, None)
 }
 
+/// Path data flattened segment by segment, for `<animateMotion>`.
+pub(crate) fn path_pieces(d: &str) -> Vec<Vec<(f64, f64)>> {
+    let (subs, _) = parse_path(d);
+    let mut out = Vec::new();
+    for sp in &subs {
+        let (mut lo, mut hi) = (sp.start, sp.start);
+        for p in sp.control_points() {
+            lo = P(lo.0.min(p.0), lo.1.min(p.1));
+            hi = P(hi.0.max(p.0), hi.1.max(p.1));
+        }
+        let tol = (dist(lo, hi) * FLATTEN_TOLERANCE / 2.0).max(1e-9);
+        let mut at = sp.start;
+        let back = sp.closed.then_some(Seg::Line(sp.start));
+        for seg in sp.segs.iter().copied().chain(back) {
+            let piece = flatten(&Subpath { start: at, segs: vec![seg], closed: false }, tol);
+            at = piece[piece.len() - 1];
+            out.push(piece.into_iter().map(|p| (p.0, p.1)).collect());
+        }
+    }
+    out
+}
+
+/// Path data as commands and numbers, so two paths can be mixed.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PathTokens(Vec<(u8, Vec<f64>)>);
+
+/// `None` when the data has an error anywhere.
+pub(crate) fn path_tokens(d: &str) -> Option<PathTokens> {
+    let mut sc = Scan::new(d);
+    let mut out: Vec<(u8, Vec<f64>)> = Vec::new();
+    while !sc.done() {
+        let c = match sc.peek()? {
+            c if c.is_ascii_alphabetic() => {
+                sc.i += 1;
+                c
+            }
+            // More numbers repeat the command; after a move they are lines.
+            _ => match out.last()?.0 {
+                b'M' => b'L',
+                b'm' => b'l',
+                b'Z' | b'z' => return None,
+                c => c,
+            },
+        };
+        let count = match c.to_ascii_uppercase() {
+            b'Z' => 0,
+            b'H' | b'V' => 1,
+            b'M' | b'L' | b'T' => 2,
+            b'S' | b'Q' => 4,
+            b'C' => 6,
+            b'A' => 7,
+            _ => return None,
+        };
+        let mut n = Vec::with_capacity(count);
+        for i in 0..count {
+            sc.ws();
+            let flag = count == 7 && (i == 3 || i == 4);
+            n.push(if flag { sc.flag()? as u8 as f64 } else { sc.number()? });
+            sc.comma_ws();
+        }
+        out.push((c, n));
+    }
+    (out.first()?.0.eq_ignore_ascii_case(&b'M')).then_some(PathTokens(out))
+}
+
+impl PathTokens {
+    pub(crate) fn same_commands(&self, other: &Self) -> bool {
+        self.0.len() == other.0.len() && self.0.iter().zip(&other.0).all(|(a, b)| a.0 == b.0)
+    }
+
+    /// `f(self, other)` for every number of two paths with the same commands.
+    pub(crate) fn combine(&self, other: &Self, f: impl Fn(f64, f64) -> f64) -> Self {
+        PathTokens(self.0.iter().zip(&other.0).map(|(a, b)| (a.0, a.1.iter().zip(&b.1).map(|(a, b)| f(*a, *b)).collect())).collect())
+    }
+
+    pub(crate) fn text(&self) -> String {
+        let mut out = String::new();
+        for (c, n) in &self.0 {
+            out.push(*c as char);
+            for (i, v) in n.iter().enumerate() {
+                // An arc flag is on or off, also half way between two paths.
+                let flag = n.len() == 7 && (i == 3 || i == 4);
+                out.push_str(&if flag { ((*v >= 0.5) as u8).to_string() } else { v.to_string() });
+                out.push(' ');
+            }
+        }
+        out
+    }
+}
+
 // ---------------------------------------------------------------- colour
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Paint {
+pub(crate) enum Paint {
     None,
     Color(u8, u8, u8, f64),
     CurrentColor,
@@ -705,7 +795,7 @@ fn hsl_to_rgb(h: f64, s: f64, l: f64) -> (u8, u8, u8) {
 }
 
 /// A CSS colour (no `url()`). `Err` = unreadable.
-fn parse_color(v: &str) -> Result<Paint, ()> {
+pub(crate) fn parse_color(v: &str) -> Result<Paint, ()> {
     let t = v.trim();
     let lower = t.to_ascii_lowercase();
     if lower == "none" {

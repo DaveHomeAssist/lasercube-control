@@ -1,7 +1,8 @@
 //! SVG motion bake (T202, spec `media-picker-and-svg-motion-spec-v2.md` 5.4, 5.5).
 //!
-//! A drawing plus a recipe becomes an ordered list of laser frames. The bake
-//! is a pure function: the same input gives the same frames, bit for bit. It
+//! A drawing plus a recipe becomes an ordered list of laser frames. The
+//! drawing may bring motion of its own ([`crate::smil`], T203); the recipe then
+//! works on top of it. The bake is a pure function: the same input gives the same frames, bit for bit. It
 //! never sees the output: baked frames play like any clip, through effects,
 //! crossfade and the SafetyFilter.
 //!
@@ -13,12 +14,14 @@
 
 use crate::clip::{sanitize_fps, svg_show_frame_with, svg_show_layout, Playback, ShowFrameOptions, DEFAULT_CLIP_FPS, MAX_FRAME_POINTS, SVG_FRAME_POINTS};
 use crate::safety::is_lit;
-use crate::svg_doc::{import_tagged, parse_rgb, TaggedImport, TaggedPath};
+use crate::smil::Timeline;
+use crate::svg_doc::{import_tagged, parse_rgb, TaggedPath};
 use crate::svg_path::{compute_bounds, no_shapes_message, normalize_polylines, union_bounds, Bounds, Polyline};
 use crate::svg_xml::{parse_xml, XmlElement};
 use laser_dac::LaserPoint;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
 pub const RECIPE_FORMAT: &str = "lasercube-motion";
@@ -43,7 +46,8 @@ const MAX_FACTOR: f32 = 100.0;
 pub struct MotionRecipe {
     pub format: String,
     pub version: u32,
-    /// Left out: until the last track ends.
+    /// Left out: until the last track ends and the drawing's own motion is
+    /// through, at most [`MAX_DURATION_S`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_s: Option<f64>,
     #[serde(default = "default_fps")]
@@ -475,23 +479,28 @@ fn reveal_progress(r: &Reveal, rank: usize, t: f64) -> f64 {
     }
 }
 
+fn distance(p: (f32, f32), q: (f32, f32)) -> f64 {
+    // `hypot` differs in the last bit between platforms; a square root does not.
+    let (dx, dy) = ((q.0 - p.0) as f64, (q.1 - p.1) as f64);
+    (dx * dx + dy * dy).sqrt()
+}
+
+fn length(points: &[(f32, f32)]) -> f64 {
+    points.windows(2).map(|w| distance(w[0], w[1])).sum()
+}
+
 /// The piece of a polyline between two fractions of its length.
 fn cut(points: &[(f32, f32)], (a, b): (f32, f32)) -> Vec<(f32, f32)> {
     if a <= 0.0 && b >= 1.0 {
         return points.to_vec();
     }
-    // `hypot` differs in the last bit between platforms; a square root does not.
-    let len = |p: (f32, f32), q: (f32, f32)| {
-        let (dx, dy) = ((q.0 - p.0) as f64, (q.1 - p.1) as f64);
-        (dx * dx + dy * dy).sqrt()
-    };
-    let total: f64 = points.windows(2).map(|w| len(w[0], w[1])).sum();
+    let total = length(points);
     let (from, to) = (a as f64 * total, b as f64 * total);
     let mut out: Vec<(f32, f32)> = Vec::new();
     let mut at = 0.0;
     for w in points.windows(2) {
         let (p, q) = (w[0], w[1]);
-        let l = len(p, q);
+        let l = distance(p, q);
         let end = at + l;
         if l > 0.0 && end > from && at < to {
             let mix = |s: f64| {
@@ -578,7 +587,7 @@ fn frame_ranges(frames: &[usize]) -> String {
 /// frame worked out. [`Scene::frame`] then draws any moment on its own.
 struct Scene<'r> {
     recipe: &'r MotionRecipe,
-    still: Vec<TaggedPath>,
+    source: Source,
     /// Place of each path (by key) in `order`, and its turn per [`PathOrder`].
     slots: HashMap<Vec<u32>, Slot>,
     bounds: Bounds,
@@ -587,6 +596,26 @@ struct Scene<'r> {
     fps: f32,
     frames: usize,
     warnings: Vec<String>,
+}
+
+enum Source {
+    /// The drawing has no motion of its own: read once.
+    Still(Vec<TaggedPath>),
+    /// Read again for every frame, with one flattening tolerance.
+    Moving { root: XmlElement, line: Timeline, tolerance: Option<f64> },
+}
+
+impl Source {
+    fn at(&self, t: f64) -> Result<Cow<'_, [TaggedPath]>, String> {
+        match self {
+            Source::Still(paths) => Ok(Cow::Borrowed(paths)),
+            Source::Moving { root, line, tolerance } => {
+                let mut now = root.clone();
+                line.apply(&mut now, t);
+                import_tagged(&now, *tolerance).map(|i| Cow::Owned(i.paths))
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -605,8 +634,19 @@ impl<'r> Scene<'r> {
         if elements > MAX_ELEMENTS {
             return Err(format!("SVG has {elements} elements (limit {MAX_ELEMENTS})"));
         }
+        let line = Timeline::read(&root);
+        let mut warnings = line.warnings.clone();
         let fps = sanitize_fps(recipe.fps);
-        let duration_s = recipe.duration_s.unwrap_or_else(|| recipe.tracks_end().max(1.0 / fps as f64));
+        let duration_s = match recipe.duration_s {
+            Some(d) => d,
+            None => {
+                let own = line.duration();
+                if own > MAX_DURATION_S {
+                    warnings.push(format!("the drawing's own motion takes {own} s; cut at {MAX_DURATION_S} s"));
+                }
+                recipe.tracks_end().max(own.min(MAX_DURATION_S)).max(1.0 / fps as f64)
+            }
+        };
         check_duration(duration_s)?;
         let frames = frame_count(duration_s, fps, recipe.playback);
         if frames > MAX_MOTION_FRAMES {
@@ -615,35 +655,61 @@ impl<'r> Scene<'r> {
 
         // One tolerance for the whole bake, or curves would shimmer.
         let first = import_tagged(&root, None)?;
-        let span = match first.viewbox {
+        warnings.extend(first.warnings.iter().cloned());
+        let viewbox = first.viewbox;
+        let span = match viewbox {
             Some((_, _, w, h)) => Some(w.max(h)),
             None => path_bounds(&first.paths).map(|b| ((b.x_max - b.x_min).max(b.y_max - b.y_min)) as f64),
         };
-        let TaggedImport { paths: still, warnings, viewbox } = match span {
-            Some(span) if span > 0.0 => import_tagged(&root, Some(span * FLATTEN_TOLERANCE / recipe.max_scale()))?,
-            _ => first,
-        };
+        let tolerance = span.filter(|s| *s > 0.0).map(|s| s * FLATTEN_TOLERANCE / recipe.max_scale());
         clock.check()?;
+        let source = if line.is_empty() {
+            Source::Still(if tolerance.is_some() { import_tagged(&root, tolerance)?.paths } else { first.paths })
+        } else {
+            Source::Moving { root, line, tolerance }
+        };
 
-        let content = path_bounds(&still).ok_or_else(|| no_shapes_message(&warnings))?;
+        // Every path that shows up at any time, each at its longest: that is
+        // the whole drawing, which sets the spacing and the drawing order.
+        let mut whole: BTreeMap<Vec<u32>, (f64, TaggedPath)> = BTreeMap::new();
+        let mut content: Option<Bounds> = None;
+        let looks = if matches!(source, Source::Still(_)) { 1 } else { frames };
+        for i in 0..looks {
+            clock.check()?;
+            let paths = source.at(i as f64 / fps as f64)?;
+            content = union_bounds(content.into_iter().chain(path_bounds(&paths)));
+            for p in paths.iter() {
+                let len = length(&p.points);
+                match whole.get_mut(&p.key) {
+                    Some(longest) if longest.0 >= len => {}
+                    Some(longest) => *longest = (len, p.clone()),
+                    None => {
+                        whole.insert(p.key.clone(), (len, p.clone()));
+                    }
+                }
+            }
+        }
+        let content = content.ok_or_else(|| no_shapes_message(&warnings))?;
         let bounds = match viewbox {
             Some((x, y, w, h)) => Bounds { x_min: x as f32, x_max: (x + w) as f32, y_min: y as f32, y_max: (y + h) as f32 },
             None => content,
         };
-        let mut whole: Vec<Polyline> = still.iter().map(|p| Polyline { points: p.points.clone(), color: p.color }).collect();
-        normalize_polylines(&mut whole, bounds, 0.5);
-        let (spacing, order) = svg_show_layout(&whole, recipe.points_per_frame);
+        // Keys sort in document order.
+        let whole: Vec<TaggedPath> = whole.into_values().map(|p| p.1).collect();
+        let mut lines: Vec<Polyline> = whole.iter().map(|p| Polyline { points: p.points.clone(), color: p.color }).collect();
+        normalize_polylines(&mut lines, bounds, 0.5);
+        let (spacing, order) = svg_show_layout(&lines, recipe.points_per_frame);
         let slots = order
             .into_iter()
             .enumerate()
-            .map(|(turn, (i, reversed))| (still[i].key.clone(), Slot { turn, reversed, document: i }))
+            .map(|(turn, (i, reversed))| (whole[i].key.clone(), Slot { turn, reversed, document: i }))
             .collect();
 
-        let mut scene = Scene { recipe, still, slots, bounds, spacing, duration_s, fps, frames, warnings: Vec::new() };
+        let mut scene = Scene { recipe, source, slots, bounds, spacing, duration_s, fps, frames, warnings: Vec::new() };
         for w in warnings {
             scene.warn(w);
         }
-        scene.check_targets();
+        scene.check_targets(&whole);
         Ok(scene)
     }
 
@@ -653,16 +719,17 @@ impl<'r> Scene<'r> {
         }
     }
 
-    fn check_targets(&mut self) {
+    fn check_targets(&mut self, whole: &[TaggedPath]) {
         for (i, t) in self.recipe.tracks.iter().enumerate() {
-            if !self.still.iter().any(|p| aims_at(&t.target, p)) {
+            if !whole.iter().any(|p| aims_at(&t.target, p)) {
                 self.warn(format!("track {}: nothing in the drawing is called '{}'", i + 1, t.target));
             }
         }
         let turns_only = |t: &Track| {
             matches!(&t.kind, TrackKind::Transform { keys, .. } if keys.iter().all(|k| k.translate.is_none() && k.skew_deg.is_none()))
         };
-        if !self.recipe.tracks.is_empty() && self.recipe.tracks.iter().all(|t| t.target == "*" && turns_only(t)) {
+        let still = matches!(self.source, Source::Still(_));
+        if still && !self.recipe.tracks.is_empty() && self.recipe.tracks.iter().all(|t| t.target == "*" && turns_only(t)) {
             self.warn("this only turns or scales the whole drawing; a Rotate or Scale effect layer on the pad does that live".into());
         }
     }
@@ -671,7 +738,7 @@ impl<'r> Scene<'r> {
     fn frame(&self, t: f64) -> Result<(Vec<LaserPoint>, bool), String> {
         let count = self.slots.len();
         let mut pieces: Vec<(Slot, Vec<Polyline>)> = Vec::with_capacity(count);
-        for path in &self.still {
+        for path in self.source.at(t)?.iter() {
             let slot = self.slots[&path.key];
             pieces.push((slot, self.draw(path, slot, t)));
         }
@@ -1088,6 +1155,69 @@ mod tests {
         assert_eq!(keys.len(), 4, "every copy is its own path");
         assert_eq!(t.paths[0].ids, ["left", "part", "leaf"]);
         assert_eq!(t.paths[2].ids, ["part", "leaf"]);
+    }
+
+    /// T203: the drawing's own motion, baked.
+    fn own_motion(svg: &str) -> Baked {
+        bake(svg, &MotionRecipe { fps: 10.0, ..MotionRecipe::default() }).unwrap()
+    }
+
+    #[test]
+    fn a_moving_drawing_keeps_its_place_and_needs_no_id() {
+        // 20 wide, x from 0 to 80 of 100: laser x starts at -0.5 and moves 0.08 a frame.
+        let b = own_motion(r##"<svg viewBox="0 0 100 100"><rect y="40" width="20" height="20" stroke="#fff"><animate attributeName="x" from="0" to="80" dur="1s" repeatCount="indefinite"/></rect></svg>"##);
+        assert_eq!((b.duration_s, b.frames.len()), (1.0, 10));
+        for (i, f) in b.frames.iter().enumerate() {
+            let (x0, x1) = lit_x(f);
+            let want = -0.5 + 0.08 * i as f32;
+            assert!(close(x0, want) && close(x1, want + 0.2), "frame {i}: {x0} {x1}");
+        }
+        assert_eq!(b.warnings, Vec::<String>::new());
+        // Without a viewBox the whole trip sets the frame, not each frame alone.
+        let b = own_motion(r##"<svg><line y2="10" stroke="#fff"><animate attributeName="x1" values="0;100" dur="1s"/><animate attributeName="x2" values="0;100" dur="1s"/></line></svg>"##);
+        assert!(close(lit_x(&b.frames[0]).0, -0.5) && close(lit_x(&b.frames[9]).0, 0.5));
+    }
+
+    #[test]
+    fn a_growing_shape_keeps_its_point_spacing_and_a_late_one_its_turn() {
+        let b = own_motion(r##"<svg viewBox="0 0 100 100"><path d="M0,50 H1" stroke="#fff"><animate attributeName="d" values="M0,50 H1;M0,50 H100" dur="1s" fill="freeze"/></path>
+            <path d="M0,60 H100" stroke="#f00" display="none"><set attributeName="display" to="inline" begin="0.5s"/></path></svg>"##);
+        assert!(b.frames.iter().all(|f| f.len() <= 520), "{:?}", b.frames.iter().map(Vec::len).collect::<Vec<_>>());
+        let n = |f: &[LaserPoint], red: bool| lit(f).iter().filter(|p| (p.g == 0) == red).count();
+        assert!(n(&b.frames[8], false) > 3 * n(&b.frames[2], false));
+        assert_eq!((n(&b.frames[4], true), n(&b.frames[5], true) > 100), (0, true));
+    }
+
+    #[test]
+    fn the_common_line_drawing_trick_draws_on() {
+        for (extra, dash) in [("", "100"), ("pathLength=\"1\"", "1")] {
+            let b = own_motion(&format!(r##"<svg viewBox="0 0 100 100"><path d="M0,50 H100" stroke="#fff" {extra} stroke-dasharray="{dash}" stroke-dashoffset="{dash}"><animate attributeName="stroke-dashoffset" to="0" dur="1s" fill="freeze"/></path></svg>"##));
+            assert!(lit(&b.frames[0]).is_empty(), "{extra}");
+            for (i, f) in b.frames.iter().enumerate().skip(1) {
+                let (a, z) = lit_x(f);
+                assert!(close(a, -0.5) && close(z, -0.5 + i as f32 / 10.0), "{extra} frame {i}: {a} {z}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_recipe_adds_to_the_drawings_own_motion() {
+        let svg = r##"<svg viewBox="0 0 100 100"><g id="box"><path d="M0,50 H50" stroke="#fff"><animateTransform attributeName="transform" type="translate" to="50" dur="1s" fill="freeze"/></path></g></svg>"##;
+        let b = bake(svg, &recipe(1.0, serde_json::json!([{ "target": "#box", "kind": "draw_on", "from_s": 0, "to_s": 1 }]))).unwrap();
+        let (a, z) = lit_x(&b.frames[5]);
+        assert!(close(a, -0.25) && close(z, 0.0), "moved half way, half drawn: {a} {z}");
+        assert!(b.warnings.is_empty(), "{:?}", b.warnings);
+    }
+
+    #[test]
+    fn unsupported_timing_warns_and_still_bakes() {
+        let b = own_motion(r##"<svg viewBox="0 0 100 100"><path d="M0,50 H100" stroke="#fff"><animate attributeName="opacity" to="0" begin="click" dur="1s"/></path></svg>"##);
+        assert_eq!(b.frames.len(), 1);
+        assert!(lit(&b.frames[0]).len() > 400);
+        assert!(b.warnings.iter().any(|w| w.contains("begin=\"click\"")), "{:?}", b.warnings);
+        let b = own_motion(r##"<svg viewBox="0 0 9 9"><path d="M0,5 H9" stroke="#fff"><animate attributeName="opacity" to="0" dur="2min"/></path></svg>"##);
+        assert_eq!(b.duration_s, 60.0);
+        assert!(b.warnings.iter().any(|w| w.contains("cut at 60 s")), "{:?}", b.warnings);
     }
 
     #[test]

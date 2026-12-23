@@ -30,6 +30,7 @@ pub mod safety;
 pub mod server;
 pub mod sha256;
 pub mod showfile;
+pub mod smil;
 pub mod supervisor;
 pub mod svg_doc;
 pub mod svg_path;
