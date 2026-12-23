@@ -1,0 +1,141 @@
+/* Output filter tabs, position pad and Move tool (T260, controls.js). */
+
+/* The dimmer and the tabs stay put; only the open tab scrolls. */
+.safety-dock { overflow: hidden; padding-bottom: 0; gap: 6px; }
+.dim-pin { flex: none; }
+.dim-pin .row label { flex: none; }
+.dim-pin .row input { flex: 1; min-width: 60px; }
+.dim-pin #dimVal { flex: none; min-width: 5ch; text-align: right; }
+
+.dock-tabs {
+  flex: none;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, auto);
+  justify-content: stretch;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--av-line);
+  border-radius: var(--av-radius-control);
+  background: var(--av-surface-2);
+}
+html .shell .safety-dock .dock-tab {
+  height: 34px;
+  min-height: 34px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: calc(var(--av-radius-control) - 2px);
+  background: transparent;
+  box-shadow: none;
+  color: var(--av-text-2);
+  font-size: 13px;
+  font-weight: 650;
+}
+html .shell .safety-dock .dock-tab:hover { color: var(--av-text); }
+html .shell .safety-dock .dock-tab[aria-selected="true"] {
+  color: var(--av-text);
+  background: color-mix(in srgb, var(--mode) 22%, transparent);
+  box-shadow: inset 0 -2px 0 var(--mode);
+}
+
+.dock-pane {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--av-line-strong) transparent;
+  scroll-padding-bottom: var(--s5);
+  padding-bottom: var(--s5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+.dock-pane[hidden] { display: none; }
+.dock-pane > * { flex: none; }
+.dock-sub { margin: 0; font-size: 13px; font-weight: 650; color: var(--av-text-2); }
+.toggles.two-up { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+.geo-main { display: grid; grid-template-columns: 116px minmax(0, 1fr); gap: var(--s3); align-items: start; }
+.geo-side { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.geo-label { font-size: 13px; color: var(--av-text-2); }
+.geo-side .row { min-height: 26px; }
+.geo-flips { grid-template-columns: auto auto; justify-content: start; gap: var(--s4); }
+.geo-side .btn-row { flex-wrap: nowrap; }
+html .shell .safety-dock .geo-side .btn-row button { height: 36px; min-height: 36px; padding: 0 8px; font-size: 13px; }
+.pos-pad {
+  position: relative;
+  aspect-ratio: 1;
+  border: 1px solid var(--av-line-strong);
+  border-radius: var(--av-radius-control);
+  background:
+    linear-gradient(var(--av-line-strong) 0 0) 50% 0 / 1px 100% no-repeat,
+    linear-gradient(var(--av-line-strong) 0 0) 0 50% / 100% 1px no-repeat,
+    var(--av-control);
+  cursor: crosshair;
+  touch-action: none;
+  overflow: hidden;
+}
+.pos-pad:focus-visible { outline: 2px solid var(--av-focus); outline-offset: 2px; }
+.pos-dot {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  margin: -9px 0 0 -9px;
+  border-radius: 50%;
+  border: 2px solid var(--av-surface);
+  background: var(--mode);
+  box-shadow: 0 0 10px -1px var(--mode);
+  pointer-events: none;
+}
+
+/* Move tool */
+html .shell .frame .move-btn { border-radius: 999px; }
+html .shell .frame .move-btn[aria-pressed="true"] { border-color: var(--mode); background: var(--mode); color: var(--av-primary-ink); }
+.frame.moving > #scope { cursor: grab; touch-action: none; outline-offset: -3px; }
+.frame.moving.grabbing > #scope { cursor: grabbing; }
+.frame.moving > #scope:focus-visible { outline: 2px solid var(--av-focus); }
+.move-hud {
+  position: absolute;
+  z-index: 5;
+  left: 50%;
+  bottom: 36px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 4px 4px 12px;
+  border: 1px solid var(--av-stage-line);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--av-stage-bg) 86%, transparent);
+  color: var(--av-stage-ink);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.move-hud[hidden] { display: none; }
+html .shell .frame .move-hud button {
+  height: 30px;
+  min-height: 30px;
+  padding: 0 10px;
+  font-size: 13px;
+  border-radius: 999px;
+  color: var(--av-stage-ink);
+  background: transparent;
+  border: 1px solid var(--av-stage-line);
+}
+
+/* Phone: no room for the cues and a tab at once. The dimmer and tabs stay; an
+   open tab takes the cue area until it, or a rack tab, is tapped. */
+@media (max-width: 899px), (orientation: portrait) and (max-width: 1100px) {
+  html:not([data-pop]) .safety-dock { flex: none; padding-bottom: 6px; }
+  html:not([data-pop]) .rack-pane { flex: 1 1 0; }
+  html:not([data-pop]) body[data-dock="closed"] .dock-pane { display: none; }
+  html:not([data-pop]) body[data-dock="closed"] .shell .safety-dock .dock-tab { color: var(--av-text-2); background: transparent; box-shadow: none; }
+  html:not([data-pop]) body[data-dock="open"] .safety-dock { flex: 1 1 0; padding-bottom: 0; }
+  html:not([data-pop]) body[data-dock="open"] .rack-pane { display: none; }
+  .move-hud { bottom: 6px; }
+}
+/* No header row over an empty mask list. */
+#maskList:not(:has(.mask-cell)) { display: none; }
+.dock-pane .btn-row { margin-top: 6px; }
+.dock-pane .geo-side .btn-row { margin-top: 0; }

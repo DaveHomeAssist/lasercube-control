@@ -15,6 +15,7 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
 <link rel="stylesheet" href="/av/css/report.css" />
 <link rel="stylesheet" href="/av/css/finish.css" />
 <link rel="stylesheet" href="/av/css/studio.css" />
+<link rel="stylesheet" href="/av/css/controls.css" />
 </head>
 <body data-state="disarmed" data-op="live" data-blind="off">
   <!-- T231: browsers slow timers in a background tab, so the UI heartbeat can
@@ -69,6 +70,7 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
       <div class="corner tr">
         <span class="wave">635 · 520 · 445 nm</span>
         <div class="overlay-tools" role="group" aria-label="View tools">
+          <button id="btnMove" class="move-btn" type="button" aria-pressed="false" aria-keyshortcuts="M" title="Move tool (M): drag the preview to place the picture, scroll to size it">Move</button>
           <button id="btnTheme" class="theme-btn" type="button" aria-pressed="false" title="Switch between Stage Slate and Warm Paper">Light</button>
           <button id="btnKeys" class="keys-btn" type="button" aria-controls="keysHelp" aria-expanded="false" aria-keyshortcuts="?" title="Keyboard shortcuts (?)">Keys</button>
         </div>
@@ -79,6 +81,11 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
       <div class="watermark" id="stageMsg" aria-hidden="true">
         <b id="stageMsgHead">Disarmed</b>
         <span id="stageMsgSub">Output blanked</span>
+      </div>
+      <div id="moveHud" class="move-hud" hidden>
+        <span class="mono" id="moveRead">100% X 0.00 Y 0.00</span>
+        <button id="btnMoveCenter" type="button">Center</button>
+        <button id="btnMoveReset" type="button">Reset</button>
       </div>
       <div id="liveMini" class="live-mini" hidden aria-label="Live output view">
         <canvas id="liveMiniCv" width="360" height="360"></canvas>
@@ -92,6 +99,7 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
           <dt><span class="kbd">Tab</span><span class="kbd">Shift Tab</span></dt><dd>Move between controls. The focused control has a ring.</dd>
           <dt><span class="kbd">Enter</span></dt><dd>Press the focused button, or flip the focused toggle.</dd>
           <dt><span class="kbd">Left</span><span class="kbd">Right</span></dt><dd>Adjust the focused slider.</dd>
+          <dt><span class="kbd">M</span></dt><dd>Move tool on or off. Drag the preview to place the picture, scroll to size it, double-click to center it, arrow keys to nudge.</dd>
           <dt><span class="kbd">?</span></dt><dd>Show or hide this list.</dd>
         </dl>
       </div>
@@ -518,7 +526,22 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
     </div>
 
     <div class="safety-dock">
-      <h2 class="pane-title">Output filter</h2>
+      <h2 class="visually-hidden">Output filter</h2>
+      <!-- T260: the dimmer is pinned; everything else is one click away in a tab
+           (controls.js) instead of far down one long scroll. -->
+      <div class="field dim-pin">
+        <div class="row"><label for="dimmer">Master dimmer</label>
+          <input id="dimmer" type="range" min="0" max="100" value="10" /><span class="mono" id="dimVal">10%</span></div>
+        <div class="floor-badge" id="floorBadge" role="status" aria-live="polite" hidden></div>
+      </div>
+      <div class="dock-tabs" role="tablist" aria-label="Output filter">
+        <button id="dockTabLevel" class="dock-tab" type="button" role="tab" data-dock="level" aria-controls="dockLevel" aria-selected="true" title="Peak colour meters, master knob and scan rate">Level</button>
+        <button id="dockTabGeometry" class="dock-tab" type="button" role="tab" data-dock="geometry" aria-controls="dockGeometry" aria-selected="false" tabindex="-1" title="Size, position, flip, trim and keystone">Geometry</button>
+        <button id="dockTabZones" class="dock-tab" type="button" role="tab" data-dock="zones" aria-controls="dockZones" aria-selected="false" tabindex="-1" title="Keep-in horizon, keep-out masks and guards">Zones</button>
+        <button id="dockTabColor" class="dock-tab" type="button" role="tab" data-dock="color" aria-controls="dockColor" aria-selected="false" tabindex="-1" title="Color balance">Color</button>
+        <button id="dockTabShow" class="dock-tab" type="button" role="tab" data-dock="show" aria-controls="dockShow" aria-selected="false" tabindex="-1" title="Show file and session log">Show</button>
+      </div>
+      <div id="dockLevel" class="dock-pane" role="tabpanel" aria-labelledby="dockTabLevel">
       <!-- UI spec v5: master monitor. The knob drives #dimmer (same edit, same
            queue); the LED meters read the Peak RGB readout. Display only. -->
       <div class="monitor" id="monitorCard">
@@ -547,27 +570,70 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
         </div>
       </div>
       <div class="field">
-        <div class="row"><label for="dimmer">Master dimmer</label><span class="mono" id="dimVal">10%</span></div>
-        <div class="floor-badge" id="floorBadge" role="status" aria-live="polite" hidden></div>
-        <input id="dimmer" type="range" min="0" max="100" value="10" />
-      </div>
-      <div class="field">
         <div class="row"><label for="pps">Scan rate</label><span class="mono" id="ppsVal">25000</span></div>
         <input id="pps" type="range" min="1000" max="25000" step="500" value="25000" />
       </div>
+      </div>
+      <div id="dockGeometry" class="dock-pane" role="tabpanel" aria-labelledby="dockTabGeometry" hidden>
+      <div class="geo-main">
+        <div id="posPad" class="pos-pad" role="group" tabindex="0" aria-label="Position pad" aria-describedby="posRead" title="Drag to place the picture. Arrow keys nudge, Shift for bigger steps. Double-click centers it.">
+          <i class="pos-dot" id="posDot" aria-hidden="true"></i>
+        </div>
+        <div class="geo-side">
+          <div class="row"><label for="geoSize">Size</label><span class="mono" id="geoSizeVal">100%</span></div>
+          <input id="geoSize" type="range" min="10" max="150" value="100" title="Scales width and height together, so the picture keeps its shape." />
+          <div class="row"><span class="geo-label">Position</span><span class="mono" id="posRead">X 0.00 Y 0.00</span></div>
+          <div class="toggles geo-flips">
+        <div class="toggle"><label><input id="flipX" type="checkbox" /> Flip X</label></div>
+        <div class="toggle"><label><input id="flipY" type="checkbox" /> Flip Y</label></div>
+          </div>
+          <div class="btn-row">
+            <button id="btnCenter" type="button" title="Put the picture back in the middle. Size stays.">Center</button>
+            <button id="btnGeoReset" type="button" title="Size 100%, position centered">Reset geometry</button>
+          </div>
+        </div>
+      </div>
+      <div id="geoDetails">
+        <div class="geo-grid">
+          <span></span><span class="hint">Scale %</span><span class="hint">Offset</span>
+          <span class="mono">X</span>
+          <input id="geoScaleX" type="number" min="10" max="150" step="5" value="100" aria-label="Scale X percent" />
+          <input id="geoOffX" type="number" min="-0.8" max="0.8" step="0.05" value="0" aria-label="Offset X" />
+          <span class="mono">Y</span>
+          <input id="geoScaleY" type="number" min="10" max="150" step="5" value="100" aria-label="Scale Y percent" />
+          <input id="geoOffY" type="number" min="-0.8" max="0.8" step="0.05" value="0" aria-label="Offset Y" />
+        </div>
+        <div class="toggles">
+          <div class="toggle"><label><input id="ksEdit" type="checkbox" /> Keystone: drag corners on the preview</label></div>
+        </div>
+        <div class="hint mono" id="ksRead" role="status">off</div>
+        <div class="btn-row">
+          <button id="btnKsReset" type="button">Reset keystone</button>
+        </div>
+      </div>
+      </div>
+      <div id="dockZones" class="dock-pane" role="tabpanel" aria-labelledby="dockTabZones" hidden>
       <div class="field">
         <div class="row"><label for="ymin">Keep-in horizon</label><span class="mono" id="yminVal">-0.50</span></div>
         <input id="ymin" type="range" min="-100" max="80" step="5" value="-50" />
       </div>
-      <div class="toggles">
-        <div class="toggle"><label><input id="flipX" type="checkbox" /> Flip X</label></div>
-        <div class="toggle"><label><input id="flipY" type="checkbox" /> Flip Y</label></div>
+      <div class="toggles two-up">
         <div class="toggle"><label><input id="camMask" type="checkbox" /> Camera keep-out</label></div>
         <div class="toggle"><label><input id="dwellGuard" type="checkbox" checked /> Dwell guard</label></div>
         <div class="toggle"><label><input id="showBlank" type="checkbox" /> Blanked jumps</label></div>
       </div>
-      <details id="cbDetails">
-        <summary>Color balance</summary>
+      <div id="maskDetails">
+        <h3 class="dock-sub">Keep-out masks (<span id="maskCount">0</span>/8)</h3>
+        <div id="maskList" class="mask-grid">
+          <span class="hint">Label</span><span class="hint">X min</span><span class="hint">X max</span><span class="hint">Y min</span><span class="hint">Y max</span><span></span>
+        </div>
+        <div class="btn-row">
+          <button id="btnMaskAdd" type="button">Add mask</button>
+        </div>
+      </div>
+      </div>
+      <div id="dockColor" class="dock-pane" role="tabpanel" aria-labelledby="dockTabColor" hidden>
+      <div id="cbDetails">
         <div class="cb-preset row">
           <label for="cbPreset" class="hint">Preset</label>
           <select id="cbPreset" aria-describedby="cbPresetNote">
@@ -593,42 +659,9 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
         <div class="btn-row">
           <button id="btnCbReset" type="button">Reset color balance</button>
         </div>
-      </details>
-      <details id="geoDetails">
-        <summary>Geometry</summary>
-        <div class="field">
-          <div class="row"><label for="geoSize">Size</label><span class="mono" id="geoSizeVal">100%</span></div>
-          <input id="geoSize" type="range" min="10" max="150" value="100" title="Scales width and height together, so the picture keeps its shape." />
-        </div>
-        <div class="geo-grid">
-          <span></span><span class="hint">Scale %</span><span class="hint">Offset</span>
-          <span class="mono">X</span>
-          <input id="geoScaleX" type="number" min="10" max="150" step="5" value="100" aria-label="Scale X percent" />
-          <input id="geoOffX" type="number" min="-0.8" max="0.8" step="0.05" value="0" aria-label="Offset X" />
-          <span class="mono">Y</span>
-          <input id="geoScaleY" type="number" min="10" max="150" step="5" value="100" aria-label="Scale Y percent" />
-          <input id="geoOffY" type="number" min="-0.8" max="0.8" step="0.05" value="0" aria-label="Offset Y" />
-        </div>
-        <div class="btn-row">
-          <button id="btnGeoReset" type="button">Reset geometry</button>
-        </div>
-        <div class="toggles">
-          <div class="toggle"><label><input id="ksEdit" type="checkbox" /> Keystone: drag corners on the preview</label></div>
-        </div>
-        <div class="hint mono" id="ksRead" role="status">off</div>
-        <div class="btn-row">
-          <button id="btnKsReset" type="button">Reset keystone</button>
-        </div>
-      </details>
-      <details id="maskDetails">
-        <summary>Keep-out masks (<span id="maskCount">0</span>/8)</summary>
-        <div id="maskList" class="mask-grid">
-          <span class="hint">Label</span><span class="hint">X min</span><span class="hint">X max</span><span class="hint">Y min</span><span class="hint">Y max</span><span></span>
-        </div>
-        <div class="btn-row">
-          <button id="btnMaskAdd" type="button">Add mask</button>
-        </div>
-      </details>
+      </div>
+      </div>
+      <div id="dockShow" class="dock-pane" role="tabpanel" aria-labelledby="dockTabShow" hidden>
       <div id="showSection" class="section">
         <h2 class="pane-title">Show file</h2>
         <input id="showFileInput" type="file" accept=".lcc,application/json" aria-label="Choose a .lcc show file" style="display:none" />
@@ -651,6 +684,7 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
         <div class="btn-row">
           <button id="btnLogExport" type="button">Export log</button>
         </div>
+      </div>
       </div>
     </div>
 
@@ -2375,5 +2409,6 @@ setInterval(() => { if (!document.hidden) loadLastSession(); }, 30000);
 <script src="/av/js/studio.js"></script>
 <script src="/av/js/panels.js"></script>
 <script src="/av/js/finish.js"></script>
+<script src="/av/js/controls.js"></script>
 </body>
 </html>

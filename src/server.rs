@@ -70,6 +70,9 @@ const STUDIO_CSS: &str = include_str!("ui/studio.css");
 const STUDIO_JS: &str = include_str!("ui/studio.js");
 const FINISH_CSS: &str = include_str!("ui/finish.css");
 const FINISH_JS: &str = include_str!("ui/finish.js");
+// Output filter tabs, position pad and Move tool (T260).
+const CONTROLS_CSS: &str = include_str!("ui/controls.css");
+const CONTROLS_JS: &str = include_str!("ui/controls.js");
 const FONT_DM_SANS: &[u8] = include_bytes!("ui/vendor/fonts/dm-sans.woff2");
 const FONT_PLEX_REG: &[u8] = include_bytes!("ui/vendor/fonts/IBMPlexMono-Regular.woff2");
 const FONT_PLEX_MED: &[u8] = include_bytes!("ui/vendor/fonts/IBMPlexMono-Medium.woff2");
@@ -91,6 +94,8 @@ fn static_asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/av/js/studio.js" => Some(("text/javascript; charset=utf-8", STUDIO_JS.as_bytes())),
         "/av/css/finish.css" => Some(("text/css; charset=utf-8", FINISH_CSS.as_bytes())),
         "/av/js/finish.js" => Some(("text/javascript; charset=utf-8", FINISH_JS.as_bytes())),
+        "/av/css/controls.css" => Some(("text/css; charset=utf-8", CONTROLS_CSS.as_bytes())),
+        "/av/js/controls.js" => Some(("text/javascript; charset=utf-8", CONTROLS_JS.as_bytes())),
         "/av/fonts/dm-sans.woff2" => Some(("font/woff2", FONT_DM_SANS)),
         "/av/fonts/IBMPlexMono-Regular.woff2" => Some(("font/woff2", FONT_PLEX_REG)),
         "/av/fonts/IBMPlexMono-Medium.woff2" => Some(("font/woff2", FONT_PLEX_MED)),

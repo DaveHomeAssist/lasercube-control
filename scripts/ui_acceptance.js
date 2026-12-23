@@ -554,7 +554,7 @@ async function goLive(page) {
     // ---- T25: keep-out mask editor and scale/offset controls ----
     {
       await api(page, 'POST', '/api/disarm');
-      await page.evaluate(() => { document.getElementById('maskDetails').open = true; document.getElementById('geoDetails').open = true; });
+      await page.click('#dockTabZones');
       await page.click('#btnMaskAdd');
       let s = await waitFor(page, s => (s.safety.keep_out_masks || []).length === 1, 1500);
       check('Add Mask creates a keep-out mask', (s.safety.keep_out_masks || []).length === 1, JSON.stringify(s.safety.keep_out_masks));
@@ -573,6 +573,7 @@ async function goLive(page) {
       s = await waitFor(page, s => s.safety.keep_out_masks.length === 0, 1500);
       check('Removing masks empties keep_out_masks', s.safety.keep_out_masks.length === 0, JSON.stringify(s.safety.keep_out_masks));
 
+      await page.click('#dockTabGeometry');
       const span = s => s.preview.filter(p => p.lit).reduce((a, p) => Math.max(a, Math.abs(p.x)), 0);
       // Measure on a built-in cue: earlier sections leave the Clip Player (cue 10) active.
       await api(page, 'POST', '/api/cue', { id: 1 });
@@ -676,9 +677,77 @@ async function goLive(page) {
       await api(page, 'POST', '/api/disarm');
     }
 
+    // ---- T260: Output filter tabs, position pad, Move tool ----
+    {
+      for (const [w, h] of [[1440, 900], [1280, 720], [375, 812], [2560, 720]]) {
+        await page.setViewportSize({ width: w, height: h });
+        const bad = [];
+        for (const [tab, id] of [['Geometry', 'posPad'], ['Zones', 'ymin'], ['Color', 'cbPreset'], ['Show', 'btnShowSave'], ['Level', 'dimKnob']]) {
+          await page.click('#dockTab' + tab);
+          const m = await page.evaluate(id => {
+            const seen = el => { const r = el.getBoundingClientRect(); const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return r.width > 0 && r.bottom <= innerHeight && !!hit && (el.contains(hit) || hit.contains(el)); };
+            return { control: seen(document.getElementById(id)), dimmer: seen(document.getElementById('dimmer')), blackout: seen(document.getElementById('btnBlackout')),
+              open: document.querySelectorAll('.dock-pane:not([hidden])').length, scroll: document.documentElement.scrollHeight > innerHeight + 1 };
+          }, id);
+          if (!m.control || !m.dimmer || !m.blackout || m.open !== 1 || m.scroll) bad.push(`${tab} ${JSON.stringify(m)}`);
+        }
+        check(`Each Output filter tab opens in one click, dimmer and Blackout stay, at ${w}x${h}`, bad.length === 0, bad.join(' · '));
+      }
+      await page.click('#dockTabLevel'); // phone: leave the tab closed again
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.click('#dockTabGeometry');
+      const near = (a, b) => Math.abs(a - b) < 0.025;
+      const offs = (x, y) => waitFor(page, s => near(s.safety.offset_x, x) && near(s.safety.offset_y, y), 1500);
+      let s = await goLive(page);
+      const pad = await page.locator('#posPad').boundingBox();
+      await page.mouse.click(pad.x + pad.width * 0.75, pad.y + pad.height * 0.25);
+      s = await offs(0.4, 0.4);
+      check('Position pad places the picture', near(s.safety.offset_x, 0.4) && near(s.safety.offset_y, 0.4), `${s.safety.offset_x} ${s.safety.offset_y}`);
+      await page.click('#btnCenter');
+      s = await offs(0, 0);
+      check('Center puts the picture back in the middle', s.safety.offset_x === 0 && s.safety.offset_y === 0);
+
+      const sc = await page.locator('#scope').boundingBox();
+      const mid = [sc.x + sc.width / 2, sc.y + sc.height / 2];
+      const dragBy = async (dx, dy) => { await page.mouse.move(...mid); await page.mouse.down(); await page.mouse.move(mid[0] + dx * sc.width / 2, mid[1] - dy * sc.height / 2, { steps: 5 }); await page.mouse.up(); };
+      await dragBy(0.3, 0.2);
+      await sleep(250);
+      s = await state(page);
+      check('Dragging the preview does nothing while the Move tool is off', s.safety.offset_x === 0 && s.safety.offset_y === 0);
+      await page.keyboard.press('m');
+      await dragBy(0.3, 0.2);
+      s = await offs(0.3, 0.2);
+      check('Move tool: the picture follows the pointer', near(s.safety.offset_x, 0.3) && near(s.safety.offset_y, 0.2), `${s.safety.offset_x} ${s.safety.offset_y}`);
+      await page.click('#btnMoveCenter');
+      await offs(0, 0);
+      await page.check('#flipX');
+      await dragBy(0.3, 0);
+      s = await offs(-0.3, 0);
+      const cx = s => { const xs = s.preview.filter(p => p.lit).map(p => p.x); return (Math.min(...xs) + Math.max(...xs)) / 2; };
+      await sleep(200);
+      check('Move tool: right is still right with Flip X on', near(s.safety.offset_x, -0.3) && cx(await state(page)) > 0.05, `offset ${s.safety.offset_x} centre ${cx(await state(page)).toFixed(2)}`);
+      await page.uncheck('#flipX');
+      await page.mouse.move(...mid);
+      for (let i = 0; i < 4; i++) { await page.mouse.wheel(0, 100); await sleep(40); }
+      s = await waitFor(page, s => s.safety.scale_x < 0.95, 1500);
+      await sleep(200);
+      s = await state(page);
+      check('Move tool: scrolling down makes the picture smaller, same shape', s.safety.scale_x < 0.95 && Math.abs(s.safety.scale_x - s.safety.scale_y) < 0.001 && s.output_state === 'laser_on', `${s.safety.scale_x} ${s.safety.scale_y} ${s.output_state}`);
+      await page.keyboard.press('Space');
+      s = await waitFor(page, s => s.output_state === 'armed', 1500);
+      check('Space is still Blackout with the Move tool on', s.output_state === 'armed', s.output_state);
+      await page.click('#btnMoveReset');
+      s = await waitFor(page, s => s.safety.scale_x === 1 && s.safety.offset_x === 0, 1500);
+      check('Move tool Reset restores size and position', s.safety.scale_x === 1 && s.safety.scale_y === 1 && s.safety.offset_x === 0 && s.safety.offset_y === 0);
+      await page.keyboard.press('m');
+      check('M turns the Move tool off again', await page.evaluate(() => document.getElementById('moveHud').hidden));
+      await api(page, 'POST', '/api/disarm');
+      await page.click('#dockTabLevel');
+    }
+
     // ---- T20: colour balance presets ----
     {
-      await page.evaluate(() => { document.getElementById('cbDetails').open = true; });
+      await page.click('#dockTabColor');
       await page.waitForFunction(() => document.querySelectorAll('#cbPreset option').length > 1, null, { timeout: 3000 });
       const opts = await page.$$eval('#cbPreset option', o => o.map(x => x.value));
       check('Colour presets load from /api/color_presets', opts.includes('default') && opts.includes('white_power'), opts.join(','));
@@ -700,7 +769,7 @@ async function goLive(page) {
       await page.selectOption('#cbPreset', 'default');
       s = await waitFor(page, s => ['r', 'g', 'b'].every(k => s.safety.color_balance[k].max === 1 && s.safety.color_balance[k].gamma === 1 && s.safety.color_balance[k].min === 0));
       check('Default preset restores identity colour balance', ['r', 'g', 'b'].every(k => s.safety.color_balance[k].max === 1 && s.safety.color_balance[k].gamma === 1 && s.safety.color_balance[k].min === 0), JSON.stringify(s.safety.color_balance));
-      await page.evaluate(() => { document.getElementById('cbDetails').open = false; });
+      await page.click('#dockTabLevel');
     }
 
     // ---- T50: text contrast (WCAG AA) at the three sizes ----
@@ -1020,6 +1089,7 @@ async function goLive(page) {
     // ---- Output filter scrolls clear of the Arm / Laser on / Disarm footer ----
     {
       await page.setViewportSize({ width: 1440, height: 820 });
+      await page.click('#dockTabZones');
       await sleep(200);
       const m = await page.evaluate(() => {
         const dock = document.querySelector('.safety-dock');
@@ -1052,6 +1122,7 @@ async function goLive(page) {
       await pb.waitForFunction(() => document.getElementById('statePill').textContent.length > 0);
       await api(pb, 'POST', '/api/disarm');
       await api(pb, 'POST', '/api/mode', { op_mode: 'show' });
+      await pb.click('#dockTabZones');
       const filterBox = () => pb.evaluate(() => {
         const dock = document.querySelector('.safety-dock');
         dock.scrollTop = 0;

@@ -27,6 +27,12 @@ On `main` after `v0.9.0-test.3`.
   height together, so the picture keeps its shape. X and Y stay for trim. The
   preview says **Edges cut by the safety zone** while lit points fall outside
   the keep-in zone (T261).
+- **Laser controls within reach.** The Output filter is five tabs (Level,
+  Geometry, Zones, Color, Show) instead of one long scroll, with the master
+  dimmer pinned above them. Geometry has a position pad. The new **Move** tool
+  on the preview (or the **M** key) lets you drag the picture into place and
+  scroll to size it. Arming, Blackout, Disarm and the output filter are
+  unchanged. Simulator-verified only (T260, L41).
 - **Video studio.** The video converter is now part of Laser Live. Press
   **Video** or **Import** in the Clips tab, or drop a movie anywhere on the
   console, mark up to 30 seconds, pick a look (Outline, Shape or Moving) and
