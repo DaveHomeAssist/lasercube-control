@@ -23,6 +23,10 @@ numbers (D1 to D6, P1, P2) to [docs/DECISIONS.md](docs/DECISIONS.md).
 On `main` after `v0.9.0-test.3`.
 
 ### Added
+- **Size control.** Geometry has one **Size** slider that scales width and
+  height together, so the picture keeps its shape. X and Y stay for trim. The
+  preview says **Edges cut by the safety zone** while lit points fall outside
+  the keep-in zone (T261).
 - **Video studio.** The video converter is now part of Laser Live. Press
   **Video** or **Import** in the Clips tab, or drop a movie anywhere on the
   console, mark up to 30 seconds, pick a look (Outline, Shape or Moving) and

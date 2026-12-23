@@ -384,6 +384,20 @@ body[data-blind="on"] .frame::before {
 .corner.tr { top: var(--s2); right: var(--s3); display: flex; align-items: center; gap: var(--s2); pointer-events: auto; max-width: none; }
 .corner.bl { bottom: var(--s2); left: var(--s3); font-size: 13px; color: var(--av-stage-muted); }
 .corner.br { bottom: var(--s2); right: var(--s3); text-align: right; font-size: 13px; color: var(--av-stage-muted); max-width: 46%; }
+.edge-note {
+  position: absolute;
+  z-index: 4;
+  top: calc(var(--s2) + 24px);
+  left: var(--s3);
+  padding: 2px 8px;
+  border-radius: var(--av-radius-control);
+  background: var(--av-stage-warning);
+  color: var(--av-primary-ink);
+  font-size: 13px;
+  font-weight: 650;
+  pointer-events: none;
+}
+.edge-note[hidden] { display: none; }
 .wave { font-size: 11px; color: var(--av-stage-muted); letter-spacing: 0; white-space: nowrap; }
 .overlay-tools { display: flex; gap: 2px; }
 .shell .frame .overlay-tools button,
@@ -425,8 +439,8 @@ body[data-state="laser_on"] .watermark { opacity: 0; }
   z-index: 5;
   right: var(--s4);
   bottom: var(--s4);
-  width: min(25%, 32%);
-  max-height: 30%;
+  /* Square like the scan field, sized from the stage's shorter limit. */
+  width: min(25cqw, 30cqh);
   aspect-ratio: 1;
   border: 2px solid var(--av-stage-info);
   border-radius: 0;
@@ -449,7 +463,7 @@ body[data-state="laser_on"] .watermark { opacity: 0; }
 body[data-state="armed"] .live-mini .lm-state { background: var(--av-stage-warning); color: var(--av-primary-ink); }
 body[data-state="laser_on"] .live-mini { border-color: var(--emit); }
 body[data-state="laser_on"] .live-mini .lm-state { background: var(--emit); color: var(--emit-ink); }
-body[data-blind="on"] .corner.br { bottom: calc(min(25%, 30%) + 28px); }
+body[data-blind="on"] .corner.br { bottom: calc(min(25cqw, 30cqh) + 28px); }
 
 #keysHelp {
   position: absolute;

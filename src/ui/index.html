@@ -74,6 +74,7 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
         </div>
       </div>
       <span class="corner bl mono" id="zoneRead">±0.50</span>
+      <span class="edge-note" id="edgeNote" hidden>Edges cut by the safety zone</span>
       <div class="corner br" id="eventMsg" role="status" aria-live="polite"></div>
       <div class="watermark" id="stageMsg" aria-hidden="true">
         <b id="stageMsgHead">Disarmed</b>
@@ -595,6 +596,10 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
       </details>
       <details id="geoDetails">
         <summary>Geometry</summary>
+        <div class="field">
+          <div class="row"><label for="geoSize">Size</label><span class="mono" id="geoSizeVal">100%</span></div>
+          <input id="geoSize" type="range" min="10" max="150" value="100" title="Scales width and height together, so the picture keeps its shape." />
+        </div>
         <div class="geo-grid">
           <span></span><span class="hint">Scale %</span><span class="hint">Offset</span>
           <span class="mono">X</span>
@@ -856,6 +861,24 @@ document.getElementById('camMask').addEventListener('change', e => {
   renderMaskRows();
   pushSafety();
 });
+// Size moves X and Y together. Each drag scales the X/Y pair it started from, so
+// rounding to whole percents never bends the shape along the way.
+let sizeFrom = null;
+function showSize(x, y) {
+  document.getElementById('geoSizeVal').textContent = x === y ? `${x}%` : `X ${x}% Y ${y}%`;
+}
+document.getElementById('geoSize').addEventListener('input', e => {
+  const X = document.getElementById('geoScaleX'), Y = document.getElementById('geoScaleY');
+  if (!sizeFrom) sizeFrom = { x: Number(X.value) || 100, y: Number(Y.value) || 100 };
+  const big = Math.max(sizeFrom.x, sizeFrom.y), small = Math.min(sizeFrom.x, sizeFrom.y);
+  // The engine stops each axis at 10%: stop the pair there too.
+  const k = Math.max(Number(e.target.value) / big, 10 / small);
+  X.value = String(Math.round(sizeFrom.x * k));
+  Y.value = String(Math.round(sizeFrom.y * k));
+  showSize(Number(X.value), Number(Y.value));
+  pushSafety();
+});
+document.getElementById('geoSize').addEventListener('change', () => { sizeFrom = null; });
 document.getElementById('btnGeoReset').addEventListener('click', () => {
   document.getElementById('geoScaleX').value = '100';
   document.getElementById('geoScaleY').value = '100';
@@ -949,6 +972,11 @@ function syncControls(s) {
     };
     setNum('geoScaleX', Math.round(s.safety.scale_x * 100));
     setNum('geoScaleY', Math.round(s.safety.scale_y * 100));
+    const gx = Math.round(s.safety.scale_x * 100), gy = Math.round(s.safety.scale_y * 100);
+    if (dragging !== 'geoSize') {
+      put('geoSize', Math.max(gx, gy));
+      showSize(gx, gy);
+    }
     setNum('geoOffX', Number(s.safety.offset_x.toFixed(2)));
     setNum('geoOffY', Number(s.safety.offset_y.toFixed(2)));
   }
@@ -1734,6 +1762,15 @@ function edited(s) {
   });
 }
 
+// The engine's clip count only grows. A rise means lit points fell outside the
+// keep-in zone just now; hold the note so a moving clip does not make it blink.
+let edgeCount = null, edgeUntil = 0;
+function showEdgeNote(count) {
+  if (edgeCount !== null && count > edgeCount) edgeUntil = Date.now() + 1500;
+  edgeCount = count;
+  document.getElementById('edgeNote').hidden = Date.now() >= edgeUntil;
+}
+
 function drawLiveMini(s) {
   const cv = document.getElementById('liveMiniCv');
   const c = cv.getContext('2d');
@@ -1935,6 +1972,7 @@ function render() {
   if (dead) noTick('hudPps'); else tick('hudPps', s.pps, 0);
   if (noFrame) noTick('hudFps'); else tick('hudFps', s.est_fps, 1);
   tick('hudClip', s.telemetry.zone_clipped_points, 0);
+  showEdgeNote(s.telemetry.zone_clipped_points);
   tick('hudMask', s.telemetry.keep_out_blanked_points, 0);
   tick('hudDwell', s.telemetry.dwell_blanked_points, 0);
 

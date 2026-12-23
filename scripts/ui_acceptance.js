@@ -592,6 +592,45 @@ async function goLive(page) {
       await page.click('#btnGeoReset');
       s = await waitFor(page, s => s.safety.scale_x === 1 && s.safety.offset_y === 0, 1500);
       check('Reset Geometry restores 100% / 0', s.safety.scale_x === 1 && s.safety.offset_y === 0, `scale_x=${s.safety.scale_x} offset_y=${s.safety.offset_y}`);
+      // T261: Size scales X and Y together and keeps the shape.
+      {
+        const box = s => {
+          const q = s.preview.filter(p => p.lit), xs = q.map(p => p.x), ys = q.map(p => p.y);
+          return (Math.max(...xs) - Math.min(...xs)) / (Math.max(...ys) - Math.min(...ys));
+        };
+        const size = async v => {
+          await page.evaluate(v => {
+            const el = document.getElementById('geoSize');
+            for (const step of [10, 57, v]) { el.value = step; el.dispatchEvent(new Event('input')); }
+            el.dispatchEvent(new Event('change'));
+          }, v);
+        };
+        const shape = box(await state(page));
+        await size(50);
+        s = await waitFor(page, s => Math.abs(s.safety.scale_x - 0.5) < 1e-3 && Math.abs(s.safety.scale_y - 0.5) < 1e-3, 1500);
+        await sleep(200);
+        const half = box(await state(page));
+        check('Size 50% scales X and Y together and keeps the shape', Math.abs(s.safety.scale_x - 0.5) < 1e-3 && Math.abs(s.safety.scale_y - 0.5) < 1e-3 && Math.abs(half - shape) < 0.05, `x=${s.safety.scale_x} y=${s.safety.scale_y} w/h ${shape.toFixed(2)} -> ${half.toFixed(2)}`);
+        await page.fill('#geoScaleX', '100');
+        await page.dispatchEvent('#geoScaleX', 'change');
+        await waitFor(page, s => Math.abs(s.safety.scale_x - 1) < 1e-3, 1500);
+        await page.evaluate(() => document.activeElement.blur());
+        await sleep(300);
+        const read = await page.textContent('#geoSizeVal');
+        await size(80);
+        s = await waitFor(page, s => Math.abs(s.safety.scale_x - 0.8) < 1e-3, 1500);
+        check('Size keeps an X/Y trim in proportion, and the readout shows both', read === 'X 100% Y 50%' && Math.abs(s.safety.scale_x - 0.8) < 1e-3 && Math.abs(s.safety.scale_y - 0.4) < 1e-3, `${read} -> x=${s.safety.scale_x} y=${s.safety.scale_y}`);
+        await page.click('#btnGeoReset');
+        await waitFor(page, s => s.safety.scale_x === 1 && s.safety.scale_y === 1, 1500);
+        await sleep(1900);
+        const calm = await page.isHidden('#edgeNote');
+        await size(150);
+        const cut = await page.waitForSelector('#edgeNote', { state: 'visible', timeout: 2000 }).then(() => true, () => false);
+        await page.click('#btnGeoReset');
+        const gone = await page.waitForSelector('#edgeNote', { state: 'hidden', timeout: 4000 }).then(() => true, () => false);
+        check('Edge note shows only while the safety zone cuts the picture', calm && cut && gone, `calm=${calm} cut=${cut} gone=${gone}`);
+        await waitFor(page, s => s.safety.scale_x === 1, 1500);
+      }
       // T51: a stale field edit sent just before Reset (the browser's change-on-blur
       // when the button is clicked) must never land after the reset, even when the
       // network delivers it late. Delay that first POST on purpose.
@@ -1025,6 +1064,16 @@ async function goLive(page) {
       await api(pb, 'POST', '/api/cue', { id: 3 }); // stage Horizon Fan
       await pb.waitForFunction(() => !document.getElementById('blindBar').hidden, null, { timeout: 3000 }).catch(() => {});
       const blindBox = await filterBox();
+      const mini = [];
+      const was = pb.viewportSize();
+      for (const [w, h] of [[1440, 900], [2560, 720], [375, 812]]) {
+        await pb.setViewportSize({ width: w, height: h });
+        await sleep(150);
+        mini.push(await pb.evaluate(() => { const r = document.getElementById('liveMiniCv').getBoundingClientRect(); return r.width / r.height; }));
+      }
+      await pb.setViewportSize(was);
+      await sleep(150);
+      check('Blind: the Live output box is square, so the picture is not stretched', mini.every(r => Math.abs(r - 1) < 0.02), mini.map(r => r.toFixed(2)).join(' '));
       check('Output filter keeps its height in Blind with a staged edit (Camera keep-out shows as in Live)',
         Math.abs(blindBox.h - liveBox.h) <= 1 && blindBox.camShown === liveBox.camShown, `live ${JSON.stringify(liveBox)} blind ${JSON.stringify(blindBox)}`);
 
