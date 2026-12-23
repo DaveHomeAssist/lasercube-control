@@ -4,7 +4,7 @@
 //
 // Usage: cargo build && node scripts/media_acceptance.js [screenshot dir]
 // Starts the engine on spare ports (never --allow-usb).
-// Env: LC_MED_PORT (28825), LC_MED_OSC_PORT (29825), LC_BIN (engine to run),
+// Env: LC_MED_PORT (28835), LC_MED_OSC_PORT (29835), LC_BIN (engine to run),
 // LC_BROWSER (chromium, or webkit for the engine family of the Mac app).
 
 const { spawn } = require('child_process');
@@ -13,8 +13,8 @@ const os = require('os');
 const path = require('path');
 const playwright = require('playwright');
 
-const PORT = Number(process.env.LC_MED_PORT || 28825);
-const OSC_PORT = Number(process.env.LC_MED_OSC_PORT || 29825);
+const PORT = Number(process.env.LC_MED_PORT || 28835);
+const OSC_PORT = Number(process.env.LC_MED_OSC_PORT || 29835);
 const BASE = `http://127.0.0.1:${PORT}`;
 const BIN = process.env.LC_BIN || path.join(__dirname, '..', 'target', 'debug', 'lasercube-control');
 const BROWSER = process.env.LC_BROWSER || 'chromium';

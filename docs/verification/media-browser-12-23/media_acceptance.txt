@@ -2,7 +2,7 @@ PASS  Scanner is the first tab and holds the built-in patterns  (Test Grid,RGB C
 PASS  An SVG imports as scanner content  (Ring.svg)
 PASS  A PNG imports from the same button  (1 imported)
 PASS  It opens the Images & video tab and is alone there  (Poster)
-PASS  The image is a one-frame clip  ({"id":"25f009cd71a2","name":"Poster","kind":"Video","files":["Poster.llvclip"],"fps":10,"playback":"loop","framing":"content","frames":1,"max_points":471,"warnings":[],"created_utc":"1798002319","bytes":11751,"rev":0})
+PASS  The image is a one-frame clip  ({"id":"25f009cd71a2","name":"Poster","kind":"Video","files":["Poster.llvclip"],"fps":10,"playback":"loop","framing":"content","frames":1,"max_points":471,"warnings":[],"created_utc":"1798004112","bytes":11751,"rev":0})
 PASS  The traced lines sit where the shapes are  (-0.313,0.387,0.237)
 PASS  An image shows no rate or playback
 PASS  Black art on a clear background is found  (1 imported)
@@ -11,6 +11,7 @@ PASS  A broken image is refused in plain words  (Broken.jpg can't be read here. 
 PASS  No match says so
 PASS  Images stay out of the Scanner tab
 PASS  Arrow keys move between the tabs
+PASS  An import shows even while an older library read is slow  (2 reads, Ring.svg,Late.svg,Test Grid,RGB Circle,Horizon Fan,Tunnel,Liquid Sheet,Polygon,RGB Bars,LASER Text,ILDA Test)
 PASS  A pattern shows no file actions
 PASS  A pattern put on the playing pad waits for the next fire  (1 · Next fire: TunnelTunnel)
 PASS  Nothing armed or lit
@@ -29,9 +30,9 @@ PASS  The browser opens beside the panel and under the safety bar  ({"browser":[
 PASS  Blackout stays in reach and the page does not scroll  (btnBlackout)
 PASS  Tiles are large  (20,234,210,473)
 PASS  The tile under the pointer moves
-PASS  Sort by name keeps built-ins last  (Hex.svg,Ring.svg,Square.svg,star_#.svg,star_#.svg,Horizon Fan,ILDA Test,LASER Text,Liquid Sheet,Polygon,RGB Bars,RGB Circle,Test Grid,Tunnel)
-PASS  Newest first  (Hex.svg,star_#.svg,Square.svg,star_#.svg,Ring.svg,ILDA Test,LASER Text,RGB Bars,Polygon,Liquid Sheet,Tunnel,Horizon Fan,RGB Circle,Test Grid)
-PASS  Arrow keys walk the tiles  (star_#.svg)
+PASS  Sort by name keeps built-ins last  (Hex.svg,Late.svg,Ring.svg,Square.svg,star_#.svg,star_#.svg,Horizon Fan,ILDA Test,LASER Text,Liquid Sheet,Polygon,RGB Bars,RGB Circle,Test Grid,Tunnel)
+PASS  Newest first  (Hex.svg,star_#.svg,Square.svg,star_#.svg,Late.svg,Ring.svg,ILDA Test,LASER Text,RGB Bars,Polygon,Liquid Sheet,Tunnel,Horizon Fan,RGB Circle,Test Grid)
+PASS  Arrow keys walk the tiles  (Late.svg)
 PASS  A tile dragged to a pad is on it  ({"id":3,"label":"Horizon Fan","pattern":"media","color":"#39c5cf","media":{"id":"a2a5e75877e6","name":"Ring.svg"}})
 PASS  The browser stays open for the next one
 PASS  A pattern dragged to an empty pad makes a new pad  ({"id":12,"label":"Polygon","pattern":"polygon","color":"#e3b341"})
@@ -44,5 +45,4 @@ PASS  The live picture goes away after Blackout
 PASS  A narrow window goes back to the panel list
 PASS  Close puts the list back in the panel
 PASS  No page errors
-
-46 passed, 0 failed
+47 passed, 0 failed
