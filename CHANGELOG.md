@@ -25,6 +25,17 @@ On `main` after `v0.9.0-test.3`.
 ### Added
 - **Take off pad** in the Clips tab takes a clip off a pad. The pad is blank from
   its next fire; nothing on air changes (T248).
+- **Inputs that change while the engine runs.** OSC, DMX and MIDI can be turned
+  on, off and set up without a restart, and the settings are saved for the next
+  start (`inputs.json` in the user data folder). A refused port or device
+  changes nothing. Engine only for now: the Setup pages that use it come next.
+  Command line flags still win for one session and are not saved (T264).
+- **MIDI learn over the console API,** with listen, confirm, cancel and remove.
+  MIDI clock and a mapped tap pad now set the show tempo (T264, T109).
+- **Clearer input readouts** in `/api/state.inputs`: the 16 DMX channels and who
+  sends them, a second desk or the wrong universe, the last MIDI message even
+  when it is unmapped, and the last 20 OSC messages with what each one did
+  (T264).
 - **Media browser.** **Browse** in the Clips tab opens the library large, with
   tiles that move under the pointer, sorting, and drag to a pad. The safety
   controls and live picture stay in view (T259).
@@ -103,6 +114,11 @@ On `main` after `v0.9.0-test.3`.
   the next tag's version, now that `v0.9.0-test.3` is cut (T234 rule).
 
 ### Fixed
+- **DMX loss on a busy network.** When your universe stopped while others kept
+  sending, the output stayed lit. It now goes dark after 2.5 s and disarms after
+  10 s, whatever else is on the network (T264).
+- **MIDI Blackout left the level at zero.** With no MIDI level control mapped,
+  Laser on stayed dark until a restart (T264).
 - **Blackout with a drop-down list open.** Space and Esc now black out on the
   first press while any list in the console is open. A browser list used to
   take the key. Every list is now drawn in the page (T263).

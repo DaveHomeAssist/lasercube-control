@@ -8,6 +8,8 @@ const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const { chromium } = require('playwright');
+// Input settings saved on this computer must not change the run.
+process.env.LASERCUBE_INPUTS_FILE = require('path').join(require('os').tmpdir(), `lc-inputs-${process.pid}.json`);
 
 const PORT = Number(process.env.LC_REPORT_PORT || 28865);
 const OSC_PORT = Number(process.env.LC_REPORT_OSC_PORT || 29165);

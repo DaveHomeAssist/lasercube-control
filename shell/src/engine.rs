@@ -18,7 +18,6 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::time::{Duration, Instant};
 
 pub const DEFAULT_PORT: u16 = 8765;
-pub const DEFAULT_OSC_PORT: u16 = 9000;
 /// How long Quit waits for the supervisor. Worst path: 1 s silence, 2 s kill
 /// wait, 5 s `safe_off`, plus the 3 s shutdown wait.
 pub const QUIT_WAIT: Duration = Duration::from_secs(15);
@@ -32,20 +31,16 @@ pub const ENGINE_NAME: &str = "lasercube-control";
 #[derive(Clone, Debug)]
 pub struct Options {
     pub port: u16,
-    pub osc_port: u16,
+    /// Only when asked for: otherwise the engine uses the port saved in Setup.
+    pub osc_port: Option<u16>,
 }
 
 impl Options {
     pub fn from_env() -> Self {
-        let num = |k: &str, d: u16| {
-            std::env::var(k)
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(d)
-        };
+        let num = |k: &str| std::env::var(k).ok().and_then(|v| v.parse().ok());
         Self {
-            port: num("LASERCUBE_PORT", DEFAULT_PORT),
-            osc_port: num("LASERCUBE_OSC_PORT", DEFAULT_OSC_PORT),
+            port: num("LASERCUBE_PORT").unwrap_or(DEFAULT_PORT),
+            osc_port: num("LASERCUBE_OSC_PORT"),
         }
     }
 
@@ -156,14 +151,12 @@ pub struct Engine {
 /// The command line a normal start uses. Never `--allow-usb`: double-click,
 /// login and crash restarts are simulator-only and boot DISARMED.
 pub fn serve_args(opts: &Options) -> Vec<String> {
-    vec![
-        "serve".into(),
-        "--port".into(),
-        opts.port.to_string(),
-        "--osc-port".into(),
-        opts.osc_port.to_string(),
-        "--supervised".into(),
-    ]
+    let mut args: Vec<String> = vec!["serve".into(), "--port".into(), opts.port.to_string()];
+    if let Some(p) = opts.osc_port {
+        args.extend(["--osc-port".into(), p.to_string()]);
+    }
+    args.push("--supervised".into());
+    args
 }
 
 impl Engine {
@@ -369,21 +362,11 @@ mod tests {
 
     #[test]
     fn normal_start_is_supervised_simulator_never_usb() {
-        let a = serve_args(&Options {
-            port: 8765,
-            osc_port: 9000,
-        });
-        assert_eq!(
-            a,
-            [
-                "serve",
-                "--port",
-                "8765",
-                "--osc-port",
-                "9000",
-                "--supervised"
-            ]
-        );
+        let a = serve_args(&Options { port: 8765, osc_port: Some(9100) });
+        assert_eq!(a, ["serve", "--port", "8765", "--osc-port", "9100", "--supervised"]);
+        // No port asked for: the engine uses the one saved in Setup.
+        let a = serve_args(&Options { port: 8765, osc_port: None });
+        assert_eq!(a, ["serve", "--port", "8765", "--supervised"]);
         assert!(!a
             .iter()
             .any(|x| x.contains("allow-usb") || x.contains("allow-host")));

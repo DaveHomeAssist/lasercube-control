@@ -1,4 +1,4 @@
-use lasercube_control::{dmx, midi, pause, probe, server, supervisor, timecode, walkthrough};
+use lasercube_control::{dmx, inputs, midi, pause, probe, server, supervisor, timecode, walkthrough};
 
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
@@ -22,9 +22,12 @@ enum Command {
         /// Localhost HTTP port for the operator UI
         #[arg(long, default_value_t = 8765)]
         port: u16,
-        /// UDP port for OSC receiver (/lasercube/cue/<n>, /blackout, /dimmer, /mode)
-        #[arg(long, default_value_t = 9000)]
-        osc_port: u16,
+        /// UDP port for OSC receiver (/lasercube/cue/<n>, /blackout, /dimmer, /mode).
+        /// Default: the port saved in the console, else 9000. This and the other input
+        /// flags (--osc-feedback, --dmx, --midi-port) win over the saved settings for this
+        /// session and are not saved.
+        #[arg(long)]
+        osc_port: Option<u16>,
         /// Allow USB output mode (still boots DISARMED and requires ARM -> LASER ON)
         #[arg(long, default_value_t = false)]
         allow_usb: bool,
@@ -208,14 +211,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             };
             server::run_server(
                 port,
-                osc_port,
                 allow_usb,
-                &osc_feedback,
+                inputs::InputFlags { osc_port, osc_feedback, dmx: dmx_cfg, midi_port },
                 &allow_host,
                 camwatch_log,
                 cam_url,
-                dmx_cfg,
-                midi_port,
                 audio,
                 audio_device,
                 !no_usb_auto_reconnect,

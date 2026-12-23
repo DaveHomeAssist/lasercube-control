@@ -162,7 +162,7 @@ Every frame passes through the deterministic `SafetyFilter` before reaching USB 
 
 ## 6. OSC and Companion Safety Rules
 
-The engine listens for OSC over UDP on port `9000` by default (`--osc-port`). Read-only status feedback is off unless `--osc-feedback HOST:PORT` is passed.
+The engine listens for OSC over UDP on port `9000`, or the port saved in its input settings (`--osc-port` wins for one session). Read-only status feedback is off until a target is saved or `--osc-feedback HOST:PORT` is passed.
 
 - **OSC can never ARM or turn LASER ON.** No such OSC address exists. Arming is only possible from the local operator console.
 - **`/lasercube/blackout` always works** from any state: laser off at once, the console stays ARMED (LASER ON in the console relights). Never rate-limited.

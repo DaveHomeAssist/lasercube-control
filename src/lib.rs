@@ -14,6 +14,7 @@ pub mod flight;
 pub mod gcode;
 pub mod helios;
 pub mod ilda;
+pub mod inputs;
 pub mod last_session;
 pub mod live;
 pub mod media;

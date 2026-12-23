@@ -12,6 +12,8 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 const BIN: &str = env!("CARGO_BIN_EXE_lasercube-control");
+/// A name that is never created: input settings saved on this computer must not reach a test.
+const NO_SAVED_INPUTS: &str = "no-saved-inputs.json";
 
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("lc-t195-{name}-{}", std::process::id()));
@@ -46,6 +48,7 @@ fn serve(cwd: &Path, extra: &[&str], env: &[(&str, &Path)]) -> Server {
         .args(extra)
         .current_dir(cwd)
         .env_remove("LASERCUBE_LOCK_DIR")
+        .env("LASERCUBE_INPUTS_FILE", NO_SAVED_INPUTS)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -152,6 +155,7 @@ fn deleted_lock_file_counts_as_locked_and_env_var_sets_the_folder() {
         .args(["serve", "--port", "0", "--osc-port", "0", "--lock-dir"])
         .arg(&lock)
         .current_dir(&elsewhere)
+        .env("LASERCUBE_INPUTS_FILE", NO_SAVED_INPUTS)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

@@ -12,8 +12,9 @@
 
 use crate::events::EventSource;
 use crate::server::AppState;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -34,7 +35,7 @@ const SACN_ACN_ID: &[u8; 12] = b"ASC-E1.17\0\0\0";
 const SACN_OPT_PREVIEW: u8 = 0x80;
 const SACN_OPT_TERMINATED: u8 = 0x40;
 
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, clap::ValueEnum)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
 #[serde(rename_all = "snake_case")]
 pub enum DmxProtocol {
     Artnet,
@@ -56,19 +57,19 @@ impl DmxConfig {
     pub fn validated(mut self) -> Result<Self, String> {
         if self.start_address == 0 || (self.start_address as usize + DMX_FOOTPRINT - 1) > 512 {
             return Err(format!(
-                "DMX start address {} out of range for 16-channel footprint (1..=497)",
+                "Start address {} is out of range. Laser Live uses 16 channels, so use 1 to 497",
                 self.start_address
             ));
         }
         match self.protocol {
             DmxProtocol::Artnet => {
                 if self.universe > 32_767 {
-                    return Err(format!("Art-Net universe {} out of range (0..=32767)", self.universe));
+                    return Err(format!("Universe {} is out of range. Art-Net uses 0 to 32767", self.universe));
                 }
             }
             DmxProtocol::Sacn => {
                 if self.universe == 0 || self.universe > 63_999 {
-                    return Err(format!("sACN universe {} out of range (1..=63999)", self.universe));
+                    return Err(format!("Universe {} is out of range. sACN uses 1 to 63999", self.universe));
                 }
             }
         }
@@ -268,6 +269,8 @@ pub fn build_artnet_poll_reply(local_ip: Ipv4Addr, universe: u16) -> [u8; 239] {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SacnPacket {
     pub cid: [u8; 16],
+    /// Name the sending desk gives itself (may be empty).
+    pub source_name: String,
     pub priority: u8,
     pub sequence: u8,
     pub universe: u16,
@@ -302,6 +305,9 @@ pub fn parse_sacn_packet(buf: &[u8]) -> Option<SacnPacket> {
     if u32::from_be_bytes([buf[40], buf[41], buf[42], buf[43]]) != 0x0000_0002 {
         return None;
     }
+    let name = &buf[44..108];
+    let name = &name[..name.iter().position(|&b| b == 0).unwrap_or(name.len())];
+    let source_name = String::from_utf8_lossy(name).trim().to_string();
     let priority = buf[108].min(200);
     let sequence = buf[111];
     let options = buf[112];
@@ -319,6 +325,7 @@ pub fn parse_sacn_packet(buf: &[u8]) -> Option<SacnPacket> {
     let slot_len = prop_count - 1;
     Some(SacnPacket {
         cid,
+        source_name,
         priority,
         sequence,
         universe,
@@ -344,6 +351,10 @@ enum SourceLock {
     Sacn { cid: [u8; 16], priority: u8 },
 }
 
+fn recent(at: Option<u64>, now_ms: u64) -> bool {
+    at.is_some_and(|t| now_ms.saturating_sub(t) < LOSS_DARK_MS)
+}
+
 /// Deterministic state machine for DMX receive, source locking, ch 1 disarm
 /// hold, cue rate-limiting, and 2.5 s / 10 s signal loss handling.
 pub struct DmxProcessor {
@@ -359,6 +370,16 @@ pub struct DmxProcessor {
     last_cue: Option<usize>,
     last_cue_ms: Option<u64>,
     pub latest_show: Option<DmxShowLayer>,
+    /// The 16 channels of the last accepted packet.
+    pub channels: Option<[u8; DMX_FOOTPRINT]>,
+    /// sACN source name of the last accepted packet.
+    pub source_name: String,
+    /// When a second desk was last turned away.
+    second_sender_ms: Option<u64>,
+    /// Another universe seen on this port, and when: the usual reason for "waiting".
+    other_universe: Option<(u16, u64)>,
+    /// When a packet for this universe last ended before our 16 channels did.
+    short_packet_ms: Option<u64>,
 }
 
 impl DmxProcessor {
@@ -376,7 +397,35 @@ impl DmxProcessor {
             last_cue: None,
             last_cue_ms: None,
             latest_show: None,
+            channels: None,
+            source_name: String::new(),
+            second_sender_ms: None,
+            other_universe: None,
+            short_packet_ms: None,
         }
+    }
+
+    /// When the last packet that counted arrived (same clock as `handle_*`).
+    pub fn last_packet_ms(&self) -> Option<u64> {
+        self.last_packet_ms
+    }
+
+    /// The desk was here and has stopped.
+    pub fn is_lost(&self) -> bool {
+        self.lost_since_ms.is_some()
+    }
+
+    /// Two desks are sending to this universe right now.
+    pub fn two_senders(&self, now_ms: u64) -> bool {
+        recent(self.second_sender_ms, now_ms)
+    }
+
+    pub fn other_universe(&self, now_ms: u64) -> Option<u16> {
+        self.other_universe.filter(|(_, at)| recent(Some(*at), now_ms)).map(|(u, _)| u)
+    }
+
+    pub fn short_packet(&self, now_ms: u64) -> bool {
+        recent(self.short_packet_ms, now_ms)
     }
 
     /// Process one raw Art-Net packet from `sender_ip` at `now_ms`.
@@ -388,6 +437,7 @@ impl DmxProcessor {
             Some(ArtNetPacket::Poll) => (Vec::new(), true),
             Some(ArtNetPacket::Dmx { universe, slots, .. }) => {
                 if universe != self.cfg.universe {
+                    self.other_universe = Some((universe, now_ms));
                     return (Vec::new(), false);
                 }
                 if !self.accept_artnet_source(sender_ip, now_ms) {
@@ -407,6 +457,9 @@ impl DmxProcessor {
         let Some(pkt) = parse_sacn_packet(buf) else {
             return Vec::new();
         };
+        if pkt.universe != self.cfg.universe && !pkt.preview {
+            self.other_universe = Some((pkt.universe, now_ms));
+        }
         if pkt.universe != self.cfg.universe || pkt.preview || pkt.start_code != 0x00 {
             return Vec::new();
         }
@@ -421,6 +474,7 @@ impl DmxProcessor {
         if !self.accept_sacn_source(pkt.cid, pkt.priority, now_ms) {
             return Vec::new();
         }
+        self.source_name = pkt.source_name;
         self.ingest_slots(&pkt.slots, now_ms)
     }
 
@@ -508,6 +562,7 @@ impl DmxProcessor {
             }
             Some(_) => {
                 self.sources_exceeded = true;
+                self.second_sender_ms = Some(now_ms);
                 false
             }
         }
@@ -534,6 +589,7 @@ impl DmxProcessor {
             }
             Some(SourceLock::Sacn { priority: cur_p, .. }) if priority == cur_p => {
                 self.sources_exceeded = true;
+                self.second_sender_ms = Some(now_ms);
                 false
             }
             Some(_) if expired => {
@@ -548,6 +604,7 @@ impl DmxProcessor {
     fn ingest_slots(&mut self, slots: &[u8], now_ms: u64) -> Vec<DmxAction> {
         let start = (self.cfg.start_address as usize).saturating_sub(1);
         if slots.len() < start + DMX_FOOTPRINT {
+            self.short_packet_ms = Some(now_ms);
             return Vec::new();
         }
         let mut ch = [0u8; DMX_FOOTPRINT];
@@ -560,6 +617,7 @@ impl DmxProcessor {
 
         let show = DmxShowLayer::decode(&ch);
         self.latest_show = Some(show);
+        self.channels = Some(ch);
 
         let mut actions = Vec::new();
 
@@ -599,19 +657,10 @@ impl DmxProcessor {
 
 /// Apply DMX actions to `AppState`. Never arms, never turns LASER ON, never writes `SafetyConfig`.
 pub fn apply_dmx_actions(state: &AppState, actions: &[DmxAction]) {
-    let now = crate::live::now_ms();
     for action in actions {
         match action {
-            DmxAction::SetGain(g) => {
-                state.safety.set_dmx_gain(*g);
-                if *g > 0.0 {
-                    state.inputs.lock().unwrap().dmx_last_signal_ms = Some(now);
-                }
-            }
-            DmxAction::SelectCue(id) => {
-                state.inputs.lock().unwrap().dmx_last_signal_ms = Some(now);
-                state.trigger_cue_by(EventSource::Dmx, *id);
-            }
+            DmxAction::SetGain(g) => state.safety.set_dmx_gain(*g),
+            DmxAction::SelectCue(id) => state.trigger_cue_by(EventSource::Dmx, *id),
             DmxAction::BlackoutDisarm(reason) => {
                 state.safety.set_dmx_gain(0.0);
                 state.inputs.lock().unwrap().dmx_last_loss = Some(reason.clone());
@@ -621,73 +670,243 @@ pub fn apply_dmx_actions(state: &AppState, actions: &[DmxAction]) {
     }
 }
 
-/// Spawn the background DMX receiver thread (Art-Net 4 or sACN).
-/// Starts with `dmx_gain = 0.0` (fail dark until valid packets arrive).
-pub fn spawn_dmx_receiver(state: Arc<AppState>, cfg: DmxConfig) -> Result<std::thread::JoinHandle<()>, String> {
-    let cfg = cfg.validated()?;
-    let port = cfg.port();
-    let bind_addr = SocketAddr::from((cfg.bind_ip, port));
-    let sock = UdpSocket::bind(bind_addr)
-        .map_err(|e| format!("DMX bind {bind_addr} failed: {e}"))?;
-    sock.set_read_timeout(Some(Duration::from_millis(50)))
-        .map_err(|e| format!("DMX socket timeout failed: {e}"))?;
+/// What the receiver sees, for the DMX page and lamp.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DmxSignal {
+    pub channels: Option<[u8; DMX_FOOTPRINT]>,
+    pub sender: Option<String>,
+    pub last_packet_at_ms: Option<u64>,
+    pub lost: bool,
+    pub two_senders: bool,
+    pub other_universe: Option<u16>,
+    pub short_packet: bool,
+    pub strobe_hz: Option<f32>,
+}
 
-    if cfg.protocol == DmxProtocol::Sacn {
-        let hi = (cfg.universe >> 8) as u8;
-        let lo = (cfg.universe & 0xFF) as u8;
-        let group = Ipv4Addr::new(239, 255, hi, lo);
-        if let Err(e) = sock.join_multicast_v4(&group, &cfg.bind_ip) {
-            log::warn!("sACN multicast join {group} on {} failed ({e}); unicast still active", cfg.bind_ip);
+/// The loss, hold and strobe checks run at least this often, however busy the port is.
+const TICK_EVERY: Duration = Duration::from_millis(50);
+
+/// A running DMX receiver. Dropping it stops the thread and leaves the gain alone.
+pub struct DmxReceiver {
+    cfg: DmxConfig,
+    bind_addr: SocketAddr,
+    sock: UdpSocket,
+    stop: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+/// Why a receiver could not start.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DmxStartError {
+    pub port_in_use: bool,
+    pub message: String,
+}
+
+fn multicast_group(cfg: &DmxConfig) -> Option<Ipv4Addr> {
+    (cfg.protocol == DmxProtocol::Sacn).then(|| Ipv4Addr::new(239, 255, (cfg.universe >> 8) as u8, cfg.universe as u8))
+}
+
+fn bind(addr: SocketAddr) -> Result<UdpSocket, DmxStartError> {
+    let err = |e: std::io::Error| DmxStartError {
+        port_in_use: e.kind() == std::io::ErrorKind::AddrInUse,
+        message: match e.kind() {
+            std::io::ErrorKind::AddrInUse => format!("Port {} is in use by another program on this computer", addr.port()),
+            std::io::ErrorKind::AddrNotAvailable => format!("This computer has no network at {}", addr.ip()),
+            _ => format!("DMX port {addr} did not open: {e}"),
+        },
+    };
+    let sock = UdpSocket::bind(addr).map_err(err)?;
+    sock.set_read_timeout(Some(TICK_EVERY)).map_err(err)?;
+    Ok(sock)
+}
+
+impl DmxReceiver {
+    pub fn config(&self) -> &DmxConfig {
+        &self.cfg
+    }
+
+    pub fn local_addr(&self) -> SocketAddr {
+        self.sock.local_addr().unwrap_or(self.bind_addr)
+    }
+
+    /// Start on the protocol's own port.
+    pub fn start(state: &Arc<AppState>, cfg: DmxConfig) -> Result<Self, DmxStartError> {
+        let port = cfg.port();
+        Self::start_on(state, cfg, port)
+    }
+
+    /// Start on a chosen port (0 lets the system pick, for tests).
+    pub fn start_on(state: &Arc<AppState>, cfg: DmxConfig, port: u16) -> Result<Self, DmxStartError> {
+        let addr = SocketAddr::from((cfg.bind_ip, port));
+        Ok(Self::run(state, cfg, addr, bind(addr)?))
+    }
+
+    /// Change to `cfg`. The new settings open first; if they can't, this
+    /// receiver keeps running as it was.
+    pub fn reconfigure(mut self, state: &Arc<AppState>, cfg: DmxConfig) -> (Self, Result<(), DmxStartError>) {
+        if cfg == self.cfg {
+            return (self, Ok(()));
         }
-    }
-
-    // Fail dark until valid DMX arrives.
-    state.safety.set_dmx_gain(0.0);
-    let local_ip = cfg.bind_ip;
-    let universe = cfg.universe;
-    let protocol = cfg.protocol;
-    let start_address = cfg.start_address;
-    {
-        let mut inp = state.inputs.lock().unwrap();
-        inp.dmx_enabled = true;
-        inp.dmx_source = Some(format!("{protocol:?} u{universe} a{start_address}"));
-    }
-    state.log_event(
-        EventSource::Dmx,
-        "dmx",
-        format!("DMX receiver listening ({protocol:?}, universe {universe}, addr {start_address}, udp {bind_addr})"),
-    );
-
-    let handle = std::thread::spawn(move || {
-        let mut proc = DmxProcessor::new(cfg);
-        let started = Instant::now();
-        let mut buf = [0u8; 1024];
-        loop {
-            let now_ms = started.elapsed().as_millis() as u64;
-            match sock.recv_from(&mut buf) {
-                Ok((len, src)) => {
-                    let actions = match protocol {
-                        DmxProtocol::Artnet => {
-                            let (acts, send_reply) =
-                                proc.handle_artnet(&buf[..len], src.ip(), now_ms);
-                            if send_reply {
-                                let reply = build_artnet_poll_reply(local_ip, universe);
-                                let _ = sock.send_to(&reply, src);
-                            }
-                            acts
-                        }
-                        DmxProtocol::Sacn => proc.handle_sacn(&buf[..len], now_ms),
-                    };
-                    apply_dmx_actions(&state, &actions);
+        let own_port = self.bind_addr.port();
+        let port = if cfg.protocol == self.cfg.protocol { own_port } else { cfg.port() };
+        let addr = SocketAddr::from((cfg.bind_ip, port));
+        if addr == self.bind_addr {
+            // Same socket, new universe or address.
+            if let Ok(sock) = self.sock.try_clone() {
+                self.halt();
+                if let Some(g) = multicast_group(&self.cfg) {
+                    let _ = sock.leave_multicast_v4(&g, &self.cfg.bind_ip);
                 }
-                Err(_) => {
-                    let actions = proc.tick(now_ms);
-                    apply_dmx_actions(&state, &actions);
-                }
+                return (Self::run(state, cfg, addr, sock), Ok(()));
             }
         }
-    });
-    Ok(handle)
+        match bind(addr) {
+            Ok(sock) => {
+                self.halt();
+                (Self::run(state, cfg, addr, sock), Ok(()))
+            }
+            // Our own socket may be the one holding the port: let go, try once
+            // more, and take the old settings back if that fails too.
+            Err(first) if first.port_in_use && port == own_port => {
+                let (old_cfg, old_addr) = (self.cfg.clone(), self.bind_addr);
+                self.halt();
+                drop(self);
+                match bind(addr) {
+                    Ok(sock) => (Self::run(state, cfg, addr, sock), Ok(())),
+                    Err(e) => match bind(old_addr) {
+                        Ok(sock) => (Self::run(state, old_cfg, old_addr, sock), Err(e)),
+                        Err(gone) => {
+                            // Nothing to listen on: fail dark, and say so.
+                            state.safety.set_dmx_gain(0.0);
+                            log::error!("DMX receiver could not reopen {old_addr}: {}", gone.message);
+                            (Self::dead(old_cfg, old_addr), Err(gone))
+                        }
+                    },
+                }
+            }
+            Err(e) => (self, Err(e)),
+        }
+    }
+
+    /// Stop listening and hand the level back: with DMX off, output must not
+    /// stay at whatever the desk last said (B3).
+    pub fn stop(mut self, state: &AppState) {
+        self.halt();
+        state.safety.set_dmx_gain(1.0);
+        let mut inp = state.inputs.lock().unwrap();
+        inp.dmx_enabled = false;
+        inp.dmx_source = None;
+        inp.dmx_last_loss = None;
+        inp.dmx = DmxSignal::default();
+    }
+
+    fn halt(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+
+    /// A stand-in after both the new and the old port were refused.
+    fn dead(cfg: DmxConfig, bind_addr: SocketAddr) -> Self {
+        let sock = UdpSocket::bind("127.0.0.1:0").expect("a loopback socket");
+        Self { cfg, bind_addr, sock, stop: Arc::new(AtomicBool::new(true)), thread: None }
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.thread.as_ref().is_some_and(|t| !t.is_finished())
+    }
+
+    fn run(state: &Arc<AppState>, cfg: DmxConfig, bind_addr: SocketAddr, sock: UdpSocket) -> Self {
+        if let Some(group) = multicast_group(&cfg) {
+            if let Err(e) = sock.join_multicast_v4(&group, &cfg.bind_ip) {
+                log::warn!("sACN multicast join {group} on {} failed ({e}); unicast still active", cfg.bind_ip);
+            }
+        }
+        // Fail dark until valid DMX arrives.
+        state.safety.set_dmx_gain(0.0);
+        let (protocol, universe, start_address) = (cfg.protocol, cfg.universe, cfg.start_address);
+        {
+            let mut inp = state.inputs.lock().unwrap();
+            inp.dmx_enabled = true;
+            inp.dmx_source = Some(format!("{protocol:?} u{universe} a{start_address}"));
+            inp.dmx_last_loss = None;
+            inp.dmx = DmxSignal::default();
+        }
+        state.log_event(
+            EventSource::Dmx,
+            "dmx",
+            format!("DMX receiver listening ({protocol:?}, universe {universe}, addr {start_address}, udp {bind_addr})"),
+        );
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread = {
+            let (state, stop, cfg) = (state.clone(), stop.clone(), cfg.clone());
+            sock.try_clone().map_err(|e| log::error!("DMX socket: {e}")).ok().map(|s| std::thread::spawn(move || receive(&state, cfg, &s, &stop)))
+        };
+        Self { cfg, bind_addr, sock, stop, thread }
+    }
+}
+
+impl Drop for DmxReceiver {
+    fn drop(&mut self) {
+        self.halt();
+    }
+}
+
+fn receive(state: &AppState, cfg: DmxConfig, sock: &UdpSocket, stop: &AtomicBool) {
+    let (protocol, local_ip, universe) = (cfg.protocol, cfg.bind_ip, cfg.universe);
+    let mut proc = DmxProcessor::new(cfg);
+    let started = Instant::now();
+    let mut buf = [0u8; 1024];
+    let mut last_tick = Instant::now();
+    let mut sender: Option<String> = None;
+    while !stop.load(Ordering::SeqCst) {
+        let got = sock.recv_from(&mut buf);
+        if stop.load(Ordering::SeqCst) {
+            return;
+        }
+        let now_ms = started.elapsed().as_millis() as u64;
+        match got {
+            Ok((len, src)) => {
+                let before = proc.last_packet_ms();
+                let actions = match protocol {
+                    DmxProtocol::Artnet => {
+                        let (acts, send_reply) = proc.handle_artnet(&buf[..len], src.ip(), now_ms);
+                        if send_reply {
+                            let _ = sock.send_to(&build_artnet_poll_reply(local_ip, universe), src);
+                        }
+                        acts
+                    }
+                    DmxProtocol::Sacn => proc.handle_sacn(&buf[..len], now_ms),
+                };
+                if !actions.is_empty() && (proc.last_packet_ms() != before || before == Some(now_ms)) {
+                    let ip = src.ip().to_string();
+                    sender = Some(if proc.source_name.is_empty() { ip } else { format!("{} ({ip})", proc.source_name) });
+                }
+                apply_dmx_actions(state, &actions);
+            }
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+            // Windows reports a refused reply here; don't spin on it.
+            Err(_) => std::thread::sleep(Duration::from_millis(5)),
+        }
+        // On a busy port recv never times out, so the clock decides, not the
+        // error branch: other universes must not hide the loss of ours (B1).
+        if last_tick.elapsed() >= TICK_EVERY {
+            last_tick = Instant::now();
+            apply_dmx_actions(state, &proc.tick(now_ms));
+        }
+        let wall = crate::live::now_ms();
+        state.inputs.lock().unwrap().dmx = DmxSignal {
+            channels: proc.channels,
+            sender: sender.clone(),
+            last_packet_at_ms: proc.last_packet_ms().map(|t| wall.saturating_sub(now_ms.saturating_sub(t))),
+            lost: proc.is_lost(),
+            two_senders: proc.two_senders(now_ms),
+            other_universe: proc.other_universe(now_ms),
+            short_packet: proc.short_packet(now_ms),
+            strobe_hz: proc.latest_show.and_then(|l| l.strobe_hz),
+        };
+    }
 }
 
 #[cfg(test)]

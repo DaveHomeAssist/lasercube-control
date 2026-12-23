@@ -14,8 +14,7 @@ use crate::modulation::{
     apply_scene_geometry, modulated_phase, ModulationSource, NoModulation, SceneModulation,
 };
 use crate::reconnect::{ReconnectPolicy, USB_AUTO_RECONNECT};
-use crate::osc::{decode_osc_packet, OscCommand, OscLimiter};
-use crate::osc_feedback::{feedback_messages, resolve_targets, FeedbackSnapshot};
+use crate::osc_feedback::{feedback_messages, FeedbackSnapshot};
 use crate::patterns::{generate_pattern, PatternKind};
 use crate::safety::{
     is_lit, OutputState, SafetyConfig, SafetyFilter, SafetyTelemetrySnapshot, SharedSafety,
@@ -26,6 +25,7 @@ use crate::svg_path::{
     resample_constant_velocity,
     Polyline,
 };
+use crate::midi::{MidiLearnState, MidiMapping, MidiTarget};
 use crate::live::{CamwatchLog, EmissionSensor, LitClock, LiveTelemetry, NoCamera, SharedLive};
 use crate::usb_output::{UsbOutputManager, UsbStatusSnapshot};
 use laser_dac::LaserPoint;
@@ -34,7 +34,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -78,6 +78,9 @@ const CONTROLS_JS: &str = include_str!("ui/controls.js");
 // Pick lists drawn in the page, so an open list never swallows Blackout.
 const PICK_CSS: &str = include_str!("ui/pick.css");
 const PICK_JS: &str = include_str!("ui/pick.js");
+/// DMX fixture files for the lighting desk (E7).
+const FIXTURE_GDTF: &[u8] = include_bytes!("../tools/fixtures/LaserCube_Control_16ch.gdtf");
+const FIXTURE_MA2: &[u8] = include_bytes!("../tools/fixtures/LaserCube_Control_16ch_MA2.xml");
 const FONT_DM_SANS: &[u8] = include_bytes!("ui/vendor/fonts/dm-sans.woff2");
 const FONT_PLEX_REG: &[u8] = include_bytes!("ui/vendor/fonts/IBMPlexMono-Regular.woff2");
 const FONT_PLEX_MED: &[u8] = include_bytes!("ui/vendor/fonts/IBMPlexMono-Medium.woff2");
@@ -172,7 +175,14 @@ pub enum OperatorMode {
 pub struct AppState {
     pub safety: SharedSafety,
     pub allow_usb: bool,
-    pub osc_port: u16,
+    /// The OSC port in use, or the last one asked for.
+    pub osc_port: AtomicU16,
+    /// OSC also carries timecode (`--timecode osc`).
+    pub osc_timecode: AtomicBool,
+    /// Newest OSC messages with what became of them.
+    pub osc_log: Mutex<crate::inputs::OscTracker>,
+    /// OSC, DMX and MIDI: what runs and how it is set up. See its lock order.
+    pub input_control: Mutex<crate::inputs::InputsControl>,
     pub usb: Arc<Mutex<UsbOutputManager>>,
     /// Live monitor telemetry, readable without the `usb` lock.
     pub live: SharedLive,
@@ -507,7 +517,10 @@ impl AppState {
         Arc::new(Self {
             safety,
             allow_usb,
-            osc_port,
+            osc_port: AtomicU16::new(osc_port),
+            osc_timecode: AtomicBool::new(false),
+            osc_log: Mutex::default(),
+            input_control: Mutex::default(),
             usb: Arc::new(Mutex::new(usb)),
             live,
             camera,
@@ -765,7 +778,11 @@ impl AppState {
         }
         {
             let mut midi = self.midi.lock().unwrap();
-            midi.mappings = show.midi_mappings.clone();
+            midi.load_mappings(show.midi_mappings.clone());
+            if !midi.has_level_control() {
+                // Nothing in this show could raise the MIDI level again.
+                self.safety.set_midi_gain(1.0);
+            }
             midi.set_current_gain(self.safety.midi_gain());
         }
         {
@@ -799,7 +816,7 @@ impl AppState {
     }
 
     /// The settings a config change log line compares against.
-    fn config_before(&self) -> (SafetyConfig, u32, PatternKind) {
+    pub(crate) fn config_before(&self) -> (SafetyConfig, u32, PatternKind) {
         let safety = self.safety.config();
         let inner = self.inner.lock().unwrap();
         (safety, inner.pps, inner.pattern)
@@ -810,7 +827,7 @@ impl AppState {
     /// `before` is the state just before this change. While the same source keeps
     /// editing, the line is rewritten to show the change from where the gesture
     /// started to where it is now.
-    fn log_config_change(
+    pub(crate) fn log_config_change(
         &self,
         source: EventSource,
         before: (SafetyConfig, u32, PatternKind),
@@ -887,6 +904,11 @@ impl AppState {
                 .set_cue_advance_every_beats(beats);
         }
         self.log_config_change(source, before);
+    }
+
+    /// Milliseconds on this engine's own clock, for timing MIDI.
+    pub fn mono_ms(&self) -> f64 {
+        self.epoch.elapsed().as_secs_f64() * 1000.0
     }
 
     fn now_ms(&self) -> u64 {
@@ -1903,10 +1925,77 @@ impl AppState {
     }
 
     /// Snapshot of `/api/state.inputs` for DMX, MIDI, and audio (T112).
+    /// Locks `inner`: never call it while holding that lock.
     pub fn inputs_snapshot(&self) -> InputsSnapshot {
         let now = crate::live::now_ms();
         let tracker = self.inputs.lock().unwrap().clone();
-        let mapping_count = self.midi.lock().unwrap().mappings.len();
+        let recent = |at: Option<u64>| at.is_some_and(|t| now.saturating_sub(t) < INPUT_RECENT_MS);
+        let midi = {
+            let mut eng = self.midi.lock().unwrap();
+            let mono = self.mono_ms() as u64;
+            let learn = match eng.learn_state(mono).clone() {
+                MidiLearnState::Idle => MidiLearnSnapshot { state: "idle", target: None, remaining_ms: None, captured: None, also_used_by: Vec::new() },
+                MidiLearnState::Listening { target, started_ms } => MidiLearnSnapshot {
+                    state: "listening",
+                    target: Some(target),
+                    remaining_ms: Some(crate::midi::LEARN_TIMEOUT_MS.saturating_sub(mono.saturating_sub(started_ms))),
+                    captured: None,
+                    also_used_by: Vec::new(),
+                },
+                MidiLearnState::Captured(m) => MidiLearnSnapshot {
+                    state: "captured",
+                    target: Some(m.target),
+                    remaining_ms: None,
+                    also_used_by: eng.mappings.iter().filter(|o| o.target != m.target && o.port_name == m.port_name && o.channel == m.channel && o.kind == m.kind && o.number == m.number).map(|o| o.target).collect(),
+                    captured: Some(m),
+                },
+            };
+            MidiInputSnapshot {
+                enabled: tracker.midi_enabled,
+                status: match () {
+                    _ if tracker.midi_error.is_some() => "error",
+                    _ if !tracker.midi_enabled => "off",
+                    _ if tracker.midi_unplugged => "unplugged",
+                    _ if !tracker.midi_connected => "waiting",
+                    _ if recent(tracker.midi_last_signal_ms) => "receiving",
+                    _ => "idle",
+                },
+                error: tracker.midi_error.clone(),
+                connected: tracker.midi_connected,
+                source: tracker.midi_source.clone(),
+                signal_age_ms: tracker.midi_last_signal_ms.map(|t| now.saturating_sub(t)),
+                gain: self.safety.midi_gain(),
+                mapping_count: eng.mappings.len(),
+                mappings: eng.mappings.clone(),
+                last_message_age_ms: tracker.midi_last_message.as_ref().map(|m| now.saturating_sub(m.at_ms)),
+                last_message: tracker.midi_last_message.clone(),
+                pickup_at: eng.waiting_for_pickup().then(|| eng.current_gain()),
+                learn,
+                last_loss_event: tracker.midi_last_loss.clone(),
+            }
+        };
+        let osc = {
+            let (listening, error) = {
+                let inner = self.inner.lock().unwrap();
+                (inner.osc_listening, inner.osc_error.clone())
+            };
+            let log = self.osc_log.lock().unwrap();
+            OscInputSnapshot {
+                enabled: listening,
+                status: match () {
+                    _ if error.is_some() => "error",
+                    _ if !listening => "off",
+                    _ if recent(log.last_at_ms) => "receiving",
+                    _ => "listening",
+                },
+                error,
+                port: self.osc_port.load(Ordering::SeqCst),
+                signal_age_ms: log.last_at_ms.map(|t| now.saturating_sub(t)),
+                messages: log.messages.iter().cloned().collect(),
+                dropped: self.osc_dropped.load(Ordering::Relaxed),
+                sending_to: self.osc_feedback.lock().unwrap().clone(),
+            }
+        };
         let audio_snap = self.audio.snapshot();
         let (tc_enabled, tc_str, tc_active, tc_count, tc_lost) = {
             let tc = self.timecode.lock().unwrap();
@@ -1920,21 +2009,29 @@ impl AppState {
         };
         let age = |ts: Option<u64>| ts.map(|t| now.saturating_sub(t));
         InputsSnapshot {
+            osc,
             dmx: DmxInputSnapshot {
                 enabled: tracker.dmx_enabled,
+                status: match () {
+                    _ if tracker.dmx_error.is_some() => "error",
+                    _ if !tracker.dmx_enabled => "off",
+                    _ if tracker.dmx.lost => "lost",
+                    _ if tracker.dmx.last_packet_at_ms.is_none() => "waiting",
+                    _ if tracker.dmx.two_senders => "two_senders",
+                    _ => "receiving",
+                },
+                error: tracker.dmx_error,
                 source: tracker.dmx_source,
-                signal_age_ms: age(tracker.dmx_last_signal_ms),
+                signal_age_ms: age(tracker.dmx.last_packet_at_ms),
                 gain: self.safety.dmx_gain(),
+                channels: tracker.dmx.channels,
+                sender: tracker.dmx.sender,
+                strobe_hz: tracker.dmx.strobe_hz,
+                other_universe: tracker.dmx.other_universe,
+                short_packet: tracker.dmx.short_packet,
                 last_loss_event: tracker.dmx_last_loss,
             },
-            midi: MidiInputSnapshot {
-                enabled: tracker.midi_enabled,
-                source: tracker.midi_source,
-                signal_age_ms: age(tracker.midi_last_signal_ms),
-                gain: self.safety.midi_gain(),
-                mapping_count,
-                last_loss_event: tracker.midi_last_loss,
-            },
+            midi,
             audio: AudioInputSnapshot {
                 enabled: tracker.audio_enabled,
                 source: tracker.audio_source,
@@ -2945,11 +3042,17 @@ pub struct AudioCueLogThrottle {
 pub struct InputsTracker {
     pub dmx_enabled: bool,
     pub dmx_source: Option<String>,
-    pub dmx_last_signal_ms: Option<u64>,
+    pub dmx: crate::dmx::DmxSignal,
+    pub dmx_error: Option<String>,
     pub dmx_last_loss: Option<String>,
     pub midi_enabled: bool,
+    pub midi_connected: bool,
+    /// The device was connected and went away.
+    pub midi_unplugged: bool,
+    pub midi_error: Option<String>,
     pub midi_source: Option<String>,
     pub midi_last_signal_ms: Option<u64>,
+    pub midi_last_message: Option<crate::midi::MidiMessage>,
     pub midi_last_loss: Option<String>,
     pub audio_enabled: bool,
     pub audio_source: Option<String>,
@@ -2961,22 +3064,71 @@ pub struct InputsTracker {
     pub timecode_last_loss: Option<String>,
 }
 
+/// An input reads "receiving" for this long after a message.
+const INPUT_RECENT_MS: u64 = 2_000;
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct OscInputSnapshot {
+    pub enabled: bool,
+    /// `off`, `listening`, `receiving` or `error`.
+    pub status: &'static str,
+    pub error: Option<String>,
+    pub port: u16,
+    pub signal_age_ms: Option<u64>,
+    /// Newest first.
+    pub messages: Vec<crate::inputs::OscMessage>,
+    pub dropped: u64,
+    pub sending_to: Vec<String>,
+}
+
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct DmxInputSnapshot {
     pub enabled: bool,
+    /// `off`, `waiting`, `receiving`, `two_senders`, `lost` or `error`.
+    pub status: &'static str,
+    pub error: Option<String>,
     pub source: Option<String>,
+    /// Time since the last packet, whatever its level.
     pub signal_age_ms: Option<u64>,
     pub gain: f32,
+    /// The 16 channels as last received.
+    pub channels: Option<[u8; crate::dmx::DMX_FOOTPRINT]>,
+    pub sender: Option<String>,
+    pub strobe_hz: Option<f32>,
+    /// A universe other than ours that is arriving on this port.
+    pub other_universe: Option<u16>,
+    /// Packets for our universe end before our 16 channels do.
+    pub short_packet: bool,
     pub last_loss_event: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct MidiLearnSnapshot {
+    /// `idle`, `listening` or `captured`.
+    pub state: &'static str,
+    pub target: Option<MidiTarget>,
+    pub remaining_ms: Option<u64>,
+    pub captured: Option<MidiMapping>,
+    pub also_used_by: Vec<MidiTarget>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct MidiInputSnapshot {
     pub enabled: bool,
+    /// `off`, `waiting`, `idle`, `receiving`, `unplugged` or `error`.
+    pub status: &'static str,
+    pub error: Option<String>,
+    pub connected: bool,
     pub source: Option<String>,
     pub signal_age_ms: Option<u64>,
     pub gain: f32,
     pub mapping_count: usize,
+    pub mappings: Vec<MidiMapping>,
+    pub last_message: Option<crate::midi::MidiMessage>,
+    pub last_message_age_ms: Option<u64>,
+    /// The level a mapped fader must reach before it takes over.
+    pub pickup_at: Option<f32>,
+    pub learn: MidiLearnSnapshot,
     pub last_loss_event: Option<String>,
 }
 
@@ -3005,6 +3157,7 @@ pub struct TimecodeInputSnapshot {
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct InputsSnapshot {
+    pub osc: OscInputSnapshot,
     pub dmx: DmxInputSnapshot,
     pub midi: MidiInputSnapshot,
     pub audio: AudioInputSnapshot,
@@ -3404,14 +3557,11 @@ fn upload_from(g: &GcodeProgram) -> GcodeUpload {
 #[allow(clippy::too_many_arguments)]
 pub fn run_server(
     port: u16,
-    osc_port: u16,
     allow_usb: bool,
-    osc_feedback: &[String],
+    input_flags: crate::inputs::InputFlags,
     allow_host: &[String],
     camwatch_log: Option<PathBuf>,
     cam_url: Option<String>,
-    dmx: Option<crate::dmx::DmxConfig>,
-    midi_port: Option<String>,
     audio_enabled: bool,
     audio_device: Option<String>,
     usb_auto_reconnect: bool,
@@ -3428,14 +3578,6 @@ pub fn run_server(
         return Err("--test-hang-safety-loop-after-ms is a simulator-only test hook; refused with --allow-usb".into());
     }
     let extra_hosts: Arc<[String]> = validate_allow_hosts(allow_usb, allow_host)?.into();
-    // T146: bind the OSC socket before anything reports its port, so with
-    // `--osc-port 0` (a free port from the OS, as the tests use) the event log,
-    // the banner and `/api/state` all show the real one. A failed bind still
-    // only disables OSC (the receiver thread below records the error).
-    let osc_bind_addr = format!("127.0.0.1:{osc_port}");
-    let osc_sock = UdpSocket::bind(&osc_bind_addr);
-    let osc_port = osc_sock.as_ref().ok().and_then(|s| s.local_addr().ok()).map_or(osc_port, |a| a.port());
-    let feedback_targets = resolve_targets(osc_feedback, osc_port)?;
     let camera: Box<dyn EmissionSensor> = if let Some(url) = cam_url {
         Box::new(crate::cam::MjpegCamera::spawn(url))
     } else if let Some(path) = camwatch_log {
@@ -3443,7 +3585,7 @@ pub fn run_server(
     } else {
         Box::new(NoCamera)
     };
-    let state = AppState::with_camera(allow_usb, osc_port, camera);
+    let state = AppState::with_camera(allow_usb, input_flags.osc_port.unwrap_or(crate::inputs::DEFAULT_OSC_PORT), camera);
     state.set_media_dir(crate::media::resolve_dir(media_dir.as_deref()));
     let reports = report_dir.unwrap_or_else(crate::flight::default_report_dir);
     state.flight.configure(reports, host_alias, true);
@@ -3463,7 +3605,22 @@ pub fn run_server(
     if child.supervised {
         start_supervisor_link(&state);
     }
-    *state.osc_feedback.lock().unwrap() = feedback_targets.iter().map(|a| a.to_string()).collect();
+    let mtc_port = input_flags.midi_port.clone();
+    {
+        // T146: OSC binds before anything reports its port, so with
+        // `--osc-port 0` (a free port from the OS, as the tests use) the event
+        // log, the banner and `/api/state` all show the real one.
+        let mut inputs = state.input_control.lock().unwrap();
+        if let Some(w) = inputs.configure(Some(crate::inputs::default_file()), input_flags.clone()) {
+            log::warn!("{w}");
+            state.log_event(EventSource::Engine, "engine", w);
+        }
+        state.osc_port.store(inputs.settings().osc.port, Ordering::SeqCst);
+        crate::osc_feedback::resolve_targets(&input_flags.osc_feedback, inputs.settings().osc.port)?;
+        inputs.start(&state);
+    }
+    let osc_port = state.osc_port.load(Ordering::SeqCst);
+    let feedback_targets = state.osc_feedback.lock().unwrap().clone();
     state.log_event(
         EventSource::Engine,
         "engine",
@@ -3527,16 +3684,10 @@ pub fn run_server(
         });
     }
 
-    if let Some(dmx_cfg) = dmx {
-        if let Err(e) = crate::dmx::spawn_dmx_receiver(state.clone(), dmx_cfg) {
-            log::warn!("DMX receiver disabled: {e}");
-            state.log_event(EventSource::Dmx, "dmx", format!("DMX receiver failed to start: {e}"));
-        }
-    }
     if let Some(tc_mode) = timecode_mode {
         match tc_mode {
             crate::timecode::TimecodeMode::Mtc => {
-                if let Some(port) = timecode_port.or_else(|| midi_port.clone()) {
+                if let Some(port) = timecode_port.or(mtc_port) {
                     crate::timecode::spawn_mtc_listener(state.clone(), port);
                 } else {
                     log::warn!("--timecode mtc requested without --timecode-port or --midi-port");
@@ -3544,6 +3695,7 @@ pub fn run_server(
             }
             crate::timecode::TimecodeMode::Osc => {
                 state.timecode.lock().unwrap().enabled = true;
+                state.osc_timecode.store(true, Ordering::SeqCst);
                 let mut inp = state.inputs.lock().unwrap();
                 inp.timecode_enabled = true;
                 inp.timecode_source = Some(format!("osc:{osc_port}"));
@@ -3555,10 +3707,6 @@ pub fn run_server(
                 );
             }
         }
-    }
-
-    if let Some(port_name) = midi_port {
-        crate::midi::spawn_midi_listener(state.clone(), state.midi.clone(), port_name);
     }
 
     if audio_enabled {
@@ -3575,97 +3723,6 @@ pub fn run_server(
             "engine",
             "Multi-DAC routing enabled (USB + sim-1 + sim-2 behind DacRouter)",
         );
-    }
-
-    // UDP OSC receiver thread.
-    {
-        let s = state.clone();
-        std::thread::spawn(move || {
-            match osc_sock {
-                Ok(sock) => {
-                    s.inner.lock().unwrap().osc_listening = true;
-                    log::info!("OSC receiver listening on udp://127.0.0.1:{osc_port}");
-                    let mut buf = [0u8; 1024];
-                    let mut limiter = OscLimiter::default();
-                    let started = Instant::now();
-                    let mut last_drop_log: Option<Instant> = None;
-                    let mut unlogged_drops = 0u64;
-                    while let Ok((len, _)) = sock.recv_from(&mut buf) {
-                        // T122: OSC timecode on /lasercube/timecode when enabled (never arms).
-                        if timecode_mode == Some(crate::timecode::TimecodeMode::Osc) {
-                            let now_wall = crate::live::now_ms();
-                            let (tc_acts, got_tc) = {
-                                let mut tc = s.timecode.lock().unwrap();
-                                let prev = tc.last_timecode();
-                                let acts = tc.handle_osc(
-                                    &buf[..len],
-                                    crate::timecode::TimecodeFps::Fps30,
-                                    now_wall,
-                                );
-                                let got = tc.last_timecode() != prev || !acts.is_empty();
-                                (acts, got)
-                            };
-                            if got_tc {
-                                s.inputs.lock().unwrap().timecode_last_signal_ms = Some(now_wall);
-                                crate::timecode::apply_timecode_actions(&s, &tc_acts);
-                                continue;
-                            }
-                        }
-                        if let Some(cmd) = decode_osc_packet(&buf[..len]) {
-                            let now_ms = started.elapsed().as_millis() as u64;
-                            if !limiter.allow(&cmd, now_ms) {
-                                s.osc_dropped.fetch_add(1, Ordering::Relaxed);
-                                unlogged_drops += 1;
-                                // One event-log line per second at most, so a flood can't flood the log.
-                                if last_drop_log.is_none_or(|t| t.elapsed() >= Duration::from_secs(1)) {
-                                    s.log_event(
-                                        EventSource::Osc,
-                                        "osc",
-                                        format!("OSC rate limit: dropped {unlogged_drops} command(s) (blackout and disarm are never limited)"),
-                                    );
-                                    last_drop_log = Some(Instant::now());
-                                    unlogged_drops = 0;
-                                }
-                                continue;
-                            }
-                            match cmd {
-                                OscCommand::Blackout => {
-                                    s.operator_blackout_by(EventSource::Osc, Some("OSC /lasercube/blackout"));
-                                }
-                                OscCommand::Disarm => s.disarm_by(EventSource::Osc, Some("OSC /lasercube/disarm")),
-                                OscCommand::Cue(n) => s.trigger_cue_by(EventSource::Osc, n),
-                                OscCommand::Dimmer(d) => {
-                                    let before = s.config_before();
-                                    s.safety.set_dimmer(d);
-                                    s.log_config_change(EventSource::Osc, before);
-                                }
-                                OscCommand::Tap => {
-                                    s.inner.lock().unwrap().tempo.tap(crate::live::now_ms());
-                                }
-                                OscCommand::Timeline(t) => {
-                                    let _ = s.timeline_command(EventSource::Osc, t);
-                                }
-                                OscCommand::Mode(m) => match m.as_str() {
-                                    "burn" => s.set_operator_mode_by(EventSource::Osc, OperatorMode::Burn),
-                                    _ => s.set_operator_mode_by(EventSource::Osc, OperatorMode::Show),
-                                },
-                            }
-                        }
-                    }
-                }
-                Err(e) => {
-                    log::warn!("OSC bind failed on {osc_bind_addr}: {e}");
-                    let msg = format!("OSC receiver failed to bind {osc_bind_addr}: {e}");
-                    s.inner.lock().unwrap().osc_error = Some(msg.clone());
-                    s.log_event(EventSource::Engine, "engine", msg);
-                }
-            }
-        });
-    }
-
-    // OSC status feedback (Companion, QLab, Millumin): read-only, opt-in.
-    if !feedback_targets.is_empty() {
-        spawn_osc_feedback(state.clone(), feedback_targets);
     }
 
     spawn_watchdog(state.clone());
@@ -3933,7 +3990,7 @@ fn handle_text(stream: &mut TcpStream, state: &AppState, method: &str, path: &st
 /// `pub(crate)` so tests can drive the real HTTP routes over loopback.
 pub(crate) fn handle_connection(
     mut stream: TcpStream,
-    state: &AppState,
+    state: &Arc<AppState>,
     port: u16,
     extra_hosts: &[String],
 ) -> std::io::Result<()> {
@@ -4049,6 +4106,42 @@ pub(crate) fn handle_connection(
             drop(log);
             send_json(&mut stream, &body)
         }
+        // Inputs (menu system spec E2 to E7). None of these can arm.
+        ("GET", "/api/inputs") => {
+            let page = state.input_control.lock().unwrap().page();
+            send_json(&mut stream, &page)
+        }
+        ("POST", "/api/inputs") => {
+            let done = match serde_json::from_slice::<crate::inputs::InputUpdate>(&body) {
+                Ok(up) => {
+                    let mut c = state.input_control.lock().unwrap();
+                    c.update(state, up).map(|()| c.page())
+                }
+                Err(e) => Err(format!("invalid input settings: {e}").into()),
+            };
+            match done {
+                Ok(page) => send_json(&mut stream, &page),
+                Err(e) => {
+                    let status = if e.conflict { "409 Conflict" } else { "400 Bad Request" };
+                    send_json_status(&mut stream, status, &serde_json::json!({ "error": e.message }))
+                }
+            }
+        }
+        ("POST", "/api/midi/learn") | ("POST", "/api/midi/unmap") => {
+            let done = if path == "/api/midi/learn" {
+                serde_json::from_slice(&body).map_err(|e| format!("invalid MIDI learn request: {e}")).and_then(|r| crate::inputs::midi_learn(state, r))
+            } else {
+                serde_json::from_slice::<crate::inputs::UnmapRequest>(&body)
+                    .map_err(|e| format!("invalid MIDI request: {e}"))
+                    .and_then(|r| crate::inputs::midi_unmap(state, r.target))
+            };
+            match done {
+                Ok(()) => send_json(&mut stream, &state.inputs_snapshot()),
+                Err(e) => send_json_status(&mut stream, "400 Bad Request", &serde_json::json!({ "error": e })),
+            }
+        }
+        ("GET", "/api/fixtures/gdtf") => send_response(&mut stream, "200 OK", "application/octet-stream", FIXTURE_GDTF),
+        ("GET", "/api/fixtures/ma2") => send_response(&mut stream, "200 OK", "application/xml", FIXTURE_MA2),
         ("POST", "/api/config") => {
             if let Ok(mut update) = serde_json::from_slice::<ConfigUpdate>(&body) {
                 // Blind: the look (pattern, scan rate) is staged; the safety
@@ -4758,41 +4851,36 @@ fn describe_config_change(
     out
 }
 
-/// Send read-only status feedback to every `--osc-feedback` target.
-fn spawn_osc_feedback(state: Arc<AppState>, targets: Vec<SocketAddr>) {
-    std::thread::spawn(move || {
-        let sock = match UdpSocket::bind("0.0.0.0:0") {
-            Ok(s) => s,
-            Err(e) => {
-                log::warn!("OSC feedback socket failed: {e}");
-                state.log_event(EventSource::Engine, "engine", format!("OSC feedback disabled: {e}"));
-                return;
-            }
-        };
-        let _ = sock.set_nonblocking(true);
-        log::info!(
-            "OSC feedback to {}",
-            targets.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(", ")
-        );
-        let mut prev: Option<FeedbackSnapshot> = None;
-        let mut last_full = Instant::now();
-        loop {
-            let snap = state.feedback_snapshot();
-            let full = last_full.elapsed() >= Duration::from_secs(1);
-            let msgs = feedback_messages(&snap, if full { None } else { prev.as_ref() });
-            if full {
-                last_full = Instant::now();
-            }
-            for m in &msgs {
-                for t in &targets {
-                    // UDP is fire-and-forget: a closed port or full buffer must never stall anything.
-                    let _ = sock.send_to(m, t);
-                }
-            }
-            prev = Some(snap);
-            std::thread::sleep(Duration::from_millis(50));
+/// Send read-only status feedback to every target until `stop`.
+pub(crate) fn send_osc_feedback(state: &AppState, targets: &[SocketAddr], stop: &AtomicBool) {
+    let sock = match UdpSocket::bind("0.0.0.0:0") {
+        Ok(s) => s,
+        Err(e) => {
+            log::warn!("OSC feedback socket failed: {e}");
+            state.log_event(EventSource::Engine, "engine", format!("OSC feedback disabled: {e}"));
+            return;
         }
-    });
+    };
+    let _ = sock.set_nonblocking(true);
+    log::info!("OSC feedback to {}", targets.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(", "));
+    let mut prev: Option<FeedbackSnapshot> = None;
+    let mut last_full = Instant::now();
+    while !stop.load(Ordering::SeqCst) {
+        let snap = state.feedback_snapshot();
+        let full = last_full.elapsed() >= Duration::from_secs(1);
+        let msgs = feedback_messages(&snap, if full { None } else { prev.as_ref() });
+        if full {
+            last_full = Instant::now();
+        }
+        for m in &msgs {
+            for t in targets {
+                // UDP is fire-and-forget: a closed port or full buffer must never stall anything.
+                let _ = sock.send_to(m, t);
+            }
+        }
+        prev = Some(snap);
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 /// Green byte on the wire for the framing outline: `min(level, dimmer)` of full
@@ -4859,6 +4947,8 @@ fn build_state_response(state: &AppState) -> StateResponse {
             None
         }
     };
+    // Locks `inner` too, so also before it.
+    let inputs = state.inputs_snapshot();
     let burn_has_path = gcode_pass.is_none() && {
         let inner = state.inner.lock().unwrap();
         inner.op_mode == OperatorMode::Burn && !inner.burn_polylines.is_empty()
@@ -4914,7 +5004,7 @@ fn build_state_response(state: &AppState) -> StateResponse {
         watchdog_ok: state.heartbeat_age() <= WATCHDOG_TIMEOUT,
         heartbeat_age_ms: state.heartbeat_age().as_millis() as u64,
         watchdog_limit_ms: WATCHDOG_TIMEOUT.as_millis() as u64,
-        osc_port: state.osc_port,
+        osc_port: state.osc_port.load(Ordering::SeqCst),
         osc_listening: inner.osc_listening,
         osc_error: inner.osc_error.clone(),
         osc_dropped: state.osc_dropped.load(Ordering::Relaxed),
@@ -4958,7 +5048,7 @@ fn build_state_response(state: &AppState) -> StateResponse {
             GcodeStatus { name: g.name.clone(), summary, preflight }
         }),
         tempo: inner.tempo.snapshot(crate::live::now_ms()),
-        inputs: state.inputs_snapshot(),
+        inputs,
         cue_advance_every_beats: state.modulation.lock().unwrap().cue_advance_every_beats(),
         multi_dac: state
             .multi_dac
@@ -5707,7 +5797,7 @@ mod tests {
     #[test]
     fn run_server_refuses_allow_host_with_allow_usb_before_binding() {
         // Fails during argument validation: no USB connect, no socket bind.
-        let err = run_server(0, 0, true, &[], &["100.123.118.113:8765".to_string()], None, None, None, None, false, None, true, false, None, None, Default::default(), None, None, None, None).unwrap_err();
+        let err = run_server(0, true, Default::default(), &["100.123.118.113:8765".to_string()], None, None, false, None, true, false, None, None, Default::default(), None, None, None, None).unwrap_err();
         assert!(err.to_string().contains("cannot be combined with --allow-usb"), "{err}");
     }
 
@@ -6244,7 +6334,7 @@ mod tests {
             supervised: false,
             hang_safety_loop_after: Some(Duration::from_millis(100)),
         };
-        let err = run_server(0, 0, true, &[], &[], None, None, None, None, false, None, true, false, None, None, child, None, None, None, None)
+        let err = run_server(0, true, Default::default(), &[], None, None, false, None, true, false, None, None, child, None, None, None, None)
             .unwrap_err();
         assert!(err.to_string().contains("simulator-only test hook"), "{err}");
     }

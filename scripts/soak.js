@@ -20,6 +20,8 @@ const dgram = require('dgram');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+// Input settings saved on this computer must not change the run.
+process.env.LASERCUBE_INPUTS_FILE = require('path').join(require('os').tmpdir(), `lc-inputs-${process.pid}.json`);
 
 const SECS = Number(process.env.SOAK_SECS || 1800);
 const PORT = Number(process.env.LC_PORT || 28775);

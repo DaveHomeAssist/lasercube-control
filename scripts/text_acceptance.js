@@ -11,6 +11,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const playwright = require('playwright');
+// Input settings saved on this computer must not change the run.
+process.env.LASERCUBE_INPUTS_FILE = require('path').join(require('os').tmpdir(), `lc-inputs-${process.pid}.json`);
 
 const PORT = Number(process.env.LC_TEXT_PORT || 28825);
 const OSC_PORT = Number(process.env.LC_TEXT_OSC_PORT || 29825);

@@ -19,6 +19,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 const BIN: &str = env!("CARGO_BIN_EXE_lasercube-control");
+/// A name that is never created: input settings saved on this computer must not reach a test.
+const NO_SAVED_INPUTS: &str = "no-saved-inputs.json";
 /// Deadline for "this must happen" waits. A passing wait returns as soon as
 /// its condition holds; this only bounds a failing one.
 const WAIT: Duration = Duration::from_secs(30);
@@ -46,6 +48,7 @@ fn child_cmd(dir: &Path, extra: &[&str]) -> Command {
         .args(extra)
         .current_dir(dir)
         .env("RUST_LOG", "info")
+        .env("LASERCUBE_INPUTS_FILE", NO_SAVED_INPUTS)
         .stderr(std::fs::File::create(dir.join("server.log")).unwrap());
     cmd
 }
@@ -205,6 +208,7 @@ fn spawn_supervised(dir: &Path, extra: &[&str]) -> (ChildGuard, Lines, Lines) {
         .args(extra)
         .current_dir(dir)
         .env("RUST_LOG", "info")
+        .env("LASERCUBE_INPUTS_FILE", NO_SAVED_INPUTS)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -403,6 +407,7 @@ fn unsupervised_serve_uses_no_pipe() {
     let mut cmd = Command::new(BIN);
     cmd.args(["serve", "--port", "0", "--osc-port", "0"])
         .current_dir(&dir)
+        .env("LASERCUBE_INPUTS_FILE", NO_SAVED_INPUTS)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());

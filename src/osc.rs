@@ -90,6 +90,45 @@ pub fn decode_osc_packet(buf: &[u8]) -> Option<OscCommand> {
     None
 }
 
+/// Address and values of any OSC message, for the message list. `None` when the
+/// packet is not a readable OSC message.
+pub fn describe_osc_packet(buf: &[u8]) -> Option<(String, String)> {
+    let (addr, pos) = read_osc_string(buf, 0)?;
+    if !addr.starts_with('/') && addr != "#bundle" {
+        return None;
+    }
+    let clip = |s: &str| s.chars().filter(|c| !c.is_control()).take(80).collect::<String>();
+    if addr == "#bundle" {
+        return Some((addr, String::new()));
+    }
+    let Some((tags, mut pos)) = read_osc_string(buf, pos) else {
+        return Some((clip(&addr), String::new()));
+    };
+    let mut values = Vec::new();
+    for t in tags.trim_start_matches(',').chars().take(8) {
+        match t {
+            'i' | 'f' => {
+                let Some(b) = buf.get(pos..pos + 4) else { break };
+                let b = [b[0], b[1], b[2], b[3]];
+                values.push(if t == 'i' { i32::from_be_bytes(b).to_string() } else { format!("{:.3}", f32::from_be_bytes(b)) });
+                pos += 4;
+            }
+            's' => {
+                let Some((v, next)) = read_osc_string(buf, pos) else { break };
+                values.push(clip(&v));
+                pos = next;
+            }
+            'T' => values.push("true".into()),
+            'F' => values.push("false".into()),
+            _ => {
+                values.push("?".into());
+                break;
+            }
+        }
+    }
+    Some((clip(&addr), values.join(" ")))
+}
+
 /// Per-kind token buckets for incoming OSC (T44). A controller stuck in a loop,
 /// or a fader spamming at line rate, can't flood the engine. `/lasercube/blackout`
 /// and `/lasercube/disarm` are never limited.

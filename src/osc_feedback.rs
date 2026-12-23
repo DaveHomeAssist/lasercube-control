@@ -114,13 +114,13 @@ pub fn resolve_targets(specs: &[String], own_osc_port: u16) -> Result<Vec<Socket
     for spec in specs {
         let addr = spec
             .to_socket_addrs()
-            .map_err(|e| format!("--osc-feedback {spec}: {e} (expected HOST:PORT)"))?
+            .map_err(|e| format!("{spec} is not a computer and port, such as 127.0.0.1:12321: {e}"))?
             .next()
-            .ok_or_else(|| format!("--osc-feedback {spec}: no address found"))?;
+            .ok_or_else(|| format!("{spec}: no address found"))?;
         let local = addr.ip().is_loopback() || addr.ip().is_unspecified();
         if local && addr.port() == own_osc_port {
             return Err(format!(
-                "--osc-feedback {spec} points at this engine's own OSC receiver (port {own_osc_port}); use the port your OSC client listens on"
+                "{spec} is Laser Live's own OSC port ({own_osc_port}). Use the port your OSC software listens on"
             ));
         }
         if !targets.contains(&addr) {

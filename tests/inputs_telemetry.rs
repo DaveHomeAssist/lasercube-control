@@ -54,6 +54,7 @@ fn inputs_updates_from_synthetic_dmx_midi_and_audio() {
         let mut inp = state.inputs.lock().unwrap();
         inp.dmx_enabled = true;
         inp.dmx_source = Some("Artnet u0 a1".to_string());
+        inp.dmx.last_packet_at_ms = Some(lasercube_control::live::now_ms());
     }
     apply_dmx_actions(&state, &[DmxAction::SetGain(0.5), DmxAction::SelectCue(2)]);
     let snap1 = state.inputs_snapshot();
@@ -82,6 +83,7 @@ fn inputs_updates_from_synthetic_dmx_midi_and_audio() {
         let mut inp = state.inputs.lock().unwrap();
         inp.midi_enabled = true;
         inp.midi_source = Some("APC mini mk2".to_string());
+        inp.midi_last_signal_ms = Some(lasercube_control::live::now_ms());
     }
     state.midi.lock().unwrap().mappings.push(MidiMapping {
         port_name: "APC mini mk2".to_string(),

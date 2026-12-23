@@ -36,7 +36,7 @@ USAGE:
 
 OPTIONS:
   --port N        operator UI port (default $LASERCUBE_PORT or 8765)
-  --osc-port N    OSC port (default $LASERCUBE_OSC_PORT or 9000)
+  --osc-port N    OSC port (default $LASERCUBE_OSC_PORT, else the saved port or 9000)
 
 Startup always uses the simulator. Use the Mode menu to change sessions.";
 
@@ -70,7 +70,7 @@ fn main() {
                 if a == "--port" {
                     opts.port = n;
                 } else {
-                    opts.osc_port = n;
+                    opts.osc_port = Some(n);
                 }
             }
             "--allow-usb" => fail("USB startup is disabled. Use the Mode menu."),

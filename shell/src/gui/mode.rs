@@ -217,7 +217,7 @@ mod tests {
                 .local_addr()
                 .unwrap()
                 .port(),
-            osc_port: 19091,
+            osc_port: Some(19091),
         };
         let mut child = Engine::spawn(sim.clone()).unwrap();
         if let Err(e) = child.wait_ready(READY_WAIT) {

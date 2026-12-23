@@ -18,12 +18,6 @@ General Public License, version 2.1 (LGPL-2.1).
 The full text of the GNU Lesser General Public License v2.1 is included at the
 end of this file.
 
-HERSHEY FONTS (text clips)
---------------------------
-src/fonts/hershey.txt holds two single-stroke fonts, Roman Simplex and Script
-Simplex, created by Dr. A. V. Hershey at the U.S. National Bureau of Standards
-(public domain). Coordinates taken from the Hershey-Fonts Python package.
-
 DEPENDENCIES
 ------------
 
@@ -80,6 +74,7 @@ DEPENDENCIES
 - glob 0.3.4 | MIT OR Apache-2.0 | https://github.com/rust-lang/glob
 - hashbrown 0.17.2 | MIT OR Apache-2.0 | https://github.com/rust-lang/hashbrown
 - heck 0.5.0 | MIT OR Apache-2.0 | https://github.com/withoutboats/heck
+- if-addrs 0.16.0 | MIT OR BSD-3-Clause | https://github.com/messense/if-addrs
 - indexmap 2.15.0 | Apache-2.0 OR MIT | https://github.com/indexmap-rs/indexmap
 - is_terminal_polyfill 1.70.2 | MIT OR Apache-2.0 | https://github.com/polyfill-rs/is_terminal_polyfill
 - itertools 0.13.0 | MIT OR Apache-2.0 | https://github.com/rust-itertools/itertools

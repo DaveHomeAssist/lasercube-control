@@ -2,13 +2,13 @@
 
 ## OSC status feedback (Companion, QLab, Millumin)
 
-Off unless you ask for it. Start the engine with one or more targets:
+Off unless you ask for it. Save targets while it runs (`POST /api/inputs` with `{"input":"osc","feedback":["127.0.0.1:12321"]}`), or start the engine with one or more targets for one session:
 
 ```bash
 cargo run -- serve --osc-feedback 127.0.0.1:12321
 ```
 
-The engine sends changed values within 50 ms and repeats the full set every second, so a client that starts late catches up. Feedback is read-only, and every address sits under `/lasercube/status/`, which never matches a command, so a looped-back message can never fire a cue, move the dimmer, switch mode or black out. A target pointing at the engine's own OSC port is refused at startup.
+The engine sends changed values within 50 ms and repeats the full set every second, so a client that starts late catches up. Feedback is read-only, and every address sits under `/lasercube/status/`, which never matches a command, so a looped-back message can never fire a cue, move the dimmer, switch mode or black out. A target pointing at the engine's own OSC port is refused.
 
 | Address | Type | Value |
 | --- | --- | --- |

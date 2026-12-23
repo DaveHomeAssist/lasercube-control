@@ -13,7 +13,8 @@ use crate::events::EventSource;
 use crate::server::AppState;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub const LEARN_TIMEOUT_MS: u64 = 10_000;
@@ -90,6 +91,8 @@ pub enum MidiEvent {
     NoteOff { channel: u8, note: u8 },
     Cc { channel: u8, cc: u8, value: u8 },
     Clock,
+    /// Sequencer start: the next clock tick is beat one.
+    Start,
 }
 
 /// Parse raw MIDI 1.0 bytes (1 to 3 bytes). Ignores active sensing (0xFE) and
@@ -98,6 +101,9 @@ pub fn parse_midi_bytes(bytes: &[u8]) -> Option<MidiEvent> {
     let &status = bytes.first()?;
     if status == 0xF8 {
         return Some(MidiEvent::Clock);
+    }
+    if status == 0xFA {
+        return Some(MidiEvent::Start);
     }
     if status >= 0xF0 {
         return None;
@@ -125,6 +131,39 @@ pub fn parse_midi_bytes(bytes: &[u8]) -> Option<MidiEvent> {
             value: d2,
         }),
         _ => None,
+    }
+}
+
+/// The newest message from the device, mapped or not (never clock).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct MidiMessage {
+    /// `note_on`, `note_off`, `cc` or `other`.
+    pub kind: &'static str,
+    /// Channel as printed on gear, 1 to 16.
+    pub channel: Option<u8>,
+    pub number: Option<u8>,
+    pub value: Option<u8>,
+    #[serde(skip)]
+    pub at_ms: u64,
+}
+
+impl MidiMessage {
+    fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let msg = |kind, channel: Option<u8>, number, value| {
+            Some(Self { kind, channel: channel.map(|c| c + 1), number, value, at_ms: crate::live::now_ms() })
+        };
+        match parse_midi_bytes(bytes) {
+            Some(MidiEvent::NoteOn { channel, note, velocity }) => msg("note_on", Some(channel), Some(note), Some(velocity)),
+            Some(MidiEvent::NoteOff { channel, note }) => msg("note_off", Some(channel), Some(note), None),
+            Some(MidiEvent::Cc { channel, cc, value }) => msg("cc", Some(channel), Some(cc), Some(value)),
+            Some(MidiEvent::Clock | MidiEvent::Start) => None,
+            None => {
+                let status = *bytes.first()?;
+                // Active sensing and other system messages say nothing about a control.
+                if !(0x80..0xF0).contains(&status) { return None; }
+                msg("other", Some(status & 0x0F), None, None)
+            }
+        }
     }
 }
 
@@ -190,7 +229,10 @@ pub enum MidiAction {
     Blackout(String),
     Disarm(String),
     SetGain(f32),
+    /// The clock's tempo, once per beat, on the beat.
     TempoBpm(f32),
+    /// A mapped tap pad was pressed.
+    Tap,
 }
 
 /// Deterministic MIDI learn, soft-takeover fader, clock, and mapping engine.
@@ -202,7 +244,8 @@ pub struct MidiEngine {
     current_gain: f32,
     fader_caught: bool,
     last_fader_raw: Option<f32>,
-    last_tap_ms: Option<u64>,
+    /// Clock ticks since the last beat (24 to a beat).
+    beat_tick: u32,
 }
 
 impl Default for MidiEngine {
@@ -220,7 +263,7 @@ impl MidiEngine {
             current_gain: 1.0,
             fader_caught: false,
             last_fader_raw: None,
-            last_tap_ms: None,
+            beat_tick: 0,
         }
     }
 
@@ -247,20 +290,56 @@ impl MidiEngine {
         self.learn = MidiLearnState::Idle;
     }
 
-    /// Confirm a captured mapping and save it (replacing any existing mapping for the same target).
-    pub fn confirm_learn(&mut self) -> Option<MidiMapping> {
-        let captured = match std::mem::replace(&mut self.learn, MidiLearnState::Idle) {
-            MidiLearnState::Captured(m) => m,
-            other => {
-                self.learn = other;
-                return None;
+    /// What learn is doing at `now_ms`. A session nobody answered ends here,
+    /// not only when the next message arrives.
+    pub fn learn_state(&mut self, now_ms: u64) -> &MidiLearnState {
+        if let MidiLearnState::Listening { started_ms, .. } = self.learn {
+            if now_ms.saturating_sub(started_ms) >= LEARN_TIMEOUT_MS {
+                self.learn = MidiLearnState::Idle;
             }
-        };
-        self.mappings.retain(|m| m.target != captured.target);
-        if self.mappings.len() < MAX_MIDI_MAPPINGS {
-            self.mappings.push(captured.clone());
         }
-        Some(captured)
+        &self.learn
+    }
+
+    /// Confirm a captured mapping and save it (replacing any existing mapping for the same target).
+    pub fn confirm_learn(&mut self) -> Result<MidiMapping, String> {
+        let MidiLearnState::Captured(captured) = &self.learn else {
+            return Err("No MIDI control has been captured".into());
+        };
+        let captured = captured.clone();
+        if self.mappings.iter().filter(|m| m.target != captured.target).count() >= MAX_MIDI_MAPPINGS {
+            return Err(format!("A show holds at most {MAX_MIDI_MAPPINGS} MIDI controls. Remove one first"));
+        }
+        self.learn = MidiLearnState::Idle;
+        self.mappings.retain(|m| m.target != captured.target);
+        self.mappings.push(captured.clone());
+        if captured.target == MidiTarget::Gain {
+            // The new fader picks up from the level as it is.
+            self.set_current_gain(self.current_gain);
+        }
+        Ok(captured)
+    }
+
+    /// Remove the control for `target`. True when there was one.
+    pub fn unmap(&mut self, target: MidiTarget) -> bool {
+        let before = self.mappings.len();
+        self.mappings.retain(|m| m.target != target);
+        before != self.mappings.len()
+    }
+
+    /// Replace every mapping (a show file was opened).
+    pub fn load_mappings(&mut self, mappings: Vec<MidiMapping>) {
+        self.mappings = mappings;
+        self.learn = MidiLearnState::Idle;
+    }
+
+    pub fn has_level_control(&self) -> bool {
+        self.mappings.iter().any(|m| m.target == MidiTarget::Gain)
+    }
+
+    /// A Level fader is mapped but has not reached the current level yet.
+    pub fn waiting_for_pickup(&self) -> bool {
+        !self.fader_caught && self.mappings.iter().any(|m| m.target == MidiTarget::Gain && m.kind != MidiMsgKind::Note)
     }
 
     /// Process raw MIDI bytes from `port_name` at timestamp `now_ms`.
@@ -271,19 +350,20 @@ impl MidiEngine {
         let now_u64 = now_ms.max(0.0) as u64;
 
         // Clock is always tracked and never captured by learn.
-        if ev == MidiEvent::Clock {
-            if let Some(bpm) = self.clock.on_clock(now_ms) {
-                return vec![MidiAction::TempoBpm(bpm)];
-            }
+        if ev == MidiEvent::Start {
+            self.beat_tick = 0;
             return Vec::new();
         }
-
-        // Expire stale learn session.
-        if let MidiLearnState::Listening { started_ms, .. } = self.learn {
-            if now_u64.saturating_sub(started_ms) >= LEARN_TIMEOUT_MS {
-                self.learn = MidiLearnState::Idle;
-            }
+        if ev == MidiEvent::Clock {
+            let on_beat = self.beat_tick == 0;
+            self.beat_tick = (self.beat_tick + 1) % CLOCK_PPQN as u32;
+            return match self.clock.on_clock(now_ms) {
+                Some(bpm) if on_beat => vec![MidiAction::TempoBpm(bpm)],
+                _ => Vec::new(),
+            };
         }
+
+        self.learn_state(now_u64);
 
         // If learning, capture the first NoteOn or CC message.
         if let MidiLearnState::Listening { target, .. } = self.learn {
@@ -308,7 +388,7 @@ impl MidiEngine {
                         MidiControlMode::Momentary
                     },
                 }),
-                MidiEvent::NoteOff { .. } | MidiEvent::Clock => None,
+                MidiEvent::NoteOff { .. } | MidiEvent::Clock | MidiEvent::Start => None,
             };
             if let Some(m) = captured {
                 self.learn = MidiLearnState::Captured(m);
@@ -325,7 +405,7 @@ impl MidiEngine {
                 (MidiMsgKind::Note, MidiEvent::NoteOn { channel, note, .. })
                     if channel == m.channel && note == m.number =>
                 {
-                    self.dispatch_trigger(m.target, now_u64, &mut actions);
+                    self.dispatch_trigger(m.target, &mut actions);
                 }
                 (MidiMsgKind::Cc, MidiEvent::Cc { channel, cc, value })
                     if channel == m.channel && cc == m.number =>
@@ -338,7 +418,7 @@ impl MidiEngine {
                             }
                         }
                         other if value >= 64 => {
-                            self.dispatch_trigger(other, now_u64, &mut actions);
+                            self.dispatch_trigger(other, &mut actions);
                         }
                         _ => {}
                     }
@@ -349,31 +429,18 @@ impl MidiEngine {
         actions
     }
 
-    fn dispatch_trigger(&mut self, target: MidiTarget, now_ms: u64, actions: &mut Vec<MidiAction>) {
+    fn dispatch_trigger(&mut self, target: MidiTarget, actions: &mut Vec<MidiAction>) {
         match target {
             MidiTarget::Cue(id) => actions.push(MidiAction::SelectCue(id)),
-            MidiTarget::Blackout => {
-                actions.push(MidiAction::SetGain(0.0));
-                actions.push(MidiAction::Blackout("MIDI blackout".to_string()));
-            }
-            MidiTarget::Disarm => {
-                actions.push(MidiAction::SetGain(0.0));
-                actions.push(MidiAction::Disarm("MIDI disarm".to_string()));
-            }
+            // Both cut the light themselves. The level stays where the operator
+            // put it, or Laser on would relight to nothing (B2).
+            MidiTarget::Blackout => actions.push(MidiAction::Blackout("MIDI blackout".to_string())),
+            MidiTarget::Disarm => actions.push(MidiAction::Disarm("MIDI disarm".to_string())),
             MidiTarget::Gain => {
                 self.current_gain = 1.0;
                 actions.push(MidiAction::SetGain(1.0));
             }
-            MidiTarget::TapTempo => {
-                if let Some(prev) = self.last_tap_ms {
-                    let dt = now_ms.saturating_sub(prev);
-                    if (200..=3_000).contains(&dt) {
-                        let bpm = 60_000.0 / dt as f32;
-                        actions.push(MidiAction::TempoBpm(bpm));
-                    }
-                }
-                self.last_tap_ms = Some(now_ms);
-            }
+            MidiTarget::TapTempo => actions.push(MidiAction::Tap),
         }
     }
 
@@ -399,102 +466,140 @@ impl MidiEngine {
 /// Apply MIDI actions to `AppState`. Never arms, never turns LASER ON, never writes `SafetyConfig`.
 pub fn apply_midi_actions(state: &AppState, actions: &[MidiAction]) {
     let now = crate::live::now_ms();
-    if !actions.is_empty() {
-        state.inputs.lock().unwrap().midi_last_signal_ms = Some(now);
-    }
     for action in actions {
         match action {
             MidiAction::SelectCue(id) => state.trigger_cue_by(EventSource::Midi, *id),
             MidiAction::Blackout(reason) => {
-                state.safety.set_midi_gain(0.0);
                 state.inputs.lock().unwrap().midi_last_loss = Some(reason.clone());
                 state.operator_blackout_by(EventSource::Midi, Some(reason));
             }
             MidiAction::Disarm(reason) => {
-                state.safety.set_midi_gain(0.0);
                 state.inputs.lock().unwrap().midi_last_loss = Some(reason.clone());
                 state.disarm_by(EventSource::Midi, Some(reason));
             }
             MidiAction::SetGain(g) => state.safety.set_midi_gain(*g),
-            MidiAction::TempoBpm(_) => {}
+            // A tempo outside the clock's range is left out, as in /api/tempo.
+            MidiAction::TempoBpm(bpm) => {
+                let _ = state.inner.lock().unwrap().tempo.set_bpm(*bpm, now);
+            }
+            MidiAction::Tap => {
+                state.inner.lock().unwrap().tempo.tap(now);
+            }
         }
     }
 }
 
-/// Spawn a background `midir` listener for a saved port name (off by default).
-/// Polls `ports()` every 2 s to handle hotplug reconnect on WinMM/ALSA/CoreMIDI.
-pub fn spawn_midi_listener(
-    state: Arc<AppState>,
-    engine: Arc<Mutex<MidiEngine>>,
-    port_name: String,
-) -> std::thread::JoinHandle<()> {
-    std::thread::spawn(move || {
-        let started = Instant::now();
-        let mut connected_port: Option<String> = None;
-        let mut _conn: Option<midir::MidiInputConnection<()>> = None;
+/// One message from the device: note it, then act on it.
+pub fn receive_midi(state: &AppState, port_name: &str, bytes: &[u8]) {
+    {
+        let mut inp = state.inputs.lock().unwrap();
+        inp.midi_last_signal_ms = Some(crate::live::now_ms());
+        if let Some(m) = MidiMessage::from_bytes(bytes) {
+            inp.midi_last_message = Some(m);
+        }
+    }
+    let actions = state.midi.lock().unwrap().handle_bytes(port_name, bytes, state.mono_ms());
+    apply_midi_actions(state, &actions);
+}
 
-        loop {
-            let Ok(midi_in) = midir::MidiInput::new("lasercube-control") else {
-                std::thread::sleep(Duration::from_secs(2));
-                continue;
-            };
-            let ports = midi_in.ports();
-            let matching = ports.into_iter().find(|p| {
-                midi_in
-                    .port_name(p)
-                    .map(|n| n.contains(&port_name))
-                    .unwrap_or(false)
-            });
+/// Names of the MIDI inputs connected now.
+pub fn device_names() -> Result<Vec<String>, String> {
+    let midi = midir::MidiInput::new("lasercube-control").map_err(|e| format!("MIDI is not available on this computer: {e}"))?;
+    Ok(midi.ports().iter().filter_map(|p| midi.port_name(p).ok()).collect())
+}
 
-            match (&connected_port, matching) {
-                (None, Some(port)) => {
-                    let resolved = midi_in
-                        .port_name(&port)
-                        .unwrap_or_else(|_| port_name.clone());
-                    let s = state.clone();
-                    let eng = engine.clone();
-                    let pname = resolved.clone();
-                    match midi_in.connect(
-                        &port,
-                        "lasercube-midi-in",
-                        move |_stamp, msg, _| {
-                            let now_ms = started.elapsed().as_secs_f64() * 1000.0;
-                            let actions = eng.lock().unwrap().handle_bytes(&pname, msg, now_ms);
-                            apply_midi_actions(&s, &actions);
-                        },
-                        (),
-                    ) {
-                        Ok(c) => {
-                            {
-                                let mut inp = state.inputs.lock().unwrap();
-                                inp.midi_enabled = true;
-                                inp.midi_source = Some(resolved.clone());
+/// A running MIDI listener. Dropping it closes the device.
+pub struct MidiListener {
+    stop: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl MidiListener {
+    /// Listen to `port_name`, now or whenever it is plugged in (checked every 2 s).
+    pub fn start(state: &Arc<AppState>, port_name: String) -> Self {
+        {
+            let mut inp = state.inputs.lock().unwrap();
+            inp.midi_enabled = true;
+            inp.midi_connected = false;
+            inp.midi_unplugged = false;
+            inp.midi_source = Some(port_name.clone());
+            inp.midi_error = None;
+            inp.midi_last_loss = None;
+            inp.midi_last_signal_ms = None;
+            inp.midi_last_message = None;
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread = {
+            let (state, stop) = (state.clone(), stop.clone());
+            std::thread::spawn(move || listen(&state, &port_name, &stop))
+        };
+        Self { stop, thread: Some(thread) }
+    }
+}
+
+impl Drop for MidiListener {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+fn listen(state: &Arc<AppState>, port_name: &str, stop: &AtomicBool) {
+    let mut conn: Option<(String, midir::MidiInputConnection<()>)> = None;
+    while !stop.load(Ordering::SeqCst) {
+        match midir::MidiInput::new("lasercube-control") {
+            Err(e) => state.inputs.lock().unwrap().midi_error = Some(format!("MIDI is not available on this computer: {e}")),
+            Ok(midi_in) => {
+                let named: Vec<_> = midi_in.ports().into_iter().filter_map(|p| midi_in.port_name(&p).ok().map(|n| (p, n))).collect();
+                // The exact name wins; part of a name still works for `--midi-port`.
+                let found = named.iter().find(|(_, n)| n == port_name).or_else(|| named.iter().find(|(_, n)| n.contains(port_name))).cloned();
+                match (&conn, found) {
+                    (None, Some((port, name))) => {
+                        let (s, n) = (state.clone(), name.clone());
+                        match midi_in.connect(&port, "lasercube-midi-in", move |_, msg, _| receive_midi(&s, &n, msg), ()) {
+                            Ok(c) => {
+                                {
+                                    let mut inp = state.inputs.lock().unwrap();
+                                    inp.midi_connected = true;
+                                    inp.midi_unplugged = false;
+                                    inp.midi_source = Some(name.clone());
+                                    inp.midi_error = None;
+                                    inp.midi_last_loss = None;
+                                }
+                                state.log_event(EventSource::Midi, "midi", format!("MIDI connected: {name}"));
+                                conn = Some((name, c));
                             }
-                            state.log_event(
-                                EventSource::Midi,
-                                "midi",
-                                format!("MIDI connected: {resolved}"),
-                            );
-                            connected_port = Some(resolved);
-                            _conn = Some(c);
-                        }
-                        Err(e) => {
-                            log::warn!("MIDI port '{resolved}' unavailable: {e}");
+                            Err(e) => {
+                                log::warn!("MIDI port '{name}' unavailable: {e}");
+                                state.inputs.lock().unwrap().midi_error = Some(format!("{name} did not open: {e}"));
+                            }
                         }
                     }
+                    (Some((prev, _)), None) => {
+                        let msg = format!("MIDI LOST: {prev} (waiting for reconnect)");
+                        {
+                            let mut inp = state.inputs.lock().unwrap();
+                            inp.midi_last_loss = Some(msg.clone());
+                            inp.midi_connected = false;
+                            inp.midi_unplugged = true;
+                        }
+                        state.log_event(EventSource::Midi, "midi", msg);
+                        conn = None;
+                    }
+                    (None, None) => state.inputs.lock().unwrap().midi_error = None,
+                    _ => {}
                 }
-                (Some(prev), None) => {
-                    let msg = format!("MIDI LOST: {prev} (waiting for reconnect)");
-                    state.inputs.lock().unwrap().midi_last_loss = Some(msg.clone());
-                    state.log_event(EventSource::Midi, "midi", msg);
-                    _conn = None;
-                    connected_port = None;
-                }
-                _ => {}
             }
-            std::thread::sleep(Duration::from_secs(2));
         }
-    })
+        for _ in 0..40 {
+            if stop.load(Ordering::SeqCst) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
 }
 
 /// Run a virtual MIDI output sender (Unix/macOS CoreMIDI or ALSA) for stress
@@ -696,7 +801,8 @@ mod tests {
         apply_midi_actions(&state, &bo_acts);
         assert_eq!(state.safety.output_state(), OutputState::Armed);
         assert!(!state.safety.is_laser_on());
-        assert_eq!(state.safety.midi_gain(), 0.0);
+        // B2: with no Level control mapped, Laser on must relight, not stay dark.
+        assert_eq!(state.safety.midi_gain(), 1.0);
 
         // MIDI blackout never arms a DISARMED engine.
         state.safety.set_output_state(OutputState::Disarmed);
