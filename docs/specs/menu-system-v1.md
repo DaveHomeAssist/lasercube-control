@@ -137,6 +137,21 @@ A rack unit, not a settings page. Revised 2026-12-23 after Dave turned down the 
 
 This extends the mixer finish of v5 (L38) to the header, menus, Setup and status bar. The silver theme replaces Warm Paper in the console. Its tokens are in the mockup.
 
+### From the design audit
+
+The [audit](https://claude.ai/artifact/8xcQhjTbAPkjASjtPwRocd) measured today's console on the simulator. Proposed here, not yet approved by Dave.
+
+| Finding | Change |
+|---|---|
+| The drawing zone fills 15% of the preview panel at 1440 x 900 | Zone fits the panel height |
+| An empty timeline takes 26% of the window | An empty timeline shows its transport row only |
+| A cue is invisible until the laser is on | The preview shows the next cue as a gray dashed outline with its name and "No light". Gray and dashed only, so it never reads as live |
+| The dimmer appears twice | The fader sets the dimmer. The ring only reads the output level after DMX and MIDI, and cannot be dragged |
+| Forge Start and Stop fall below the visible area | They stay fixed at the bottom of the Forge panel |
+| No state for a silent engine | "Engine not answering" in red in the status bar and over the preview. Readouts show "--", never the last value. Blackout stays clickable, and the message says to use the E-stop or key |
+
+The console opens dark on every computer. Silver is chosen in the View menu and remembered.
+
 ## 6. Components
 
 Sizes: rows and controls 32 px, 44 px with a touch screen. Every component has a visible focus ring and works from the keyboard.
