@@ -169,6 +169,25 @@ function check(name, ok, detail = '') {
     await page.unroute('**/api/blackout');
     await page.keyboard.press('Escape');
     check('The next Blackout that lands clears it', await until('armed') === 'armed' && await gone());
+    // T270: a state answer from before the light went on, held back until the
+    // Blackout has been refused, says "armed" and proves nothing.
+    let caught;
+    const poll = new Promise(r => { caught = r; });
+    await page.route('**/api/state', async r => caught({ r, old: await engine('/api/state') }), { times: 1 });
+    const { r: held, old } = await poll;
+    await light();
+    await page.route('**/api/blackout', r => r.fulfill({ status: 500, body: 'no' }));
+    await page.keyboard.press('Escape');
+    const warned = await seen('Blackout not confirmed');
+    const arrives = page.waitForEvent('requestfinished', { predicate: q => q === held.request(), timeout: 2000 }).then(() => true, () => false);
+    await held.fulfill({ contentType: 'application/json', body: JSON.stringify(old) });
+    const arrived = await arrives;
+    const fresh = await page.waitForFunction(() => document.body.dataset.state === 'laser_on', null, { timeout: 2000 }).then(() => true, () => false);
+    const kept = await seen('Blackout not confirmed', 'linkWarn', 200);
+    check('An older answer does not take the warning down while the laser is on', old.output_state === 'armed' && warned && arrived && fresh && kept, JSON.stringify({ old: old.output_state, warned, arrived, fresh, kept }));
+    await page.unroute('**/api/blackout');
+    await page.click('#btnDisarm');
+    check('A Disarm that lands clears a refused Blackout', await until('disarmed') === 'disarmed' && await gone());
     await light();
     let release;
     const heldBack = new Promise(r => { release = r; });
