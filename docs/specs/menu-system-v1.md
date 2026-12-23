@@ -1,0 +1,274 @@
+---
+title: Laser Live menu system and Inputs panel
+version: 1
+date: 2026-12-23
+status: proposed
+source: Dave, project thread 2026-12-23 ("redo the whole menu system", "spec components first", "digital and serious no cartoons")
+---
+
+# Laser Live menu system v1
+
+Status: proposed. Nothing here is built. Read from `main` at 629a6e0. When it is approved, the parts that ship become `laser-live-ui-spec-v7.md`; until then [UI spec v6](laser-live-ui-spec-v6.md) is current.
+
+Clickable mockup: [prototypes/menu-system-v1/index.html](../../prototypes/menu-system-v1/index.html). It runs on sample data and talks to no engine. Where the mockup and this file differ, this file wins.
+
+## 1. Goal
+
+One place for every command, one place for every setting, and nothing in either that changes the light by surprise. An operator who has never used DMX with Laser Live can turn it on, see the desk's signal and know why the output is dark, without a command line.
+
+**Scope read from the request:** every menu, tab and settings panel in the console, plus the Mac, Windows and tray menus. Dave has not confirmed that reading.
+
+**Not in scope:** what cues, clips, the timeline, geometry, zones, color and Forge controls do. They move at most; they do not change.
+
+## 2. What is wrong today
+
+| # | Finding | Evidence |
+|---|---|---|
+| 1 | **A drop-down list can swallow Blackout.** With a list open, the first Space or Esc closes the list and never reaches the page. The second press works. | Tested in Chromium on the simulator, with SVG framing in Clips. The console has 11 of these lists. Not yet tested in the Mac or Windows app. |
+| 2 | **Two sets of tabs change the mode.** In Forge, clicking Cues or Clips switches to Live and disarms. Forge is both a header button and a side panel tab. | `index.html`, `tabShow`, `tabClips`, `tabBurn` handlers |
+| 3 | Show files and the session log sit under the Output filter, in a tab called Show. | `dockShow` |
+| 4 | Diagnostics is one long scroll holding readouts, USB connect, the last walkthrough and the bug report form. | `diagDrawer` |
+| 5 | Output, source, link, lock and frame rate show twice: header and status bar. | `header.status`, `statusBar` |
+| 6 | DMX, MIDI and OSC feedback need a command line. | [main.rs](../../src/main.rs); the desktop app passes none of the flags |
+| 7 | Settings have no home, so each new one lands wherever there is space. | Light and Keys sit on the preview |
+
+## 3. Rules
+
+1. **Navigation never changes the output or the mode.** Only the Live, Forge and Blind control changes mode.
+2. **Arm and Laser on exist in one place**, the output bar. No menu, shortcut, pad menu or input has them.
+3. **Space and Esc are Blackout everywhere**, also with a menu, list or question open. Esc also closes what is open. Space never activates a menu item; Enter does.
+4. **Nothing covers the output bar.** Menus, lists, messages and Setup stay clear of Arm, Laser on, Disarm and Blackout.
+5. **Each command has one menu.** A shortcut or a button beside the work may repeat it; a second menu may not.
+6. **If output is limited, the console says by what.** See Level chain.
+7. **A click that would raise the light asks first.** It never refuses.
+8. Hardware USB is still chosen only in the native menu. The page can explain that, never request it ([mode.rs](../../shell/src/gui/mode.rs)).
+
+## 4. Structure
+
+Approaches considered:
+
+| Approach | For | Against | Result |
+|---|---|---|---|
+| Menu bar plus one Setup area | Familiar desktop pattern, every command has a name and a home, the show screen stays clear | Two clicks to reach a setting | **Recommended** |
+| Icon rail with a full page per area | Large targets | Hides cues when you leave Live, and needs icons people must learn | Rejected |
+| Keep today's layout, add a Settings window | Least work | Leaves findings 1 to 5 | Rejected |
+
+| Zone | Holds |
+|---|---|
+| Header, 44 px | Name, menu bar, Live / Forge / Blind, output state, source, clock |
+| Preview and timeline | As today. Setup covers this area when open |
+| Side panel | Live: Cues, Clips. Forge: Forge job. No tab changes the mode |
+| Output filter dock | Dimmer, Level chain, then Level, Geometry, Zones, Color. The Show tab goes |
+| Output bar | Arm, Laser on, Disarm, Blackout. Unchanged |
+| Status bar, 28 px | Engine, watchdog, scan rate, frame rate, link, lock, then OSC, DMX and MIDI lamps |
+
+The header readouts move to the status bar, which is always visible. A readout in fault turns red there and also shows as one short line in the header, left of the mode control. That line is a button to the page that explains it.
+
+### Menus
+
+| Menu | Items |
+|---|---|
+| Show | Open show…, Save show…, Session log, Export log… |
+| Media | Browse media, Import files…, Import folder…, Convert a movie…, Write text… |
+| View | Cues, Clips, Timeline, Move tool, Blanked jumps, Pop out side panel, Pop out timeline, Reset panel sizes, Light theme |
+| Output | Source (text), Connect cube, Disconnect cube, Cube and USB, Level, Geometry, Zones, Color, Reset geometry, Reset keystone |
+| Inputs | OSC, DMX, MIDI (each with its state), Map MIDI controls…, Stream Deck buttons…, Save fixture files… |
+| Help | Keyboard shortcuts, Diagnostics, Report a problem…, About Laser Live |
+
+Shortcuts: Cmd or Ctrl with O, S and B for Open show, Save show and Browse media; M for the Move tool; ? for the keyboard page. No key fires a cue, arms, turns the laser on or disarms.
+
+### Setup
+
+Opens over the preview and timeline, as the media browser does. The side panel and output bar stay live. While the laser is on, a small live output view sits at the bottom of the page list.
+
+| Group | Pages |
+|---|---|
+| Inputs | OSC, DMX, MIDI |
+| Output | Cube and USB |
+| System | Diagnostics, Session log, Problem reports, Keyboard, About |
+
+### Native menus
+
+| Menu | Mac | Windows | Change |
+|---|---|---|---|
+| Laser Live | About, Hide window, Quit | none | Unchanged |
+| Edit | Undo to Select all | none | Unchanged |
+| Source | Simulator…, Hardware USB… | Same | Renamed from Mode, which clashes with Live and Forge |
+| Tray | Status, Show, Hide window, Disarm (laser off), Quit | Same | "DISARM" loses its capitals |
+
+Native menus stay this short on purpose. An open system menu probably takes the keyboard, so Space and Esc would not black out. **Likely, not tested.** Check it on both systems before adding any native item.
+
+### Where everything goes
+
+| Today | New home |
+|---|---|
+| Header readouts | Status bar |
+| Diagnostics button and drawer: engine, output, camera, last walkthrough | Setup, Diagnostics |
+| Diagnostics: USB, multi-DAC, auto-reconnect | Setup, Cube and USB |
+| Diagnostics: OSC readout | Setup, OSC, and the OSC lamp |
+| Diagnostics: bug reports | Setup, Problem reports. `/report` stays as the fallback |
+| Preview: Light, Keys | View menu, Help menu |
+| Preview: Move | Stays, and in the View menu |
+| Side panel tab: Forge | Shown by Forge mode, not a tab |
+| Side panel tab: Timeline (phone) | Stays on phones; stops changing the mode |
+| Clips: Add, Browse | Stay, and in the Media menu |
+| Dock tab Show: show file, log | Show menu; log also in Setup |
+| Zones: Blanked jumps | View menu. It is a preview overlay, not a filter |
+| Pop out buttons | Stay, and in the View menu |
+
+## 5. Look
+
+Flat, square and technical. No emoji, illustration, mascot or decorative icon.
+
+- Corners 3 px. Lines 1 px. No glow, gradient, bevel or drop shadow, except one plain shadow under an open menu.
+- The only drawn marks are a check, a chevron and the square lamp.
+- DM Sans for words, IBM Plex Mono for values, addresses and times. Sentence case. Nothing under 11 px.
+- Color means state only: green receiving, blue waiting or selected, amber limited or lost, red error, magenta Laser on, violet Blind. A lamp always has a word or a tooltip with it, so color is never the only signal.
+- Both themes, from the existing tokens. No new color and no new font.
+
+This replaces the glowing mixer finish of v5 (L38) for the header, menus, Setup and status bar. The mockup shows it on the side panel too, so the two do not clash. The decorative pad accent bars go, because they look like states.
+
+## 6. Components
+
+Sizes: rows and controls 32 px, 44 px with a touch screen. Every component has a visible focus ring and works from the keyboard.
+
+### Input components
+
+| Component | Purpose | States |
+|---|---|---|
+| C1 Input lamp | 8 px square plus word | See the table below |
+| C2 Status bar lamps | OSC, DMX, MIDI. Click opens that page | As C1 |
+| C3 Input switch | Turns one input on or off, at once | Off, On, Working (disabled until the engine answers) |
+| C4 Connection form | Settings as a draft, with Apply and Revert | Clean, Changed, Invalid, Applying, Failed |
+| C5 Choice row | Two to four choices, all visible | Selected, focused, disabled |
+| C6 Pick list | Drawn in the page, never a browser list (finding 1) | Closed, open, empty, item missing |
+| C7 Number field | Keeps what was typed; says the allowed range | Normal, invalid, disabled |
+| C8 Signal readout | Level, sender, time since the last packet | Receiving, waiting, lost, off |
+| C9 Channel table | DMX values and what they mean | Live, no signal, not applied |
+| C10 Message list | Newest OSC messages with the result | Empty, live, ignored |
+| C11 Status target list | Where OSC feedback goes | Empty, sending, off, refused |
+| C12 Control map | One row per action | None, mapped, listening, captured, already used, waiting for pickup |
+| C13 Notice | One line above the form, with an action if there is one | Information, warning, error |
+| C14 Level chain | Dimmer × DMX × MIDI = output level | Hidden parts when an input is off; the limiting part is amber |
+
+**C1 words**
+
+| Lamp | OSC | DMX | MIDI |
+|---|---|---|---|
+| Hollow | Off | Off | Off |
+| Half blue | Listening | Waiting for signal | Connected, idle; or Waiting for device |
+| Green | Receiving (message in the last 2 s) | Receiving | Receiving (message in the last 2 s) |
+| Amber | none | Signal lost; Two senders | Device unplugged |
+| Red | Port in use | Port in use | Cannot open device |
+
+**C3 and C4 rules**
+
+- The switch acts at once. Form edits do nothing until Apply, so typing a universe never interrupts a show.
+- Apply opens the new connection first and closes the old one after. If it fails, the old one keeps running, the draft stays and C13 says why.
+- A form with a draft keeps it while Setup is open. Leaving the page drops it.
+- Settings save on Apply and on switch, and load at the next start.
+
+**C12 learn steps**
+
+1. **Learn**: the row reads "Press or move a control" with a 10 s countdown. Other Learn buttons are disabled.
+2. **Captured**: the row shows the control. If another action uses it, it names that action. Both may be kept.
+3. **Save** or **Cancel**. At 0 s nothing changes and the message is "No control pressed. Nothing changed."
+
+While learning, no MIDI control does anything, Blackout included. That is how the engine works today. The row must say "MIDI is paused" while listening. Space and Esc still black out.
+
+**C14** sits under the master dimmer in the dock, always visible. It is what answers "why is it dark?". When output is at 0% with the laser on, the preview says the cause: Waiting for DMX, DMX signal lost, DMX level is 0%, MIDI level is 0% or Dimmer is 0%.
+
+### Shell components
+
+| Component | Rules |
+|---|---|
+| S1 Menu bar | Standard menu bar keys: arrows move, Enter opens and activates, Tab leaves. One tab stop. Hover switches menus only when one is open. Below 900 px it becomes one Menu button |
+| S2 Menu item | Check, label, shortcut or state. "…" only if it asks for more. Disabled items stay visible |
+| S3 Setup page | Title, switch if it has one, state, Close setup. Only the page body scrolls |
+| S4 Pad menu | Right-click, long press or the menu key on a cue pad: Fire, Put media on this pad…, Learn MIDI control…, Copy OSC address |
+| S5 Question | Sits over the preview, not modal, so Blackout can still be clicked. Today's question blocks the mouse everywhere else. The first choice listed has focus, and Tab stays inside |
+| S6 Message | One line for 3.5 s, bottom of the preview area. Never over the output bar |
+
+Close setup returns to the preview. Esc does not close Setup, so a Blackout never loses the operator's place.
+
+## 7. Inputs pages
+
+### OSC
+
+- **Connection:** Listen port (1024 to 65535, default 9000). Accept from: This computer (default) or Network.
+- **Last messages:** time, sender, address, value, result. Ignored messages show why. Dropped count.
+- **Send status to:** computer, port, state, Remove, Add. Helper text gives the Companion values, 127.0.0.1 and 12321. The state reads "Sending", never "Connected": OSC feedback is one-way.
+- **Addresses:** the command list, from the same source as [addresses.json](../../tools/osc-templates/addresses.json).
+
+### DMX
+
+- **Connection:** Art-Net or sACN, universe (0 to 32767, or 1 to 63999), start address (1 to 497), network.
+- **Signal:** level, sender, last packet, and "Dark after 2.5 s, disarm after 10 s".
+- **Channels:** 1 to 4 by default. Show all 16 marks 5 to 14 "Not applied yet" and 15 and 16 "Not used", because the engine reads them and does nothing with them.
+
+### MIDI
+
+- **Device:** pick list of connected devices. A saved device that is missing stays selected and reads "Waiting for device".
+- **Last message:** any message from the device, mapped or not.
+- **Controls:** Level, Blackout, Disarm, Tap tempo, then the cues. Saved in the show file, and the page says so. Opening a show replaces them.
+- Level shows "Move fader to N% to pick up" until the fader reaches the current level.
+
+### Questions while the laser is on
+
+| Action | Question | Choices, focus first |
+|---|---|---|
+| Turn DMX on with no signal | Output goes dark until the desk sends a signal | Turn on, Cancel |
+| Turn DMX off, and output would rise | DMX holds output at 6%. Turning it off raises output to 10% | Blackout then turn off, Turn off and keep light, Cancel |
+| Turn MIDI off, and output would rise | Same, for MIDI | Same |
+| Remove the Level control, and output would rise | Same | Same |
+
+In any other state these act at once. Inputs and MIDI maps act at once in Blind too; they are not staged.
+
+## 8. Engine work this needs
+
+| # | Change | Why |
+|---|---|---|
+| E1 | Start, stop and reconfigure OSC, DMX and MIDI while running | Each is a thread with no stop today |
+| E2 | `GET /api/inputs`: settings, state, networks, MIDI devices | Fills the forms and pick lists |
+| E3 | `POST /api/inputs`: one input's settings, checked, applied, saved. Refused settings change nothing | C3, C4 |
+| E4 | `POST /api/midi/learn` (start, confirm, cancel) and `POST /api/midi/unmap` | The engine can learn but has no route, and no remove |
+| E5 | Save input settings in the per-user data folder. Command line flags win for that session and are not saved | Nothing stores them today |
+| E6 | State adds: DMX channel values, sender, packet age at any level, two senders; MIDI connected, last message, pickup; OSC last messages with result | C1, C8, C9, C10, C12 |
+| E7 | `GET` for the two fixture files | Save fixture files… |
+| E8 | OSC on the network, off by default | Accept from: Network |
+
+New routes use the same Host, Origin and JSON checks as the rest. None can arm or turn the laser on, and that needs a test for each.
+
+**Bugs to fix with it**
+
+| # | Bug | Effect |
+|---|---|---|
+| B1 | The DMX loss check runs only when the port has been quiet for 50 ms | If other universes keep arriving, the 2.5 s dark and 10 s disarm may never happen |
+| B2 | MIDI Blackout and Disarm set the MIDI level to 0, and only a mapped Level control raises it | With no Level control, Laser on stays dark until a restart. Blackout already cuts the light itself, so the level should not change |
+| B3 | Turning DMX off must return its level to 100% | Otherwise output stays dark |
+
+These come from reading the code and have not been reproduced. Reproduce each with a failing test first. Credit: engine findings from the Inputs build thread.
+
+## 9. Build order
+
+| Step | What | Done when |
+|---|---|---|
+| 0 | Replace the browser lists with C6 (finding 1) | A test opens each list, presses Space and Esc once each, and sees Blackout, in Chromium and in the Mac web view engine |
+| 1 | E1 to E7 and B1 to B3 | Rust tests with synthetic Art-Net, sACN, MIDI bytes and OSC; each new route proven unable to arm |
+| 2 | Setup with the three Inputs pages, lamps and Level chain, opened from the status bar | UI test covers every C1 state, both themes, 1440, 1920 and phone |
+| 3 | Menu bar, header and status bar, Setup's other pages; the drawer, Show tab and Forge tab go | Every row of "Where everything goes" has a test that reaches it. No navigation click changes mode or output state |
+| 4 | Pad menu, native menu names, E8, flat finish | Shell self-test passes on Mac and Windows |
+
+Steps 0 and 2 can ship alone. Step 2 gives DMX, MIDI and Stream Deck setup without waiting for the rest. Existing control ids stay when a control moves, so the current tests keep their meaning.
+
+All of it is tested on the simulator. A real desk, MIDI controller and Stream Deck still need a check by a person before any page is called verified.
+
+## 10. Open for Dave
+
+| # | Question | Recommended | If unanswered |
+|---|---|---|---|
+| N1 | Build this structure? | Yes, in the order above | Nothing is built |
+| N2 | May OSC accept commands from other computers? | Yes, off by default. OSC has no password, so any device on that network could fire cues, change the dimmer or black out. It could not arm | E8 waits; the choice is left out |
+| N3 | DMX strobe cap (T105) | Yours to set. Today it runs 1 to 25 Hz with no cap | No cap; the page shows the rate in Hz |
+
+Later, with a place kept under Inputs: audio and timecode. Both exist in the engine behind flags; audio is v1.5 scope.

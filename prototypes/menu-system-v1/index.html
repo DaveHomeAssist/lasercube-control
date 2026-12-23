@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="en" data-ui="dark">
+<head>
+<meta charset="utf-8">
+<title>Laser Live menu system</title>
+<meta name="claude:search" content="Clickable mockup of a laser show control console with a menu bar, a Setup area and an Inputs panel for OSC, DMX and MIDI. Open the menus, change signal states and try the arm, laser on and blackout controls. Flat, dark, square-cornered technical interface with a light theme.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+@font-face{font-family:"DM Sans";src:url(../../src/ui/vendor/fonts/dm-sans.woff2) format("woff2");font-weight:100 1000}
+@font-face{font-family:"IBM Plex Mono";src:url(../../src/ui/vendor/fonts/IBMPlexMono-Regular.woff2) format("woff2");font-weight:400}
+@font-face{font-family:"IBM Plex Mono";src:url(../../src/ui/vendor/fonts/IBMPlexMono-SemiBold.woff2) format("woff2");font-weight:600}
+/* Tokens: Laser Live finish (dark) and Warm Paper (light). */
+html{color-scheme:dark;--bg:#08090c;--sf:#0f1115;--sf2:#15181d;--sf3:#1b1f25;--ctl:#0b0d10;--line:#23272e;--line2:#3a4049;--inp:#5d6672;--tx:#f4f0e8;--mu:#b4ac9f;--ok:#78c997;--warn:#f0c36f;--err:#f08d7d;--info:#72b8ff;--vio:#b99be7;--emit:#ff4fd8;--emitk:#22001b;--stop:#c8261f;--stage:#050608;--r:3px}
+html[data-ui=light]{color-scheme:light;--bg:#eee8df;--sf:#fffcf7;--sf2:#f7f2ea;--sf3:#efe7dd;--ctl:#fff;--line:#d6cabc;--line2:#a99584;--inp:#8a7564;--tx:#211d1a;--mu:#62594f;--ok:#2e704e;--warn:#77510f;--err:#9a392d;--info:#2f658d;--vio:#6b4f91;--emit:#b0128f;--emitk:#fff;--stage:#101216}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0;overflow:hidden}
+body{background:var(--bg);color:var(--tx);font:13px/1.4 "DM Sans",system-ui,sans-serif;display:grid;grid-template-rows:32px 44px minmax(0,1fr) 28px;height:100dvh}
+button,input{font:inherit;color:inherit}
+button{background:var(--sf2);border:1px solid var(--line2);border-radius:var(--r);min-height:32px;padding:0 12px;font-weight:600;cursor:pointer}
+button:hover:not(:disabled){background:var(--sf3)}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--info);outline-offset:1px}
+.m,input[type=number],input[type=text]{font-family:"IBM Plex Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}
+h1,h2,h3,p{margin:0}h1{font-size:20px;font-weight:700}h2{font-size:13px;font-weight:700}
+.mu{color:var(--mu)}[hidden]{display:none!important}
+/* mockup strip, not part of the product */
+#mock{display:flex;align-items:center;gap:8px;padding:0 12px;background:#2a2f38;color:#e9edf3;font-size:12px;white-space:nowrap;overflow-x:auto}
+#mock>*{flex:none}
+#mock button{min-height:22px;padding:0 8px;font-size:12px;background:#3a414d;border-color:#59626f;color:#fff}
+#mock button[aria-pressed=true]{background:#e9edf3;color:#15181d}
+#mock i{width:1px;height:16px;background:#59626f;flex:none}
+/* header */
+header{display:flex;align-items:center;gap:16px;padding:0 12px;background:var(--sf);border-bottom:1px solid var(--line);position:relative;z-index:30}
+.brand{font-weight:800;font-size:15px;white-space:nowrap}
+.menubar{display:flex;height:100%}
+.menubar>div{position:relative;height:100%}
+.menubar .top{height:100%;border:0;border-radius:0;background:none;padding:0 11px;font-weight:500}
+.menubar .top:hover,.menubar .top[aria-expanded=true]{background:var(--sf3)}
+.menu{position:absolute;top:100%;left:0;min-width:300px;background:var(--sf);border:1px solid var(--line2);padding:4px 0;z-index:50;box-shadow:0 12px 32px -12px #000}
+.menu button,.menu .info{display:grid;grid-template-columns:18px 1fr auto;gap:8px;align-items:center;width:100%;min-height:32px;padding:0 12px;border:0;border-radius:0;background:none;text-align:left;font-weight:500}
+.menu button:hover:not(:disabled),.menu button:focus{background:var(--sf3);outline:0;box-shadow:inset 2px 0 0 var(--info)}
+.menu .info{color:var(--mu);font-size:12px;line-height:1.35;padding:7px 12px}
+.menu .key,.menu .val{color:var(--mu);font:12px "IBM Plex Mono",monospace}
+.menu hr{border:0;border-top:1px solid var(--line);margin:4px 0}
+.sp{flex:1}.row>label,.row>b{flex:none}.row>input[type=range]{flex:1;width:0}
+.seg{display:flex;border:1px solid var(--line2);border-radius:var(--r);background:var(--ctl);width:max-content;max-width:100%}
+.seg button{border:0;border-radius:0;background:none;min-height:30px;color:var(--mu)}
+.seg button+button{border-left:1px solid var(--line2)}
+.seg button[aria-pressed=true],.seg button[aria-checked=true]{background:var(--sf3);color:var(--tx);box-shadow:inset 0 -2px 0 var(--sel,var(--info))}
+#mLive{--sel:var(--ok)}#mForge{--sel:var(--info)}#mBlind{--sel:var(--vio)}
+.state{min-width:96px;height:28px;display:grid;place-items:center;border:1px solid var(--line2);border-radius:var(--r);font-weight:700}
+.state[data-s=armed]{background:var(--warn);border-color:var(--warn);color:#1a1204}
+html[data-ui=light] .state[data-s=armed]{color:#fff}
+.state[data-s=on]{background:var(--emit);border-color:var(--emit);color:var(--emitk)}
+#burger{display:none}
+/* body */
+main{display:grid;grid-template-columns:minmax(0,1fr) 400px;position:relative}
+.left{display:grid;grid-template-rows:minmax(0,1fr) auto;position:relative}
+.stage{margin:12px;border:1px solid var(--line);background:var(--stage);position:relative;overflow:hidden}
+.stage[data-s=armed]{outline:3px solid var(--warn);outline-offset:-3px}.stage[data-s=on]{outline:4px solid var(--emit);outline-offset:-4px}
+.stage canvas{position:absolute;inset:0;width:100%;height:100%}
+.stage .wm{position:absolute;inset:0;display:grid;place-content:center;text-align:center;color:#8d96a3;font-size:22px;font-weight:700;pointer-events:none}
+.stage .wm span{font-size:13px;font-weight:400}
+.stage .tl{position:absolute;left:12px;top:10px;color:#e6e9ee}
+.deck{border-top:1px solid var(--line);background:var(--sf);padding:8px 12px;display:grid;gap:8px}
+.deck .row,.row{display:flex;align-items:center;gap:8px}
+.track{height:64px;border:1px solid var(--line);background:repeating-linear-gradient(90deg,var(--line) 0 1px,transparent 1px 10%),var(--ctl);position:relative}
+.track b{position:absolute;top:22px;height:30px;background:var(--sf3);border:1px solid var(--line2);padding:5px 8px;font-size:12px;font-weight:600;overflow:hidden;white-space:nowrap}
+aside{display:grid;grid-template-rows:36px minmax(0,1fr) auto auto;background:var(--sf);border-left:1px solid var(--line)}
+.tabs{display:flex;border-bottom:1px solid var(--line)}
+.tabs button{flex:1;border:0;border-radius:0;background:none;min-height:0;color:var(--mu)}
+.tabs button[aria-selected=true]{color:var(--tx);box-shadow:inset 0 -2px 0 var(--ok)}
+.pads{display:grid;grid-template-columns:repeat(3,1fr);grid-auto-rows:56px;gap:8px;padding:12px;overflow:auto;align-content:start}
+.pad{position:relative;text-align:left;padding:6px 8px;display:grid;align-content:space-between;font-size:14px;line-height:1.2}
+.pad small{font:11px "IBM Plex Mono",monospace;color:var(--mu)}
+.pad span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pad[aria-pressed=true]{border:2px solid var(--ok);background:color-mix(in srgb,var(--ok) 18%,var(--sf2));padding:5px 7px}
+.pad.none{border-style:dashed;color:var(--mu);font-weight:500}
+.dock{border-top:1px solid var(--line);padding:10px 12px;display:grid;gap:8px}
+.dock .pane{height:112px;overflow:auto;display:grid;gap:8px;align-content:start}
+input[type=range]{accent-color:var(--emit);width:100%}
+.chain{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;color:var(--mu)}
+.chain b{color:var(--tx);font-family:"IBM Plex Mono",monospace}
+.chain .res{margin-left:auto}
+.chain .lim{color:var(--warn)}.chain .lim b{color:var(--warn)}
+.out{border-top:1px solid var(--line);padding:10px 12px;display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.out button{min-height:52px;font-size:15px}
+.out small{display:block;font-size:11px;font-weight:500}
+#arm[aria-pressed=true]{background:var(--warn);color:#1a1204;border-color:var(--warn)}html[data-ui=light] #arm[aria-pressed=true]{color:#fff}
+#on[aria-pressed=true]{background:var(--emit);color:var(--emitk);border-color:var(--emit)}
+#bo{grid-column:1/-1;min-height:68px;background:var(--stop);border-color:var(--stop);color:#fff;font-size:24px;font-weight:800}
+#bo:hover{background:#b01f19}
+/* status bar */
+footer{display:flex;align-items:center;gap:16px;padding:0 12px;background:var(--sf);border-top:1px solid var(--line);font-size:12px;white-space:nowrap;overflow:hidden}
+footer b{font:600 12px "IBM Plex Mono",monospace}
+.lamp{display:inline-flex;align-items:center;gap:6px}
+.lamp::before{content:"";width:8px;height:8px;border:1px solid var(--inp);background:transparent;flex:none}
+.lamp[data-l=ok]::before{background:var(--ok);border-color:var(--ok)}
+.lamp[data-l=wait]::before{border-color:var(--info);background:linear-gradient(90deg,var(--info) 50%,transparent 50%)}
+.lamp[data-l=warn]::before{background:var(--warn);border-color:var(--warn)}
+.lamp[data-l=err]::before{background:var(--err);border-color:var(--err)}
+footer button{min-height:26px;border:0;border-left:1px solid var(--line);border-radius:0;background:none;padding:0 10px;font-weight:500}
+footer .grp{display:flex;border-right:1px solid var(--line)}
+/* setup */
+#setup{position:absolute;inset:0;background:var(--bg);display:grid;grid-template-columns:184px minmax(0,1fr);z-index:10}
+#setup nav{background:var(--sf);border-right:1px solid var(--line);padding:8px 0;overflow:auto}
+#setup nav p{color:var(--mu);font-size:12px;padding:12px 14px 4px}
+#setup nav button{display:flex;justify-content:space-between;align-items:center;width:100%;border:0;border-radius:0;background:none;text-align:left;font-weight:500;padding:0 14px}
+#setup nav button[aria-current=page]{background:var(--sf3);box-shadow:inset 2px 0 0 var(--info);font-weight:700}
+#setup nav .lamp{color:var(--mu);font-size:12px}
+.page{display:grid;grid-template-rows:auto minmax(0,1fr);overflow:hidden}
+.ph{display:flex;align-items:center;gap:14px;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--sf)}
+.ph .lamp{font-weight:600}
+.pb{padding:12px 16px;overflow:auto;display:grid;gap:12px;align-content:start}
+.box{border:1px solid var(--line);background:var(--sf);border-radius:var(--r)}
+.box>.bh{display:flex;align-items:center;gap:10px;min-height:40px;padding:4px 12px;border-bottom:1px solid var(--line)}
+.box>.bb{padding:12px;display:grid;gap:10px}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.form{display:grid;grid-template-columns:104px minmax(0,1fr);gap:8px 12px;align-items:center}
+input[type=number],input[type=text]{height:32px;width:100%;background:var(--ctl);border:1px solid var(--inp);border-radius:var(--r);padding:0 8px}
+input.bad{border-color:var(--err)}
+.hint{font-size:12px;color:var(--mu)}.bad-t{color:var(--err);font-size:12px}
+.pick{position:relative}.pick>button{width:100%;text-align:left;background:var(--ctl);border-color:var(--inp);font-weight:500;display:flex;justify-content:space-between;align-items:center}
+.pick>button::after{content:"";width:7px;height:7px;border:solid var(--mu);border-width:0 1.5px 1.5px 0;transform:rotate(45deg) translate(-2px,-2px)}
+.sw{display:inline-flex;align-items:center;gap:8px;padding:0 10px 0 6px}
+.sw::before{content:"";width:30px;height:16px;border:1px solid var(--inp);background:linear-gradient(var(--inp),var(--inp)) 2px 50%/11px 10px no-repeat var(--ctl)}
+.sw[aria-checked=true]::before{border-color:var(--ok);background:linear-gradient(var(--ok),var(--ok)) calc(100% - 2px) 50%/11px 10px no-repeat var(--ctl)}
+table{width:100%;border-collapse:collapse}
+th{font-weight:500;color:var(--mu);font-size:12px;text-align:left;position:sticky;top:0;background:var(--sf);z-index:1}
+th,td{padding:0 12px;height:32px;border-bottom:1px solid var(--line)}
+tr:last-child td{border-bottom:0}td button{min-height:26px;padding:0 10px}
+td.r{text-align:right;white-space:nowrap}
+tr.off td{color:var(--mu)}
+.bar{display:block;height:8px;background:var(--ctl);border:1px solid var(--line2);min-width:80px}.bar i{display:block;height:100%;background:var(--info)}
+.scroll{overflow:auto}
+.note{border:1px solid var(--line2);padding:8px 12px;display:flex;gap:12px;align-items:center}
+.note.err{border-color:var(--err)}.note.warn{border-color:var(--warn)}
+.big{font:600 28px "IBM Plex Mono",monospace}
+.kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));border:1px solid var(--line);background:var(--sf)}
+.kv div{padding:8px 12px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);margin:0 -1px -1px 0}
+.kv span{display:block;color:var(--mu);font-size:12px}.kv b{font:600 15px "IBM Plex Mono",monospace}
+#live{position:absolute;left:12px;bottom:12px;width:160px;height:120px;border:1px solid var(--line2);background:var(--stage);z-index:12}
+#live span{position:absolute;left:6px;top:4px;font-size:11px;color:#e6e9ee}
+dialog{background:var(--sf);color:var(--tx);border:1px solid var(--line2);border-radius:var(--r);padding:20px}
+dialog{position:fixed;inset:auto;left:max(8px,calc((100vw - 400px)/2 - 220px));top:32%;margin:0;z-index:70;width:min(440px,calc(100vw - 16px));box-shadow:0 12px 32px -12px #000}dialog p{margin:10px 0 18px;color:var(--mu)}dialog .row{justify-content:flex-end;flex-wrap:wrap}
+.go{background:var(--tx);color:var(--bg);border-color:var(--tx)}.go:hover:not(:disabled){background:var(--mu)}
+#toast{position:absolute;left:200px;bottom:16px;z-index:15;background:var(--sf3);border:1px solid var(--line2);padding:8px 12px;max-width:60%}
+@media(pointer:coarse){button,.menu button,td button,.seg button,footer button{min-height:44px}}
+@media(max-width:1199px){.wide{display:none}}
+@media(max-width:899px){
+ body{grid-template-rows:32px 48px minmax(0,1fr) 28px}
+ header{gap:8px}.menubar{position:absolute;top:100%;left:0;right:0;height:auto;max-height:calc(100dvh - 108px);overflow:auto;background:var(--sf);display:none;flex-direction:column;border-bottom:1px solid var(--line2)}
+ .menubar.show{display:flex}.menubar>div{height:auto}.menubar .top{width:100%;min-height:44px;text-align:left;font-weight:700}
+ .menu{position:static;box-shadow:none;border-width:1px 0;background:var(--sf2)}
+ #burger{display:block}.brand,#src,.clock{display:none}
+ main{grid-template-columns:1fr;grid-template-rows:22% minmax(0,1fr)}.deck{display:none}.stage{margin:8px}
+ .left{position:static}.dock .pane,.dock .tabs{display:none}aside{border-left:0}
+ #setup{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr);bottom:158px}
+ #setup nav{display:flex;padding:0;border-bottom:1px solid var(--line)}#setup nav p{display:none}#setup nav button{width:auto;flex:none;gap:8px;min-height:44px}
+ .cols{grid-template-columns:1fr}#live{display:none}#toast{position:fixed;left:8px;right:8px;top:84px;bottom:auto;max-width:none}.ph{flex-wrap:wrap;gap:8px 12px}footer .sm{display:none}.ph .hint{display:none}
+}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div id="mock"><b>Mockup controls</b><span>Signal</span>
+<button data-sig="ok">Receiving</button><button data-sig="wait">No signal yet</button><button data-sig="lost">Signal lost</button><button data-sig="busy">Port in use</button><i></i><button id="resetMock">Start over</button><i></i><span>Sample data. Nothing here reaches a laser.</span></div>
+<header>
+ <button id="burger" aria-expanded="false" aria-controls="menubar">Menu</button>
+ <span class="brand">Laser Live</span>
+ <div class="menubar" id="menubar" role="menubar" aria-label="Main menu"></div>
+ <span class="sp"></span>
+ <div class="seg" role="group" aria-label="Mode"><button id="mLive" aria-pressed="true">Live</button><button id="mForge" aria-pressed="false">Forge</button><button id="mBlind" aria-pressed="false">Blind</button></div>
+ <div class="state" id="state" role="status">Disarmed</div>
+ <button id="src">Simulator</button>
+ <span class="m clock" id="clock"></span>
+</header>
+<main>
+ <div class="left">
+  <section class="stage" id="stage"><canvas id="cv" aria-label="Output preview"></canvas><span class="tl">Live view</span><div class="wm" id="wm"></div></section>
+  <section class="deck" id="deck" aria-label="Timeline"><div class="row"><h2>Timeline</h2><span class="sp"></span><button>Back</button><button>Play</button><button>Stop</button><button>GO</button></div><div class="track"><b style="left:0;width:22%">RGB Circle</b><b style="left:22%;width:30%">Horizon Fan</b><b style="left:58%;width:18%">Tunnel</b></div></section>
+  <section id="setup" hidden aria-label="Setup"><nav id="nav" aria-label="Setup pages"></nav><div class="page" id="page"></div></section>
+  <div id="live" hidden><canvas id="cv2" style="width:100%;height:100%"></canvas><span>Live output</span></div>
+  <div id="toast" role="status" hidden></div>
+ </div>
+ <aside>
+  <div class="tabs" role="tablist" id="rack"></div>
+  <div class="pads" id="pads"></div>
+  <div class="dock"><div class="row"><label for="dim" style="white-space:nowrap">Master dimmer</label><input id="dim" type="range" min="0" max="100" value="40"><b class="m" id="dimv"></b></div>
+   <div class="chain" id="chain"></div>
+   <div class="tabs" role="tablist" id="dockTabs"></div><div class="pane" id="dockPane"></div></div>
+  <div class="out"><button id="arm" aria-pressed="false">Arm</button><button id="on" aria-pressed="false" disabled>Laser on</button><button id="dis" disabled>Disarm<small>needs Arm again</small></button><button id="bo">Blackout<small>Laser off, stays armed. Space or Esc</small></button></div>
+ </aside>
+</main>
+<footer><span class="lamp" data-l="ok">Engine running</span><span class="sm">Watchdog <b>OK</b></span><span class="sm wide">Scan rate <b>25000</b> pps</span><span class="sm wide">Frame rate <b>128.9</b></span><span class="sm">Link <b>Sim</b></span><span class="sm">Lock <b>Sim</b></span><span class="sp"></span><span class="grp" id="lamps"></span></footer>
+<dialog id="dlg" aria-labelledby="dt"><h2 id="dt" style="font-size:18px"></h2><p id="db"></p><div class="row" id="dr"></div></dialog>
+<script>
+{
+const $=i=>document.getElementById(i),esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const mac=/Mac|iPhone|iPad/.test(navigator.platform),K=k=>(mac?'Cmd ':'Ctrl ')+k;
+const CUES=['Test Grid','RGB Circle','Horizon Fan','Tunnel','Liquid Sheet','Hex Polygon','RGB Bars','LASER Text','Blank / Park','Clip Player','ILDA Test'];
+const init=()=>({out:'off',mode:'live',blind:false,view:'home',rack:'cues',dock:'level',cue:2,deck:true,sig:'ok',jumps:false,move:false,
+ osc:{on:true,port:9000,from:'local',fb:[{h:'127.0.0.1',p:12321}],tab:'mon'},
+ dmx:{on:true,proto:'artnet',uni:0,addr:1,net:'All networks',lvl:62,all:false},
+ midi:{on:true,dev:'nanoKONTROL2',lvl:100,map:{'c2':'Note 36, ch 1','c3':'Note 37, ch 1','c4':'Note 38, ch 1','bo':'Note 51, ch 1','lvl':'CC 7, ch 1'},learn:null}});
+let S=init(),draft=null,timer=null,ltimer=null;
+if(matchMedia('(prefers-color-scheme: light)').matches)document.documentElement.dataset.ui='light';
+const dark=()=>document.documentElement.dataset.ui!=='light';
+/* ---- status ---- */
+const T={off:'Off',ok:'Receiving',wait:'Waiting for signal',lost:'Signal lost',busy:'Port in use'};
+function st(n){const i=S[n];if(!i.on)return{l:'off',t:'Off'};
+ if(n==='osc')return S.sig==='busy'?{l:'err',t:'Port in use'}:S.sig==='ok'?{l:'ok',t:'Receiving'}:{l:'wait',t:'Listening'};
+ if(n==='midi')return S.sig==='lost'?{l:'warn',t:'Device unplugged'}:S.sig==='ok'?{l:'ok',t:'Receiving'}:{l:'wait',t:'Connected, idle'};
+ return{l:{ok:'ok',wait:'wait',lost:'warn',busy:'err'}[S.sig],t:T[S.sig]}}
+const dmxG=()=>!S.dmx.on||S.sig==='busy'?100:S.sig==='ok'?S.dmx.lvl:0;
+const midG=()=>S.midi.on?S.midi.lvl:100;
+const level=()=>+$('dim').value*dmxG()*midG()/1e4;
+/* ---- menus ---- */
+const pick=(t,f,o={})=>({t,f,...o});
+const go=v=>()=>{S.view=v;draft=null;S.midi.learn=null;clearTimeout(ltimer);draw()};
+const say=t=>{$('toast').textContent=t;$('toast').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,3500)};
+const todo=t=>()=>say('Mockup: '+t);
+const MENUS=()=>[
+['Show',[pick('Open show…',()=>ask('Open a show?','Opening a show blacks out and disarms. Arm again when you are ready.',[['Cancel'],['Choose file…',todo('opens the file picker.'),1]]),{k:K('O')}),pick('Save show…',todo('asks for a name, then saves.'),{k:K('S')}),0,pick('Session log',go('log')),pick('Export log…',todo('saves the session log.'))]],
+['Media',[pick('Browse media',todo('opens the media browser over the preview.'),{k:K('B')}),0,pick('Import files…',todo('opens the file picker.')),pick('Import folder…',todo('opens the folder picker.')),0,pick('Convert a movie…',todo('opens the Video studio.')),pick('Write text…',todo('opens the text clip editor.'))]],
+['View',[pick('Cues',()=>{S.view='home';S.rack='cues';draw()},{c:S.rack==='cues'}),pick('Clips',()=>{S.view='home';S.rack='clips';draw()},{c:S.rack==='clips'}),pick('Timeline',()=>{S.deck=!S.deck;draw()},{c:S.deck}),0,pick('Move tool',()=>{S.move=!S.move;draw()},{c:S.move,k:'M'}),pick('Blanked jumps',()=>{S.jumps=!S.jumps;draw()},{c:S.jumps}),0,pick('Pop out side panel',todo('moves the side panel to its own window.')),pick('Pop out timeline',todo('moves the timeline to its own window.')),pick('Reset panel sizes',todo('puts both panels back to their default size.')),0,pick('Light theme',()=>{document.documentElement.dataset.ui=dark()?'light':'dark';draw()},{c:!dark()})]],
+['Output',[{info:'Source: Simulator. To change it, use Source in the app menu bar.'},0,pick('Connect cube',null,{dis:1}),pick('Disconnect cube',null,{dis:1}),pick('Cube and USB',go('cube')),0,...['Level','Geometry','Zones','Color'].map(n=>pick(n,()=>{S.dock=n.toLowerCase();draw();$('dockTabs').querySelector('[aria-selected=true]').focus()},{c:S.dock===n.toLowerCase()})),0,pick('Reset geometry',todo('size 100%, centered.')),pick('Reset keystone',todo('corners back to square.'))]],
+['Inputs',[...['osc','dmx','midi'].map(n=>pick(n.toUpperCase(),go(n),{v:st(n).t})),0,pick('Map MIDI controls…',go('midi')),pick('Stream Deck buttons…',()=>{S.osc.tab='fb';go('osc')()}),pick('Save fixture files…',todo('saves the GDTF and MA2 files.'))]],
+['Help',[pick('Keyboard shortcuts',go('keys'),{k:'?'}),pick('Diagnostics',go('diag')),pick('Report a problem…',go('report')),0,pick('About Laser Live',go('about'))]]];
+let open=-1;
+function menus(){const M=MENUS();$('menubar').innerHTML=M.map(([n],i)=>`<div><button class="top" role="menuitem" aria-haspopup="menu" aria-expanded="${open===i}" data-m="${i}" ${open<0?(i?'tabindex="-1"':''):(open===i?'':'tabindex="-1"')}>${n}</button>${open===i?`<div class="menu" role="menu" aria-label="${n}">${M[i][1].map((x,j)=>!x?'<hr>':x.info?`<div class="info"><span></span><span>${x.info}</span></div>`:`<button role="${'c'in x?'menuitemcheckbox':'menuitem'}" ${'c'in x?`aria-checked="${!!x.c}"`:''} tabindex="-1" data-i="${j}" ${x.dis?'disabled':''}><span aria-hidden="true">${x.c?'<svg width="12" height="12" viewBox="0 0 12 12"><path d="M2 6.5 5 9.5 10.5 3" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>':''}</span><span>${x.t}</span><span class="${x.v?'val':'key'}">${x.k||x.v||''}</span></button>`).join('')}</div>`:''}</div>`).join('')}
+function openMenu(i,focus){open=i;menus();if(i>=0&&focus)$('menubar').querySelector('.menu button:not(:disabled)').focus()}
+function closeAll(back){const o=open;open=-1;menus();$('menubar').classList.remove('show');$('burger').setAttribute('aria-expanded','false');if(back&&o>=0)$('menubar').querySelector(`[data-m="${o}"]`).focus()}
+$('menubar').onclick=e=>{const t=e.target.closest('button');if(!t)return;if(t.dataset.m){const i=+t.dataset.m;openMenu(open===i?-1:i,open!==i)}else{const x=MENUS()[open][1][+t.dataset.i];closeAll(true);x.f&&x.f()}};
+$('menubar').onmouseover=e=>{const t=e.target.closest('.top');if(t&&open>=0&&+t.dataset.m!==open&&innerWidth>899)openMenu(+t.dataset.m,true)};
+$('menubar').onkeydown=e=>{const n=6,cur=open>=0?open:+(document.activeElement.dataset.m||0),it=[...$('menubar').querySelectorAll('.menu button:not(:disabled)')],p=it.indexOf(document.activeElement);
+ const h={ArrowRight:()=>open>=0?openMenu((cur+1)%n,true):$('menubar').querySelector(`[data-m="${(cur+1)%n}"]`).focus(),ArrowLeft:()=>open>=0?openMenu((cur+n-1)%n,true):$('menubar').querySelector(`[data-m="${(cur+n-1)%n}"]`).focus(),ArrowDown:()=>open<0||p<0?openMenu(cur,true):it[(p+1)%it.length].focus(),ArrowUp:()=>it.length&&it[(p-1+it.length)%it.length].focus(),Home:()=>it[0]?.focus(),End:()=>it.at(-1)?.focus()}[e.key];if(h){e.preventDefault();h()}};
+$('burger').onclick=()=>{const s=$('menubar').classList.toggle('show');$('burger').setAttribute('aria-expanded',s)};
+/* ---- popup list: pad menu and pick lists ---- */
+let pop=null;
+function popup(x,y,w,items,cur){shut();pop=document.createElement('div');pop.className='menu';pop.setAttribute('role','menu');pop.style.cssText=`position:fixed;min-width:${w}px;z-index:60`;
+ pop.innerHTML=items.map((x,j)=>`<button role="menuitem" data-i="${j}" ${x[2]?'disabled':''}><span>${x[0]===cur?'<svg width="12" height="12" viewBox="0 0 12 12"><path d="M2 6.5 5 9.5 10.5 3" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>':''}</span><span>${esc(x[0])}</span><span></span></button>`).join('');
+ document.body.append(pop);const b=pop.getBoundingClientRect();pop.style.left=Math.max(4,Math.min(x,innerWidth-b.width-4))+'px';pop.style.top=(y+b.height>innerHeight?Math.max(4,y-b.height):y)+'px';
+ pop.onclick=e=>{const t=e.target.closest('button');if(t){const f=items[+t.dataset.i][1];shut();f()}};
+ pop.onkeydown=e=>{const it=[...pop.querySelectorAll('button:not(:disabled)')],p=it.indexOf(document.activeElement),d={ArrowDown:1,ArrowUp:-1}[e.key];if(d){e.preventDefault();it[(p+d+it.length)%it.length].focus()}if(e.key==='Tab'){e.preventDefault();shut()}};
+ pop.querySelector('button').focus()}
+function shut(){pop&&pop.remove();pop=null}
+document.addEventListener('pointerdown',e=>{if(pop&&!pop.contains(e.target))shut();if(open>=0&&!$('menubar').contains(e.target)&&e.target!==$('burger'))closeAll()});
+/* ---- question dialog ---- */
+function ask(t,b,btns){$('dt').textContent=t;$('db').textContent=b;$('dr').innerHTML='';for(const[l,f,g]of btns){const e=document.createElement('button');e.textContent=l;if(g)e.className='go';e.onclick=()=>{$('dlg').close();f&&f()};$('dr').append(e)}$('dlg').show();($('dr').querySelector('.go')||$('dr').lastChild).focus()}
+/* ---- setup pages ---- */
+const NAV=[['Inputs',[['osc','OSC'],['dmx','DMX'],['midi','MIDI']]],['Output',[['cube','Cube and USB']]],['System',[['diag','Diagnostics'],['log','Session log'],['report','Problem reports'],['keys','Keyboard'],['about','About']]]];
+const lamp=n=>{const s=st(n);return`<span class="lamp" data-l="${s.l}">${s.t}</span>`};
+const head=(t,x='',h='')=>`<div class="ph"><h1>${t}</h1>${x}<span class="hint">${h}</span><span class="sp"></span><button data-a="close">Close setup</button></div>`;
+const inHead=(n,t,h)=>head(t,`<button class="sw" role="switch" aria-checked="${S[n].on}" data-a="sw" data-n="${n}">${S[n].on?'On':'Off'}</button>${lamp(n)}`,h);
+const seg=(k,v,opts)=>`<div class="seg" role="radiogroup" aria-label="${k}">${opts.map(([a,b])=>`<button role="radio" aria-checked="${v===a}" data-a="seg" data-k="${k}" data-v="${a}">${b}</button>`).join('')}</div>`;
+const pickBtn=(k,v,opts)=>`<div class="pick"><button data-a="pick" data-k="${k}" data-o="${opts.join('|')}" aria-haspopup="menu" aria-label="${k}">${esc(v)}</button></div>`;
+const applyRow=(ok,dirty)=>`<div class="row"><button class="go" data-a="apply" ${dirty&&ok?'':'disabled'}>Apply</button><button data-a="revert" ${dirty?'':'disabled'}>Revert</button><span class="hint">${dirty?'Not applied yet. The current settings stay in use.':''}</span></div>`;
+const busy=p=>S.sig==='busy'?`<div class="note err"><span>Another program is using UDP port ${p}. Close it, then try again.</span><span class="sp"></span><button data-a="retry">Try again</button></div>`:'';
+const CH=[['Enable','Output allowed',180],['Intensity','',0],['Cue select','Cue 3, Horizon Fan',32],['Shutter and strobe','Open',0],['Color mode','',0],['Red tint','',255],['Green tint','',255],['Blue tint','',255],['Size','',255],['X position','',128],['Y position','',128],['Rotation','',0],['Speed','',128],['Audio mode','',0],['Reserved','',0],['Reserved','',0]];
+const P={
+osc(){const d=draft||{...S.osc},ok=d.port>=1024&&d.port<=65535,dirty=!!draft&&(d.port!==S.osc.port||d.from!==S.osc.from);
+ const mon=S.osc.on&&S.sig==='ok'?[['11:04:19.412','127.0.0.1','/lasercube/cue/3','','Cue 3'],['11:04:17.090','127.0.0.1','/lasercube/dimmer','0.40','Dimmer 40%'],['11:04:12.655','127.0.0.1','/lasercube/cue/99','','Ignored: no such cue'],['11:04:08.201','127.0.0.1','/lasercube/tap','','Tap tempo']]:[];
+ return inHead('osc','OSC','Stream Deck, QLab, Millumin')+`<div class="pb">${busy(S.osc.port)}<div class="box"><div class="bh"><h2>Connection</h2></div><div class="bb"><div class="cols"><div class="form"><label for="oport">Listen port</label><input id="oport" type="number" data-f="port" value="${d.port}" class="${ok?'':'bad'}"><span>Accept from</span>${seg('from',d.from,[['local','This computer'],['net','Network']])}</div><div class="hint">${ok?(d.from==='net'?'Any device on the network can fire cues, change the dimmer, black out and disarm. None can arm.':'Only programs on this computer can send commands.'):'<span class="bad-t">Use a port from 1024 to 65535.</span>'}</div></div>${applyRow(ok,dirty)}</div></div>
+ <div class="box"><div class="bh">${seg('otab',S.osc.tab,[['mon','Last messages'],['fb','Send status to'],['adr','Addresses']])}<span class="sp"></span><span class="hint">${S.osc.tab==='mon'?'0 dropped':S.osc.tab==='fb'?'OSC cannot confirm that a message arrived.':'Commands Laser Live accepts'}</span></div>${
+ S.osc.tab==='mon'?(mon.length?`<div class="scroll"><table><thead><tr><th>Time</th><th>From</th><th>Address</th><th>Value</th><th>Result</th></tr></thead><tbody>${mon.map(r=>`<tr class="${/Ign/.test(r[4])?'off':''}">${r.map((c,i)=>`<td class="${i<4?'m':''}">${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`:'<div class="bb hint">No messages yet. Press a button on your controller to test it.</div>'):
+ S.osc.tab==='fb'?`<div class="scroll"><table><thead><tr><th>Computer</th><th>Port</th><th>State</th><th></th></tr></thead><tbody>${S.osc.fb.map((f,i)=>`<tr><td class="m">${esc(f.h)}</td><td class="m">${f.p}</td><td>${S.osc.on?'Sending':'Off'}</td><td class="r"><button data-a="fbdel" data-i="${i}">Remove</button></td></tr>`).join('')||'<tr><td colspan="4" class="hint">Nothing receives status yet. Add Companion to light Stream Deck buttons.</td></tr>'}</tbody></table></div><div class="bb"><div class="row"><input id="fh" type="text" aria-label="Computer" value="127.0.0.1" style="max-width:180px"><input id="fp" type="number" aria-label="Port" value="12321" style="max-width:100px"><button data-a="fbadd">Add</button><span class="bad-t" id="fe" role="alert"></span></div><span class="hint">For Companion on this computer, use 127.0.0.1 and port 12321, then turn on Listen for feedback in its Generic OSC connection.</span></div>`:
+ `<div class="scroll"><table><tbody>${[['/lasercube/cue/1 to 11','','Select a cue'],['/lasercube/dimmer','0.0 to 1.0','Master dimmer'],['/lasercube/blackout','','Laser off, stays armed'],['/lasercube/disarm','','Laser off and disarm'],['/lasercube/mode','show or burn','Switch mode, always disarms'],['/lasercube/tap','','Tap tempo'],['/lasercube/timeline/go','','Also back, play, pause, stop']].map(r=>`<tr><td class="m">${r[0]}</td><td class="m">${r[1]}</td><td>${r[2]}</td></tr>`).join('')}</tbody></table></div>`}</div></div>`},
+dmx(){const d=draft||{...S.dmx},a=d.proto==='artnet',uok=a?d.uni>=0&&d.uni<=32767:d.uni>=1&&d.uni<=63999,aok=d.addr>=1&&d.addr<=497,ok=uok&&aok,dirty=!!draft&&['proto','uni','addr','net'].some(k=>d[k]!==S.dmx[k]);const on=S.dmx.on,ok2=on&&S.sig==='ok';
+ return inHead('dmx','DMX','Art-Net or sACN from a lighting desk')+`<div class="pb">${on?busy(S.dmx.proto==='artnet'?6454:5568):''}${on&&S.sig==='lost'?'<div class="note warn"><span>Signal lost 3 s ago. Output is dark. It disarms after 10 s without a signal.</span></div>':''}${on&&S.sig==='wait'?'<div class="note"><span>Output stays dark until the desk sends a signal.</span></div>':''}
+ <div class="cols"><div class="box"><div class="bh"><h2>Connection</h2></div><div class="bb"><div class="form"><span>Protocol</span>${seg('proto',d.proto,[['artnet','Art-Net'],['sacn','sACN']])}<label for="uni">Universe</label><input id="uni" type="number" data-f="uni" value="${d.uni}" class="${uok?'':'bad'}"><label for="addr">Start address</label><input id="addr" type="number" data-f="addr" value="${d.addr}" class="${aok?'':'bad'}"><span>Network</span>${pickBtn('net',d.net,['All networks','Ethernet 192.168.1.40','Wi-Fi 10.0.0.12'])}</div><span class="${ok?'hint':'bad-t'}">${ok?`Uses addresses ${d.addr} to ${d.addr+15}.`:!aok?'Start address must be 1 to 497.':a?'Art-Net universe must be 0 to 32767.':'sACN universe must be 1 to 63999.'}</span>${applyRow(ok,dirty)}</div></div>
+ <div class="box"><div class="bh"><h2>Signal</h2><span class="sp"></span>${lamp('dmx')}</div><div class="bb"><div class="row" style="align-items:end"><span class="big">${on?(ok2?S.dmx.lvl:0)+'%':'--'}</span><span class="hint" style="padding-bottom:6px">DMX level, under the master dimmer</span></div><span class="bar"><i style="width:${ok2?S.dmx.lvl:0}%"></i></span><div class="form"><span class="mu">From</span><span class="m">${ok2?'192.168.1.20':'--'}</span><span class="mu">Last packet</span><span class="m">${!on||S.sig==='wait'||S.sig==='busy'?'--':S.sig==='ok'?'23 ms ago':'3.1 s ago'}</span><span class="mu">If it stops</span><span>Dark after 2.5 s, disarm after 10 s</span></div></div></div></div>
+ <div class="box"><div class="bh"><h2>Channels</h2><span class="sp"></span><button data-a="chall" aria-expanded="${S.dmx.all}">${S.dmx.all?'Show active only':'Show all 16'}</button></div><div class="scroll"><table><thead><tr><th>Channel</th><th>Address</th><th>Function</th><th style="width:24%">Value</th><th></th><th>Reads as</th></tr></thead><tbody>${CH.slice(0,S.dmx.all?16:4).map((c,i)=>{const v=!ok2?null:i===1?Math.round(S.dmx.lvl*2.55):c[2];return`<tr class="${i>3?'off':''}"><td class="m">${i+1}</td><td class="m">${S.dmx.addr+i}</td><td>${c[0]}</td><td><span class="bar"><i style="width:${(v||0)/2.55}%"></i></span></td><td class="m">${v??'--'}</td><td>${i>3?(i>13?'Not used':'Not applied yet'):v==null?'--':i===1?S.dmx.lvl+'%':c[1]}</td></tr>`}).join('')}</tbody></table></div></div></div>`},
+midi(){const R=[...CUES.map((c,i)=>['c'+(i+1),`Cue ${i+1}, ${c}`]),['lvl','Level'],['bo','Blackout'],['dis','Disarm'],['tap','Tap tempo']],L=S.midi.learn,on=S.midi.on&&S.sig!=='lost';
+ const order=[...R.slice(11),...R.slice(0,11)];
+ return inHead('midi','MIDI','Pads, keys and faders')+`<div class="pb">${S.midi.on&&S.sig==='lost'?`<div class="note warn"><span>${esc(S.midi.dev)} is unplugged. It reconnects by itself when you plug it back in.</span></div>`:''}<div class="box"><div class="bb"><div class="cols"><div class="form"><span>Device</span>${pickBtn('dev',S.midi.dev,['nanoKONTROL2','APC mini','IAC Driver Bus 1'])}</div><div class="form"><span class="mu">Last message</span><span class="m">${on&&S.sig==='ok'?'Note 36, ch 1, value 112':'--'}</span></div></div></div></div>
+ <div class="box"><div class="bh"><h2>Controls</h2><span class="hint">Saved in the show file</span><span class="sp"></span><span class="hint">MIDI cannot arm or turn the laser on.</span></div><div class="scroll"><table><thead><tr><th>Action</th><th>MIDI control</th><th></th></tr></thead><tbody>${order.map(([k,n])=>{const m=S.midi.map[k],l=L&&L.k===k;return`<tr><td>${esc(n)}</td><td class="${m&&!l?'m':''}">${l?(L.got?`<b class="m">${L.got}</b>${L.dup?` <span style="color:var(--warn)">Also used by ${esc(L.dup)}</span>`:''}`:`<b>Press or move a control.</b> MIDI is paused. <span class="m mu" id="cd">${L.n} s</span>`):m?m+(k==='lvl'&&S.midi.lvl===100&&on?' <span class="mu" style="font-family:DM Sans">Move fader to 100% to pick up</span>':''):'<span class="mu">None</span>'}</td><td class="r">${l?(L.got?`<button class="go" data-a="lsave">Save</button> `:'')+'<button data-a="lcancel">Cancel</button>':`<button data-a="learn" data-k="${k}" ${on&&!L?'':'disabled'}>${m?'Change':'Learn'}</button>${m?` <button data-a="unmap" data-k="${k}" aria-label="Remove control for ${esc(n)}">Remove</button>`:''}`}</td></tr>`}).join('')}</tbody></table></div></div></div>`},
+cube(){return head('Cube and USB','<span class="lamp" data-l="off">Simulator</span>')+`<div class="pb"><div class="note"><span>This session uses the simulator. To use the cube, choose Source, then Hardware USB in the app menu bar.</span></div><div class="kv">${[['USB','--'],['Cube buffer','--'],['Samples per second','--'],['DAC rate','--'],['Cube output','--'],['Last USB error','none']].map(r=>`<div><span>${r[0]}</span><b>${r[1]}</b></div>`).join('')}</div><div class="row"><button disabled>Connect</button><button disabled>Disconnect</button><button class="sw" role="switch" aria-checked="true" data-a="noop">Reconnect automatically, disarmed</button></div></div>`},
+diag(){return head('Diagnostics','<span class="lamp" data-l="ok">No faults</span>')+`<div class="pb"><h2>Engine</h2><div class="kv">${[['Points per frame','194 / 833'],['Zone, dwell clips','0 / 0'],['Mask blanked','0'],['Peak red','0'],['Peak green','0'],['Peak blue','0'],['Lit points','--'],['Watchdog','OK']].map(r=>`<div><span>${r[0]}</span><b>${r[1]}</b></div>`).join('')}</div><h2>Room camera</h2><div class="kv"><div><span>Camera</span><b>None</b></div></div><h2>Last walkthrough</h2><p class="hint">No walkthrough report yet.</p></div>`},
+log(){return head('Session log')+`<div class="pb"><div class="row"><button data-a="noop">Export log…</button><span class="hint">Newest first</span></div><div class="box scroll"><table><tbody>${[['11:04:19','OSC','Cue 3, Horizon Fan'],['11:04:02','DMX','Listening: Art-Net, universe 0, address 1'],['11:04:02','MIDI','Connected: nanoKONTROL2'],['11:04:01','Engine','Started, simulator only, disarmed']].map(r=>`<tr><td class="m mu">${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('')}</tbody></table></div></div>`},
+report(){return head('Problem reports')+`<div class="pb"><p class="hint">Reports stay on this computer. Nothing is uploaded.</p><div class="box"><div class="bb"><div class="form"><label for="rt">Title</label><input id="rt" type="text" style="font-family:inherit"><label for="rw">What happened</label><input id="rw" type="text" style="font-family:inherit"></div><div class="row"><button class="go" data-a="noop">Save report</button><button data-a="noop">Capture screenshot</button></div></div></div></div>`},
+keys(){return head('Keyboard')+`<div class="pb"><div class="box scroll"><table><tbody>${[['Space or Esc','Blackout. Works with a menu, list or question open.'],['Enter','Press the focused control'],['Arrow keys','Move in menus and lists, adjust a slider'],['M','Move tool'],[K('O'),'Open show'],[K('S'),'Save show'],[K('B'),'Browse media'],['?','This page']].map(r=>`<tr><td class="m">${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</tbody></table></div><p class="hint">Disarm has no shortcut. Space types normally in a text field.</p></div>`},
+about(){return head('About Laser Live')+`<div class="pb"><div class="kv"><div><span>Version</span><b>0.9.0-test.4</b></div><div><span>Engine</span><b>Running</b></div></div></div>`}};
+function setup(){const h=S.view==='home';$('setup').hidden=h;$('live').hidden=h||S.out!=='on';if(h)return;
+ $('nav').innerHTML=NAV.map(([g,p])=>`<p>${g}</p>`+p.map(([k,n])=>`<button data-v="${k}" ${S.view===k?'aria-current="page"':''}>${n}${S[k]?.on!==undefined?`<span class="lamp" data-l="${st(k).l}" title="${st(k).t}"></span>`:''}</button>`).join('')).join('');
+ const sc=$('page').querySelector('.pb')?.scrollTop||0,same=$('page').dataset.v===S.view;$('page').innerHTML=P[S.view]();$('page').dataset.v=S.view;if(same)$('page').querySelector('.pb').scrollTop=sc}
+$('nav').onclick=e=>{const b=e.target.closest('button');b&&go(b.dataset.v)()};
+const edit=(k,v)=>{draft=draft||{...S[S.view]};draft[k]=v};
+$('page').oninput=e=>{const f=e.target.dataset.f;if(f){edit(f,e.target.value===''?-1:+e.target.value)}};
+$('page').onchange=e=>{if(e.target.dataset.f)setTimeout(()=>{const id=document.activeElement.id;setup();id&&$(id)?.focus()},120)};
+function turn(n,v){S[n].on=v;if(n==='midi'&&!v)S.midi.learn=null;say(`${n.toUpperCase()} ${v?'on':'off'}.`);draw()}
+$('page').onclick=e=>{const b=e.target.closest('[data-a]');if(!b)return;const d=b.dataset,A={
+ close:go('home'),noop:todo('not wired in the mockup.'),
+ sw(){const n=d.n,v=!S[n].on;if(n==='dmx'&&S.out==='on'){const now=Math.round(level()),after=Math.round(+$('dim').value*midG()/100);
+   if(v&&S.sig!=='ok')return ask('Turn DMX on?','The laser is on. Output goes dark until the desk sends a signal.',[['Cancel'],['Turn on',()=>turn(n,true),1]]);
+   if(!v&&after>now)return ask('Turn DMX off?',`The laser is on. DMX holds output at ${now}%. Turning it off raises output to ${after}%.`,[['Cancel'],['Turn off, keep light',()=>turn(n,false)],['Blackout, then turn off',()=>{black();turn(n,false)},1]])}
+   turn(n,v)},
+ seg(){if(d.k==='otab'){S.osc.tab=d.v}else{edit(d.k,d.v);if(d.k==='proto'){draft.uni=d.v==='sacn'?Math.max(1,draft.uni):draft.uni}}draw()},
+ pick(){const r=b.getBoundingClientRect();popup(r.left,r.bottom+2,r.width,d.o.split('|').map(o=>[o,()=>{if(d.k==='dev'){S.midi.dev=o;say('MIDI device: '+o)}else edit(d.k,o);draw()}]),b.textContent)},
+ apply(){Object.assign(S[S.view],draft);draft=null;say('Applied. Saved for next time.');draw()},revert(){draft=null;draw()},retry(){S.sig='ok';draw()},
+ chall(){S.dmx.all=!S.dmx.all;draw()},
+ fbdel(){S.osc.fb.splice(+d.i,1);draw()},fbadd(){const h=$('fh').value.trim(),p=+$('fp').value;const er=!h?'Enter a computer.':!(p>0&&p<65536)?'Use a port from 1 to 65535.':/^(127\.|localhost)/.test(h)&&p===S.osc.port?'That is the port Laser Live listens on. Use the other program’s port.':S.osc.fb.some(f=>f.h===h&&f.p===p)?'Already in the list.':'';if(er)return $('fe').textContent=er;S.osc.fb.push({h,p});draw()},
+ learn(){learn(d.k)},lcancel(){S.midi.learn=null;clearTimeout(ltimer);draw()},lsave(){const L=S.midi.learn;S.midi.map[L.k]=L.got;S.midi.learn=null;say('Saved. Save the show to keep it.');draw()},unmap(){delete S.midi.map[d.k];draw()}};A[d.a]&&A[d.a]()};
+function learn(k){S.midi.learn={k,n:10};draw();const tick=()=>{const L=S.midi.learn;if(!L||L.got)return;L.n--;if(L.n===7&&S.sig==='ok'){L.got=k==='lvl'?'CC 11, ch 1':'Note 51, ch 1';const o=Object.entries(S.midi.map).find(([a,v])=>a!==k&&v===L.got);if(o)L.dup={bo:'Blackout',lvl:'Level',dis:'Disarm',tap:'Tap tempo'}[o[0]]||'Cue '+o[0].slice(1);setup();return}if(L.n<=0){S.midi.learn=null;say('No control pressed. Nothing changed.');draw();return}const c=$('cd');if(c)c.textContent=L.n+' s';ltimer=setTimeout(tick,1000)};ltimer=setTimeout(tick,1000)}
+/* ---- rack ---- */
+const PAD=(i)=>[['Fire',()=>{S.cue=i;draw()}],['Put media on this pad…',todo('opens Clips to pick media for pad '+i+'.')],['Learn MIDI control…',()=>{go('midi')();if(S.midi.on)learn('c'+i)},!S.midi.on],['Copy OSC address',()=>{navigator.clipboard?.writeText('/lasercube/cue/'+i).then(()=>say('Copied /lasercube/cue/'+i),()=>say('/lasercube/cue/'+i))}]];
+$('pads').onclick=e=>{const b=e.target.closest('.pad');if(b&&b.dataset.p){S.cue=+b.dataset.p;draw()}};
+$('pads').oncontextmenu=e=>{const b=e.target.closest('.pad');if(b&&b.dataset.p){e.preventDefault();const r=b.getBoundingClientRect();popup(e.clientX||r.left,e.clientY||r.bottom,240,PAD(+b.dataset.p))}};
+function rack(){const f=S.mode==='forge';$('rack').innerHTML=(f?[['job','Forge job']]:[['cues','Cues'],['clips','Clips']]).map(([k,n])=>`<button role="tab" data-k="${k}" aria-selected="${f||S.rack===k}">${n}</button>`).join('');
+ $('pads').innerHTML=f?'<p class="hint" style="grid-column:1/-1">Burn job controls stay as they are today: safety confirmation, spectrum, speed, passes, framing, start and stop.</p>':S.rack==='clips'?'<p class="hint" style="grid-column:1/-1">Clips stays as it is today. Its Add button moves to the Media menu and stays here too.</p>':[...CUES.map((c,i)=>`<button class="pad" data-p="${i+1}" aria-pressed="${S.cue===i+1}" aria-haspopup="menu"><small>${i+1}</small><span>${c}</span></button>`),'<button class="pad none"><small>12</small><span>Empty</span></button>'].join('');
+ $('dockTabs').innerHTML=['Level','Geometry','Zones','Color'].map(n=>`<button role="tab" style="min-height:32px" aria-selected="${S.dock===n.toLowerCase()}" data-d="${n.toLowerCase()}">${n}</button>`).join('');
+ $('dockPane').innerHTML={level:'<div class="row"><span style="flex:none">Scan rate</span><input type="range" min="1000" max="25000" value="25000" aria-label="Scan rate" style="accent-color:var(--ok)"><b class="m">25000</b></div><p class="hint">Peak R, G, B meters and the ring knob stay here.</p>',geometry:'<p class="hint">Position pad, size, flips, trim and keystone: unchanged.</p>',zones:'<p class="hint">Keep-in horizon, camera keep-out, dwell guard and masks: unchanged. Blanked jumps moves to the View menu.</p>',color:'<p class="hint">Color balance and presets: unchanged.</p>'}[S.dock]}
+$('rack').onclick=e=>{const k=e.target.dataset.k;if(k&&k!=='job'){S.rack=k;draw()}};$('dockTabs').onclick=e=>{if(e.target.dataset.d){S.dock=e.target.dataset.d;draw()}};
+$('dim').oninput=()=>draw(1);
+/* ---- output ---- */
+function black(){if(S.out==='on')S.out='armed'}
+$('arm').onclick=()=>{if(S.out==='off')S.out='armed';draw()};$('on').onclick=()=>{S.out='on';draw()};$('dis').onclick=()=>{S.out='off';draw()};$('bo').onclick=()=>{black();draw()};
+$('src').onclick=()=>ask('Source: Simulator','Hardware USB is chosen in the app menu bar, under Source. This keeps a web page from switching to the real laser.',[['Close',null,1]]);
+function mode(m){const f=()=>{S.mode=m;S.out='off';draw()};if(S.mode===m)return;S.out==='on'?ask(`Switch to ${m==='forge'?'Forge':'Live'}?`,'The laser is on. Switching turns it off and disarms.',[['Switch',f],['Stay',null,1]]):f()}
+$('mLive').onclick=()=>mode('live');$('mForge').onclick=()=>mode('forge');$('mBlind').onclick=()=>{S.blind=!S.blind;draw()};
+addEventListener('keydown',e=>{const x=e.key==='Escape',s=e.key===' ',a=document.activeElement,ty=/^(text|number)$/.test(a.type||'');if(x||(s&&!ty)){e.preventDefault();e.stopPropagation();const was=S.out;black();if(x){shut();closeAll(true);$('dlg').close()}draw();if(was==='on')say('Blackout. Laser off, still armed.');return}
+ if(ty||e.altKey)return;const c=e.metaKey||e.ctrlKey,k=e.key.toLowerCase();if(c&&k==='o'){e.preventDefault();MENUS()[0][1][0].f()}else if(c&&k==='s'){e.preventDefault();MENUS()[0][1][1].f()}else if(c&&k==='b'){e.preventDefault();MENUS()[1][1][0].f()}else if(!c&&k==='m'){S.move=!S.move;draw()}else if(e.key==='?')go('keys')()},true);
+$('mock').onclick=e=>{const s=e.target.dataset.sig;if(s){S.sig=s;draw()}if(e.target.id==='resetMock'){S=init();draft=null;$('dim').value=40;draw()}};
+$('lamps').onclick=e=>{const b=e.target.closest('button');b&&go(b.dataset.n)()};
+/* ---- draw ---- */
+function paint(cv){const w=cv.width=cv.clientWidth*devicePixelRatio,h=cv.height=cv.clientHeight*devicePixelRatio,c=cv.getContext('2d'),r=Math.min(w,h)*.32;c.translate(w/2,h/2);c.lineWidth=devicePixelRatio;c.strokeStyle='#3a4049';c.strokeRect(-r*1.25,-r*1.25,r*2.5,r*2.5);
+ const lv=level()/100;if(S.out!=='on'||!lv)return;c.globalAlpha=.25+.75*lv;c.lineWidth=2.5*devicePixelRatio;const n=S.cue,col=['#ff3b30','#30ff6a','#3a6bff'];
+ if(n===9)return;if(n===3)for(let i=0;i<9;i++){c.strokeStyle=col[i%3];c.beginPath();c.moveTo(0,r*.9);c.lineTo((i-4)*r*.28,-r*.9);c.stroke()}
+ else if(n===7)for(let i=0;i<6;i++){c.strokeStyle=col[i%3];c.beginPath();c.moveTo((i-2.5)*r*.35,-r*.8);c.lineTo((i-2.5)*r*.35,r*.8);c.stroke()}
+ else{const k=n===6?6:n===1||n===11?4:72;for(let i=0;i<k;i++){const a=i/k*6.2832+(k===4?.785:0),b=(i+1)/k*6.2832+(k===4?.785:0);c.strokeStyle=`hsl(${i/k*360} 100% 60%)`;c.beginPath();c.moveTo(Math.cos(a)*r,Math.sin(a)*r);c.lineTo(Math.cos(b)*r,Math.sin(b)*r);c.stroke()}}}
+function draw(light){const o=S.out,N={off:'Disarmed',armed:'Armed',on:'Laser on'}[o];$('state').textContent=N;$('state').dataset.s=o;$('stage').dataset.s=o;
+ const lv=Math.round(level()),dk=o==='on'&&!level();$('wm').innerHTML=o==='on'?(dk?`Dark<span>${dmxG()?'Level is 0%':S.sig==='lost'?'DMX signal lost':'Waiting for DMX'}</span>`:''):o==='armed'?'Armed<span>Laser on lights it</span>':'Disarmed<span>Output blanked</span>';
+ $('arm').setAttribute('aria-pressed',o!=='off');$('on').disabled=o==='off';$('on').setAttribute('aria-pressed',o==='on');$('dis').disabled=o==='off';
+ $('dimv').textContent=$('dim').value+'%';
+ const lim=(n,v)=>`<span class="${v<100?'lim':''}">${n} <b>${v}%</b></span>`;$('chain').innerHTML=(S.dmx.on||S.midi.on)?`<span>Dimmer <b>${$('dim').value}%</b></span>${S.dmx.on?'<span>×</span>'+lim('DMX',dmxG()):''}${S.midi.on?'<span>×</span>'+lim('MIDI',midG()):''}<span class="res">Output level <b>${lv}%</b></span>`:`<span class="res">Output level <b>${lv}%</b></span>`;
+ for(const[i,m]of[['mLive','live'],['mForge','forge']])$(i).setAttribute('aria-pressed',S.mode===m);$('mBlind').setAttribute('aria-pressed',S.blind);
+ $('deck').hidden=!S.deck;$('lamps').innerHTML=['osc','dmx','midi'].map(n=>`<button data-n="${n}" title="${n.toUpperCase()}: ${st(n).t}. Open setup"><span class="lamp" data-l="${st(n).l}">${n.toUpperCase()}</span></button>`).join('');
+ document.querySelectorAll('[data-sig]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.sig===S.sig));
+ if(!light){menus();rack();setup()}paint($('cv'));if(!$('live').hidden)paint($('cv2'))}
+$('dlg').onkeydown=e=>{if(e.key==='Tab'){const b=[...$('dr').children],i=b.indexOf(document.activeElement);e.preventDefault();b[(i+(e.shiftKey?-1:1)+b.length)%b.length].focus()}};
+const ro=new ResizeObserver(()=>paint($('cv')));ro.observe($('stage'));
+const tick=()=>$('clock').textContent=new Date().toLocaleTimeString('en-US',{hour12:false});tick();setInterval(tick,1000);
+const h=location.hash.slice(1);if(P[h])S.view=h;else S.view='dmx';draw();
+}
+</script>
+</body>
+</html>

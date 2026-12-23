@@ -84,3 +84,12 @@ Decision L39.
 | Version | Date | Status | File | Summary |
 |---|---|---|---|---|
 | v1 | 2026-12-22 | current | [video-studio-v1.md](video-studio-v1.md) | The video converter inside Laser Live: movie in, library clip out. Supersedes the file part of video-to-laser-v1. |
+
+## Menu system and Inputs panel
+
+Written in the repo. Waits for Dave's approval (N1 to N3 in the file).
+Mockup: [prototypes/menu-system-v1](../../prototypes/menu-system-v1/index.html).
+
+| Version | Date | Status | File | Summary |
+|---|---|---|---|---|
+| v1 | 2026-12-23 | proposed, nothing built | [menu-system-v1.md](menu-system-v1.md) | One menu bar, one Setup area, and Inputs pages for OSC, DMX and MIDI. Navigation never changes the output or the mode; Blackout works with any menu or list open. |
