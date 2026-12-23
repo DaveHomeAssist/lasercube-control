@@ -7,6 +7,7 @@ use crate::cues::{default_cue_pads, CuePad};
 use crate::effects::{apply_effects, EffectLayer};
 use crate::video_studio::{still_image, SaveRequest, Studio};
 use crate::media::{ImportOptions, MediaItem, MediaLibrary, MediaRef};
+use crate::motion::{self, MotionRecipe};
 use crate::showfile::ShowFile;
 use crate::events::{EventLog, EventSource, SessionEvent};
 use crate::tempo::{TapTempo, TempoSnapshot};
@@ -1490,6 +1491,12 @@ impl AppState {
         let imported = self.media.lock().unwrap().import(files, opts);
         self.log_media_notices();
         let (item, clip) = imported?;
+        self.added_to_library(source, "Media imported", &item, clip);
+        Ok(item)
+    }
+
+    /// After an item came in: hand it to pads that wait for it, and say so.
+    fn added_to_library(&self, source: EventSource, what: &str, item: &MediaItem, clip: Clip) {
         {
             // A pad of a loaded show may have been waiting for this item.
             let mut inner = self.inner.lock().unwrap();
@@ -1503,12 +1510,71 @@ impl AppState {
                 }
             }
         }
-        let mut msg = format!("Media imported: {} · {} frames", item.name, item.frames);
+        let mut msg = format!("{what}: {} · {} frames", item.name, item.frames);
         for w in &item.warnings {
             msg.push_str(&format!(" · warning: {w}"));
         }
         self.log_event(source, "media", msg);
-        Ok(item)
+    }
+
+    /// `POST /api/motion` (T204). Reads the safety settings and the scan rate
+    /// and changes neither; no action arms, fires a pad or reaches the output
+    /// (S2). Bakes run without a lock held, so the show does not wait for them.
+    fn motion_action(&self, source: EventSource, req: MotionRequest) -> Result<serde_json::Value, String> {
+        let stored = match &req.id {
+            Some(id) => Some(self.media.lock().unwrap().motion_source(id)?),
+            None => None,
+        };
+        let (item, file, own_recipe) = match (stored, req.file) {
+            (Some(_), Some(_)) => return Err("send a file or an id, not both".into()),
+            (Some((item, file, recipe)), None) => (Some(item), file, recipe),
+            (None, Some(f)) => (None, decode_files(vec![f])?.remove(0), MotionRecipe::default()),
+            (None, None) => return Err("no SVG file".into()),
+        };
+        let svg = crate::media::svg_text(&file)?;
+        let recipe = req.recipe.unwrap_or(own_recipe);
+        let cfg = self.safety.config();
+        let pps = self.inner.lock().unwrap().pps;
+        match req.action.as_str() {
+            "inspect" => {
+                let mut out = serde_json::to_value(motion::inspect(svg)?).map_err(|e| e.to_string())?;
+                out["file"] = file.name.as_str().into();
+                out["recipe"] = serde_json::to_value(&recipe).map_err(|e| e.to_string())?;
+                Ok(out)
+            }
+            "preview" => {
+                let p = motion::preview(svg, &recipe, req.t.unwrap_or(0.0))?;
+                let points = if req.filtered { motion::filtered(&p.points, p.fps, &cfg, pps) } else { p.points };
+                Ok(serde_json::json!({
+                    "source": !req.filtered,
+                    "points": preview_points(&points),
+                    "count": points.len(),
+                    "frame": p.frame,
+                    "frames": p.frames,
+                    "duration_s": p.duration_s,
+                    "fps": p.fps,
+                    "hz": pps as f32 / points.len().max(1) as f32,
+                }))
+            }
+            // "rebake" is a bake of an item that is there. A changed recipe
+            // makes a new item; pads keep the old one until reassigned.
+            "bake" | "rebake" => {
+                if req.action == "rebake" && item.is_none() {
+                    return Err("missing media id".into());
+                }
+                let mut baked = motion::bake(svg, &recipe, pps)?;
+                baked.warnings.extend(motion::dry_run(&baked.frames, baked.fps, &cfg, pps));
+                let stem = file.name.rsplit_once('.').map_or(file.name.as_str(), |(s, _)| s).to_string();
+                let typed = req.name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
+                let name = typed.or(item.map(|i| i.name)).unwrap_or(stem);
+                let added = self.media.lock().unwrap().add_motion(file, &recipe, baked, &name);
+                self.log_media_notices();
+                let (item, clip) = added?;
+                self.added_to_library(source, "Motion baked", &item, clip);
+                serde_json::to_value(item).map_err(|e| e.to_string())
+            }
+            other => Err(format!("unknown motion action '{other}'")),
+        }
     }
 
     /// Save the Video studio's finished clip to the media library. Like any
@@ -3461,6 +3527,22 @@ struct ClipRequest {
     framing: Option<Framing>,
 }
 
+/// `POST /api/motion`. The drawing is `file`, or the one of library item `id`.
+#[derive(Deserialize, Default)]
+struct MotionRequest {
+    /// "inspect", "preview", "bake" or "rebake".
+    action: String,
+    file: Option<ClipFile>,
+    id: Option<String>,
+    /// Left out: the item's own, or one that only plays the SVG's own motion.
+    recipe: Option<MotionRecipe>,
+    name: Option<String>,
+    t: Option<f64>,
+    /// Show the frame as the output filter would leave it.
+    #[serde(default)]
+    filtered: bool,
+}
+
 /// `POST /api/media`.
 #[derive(Deserialize, Default)]
 pub struct MediaRequest {
@@ -4378,6 +4460,15 @@ pub(crate) fn handle_connection(
             match result {
                 Ok(v) => send_json(&mut stream, &v),
                 Err(e) => send_error(&mut stream, "404 Not Found", &e),
+            }
+        }
+        ("POST", "/api/motion") => {
+            let result = serde_json::from_slice::<MotionRequest>(&body)
+                .map_err(|e| format!("invalid motion request: {e}"))
+                .and_then(|req| state.motion_action(EventSource::Ui, req));
+            match result {
+                Ok(v) => send_json(&mut stream, &v),
+                Err(e) => send_error(&mut stream, "400 Bad Request", &e),
             }
         }
         ("POST", "/api/media") => {
@@ -5714,7 +5805,7 @@ mod tests {
 
     #[test]
     fn operator_ui_posts_are_allowed() {
-        for path in ["/api/config", "/api/unlock", "/api/arm", "/api/heartbeat", "/api/usb/connect", "/api/media", "/api/cue_media", "/api/clip"] {
+        for path in ["/api/config", "/api/unlock", "/api/arm", "/api/heartbeat", "/api/usb/connect", "/api/media", "/api/motion", "/api/cue_media", "/api/clip"] {
             assert!(check_request("POST", path, &ui_post(), PORT, &[]).is_ok(), "{path}");
         }
         let localhost = headers(
@@ -7248,6 +7339,103 @@ mod tests {
         }
     }
 
+    const MOTION_SVG: &str = r##"<svg viewBox="0 0 100 100"><path id="logo" d="M0,50 H100" stroke="#00ff66"/></svg>"##;
+
+    fn motion_req(body: serde_json::Value) -> MotionRequest {
+        let mut body = body;
+        if body.get("id").is_none() {
+            body["file"] = serde_json::json!({ "name": "logo.svg", "data": clip_b64(MOTION_SVG.as_bytes()) });
+        }
+        serde_json::from_value(body).unwrap()
+    }
+
+    fn draw_on(to_s: f64) -> serde_json::Value {
+        serde_json::json!({ "format": "lasercube-motion", "version": 1, "duration_s": to_s, "tracks": [{ "kind": "draw_on", "from_s": 0, "to_s": to_s }] })
+    }
+
+    /// S2 for motion, and S3: a bake puts nothing on a pad.
+    #[test]
+    fn motion_actions_never_touch_output_state_safety_or_pads() {
+        let state = AppState::new(false, 0);
+        let look = |s: &AppState| {
+            let inner = s.inner.lock().unwrap();
+            (s.safety.output_state(), s.safety.config(), inner.pps, serde_json::to_value(&inner.cues).unwrap(), s.safety.telemetry().total_points)
+        };
+        for on in [false, true] {
+            if on {
+                go_live(&state);
+            }
+            let before = look(&state);
+            let run = |body: serde_json::Value| state.motion_action(EventSource::Ui, motion_req(body));
+            let item = run(serde_json::json!({ "action": "bake", "recipe": draw_on(1.0), "name": "Draw" })).unwrap();
+            for body in [
+                serde_json::json!({ "action": "inspect" }),
+                serde_json::json!({ "action": "preview", "recipe": draw_on(1.0), "t": 0.5 }),
+                serde_json::json!({ "action": "preview", "recipe": draw_on(1.0), "t": 0.5, "filtered": true }),
+                serde_json::json!({ "action": "rebake", "id": item["id"], "recipe": draw_on(2.0) }),
+            ] {
+                run(body).unwrap();
+                assert_eq!(look(&state), before);
+            }
+            assert!(run(serde_json::json!({ "action": "bogus" })).is_err());
+            assert_eq!(look(&state), before);
+        }
+    }
+
+    #[test]
+    fn a_motion_bake_reports_the_dry_run_and_plays_on_a_pad() {
+        let state = AppState::new(false, 0);
+        let run = |body: serde_json::Value| state.motion_action(EventSource::Ui, motion_req(body)).unwrap();
+        let item = run(serde_json::json!({ "action": "bake", "recipe": draw_on(10.0) }));
+        assert_eq!((item["kind"].as_str(), item["name"].as_str(), item["frames"].as_u64()), (Some("Motion"), Some("logo"), Some(250)));
+        let warnings = item["warnings"].to_string();
+        assert!(warnings.contains("dwell guard"), "{warnings}");
+        assert!(state.events.lock().unwrap().since(0).iter().any(|e| e.message.starts_with("Motion baked: logo")));
+
+        let id = item["id"].as_str().unwrap().to_string();
+        assign(&state, 4, &id);
+        state.trigger_cue_by(EventSource::Ui, 4);
+        assert_eq!(state.inner.lock().unwrap().playing.as_ref().unwrap().clip.frames.len(), 250);
+        // A new recipe is a new item with the same name; the pad keeps its own.
+        let again = run(serde_json::json!({ "action": "rebake", "id": id, "recipe": draw_on(2.0) }));
+        assert!(again["id"] != item["id"] && again["name"] == item["name"]);
+        assert_eq!(state.inner.lock().unwrap().cues.iter().find(|c| c.id == 4).unwrap().media.as_ref().unwrap().id, id);
+        // Opened again, it brings its recipe along.
+        let open = run(serde_json::json!({ "action": "inspect", "id": again["id"] }));
+        assert_eq!((open["recipe"]["duration_s"].as_f64(), open["elements"][0]["id"].as_str(), open["file"].as_str()), (Some(2.0), Some("logo"), Some("logo.svg")));
+    }
+
+    #[test]
+    fn a_motion_preview_shows_the_source_or_the_filtered_frame() {
+        let state = AppState::new(false, 0);
+        let mut cfg = state.safety.config();
+        cfg.keep_out_masks = vec![crate::safety::ZoneRect { x_min: 0.0, x_max: 1.0, y_min: -1.0, y_max: 1.0, label: String::new() }];
+        state.safety.set_config(cfg);
+        let lit = |filtered: bool| {
+            let p = state.motion_action(EventSource::Ui, motion_req(serde_json::json!({ "action": "preview", "t": 0, "filtered": filtered }))).unwrap();
+            assert_eq!(p["source"].as_bool(), Some(!filtered));
+            p["points"].as_array().unwrap().iter().filter(|p| p["lit"] == true).map(|p| (p["x"].as_f64().unwrap(), p["g"].as_u64().unwrap())).collect::<Vec<_>>()
+        };
+        let source = lit(false);
+        assert!(source.iter().any(|p| p.0 > 0.4) && source.iter().all(|p| p.1 == 255));
+        let out = lit(true);
+        assert!(!out.is_empty() && out.iter().all(|p| p.0 <= 0.001 && p.1 <= 26), "{out:?}");
+    }
+
+    #[test]
+    fn motion_refusals_say_why() {
+        let state = AppState::new(false, 0);
+        let refused = |body: serde_json::Value| state.motion_action(EventSource::Ui, motion_req(body)).unwrap_err();
+        let huge = serde_json::json!({ "format": "lasercube-motion", "version": 1, "duration_s": 0.4, "points_per_frame": 8000,
+            "tracks": [{ "kind": "transform", "keys": [{ "t": 0, "scale": 1 }, { "t": 0.4, "scale": 1.5 }] }] });
+        assert!(refused(serde_json::json!({ "action": "bake", "recipe": huge })).contains("limit 8000"));
+        assert!(refused(serde_json::json!({ "action": "rebake", "recipe": draw_on(1.0) })).contains("missing media id"));
+        assert!(refused(serde_json::json!({ "action": "inspect", "id": "000000000000" })).contains("not in the library"));
+        let png = serde_json::from_value(serde_json::json!({ "action": "inspect", "file": { "name": "a.png", "data": "" } })).unwrap();
+        assert!(state.motion_action(EventSource::Ui, png).unwrap_err().contains(".svg"));
+        assert!(state.media_list().unwrap().items.is_empty(), "nothing refused was stored");
+    }
+
     #[test]
     fn an_item_in_use_or_on_air_cannot_be_deleted() {
         let state = AppState::new(false, 0);
@@ -7449,6 +7637,11 @@ mod tests {
         assert_eq!((p["source"].as_bool(), p["total"].as_u64()), (Some(true), Some(1)));
         let points = p["frames"][0].as_array().unwrap();
         assert!(points.len() <= 50 && points.iter().any(|p| p["lit"] == true && p["b"] == 20));
+        let bake = serde_json::json!({ "action": "bake", "file": { "name": "m.svg", "data": data }, "recipe": draw_on(1.0) });
+        let (status, motion) = req("POST", "/api/motion", bake);
+        assert!(status.contains("200") && motion["kind"] == "Motion", "{status} {motion}");
+        let (status, e) = req("POST", "/api/motion", serde_json::json!({ "action": "inspect" }));
+        assert!(status.contains("400") && e["error"] == "no SVG file", "{status} {e}");
         let (status, _) = req("GET", "/api/media/preview?id=../../etc", serde_json::Value::Null);
         assert!(status.contains("404"), "{status}");
         let (_, st) = req("POST", "/api/cue_media", serde_json::json!({ "cue": 4, "media": id }));

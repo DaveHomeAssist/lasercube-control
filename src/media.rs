@@ -4,16 +4,18 @@
 //! <media dir>/
 //!   index.json              { "format": "lasercube-media", "version": 1, "items": [...] }
 //!   <id>/source/<file>      original bytes; the truth
+//!   <id>/recipe.json        motion items only (T204): what the drawing does
 //!   <id>/frames.bin         baked frames; a cache, rebuilt from source when stale
 //! ```
 //!
-//! An item is one `.ild` or `.svg` file, a numbered sequence, or a converted
-//! video clip. Its id comes from the source bytes, so importing the same files
+//! An item is one `.ild` or `.svg` file, a numbered sequence, a converted
+//! video clip, or an SVG with a motion recipe. Its id comes from the source bytes, so importing the same files
 //! twice gives the same item. A text clip (T256) keeps the id it was made with
 //! when its words change, so pads and show files stay pointed at it. Everything here runs on an HTTP worker, never on
 //! the frame-build path: pads play the decoded [`Clip`] the engine holds.
 
 use crate::clip::{load_files, sanitize_fps, sequence_name, sort_sequence, Clip, ClipOptions, Framing, Playback, SourceFile};
+use crate::motion::{self, MotionRecipe};
 use crate::sha256::sha256_hex;
 use crate::text_clip::{self, is_text_clip_name};
 use crate::video_clip::{clip_from_bytes, is_video_clip_name};
@@ -67,7 +69,8 @@ impl MediaRef {
 pub struct MediaItem {
     pub id: String,
     pub name: String,
-    /// `Ild`, `IldSeq`, `Svg`, `SvgSeq`, `Video` or `Text`. A string, so an index
+    /// `Ild`, `IldSeq`, `Svg`, `SvgSeq`, `Video`, `Text` or
+    /// `Motion`. A string, so an index
     /// written by a newer build with more kinds still loads here.
     pub kind: String,
     /// Source file names in play order.
@@ -180,12 +183,22 @@ impl MediaLibrary {
             let clip = item_clip(&item, baked.clip.frames.clone());
             return Ok((item, clip));
         }
+        self.check_room(&items, baked.bytes())?;
+        let item = baked.item(opts)?;
+        self.write_source(&baked)?;
+        self.write_frames(&item.id, &baked.clip.frames);
+        items.push(item.clone());
+        self.write_index(&items)?;
+        let clip = item_clip(&item, baked.clip.frames);
+        Ok((item, clip))
+    }
+
+    fn check_room(&self, items: &[MediaItem], bytes: u64) -> Result<(), String> {
         if items.len() >= self.max_items {
             let s = if self.max_items == 1 { "" } else { "s" };
             return Err(format!("media library is full (limit {} item{s}); delete some first", self.max_items));
         }
         let used: u64 = items.iter().map(|i| i.bytes).sum();
-        let bytes = baked.bytes();
         if used.saturating_add(bytes) > self.max_bytes {
             let limit = if self.max_bytes >= 1024 * 1024 {
                 format!("{} MiB", self.max_bytes / (1024 * 1024))
@@ -194,13 +207,67 @@ impl MediaLibrary {
             };
             return Err(format!("media library has no room for this (limit {limit} of source files); delete some first"));
         }
-        let item = baked.item(opts)?;
-        self.write_source(&baked)?;
-        self.write_frames(&item.id, &baked.clip.frames);
-        items.push(item.clone());
-        self.write_index(&items)?;
-        let clip = item_clip(&item, baked.clip.frames);
+        Ok(())
+    }
+
+    /// Store a baked motion. The same drawing and recipe give the item that is
+    /// already there; another recipe gives another item, so pads keep the one
+    /// they have until they are pointed at the new one.
+    pub fn add_motion(&self, file: SourceFile, recipe: &MotionRecipe, baked: motion::Baked, name: &str) -> Result<(MediaItem, Clip), String> {
+        let recipe = serde_json::to_vec_pretty(recipe).map_err(|e| format!("motion recipe: {e}"))?;
+        let mut keyed = file.bytes.clone();
+        keyed.push(0);
+        keyed.extend_from_slice(&recipe);
+        let id = sha256_hex(&keyed)[..ID_LEN].to_string();
+        let mut items = self.read_index()?;
+        let bytes = (file.bytes.len() + recipe.len()) as u64;
+        let there = items.iter().find(|i| i.id == id).cloned();
+        if there.is_none() {
+            self.check_room(&items, bytes)?;
+        }
+        let frames = Arc::new(baked.frames);
+        let item = there.clone().unwrap_or(MediaItem {
+            id: id.clone(),
+            name: clean_name(name)?,
+            kind: "Motion".into(),
+            files: vec![file.name.clone()],
+            fps: baked.fps,
+            playback: baked.playback,
+            framing: Framing::Content,
+            frames: frames.len(),
+            max_points: frames.iter().map(Vec::len).max().unwrap_or(0),
+            warnings: baked.warnings,
+            created_utc: utc_stamp(),
+            bytes,
+            rev: 0,
+        });
+        // Also for an item that is there: repairs one whose files were lost.
+        let dir = self.dir.join(&id);
+        atomic_write(&dir.join("source").join(stored_name(0, 1, &item.files[0])), &file.bytes)?;
+        atomic_write(&dir.join("recipe.json"), &recipe)?;
+        self.write_frames(&id, &frames);
+        if there.is_none() {
+            items.push(item.clone());
+            self.write_index(&items)?;
+        }
+        let clip = item_clip(&item, frames);
         Ok((item, clip))
+    }
+
+    /// The drawing of an item and the recipe it was baked with (a new one for
+    /// a plain SVG), to open in the motion editor.
+    pub fn motion_source(&self, id: &str) -> Result<(MediaItem, SourceFile, MotionRecipe), String> {
+        let item = self.find(id)?;
+        let recipe = match item.kind.as_str() {
+            "Svg" => MotionRecipe::default(),
+            "Motion" => {
+                let raw = fs::read(self.dir.join(id).join("recipe.json")).map_err(|_| format!("Missing: the recipe of {}", item.name))?;
+                MotionRecipe::from_json(&raw)?
+            }
+            _ => return Err(format!("{} is not an SVG or a motion clip", item.name)),
+        };
+        let file = self.read_source(&item)?.remove(0);
+        Ok((item, file, recipe))
     }
 
     /// An item and its frames, from the cache or baked again from source.
@@ -215,7 +282,15 @@ impl MediaLibrary {
         let frames = match cached {
             Some(frames) => Arc::new(frames),
             None => {
-                let clip = decode(self.read_source(&item)?, item.framing)?;
+                let clip = if item.kind == "Motion" {
+                    let (_, file, recipe) = self.motion_source(id)?;
+                    let baked = motion::bake(svg_text(&file)?, &recipe, crate::safety::DEFAULT_MAX_PPS)?;
+                    // The warnings stay the ones from the day it was made: they
+                    // include a dry run with that day's safety settings.
+                    item_clip(&item, Arc::new(baked.frames))
+                } else {
+                    decode(self.read_source(&item)?, item.framing)?
+                };
                 self.write_frames(id, &clip.frames);
                 let (frames, max_points) = counts(&clip);
                 if (item.frames, item.max_points) != (frames, max_points) || item.warnings != clip.warnings {
@@ -467,6 +542,14 @@ fn media_id(files: &[SourceFile], framing: Framing) -> String {
         data.extend_from_slice(b"viewbox");
     }
     sha256_hex(&data)[..ID_LEN].to_string()
+}
+
+/// The text of an SVG source file.
+pub fn svg_text(file: &SourceFile) -> Result<&str, String> {
+    if !is_svg(&file.name) {
+        return Err(format!("{}: motion needs one .svg file", file.name));
+    }
+    std::str::from_utf8(&file.bytes).map_err(|_| format!("{}: not UTF-8 text", file.name))
 }
 
 fn is_svg(name: &str) -> bool {
@@ -737,6 +820,38 @@ mod tests {
         let (_item, clip) = again.load(&a.id).unwrap();
         assert_eq!(clip.frames.len(), 2);
         assert_eq!(clip.name, "logo");
+    }
+
+    #[test]
+    fn a_motion_item_is_kept_with_its_recipe_and_baked_again_from_it() {
+        let (dir, lib) = temp_lib();
+        let recipe = |to: f64| MotionRecipe::from_json(format!(r#"{{"format":"lasercube-motion","version":1,"playback":"hold","tracks":[{{"kind":"draw_on","from_s":0,"to_s":{to}}}]}}"#).as_bytes()).unwrap();
+        let add = |r: &MotionRecipe, name: &str| {
+            let f = svg("logo.svg", 20);
+            let baked = motion::bake(svg_text(&f).unwrap(), r, 25_000).unwrap();
+            lib.add_motion(f, r, baked, name).unwrap()
+        };
+        let (item, clip) = add(&recipe(1.0), "Draw");
+        assert_eq!((item.kind.as_str(), item.name.as_str(), item.frames, item.playback), ("Motion", "Draw", 26, Playback::Hold));
+        assert_eq!(add(&recipe(1.0), "Again").0, item, "same drawing and recipe, same item");
+        let other = add(&recipe(2.0), "Slow").0;
+        assert_ne!(other.id, item.id);
+        assert_eq!(lib.list().unwrap().items.len(), 2);
+
+        fs::remove_file(frames_bin(&lib, &item.id)).unwrap();
+        let again = MediaLibrary::open(dir.path().to_path_buf());
+        assert_eq!(bits(&again.load(&item.id).unwrap().1.frames), bits(&clip.frames));
+        assert_eq!(again.motion_source(&item.id).unwrap().2, recipe(1.0));
+
+        // A still opens with an empty recipe; other kinds do not open.
+        let still = import(&lib, vec![svg("still.svg", 9)]);
+        assert_eq!(lib.motion_source(&still.id).unwrap().2, MotionRecipe::default());
+        let video = import(&lib, vec![file("logo.llvclip", &fixture_llvclip())]);
+        assert!(lib.motion_source(&video.id).unwrap_err().contains("not an SVG"));
+        fs::remove_file(dir.path().join(&item.id).join("recipe.json")).unwrap();
+        assert!(lib.motion_source(&item.id).unwrap_err().starts_with("Missing"));
+        lib.delete(&other.id).unwrap();
+        assert!(!dir.path().join(&other.id).exists());
     }
 
     #[test]

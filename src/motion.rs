@@ -13,11 +13,12 @@
 //! - one drawing order, so the blanked jumps do not reshuffle.
 
 use crate::clip::{sanitize_fps, svg_show_frame_with, svg_show_layout, Playback, ShowFrameOptions, DEFAULT_CLIP_FPS, MAX_FRAME_POINTS, SVG_FRAME_POINTS};
-use crate::safety::is_lit;
+use crate::ilda::BIG_FRAME_POINTS;
+use crate::safety::{is_lit, ColorBalance, OutputState, SafetyConfig, SafetyFilter, SharedSafety};
 use crate::smil::Timeline;
 use crate::svg_doc::{import_tagged, parse_rgb, TaggedPath};
 use crate::svg_path::{compute_bounds, no_shapes_message, normalize_polylines, union_bounds, Bounds, Polyline};
-use crate::svg_xml::{parse_xml, XmlElement};
+use crate::svg_xml::{parse_xml, XmlElement, XmlNode};
 use laser_dac::LaserPoint;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -36,6 +37,8 @@ pub const MAX_KEYS: usize = 256;
 const EPS: f64 = 1e-9;
 /// Chord error of flattened curves, in laser units.
 const FLATTEN_TOLERANCE: f64 = 0.002;
+/// Slower redraw than this is seen as flicker.
+const FLICKER_HZ: f32 = 20.0;
 /// Largest scale, shift or pivot a recipe may ask for.
 const MAX_FACTOR: f32 = 100.0;
 
@@ -529,27 +532,190 @@ pub struct Baked {
     pub warnings: Vec<String>,
 }
 
-pub fn bake(svg: &str, recipe: &MotionRecipe) -> Result<Baked, String> {
-    bake_within(svg, recipe, MAX_BAKE_TIME)
+/// Bake every frame. `pps` is the scan rate the flicker warning is for; it
+/// changes no frame.
+pub fn bake(svg: &str, recipe: &MotionRecipe, pps: u32) -> Result<Baked, String> {
+    bake_within(svg, recipe, pps, MAX_BAKE_TIME)
 }
 
-fn bake_within(svg: &str, recipe: &MotionRecipe, time: Duration) -> Result<Baked, String> {
+fn bake_within(svg: &str, recipe: &MotionRecipe, pps: u32, time: Duration) -> Result<Baked, String> {
     let clock = Clock { start: Instant::now(), limit: time };
     let mut scene = Scene::new(svg, recipe, &clock)?;
     let mut frames = Vec::with_capacity(scene.frames);
-    let mut outside = Vec::new();
+    let (mut outside, mut big, mut slow) = (Vec::new(), Vec::new(), Vec::new());
     for i in 0..scene.frames {
         clock.check()?;
-        let (frame, cut_off) = scene.frame(i as f64 / scene.fps as f64)?;
+        let (frame, cut_off) = scene.frame(i)?;
         if cut_off {
             outside.push(i);
+        }
+        if frame.len() > BIG_FRAME_POINTS {
+            big.push(i);
+        }
+        if (pps as f32) < FLICKER_HZ * frame.len() as f32 {
+            slow.push(i);
         }
         frames.push(frame);
     }
     if !outside.is_empty() {
         scene.warn(format!("{}: art moves outside the laser field and is cut off there", frame_ranges(&outside)));
     }
+    if !big.is_empty() {
+        scene.warn(format!("{}: over {BIG_FRAME_POINTS} points, expect flicker", frame_ranges(&big)));
+    }
+    if !slow.is_empty() {
+        let most = frames.iter().map(Vec::len).max().unwrap_or(1);
+        let hz = pps as f32 / most as f32;
+        scene.warn(format!("{}: redrawn less than {FLICKER_HZ} times a second at {pps} points a second (at worst {hz:.1})", frame_ranges(&slow)));
+    }
     Ok(Baked { frames, fps: scene.fps, playback: recipe.playback, duration_s: scene.duration_s, warnings: scene.warnings })
+}
+
+/// One moment of a motion, for the editor.
+#[derive(Clone, Debug)]
+pub struct Preview {
+    pub points: Vec<LaserPoint>,
+    /// The frame that plays at the time asked for, from 0, and how many there are.
+    pub frame: usize,
+    pub frames: usize,
+    pub duration_s: f64,
+    pub fps: f32,
+}
+
+/// Draw the frame that plays at `t` seconds, without baking the rest.
+pub fn preview(svg: &str, recipe: &MotionRecipe, t: f64) -> Result<Preview, String> {
+    let clock = Clock { start: Instant::now(), limit: MAX_BAKE_TIME };
+    let scene = Scene::new(svg, recipe, &clock)?;
+    let at = if t.is_finite() { (t * scene.fps as f64 + EPS).max(0.0) as usize } else { 0 };
+    let frame = at.min(scene.frames - 1);
+    let (points, _) = scene.frame(frame)?;
+    Ok(Preview { points, frame, frames: scene.frames, duration_s: scene.duration_s, fps: scene.fps })
+}
+
+/// `frame` as the output filter leaves it once it has been drawn over and over
+/// for as long as a frame stays up. Runs on a filter of its own: the real one,
+/// and the output, never see it.
+pub fn filtered(frame: &[LaserPoint], fps: f32, cfg: &SafetyConfig, pps: u32) -> Vec<LaserPoint> {
+    let mut filter = lit_filter(cfg.clone());
+    let mut out = frame.to_vec();
+    for _ in 0..redraws(frame.len(), fps, pps) {
+        out.copy_from_slice(frame);
+        filter.apply(&mut out, pps);
+    }
+    out
+}
+
+fn lit_filter(cfg: SafetyConfig) -> SafetyFilter {
+    let safety = SharedSafety::new(cfg);
+    safety.set_output_state(OutputState::LaserOn);
+    SafetyFilter::new(safety)
+}
+
+/// How often a frame is drawn before the next one is due.
+fn redraws(points: usize, fps: f32, pps: u32) -> usize {
+    ((pps as f32 / fps / points.max(1) as f32).ceil() as usize).max(1)
+}
+
+/// Play the frames once through a filter of its own and name the ones it would
+/// mostly blank. Advice only: the output filter decides again, live, on every
+/// frame. The dimmer and the colour settings do not count as blanking.
+pub fn dry_run(frames: &[Vec<LaserPoint>], fps: f32, cfg: &SafetyConfig, pps: u32) -> Vec<String> {
+    let cfg = SafetyConfig { brightness_cap: 1.0, color_balance: ColorBalance::default(), attenuation_zones: Vec::new(), ..cfg.clone() };
+    let safety = SharedSafety::new(cfg);
+    safety.set_output_state(OutputState::LaserOn);
+    let mut filter = SafetyFilter::new(safety.clone());
+    let causes = [
+        "stays on one spot, so the dwell guard blanks most of it",
+        "lies in a keep-out zone, which blanks most of it",
+        "lies outside the keep-in zone, which blanks most of it",
+    ];
+    let mut hit = [Vec::new(), Vec::new(), Vec::new()];
+    let mut out = Vec::new();
+    for (i, frame) in frames.iter().enumerate() {
+        let before = safety.telemetry();
+        let (mut sent, mut kept) = (0usize, 0usize);
+        for _ in 0..redraws(frame.len(), fps, pps) {
+            out.clear();
+            out.extend_from_slice(frame);
+            sent += out.iter().filter(|p| is_lit(p)).count();
+            filter.apply(&mut out, pps);
+            kept += out.iter().filter(|p| is_lit(p)).count();
+        }
+        if kept * 2 >= sent {
+            continue;
+        }
+        let now = safety.telemetry();
+        let counts = [
+            now.dwell_blanked_points - before.dwell_blanked_points,
+            now.keep_out_blanked_points - before.keep_out_blanked_points,
+            now.zone_clipped_points - before.zone_clipped_points,
+        ];
+        let most = (0..3).rev().max_by_key(|c| counts[*c]).unwrap_or(0);
+        hit[most].push(i);
+    }
+    causes.iter().zip(&hit).filter(|(_, f)| !f.is_empty()).map(|(cause, f)| format!("{}: the light {cause}", frame_ranges(f))).collect()
+}
+
+/// What the editor needs to know about a drawing.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Inspection {
+    pub elements: Vec<Element>,
+    /// The drawing's own animations, one line each.
+    pub animations: Vec<String>,
+    /// How long those take; 0 without any.
+    pub duration_s: f64,
+    pub warnings: Vec<String>,
+}
+
+/// A shape or group that a track may aim at.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Element {
+    /// `None`: only `*` or a group around it reaches this one.
+    pub id: Option<String>,
+    pub tag: String,
+    /// Groups around it.
+    pub depth: usize,
+    /// Drawn length in the drawing's own units.
+    pub path_length: f64,
+    pub has_animation: bool,
+}
+
+pub fn inspect(svg: &str) -> Result<Inspection, String> {
+    let root = parse_xml(svg)?;
+    check_elements(&root)?;
+    let line = Timeline::read(&root);
+    let import = import_tagged(&root, None)?;
+    let mut lengths: HashMap<u32, f64> = HashMap::new();
+    for p in &import.paths {
+        let len = length(&p.points);
+        for n in &p.key[..p.key.len() - 1] {
+            *lengths.entry(*n).or_default() += len;
+        }
+    }
+    let mut elements = Vec::new();
+    list_elements(&root, &mut 0, &mut Vec::new(), 0, &lengths, &line, &mut elements);
+    let mut warnings = line.warnings.clone();
+    warnings.extend(import.warnings);
+    Ok(Inspection { elements, animations: line.labels(), duration_s: line.duration(), warnings })
+}
+
+/// Shapes and groups below `el`. `number` counts like [`import_tagged`] does.
+fn list_elements(el: &XmlElement, number: &mut u32, place: &mut Vec<usize>, depth: usize, lengths: &HashMap<u32, f64>, line: &Timeline, out: &mut Vec<Element>) {
+    for (i, c) in el.children.iter().enumerate() {
+        let XmlNode::Element(c) = c else { continue };
+        *number += 1;
+        let tag = c.local();
+        let path_length = lengths.get(number).copied().unwrap_or(0.0);
+        place.push(i);
+        let has_animation = line.animates(place);
+        let listed = matches!(tag, "g" | "a" | "use" | "path" | "line" | "polyline" | "polygon" | "rect" | "circle" | "ellipse")
+            && (path_length > 0.0 || has_animation);
+        if listed {
+            out.push(Element { id: c.attr("id").map(str::to_string), tag: tag.to_string(), depth, path_length, has_animation });
+        }
+        list_elements(c, number, place, depth + listed as usize, lengths, line, out);
+        place.pop();
+    }
 }
 
 struct Clock {
@@ -630,10 +796,7 @@ impl<'r> Scene<'r> {
     fn new(svg: &str, recipe: &'r MotionRecipe, clock: &Clock) -> Result<Self, String> {
         recipe.check()?;
         let root = parse_xml(svg)?;
-        let elements = count_elements(&root);
-        if elements > MAX_ELEMENTS {
-            return Err(format!("SVG has {elements} elements (limit {MAX_ELEMENTS})"));
-        }
+        check_elements(&root)?;
         let line = Timeline::read(&root);
         let mut warnings = line.warnings.clone();
         let fps = sanitize_fps(recipe.fps);
@@ -734,8 +897,9 @@ impl<'r> Scene<'r> {
         }
     }
 
-    /// The frame at `t` seconds, and whether any of it left the laser field.
-    fn frame(&self, t: f64) -> Result<(Vec<LaserPoint>, bool), String> {
+    /// Frame `i`, and whether any of it left the laser field.
+    fn frame(&self, i: usize) -> Result<(Vec<LaserPoint>, bool), String> {
+        let t = i as f64 / self.fps as f64;
         let count = self.slots.len();
         let mut pieces: Vec<(Slot, Vec<Polyline>)> = Vec::with_capacity(count);
         for path in self.source.at(t)?.iter() {
@@ -753,6 +917,9 @@ impl<'r> Scene<'r> {
         }
         let opts = ShowFrameOptions { spacing: Some(self.spacing), keep_order: true };
         let mut frame = svg_show_frame_with(&lines, self.recipe.points_per_frame, opts);
+        if frame.len() > MAX_FRAME_POINTS {
+            return Err(format!("frame {} has {} points (limit {MAX_FRAME_POINTS}); use fewer points or a smaller scale", i + 1, frame.len()));
+        }
         let mut cut_off = false;
         for p in &mut frame {
             if p.x.abs() > 1.0 || p.y.abs() > 1.0 {
@@ -841,8 +1008,15 @@ fn path_bounds(paths: &[TaggedPath]) -> Option<Bounds> {
     union_bounds(paths.iter().filter_map(|p| compute_bounds(&[Polyline { points: p.points.clone(), color: p.color }])))
 }
 
-fn count_elements(el: &XmlElement) -> usize {
-    1 + el.elements().map(count_elements).sum::<usize>()
+fn check_elements(root: &XmlElement) -> Result<(), String> {
+    fn count(el: &XmlElement) -> usize {
+        1 + el.elements().map(count).sum::<usize>()
+    }
+    let elements = count(root);
+    if elements > MAX_ELEMENTS {
+        return Err(format!("SVG has {elements} elements (limit {MAX_ELEMENTS})"));
+    }
+    Ok(())
 }
 
 /// Frames at `i / fps`. A loop leaves out the end, which is its start again;
@@ -859,6 +1033,7 @@ fn frame_count(duration_s: f64, fps: f32, playback: Playback) -> usize {
 mod tests {
     use super::*;
     use crate::clip::svg_show_frame;
+    use crate::safety::ZoneRect;
     use crate::svg_path::parse_svg_polylines;
 
     /// The recipe printed in the spec (5.4), word for word.
@@ -877,6 +1052,7 @@ mod tests {
       ]
     }"##;
 
+    const PPS: u32 = 25_000;
     const LINE: &str = r##"<svg viewBox="0 0 100 100"><path id="logo" d="M0,50 L100,50" stroke="#00ff66"/></svg>"##;
     /// Three strokes; file order red, green, blue. The beam starts at the
     /// centre, so it draws blue first.
@@ -890,7 +1066,7 @@ mod tests {
         MotionRecipe::from_json(r.to_string().as_bytes()).unwrap()
     }
     fn frames(svg: &str, r: &MotionRecipe) -> Vec<Vec<LaserPoint>> {
-        bake(svg, r).unwrap().frames
+        bake(svg, r, PPS).unwrap().frames
     }
     fn lit(frame: &[LaserPoint]) -> Vec<LaserPoint> {
         frame.iter().filter(|p| is_lit(p)).copied().collect()
@@ -1103,7 +1279,7 @@ mod tests {
     #[test]
     fn art_that_leaves_the_field_goes_dark_there() {
         let r = recipe(1.0, serde_json::json!([{ "kind": "transform", "keys": [ { "t": 0, "translate": [0, 0] }, { "t": 1, "translate": [1.0, 0] } ] }]));
-        let b = bake(LINE, &r).unwrap();
+        let b = bake(LINE, &r, PPS).unwrap();
         assert!(b.frames.iter().flatten().all(|p| p.x <= 1.0));
         let edge = lit(&b.frames[9]).iter().filter(|p| p.x > 0.999).count();
         assert!(edge <= 1, "{edge} lit points piled up on the edge");
@@ -1159,7 +1335,7 @@ mod tests {
 
     /// T203: the drawing's own motion, baked.
     fn own_motion(svg: &str) -> Baked {
-        bake(svg, &MotionRecipe { fps: 10.0, ..MotionRecipe::default() }).unwrap()
+        bake(svg, &MotionRecipe { fps: 10.0, ..MotionRecipe::default() }, PPS).unwrap()
     }
 
     #[test]
@@ -1203,7 +1379,7 @@ mod tests {
     #[test]
     fn a_recipe_adds_to_the_drawings_own_motion() {
         let svg = r##"<svg viewBox="0 0 100 100"><g id="box"><path d="M0,50 H50" stroke="#fff"><animateTransform attributeName="transform" type="translate" to="50" dur="1s" fill="freeze"/></path></g></svg>"##;
-        let b = bake(svg, &recipe(1.0, serde_json::json!([{ "target": "#box", "kind": "draw_on", "from_s": 0, "to_s": 1 }]))).unwrap();
+        let b = bake(svg, &recipe(1.0, serde_json::json!([{ "target": "#box", "kind": "draw_on", "from_s": 0, "to_s": 1 }])), PPS).unwrap();
         let (a, z) = lit_x(&b.frames[5]);
         assert!(close(a, -0.25) && close(z, 0.0), "moved half way, half drawn: {a} {z}");
         assert!(b.warnings.is_empty(), "{:?}", b.warnings);
@@ -1218,6 +1394,88 @@ mod tests {
         let b = own_motion(r##"<svg viewBox="0 0 9 9"><path d="M0,5 H9" stroke="#fff"><animate attributeName="opacity" to="0" dur="2min"/></path></svg>"##);
         assert_eq!(b.duration_s, 60.0);
         assert!(b.warnings.iter().any(|w| w.contains("cut at 60 s")), "{:?}", b.warnings);
+        // CSS animations and scripts are named too, not dropped in silence.
+        let b = own_motion(r##"<svg viewBox="0 0 9 9"><style>@keyframes spin { to { opacity: 0 } }</style><script>go()</script><path d="M0,5 H9" stroke="#fff"/></svg>"##);
+        for want in ["@keyframes", "<script>"] {
+            assert!(b.warnings.iter().any(|w| w.contains(want)), "{want}: {:?}", b.warnings);
+        }
+    }
+
+    /// S6: refused over 8,000 points, warned over 1,000 or under 20 Hz.
+    #[test]
+    fn frames_with_too_many_points_are_refused_or_warned_about() {
+        let grow = |to: f32, points: usize| {
+            let mut r = recipe(1.0, serde_json::json!([{ "target": "logo", "kind": "transform", "keys": [ { "t": 0, "scale": 1 }, { "t": 1, "scale": to } ] }]));
+            r.points_per_frame = points;
+            r
+        };
+        let e = bake(LINE, &grow(1.5, 7_000), PPS).unwrap_err();
+        assert!(e.starts_with("frame 4 has 8") && e.contains("limit 8000"), "{e}");
+        assert!(bake(LINE, &grow(1.0, 8_000), PPS).is_ok());
+        let w = |r: &MotionRecipe, pps: u32| bake(LINE, r, pps).unwrap().warnings;
+        assert!(w(&grow(1.5, 500), PPS).is_empty());
+        let big = w(&grow(1.25, 900), PPS);
+        assert!(big.len() == 1 && big[0].starts_with("frames 6 to 10: over 1000 points"), "{big:?}");
+        // At half the scan rate the same frames redraw too slowly.
+        let slow = w(&grow(1.0, 900), 12_500);
+        assert!(slow.len() == 1 && slow[0].starts_with("frames 1 to 10: redrawn less than 20 times a second at 12500"), "{slow:?}");
+    }
+
+    #[test]
+    fn the_dry_run_names_the_frames_a_guard_would_blank() {
+        let cfg = SafetyConfig::default();
+        let run = |svg: &str, r: &MotionRecipe, cfg: &SafetyConfig| {
+            let b = bake(svg, r, PPS).unwrap();
+            dry_run(&b.frames, b.fps, cfg, PPS)
+        };
+        // The first frames of a slow draw-on are little more than a dot. The very
+        // first is too short to add up to a dwell.
+        let mut slow = recipe(10.0, serde_json::json!([{ "kind": "draw_on", "from_s": 0, "to_s": 10 }]));
+        slow.fps = 25.0;
+        let w = run(LINE, &slow, &cfg);
+        assert!(w.len() == 1 && w[0].starts_with("frames 3 to ") && w[0].contains("dwell guard"), "{w:?}");
+        let whole = recipe(0.5, serde_json::json!([]));
+        assert_eq!(run(LINE, &whole, &cfg), Vec::<String>::new());
+        assert_eq!(run(LINE, &whole, &SafetyConfig { brightness_cap: 0.0, ..cfg.clone() }), Vec::<String>::new(), "a dimmer at 0 is not a blanked frame");
+        // The line moves up into a keep-out zone, then out of the keep-in zone.
+        let up = recipe(1.0, serde_json::json!([{ "target": "logo", "kind": "transform", "keys": [ { "t": 0, "translate": [0, 0] }, { "t": 1, "translate": [0, 1] } ] }]));
+        let zone = ZoneRect { x_min: -0.6, x_max: 0.6, y_min: 0.15, y_max: 0.45, label: String::new() };
+        let w = run(LINE, &up, &SafetyConfig { keep_out_masks: vec![zone], ..cfg.clone() });
+        assert_eq!(w.len(), 2, "{w:?}");
+        assert!(w[0].starts_with("frames 3 to 5: ") && w[0].contains("keep-out"), "{w:?}");
+        assert!(w[1].starts_with("frames 8 to 10: ") && w[1].contains("keep-in"), "{w:?}");
+    }
+
+    #[test]
+    fn a_preview_is_the_baked_frame() {
+        let mut r = MotionRecipe::from_json(SPEC_RECIPE.as_bytes()).unwrap();
+        r.fps = 10.0;
+        let all = frames(LINE, &r);
+        for (t, i) in [(0.0, 0), (1.25, 12), (3.0, 30), (5.99, 59), (99.0, 59), (-1.0, 0), (f64::NAN, 0)] {
+            let p = preview(LINE, &r, t).unwrap();
+            assert_eq!((p.frame, p.frames, p.duration_s), (i, 60, 6.0));
+            assert_eq!(bits(&[p.points]), bits(&all[i..=i]), "{t}");
+        }
+        // Through the filter: at the dimmer's level, and a dot goes dark.
+        let cfg = SafetyConfig::default();
+        let line = &all[30];
+        let out = filtered(line, 10.0, &cfg, PPS);
+        assert_eq!(out.len(), line.len());
+        assert!(lit(&out).len() * 10 > lit(line).len() * 9);
+        assert!(out.iter().all(|p| p.g as u32 * p.intensity as u32 / 65535 <= 6_554), "10 % dimmer");
+        let dot = vec![LaserPoint::new(0.1, 0.1, 65535, 0, 0, 65535); 20];
+        assert!(lit(&filtered(&dot, 10.0, &cfg, PPS)).is_empty());
+    }
+
+    #[test]
+    fn inspect_lists_what_a_track_can_aim_at() {
+        let svg = r##"<svg><defs><path id="unused" d="M0,0 H9"/></defs><g id="logo"><path id="a" d="M0,0 H30"/><line y2="10"><animate attributeName="y2" to="40" dur="3s"/></line></g><circle id="gone" r="0"/></svg>"##;
+        let i = inspect(svg).unwrap();
+        let row = |id: Option<&str>, tag: &str, depth, path_length, has_animation| Element { id: id.map(str::to_string), tag: tag.into(), depth, path_length, has_animation };
+        assert_eq!(i.elements, [row(Some("logo"), "g", 0, 40.0, false), row(Some("a"), "path", 1, 30.0, false), row(None, "line", 1, 10.0, true)]);
+        assert_eq!(i.animations, ["animate y2 on <line>"]);
+        assert_eq!(i.duration_s, 3.0);
+        assert!(inspect("<svg><g></svg>").unwrap_err().contains("XML error"));
     }
 
     #[test]
@@ -1255,7 +1513,7 @@ mod tests {
         assert!(close(a, 0.3) && close(b, 0.5), "{a} {b}");
         // Without a duration the tracks say how long it is.
         r.duration_s = None;
-        assert_eq!(bake(LINE, &r).unwrap().duration_s, 1.0);
+        assert_eq!(bake(LINE, &r, PPS).unwrap().duration_s, 1.0);
     }
 
     #[test]
@@ -1263,7 +1521,7 @@ mod tests {
         let none = || serde_json::json!([]);
         let mut r = recipe(1.0, none());
         let refused = |svg: &str, r: &MotionRecipe, want: &str| {
-            let e = bake(svg, r).unwrap_err();
+            let e = bake(svg, r, PPS).unwrap_err();
             assert!(e.contains(want), "{e}");
         };
         r.duration_s = Some(60.1);
@@ -1272,12 +1530,13 @@ mod tests {
         r.fps = 30.0;
         refused(LINE, &r, "1800 frames (limit 1500)");
         r.fps = 25.0;
-        assert_eq!(bake(LINE, &r).unwrap().frames.len(), MAX_MOTION_FRAMES);
+        assert_eq!(bake(LINE, &r, PPS).unwrap().frames.len(), MAX_MOTION_FRAMES);
         r.duration_s = Some(1.0);
         let many = |n: usize| format!("<svg>{}</svg>", r##"<line x2="9" stroke="#fff"/>"##.repeat(n));
-        assert!(bake(&many(1_999), &recipe(0.1, none())).is_ok());
+        // One element fewer gets past that limit and meets the next one.
+        assert!(bake(&many(1_999), &recipe(0.1, none()), PPS).unwrap_err().contains("points (limit 8000)"));
         refused(&many(2_000), &r, "2001 elements (limit 2000)");
-        let e = bake_within(LINE, &r, Duration::ZERO).unwrap_err();
+        let e = bake_within(LINE, &r, PPS, Duration::ZERO).unwrap_err();
         assert!(e.contains("to bake"), "{e}");
         refused("<svg><text>hi</text></svg>", &r, "No drawable SVG shapes");
 
@@ -1303,7 +1562,7 @@ mod tests {
 
     #[test]
     fn warnings_name_what_is_wrong() {
-        let warnings = |tracks: serde_json::Value| bake(LINE, &recipe(1.0, tracks)).unwrap().warnings;
+        let warnings = |tracks: serde_json::Value| bake(LINE, &recipe(1.0, tracks), PPS).unwrap().warnings;
         let key = serde_json::json!([{ "t": 0, "rotate_deg": 0 }, { "t": 1, "rotate_deg": 90 }]);
         let w = warnings(serde_json::json!([{ "target": "#lgo", "kind": "transform", "keys": key }]));
         assert_eq!(w, ["track 1: nothing in the drawing is called '#lgo'"]);
