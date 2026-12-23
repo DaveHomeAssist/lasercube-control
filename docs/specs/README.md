@@ -70,7 +70,7 @@ Written in the repo for the v1 review branch. Decision L33.
 ## In-app updates spec
 
 Written in the repo. Replaces the scope of T189 once Dave approves it.
-Decisions U1 to U4 are open in [DECISIONS-PENDING.md](../DECISIONS-PENDING.md).
+U1 is decided (L40); U2 to U4 are open in [DECISIONS-PENDING.md](../DECISIONS-PENDING.md).
 
 | Version | Date | Status | File | Summary |
 |---|---|---|---|---|
