@@ -147,7 +147,7 @@ The [audit](https://claude.ai/artifact/8xcQhjTbAPkjASjtPwRocd) measured today's 
 | An empty timeline takes 26% of the window | An empty timeline shows its transport row only |
 | A cue is invisible until the laser is on | The preview shows the next cue as a gray dashed outline with its name and "No light". Gray and dashed only, so it never reads as live |
 | The dimmer appears twice | The fader sets the dimmer. The ring only reads the output level after DMX and MIDI, and cannot be dragged |
-| Forge Start and Stop fall below the visible area | They stay fixed at the bottom of the Forge panel |
+| Forge framing, Start and Stop fall below the visible area | All three stay fixed at the bottom of the Forge panel |
 | No state for a silent engine | "Engine not answering" in red in the status bar and over the preview. Readouts show "--", never the last value. Blackout stays clickable, and the message says to use the E-stop or key |
 
 The console opens dark on every computer. Silver is chosen in the View menu and remembered.
