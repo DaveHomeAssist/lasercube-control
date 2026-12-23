@@ -95,6 +95,7 @@ If the clip is playing while you save, the output stays as it is until you fire 
 - **Browse** opens the library large, over the preview and timeline. A tile moves while the pointer is on it. Drag a tile to a pad, or select it and press Assign. Blackout, Arm and the pads stay where they are, and the live picture shows in the corner while the laser is on.
 - **Find:** type in the search field or press a kind. Space is Blackout in the search field, so search ignores spaces in names.
 - **Assign to pad:** select an item, press **Assign to pad**, then press a pad. Or press an empty **+** pad and choose the item for it. The output does not change. If the pad is the one playing, it reads "Next fire: name" until you fire it.
+- **Take off pad:** select the item and press **Take off pad** with the pad's number. The pad is blank from its next fire, and what is on air does not change.
 - **Assigning replaces the pad's pattern.** To get a built-in pattern back, assign it from the Scanner tab, kind **Built-in**. The pad takes the pattern's name. Pad 10, the Clip Player, does not take patterns.
 - **Play** puts the item on pad 10 and fires that pad. **Stop** fires the Blank pad.
 - **Rate and Playback** belong to the item and act at once on every pad that holds it, also while it plays. In Blind they are staged.

@@ -71,6 +71,20 @@ const star = n => svg(`<polygon points="${Array.from({ length: 10 }, (_, i) => {
     }, [draw, type]).then(b => Buffer.from(b, 'base64'));
 
     await page.goto(BASE);
+    // The Mac web view drops a click when the button's label is written again
+    // between press and release, even with the same words.
+    await page.evaluate(() => {
+      window.rewritten = {};
+      new MutationObserver(list => {
+        for (const m of list) {
+          const b = m.target.closest && m.target.closest('button');
+          const words = nodes => [...nodes].map(n => n.textContent).join('');
+          if (!b || !m.removedNodes.length || words(m.removedNodes) !== words(m.addedNodes)) continue;
+          const key = b.id || b.textContent;
+          window.rewritten[key] = (window.rewritten[key] || 0) + 1;
+        }
+      }).observe(document.body, { subtree: true, childList: true });
+    });
     await page.click('#tabClips');
     await page.waitForSelector('.media-row');
 
@@ -253,6 +267,27 @@ const star = n => svg(`<polygon points="${Array.from({ length: 10 }, (_, i) => {
     await drag('Ring', 'header.status');
     check('A drag dropped elsewhere assigns nothing', await page.isHidden('#assignBar') && (await state()).cues.filter(c => c.media?.name === 'Ring.svg').length === 1);
     check('Dragging never changed what is on air', (await state()).pattern === onAir);
+    // ---------- Take a clip off a pad (T248) ----------
+    await page.click('.media-row:has-text("Ring")');
+    await api('POST', '/api/cue', { id: 3 });
+    await api('POST', '/api/arm_step'); await api('POST', '/api/laser_on');
+    await page.waitForFunction(() => state.active_cue === 3 && state.output_state === 'laser_on', null, { timeout: 4000 });
+    await page.click('#mediaPads button:text-is("Take off pad 3")');
+    await page.waitForFunction(() => document.getElementById('mediaPads').hidden, null, { timeout: 4000 }).catch(() => {});
+    s = await state();
+    check('Taking a clip off the playing pad leaves it on air', s.media.playing?.name === 'Ring.svg' && s.output_state === 'laser_on', JSON.stringify(s.media.playing));
+    check('The pad is blank and says what comes next', (await pad(3)).pattern === 'blank' && !(await pad(3)).media && s.media.pending?.next === 'blank' && /Next fire: blank/.test(await page.textContent('#cue-3')), await page.textContent('#cue-3'));
+    check('Nothing is left to take off', await page.isHidden('#mediaPads'));
+    await api('POST', '/api/cue', { id: 3 });
+    // The preview follows the engine by a frame or two.
+    await page.waitForFunction(() => state.pattern === 'blank' && !state.preview.some(p => p.lit), null, { timeout: 2000 }).catch(() => {});
+    s = await state();
+    check('The next fire is blank', s.pattern === 'blank' && !s.media.playing && !s.preview.some(p => p.lit), s.pattern);
+    await api('POST', '/api/disarm');
+    await api('POST', '/api/cue', { id: 1 });
+    await page.click('.media-row:has-text("Tunnel")');
+    check('A built-in pattern has nothing to take off', await page.isHidden('#mediaPads'));
+
     await tab('Images & video');
     await settle();
     await page.click('.media-row:has-text("Poster")');
@@ -304,6 +339,8 @@ const star = n => svg(`<polygon points="${Array.from({ length: 10 }, (_, i) => {
     await page.click('#btnMediaBrowse');
     await page.click('#mbClose');
     check('Close puts the list back in the panel', await page.isHidden('#mediaBrowser') && await page.isVisible('#panelClips #mediaList'));
+    const rewritten = await page.evaluate(() => Object.keys(window.rewritten).filter(k => window.rewritten[k] > 50));
+    check('No button label is written again on every update', rewritten.length === 0, rewritten.join());
     check('No page errors', errors.length === 0, errors.join(' | '));
   } catch (e) {
     check('Run finished', false, e.stack);

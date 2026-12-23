@@ -284,7 +284,10 @@
     $('tlState').dataset.state = t.state;
     $('tlPos').textContent = `${fmt(t.position_ms)} / ${fmt(t.length_ms)}`;
     $('tlClock').textContent = t.clock === 'external' ? 'external timecode' : 'internal clock';
-    $('tlPlay').textContent = t.state === 'playing' ? 'Pause' : 'Play';
+    // Only when it changes: WebKit (the Mac app) drops a click if the label is
+    // written again between press and release, even with the same words.
+    const label = t.state === 'playing' ? 'Pause' : 'Play';
+    if ($('tlPlay').textContent !== label) $('tlPlay').textContent = label;
     const blocked = !!t.blocked;
     for (const id of ['tlPlay', 'tlGo', 'tlBack']) $(id).disabled = blocked && !(id === 'tlPlay' && t.state === 'playing');
     $('tlGo').disabled = blocked || t.next_index === null;

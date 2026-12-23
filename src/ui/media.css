@@ -43,6 +43,9 @@
 .media-set { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--s1) var(--s3); font-size: 13px; color: var(--av-text-2); }
 .shell .media-selected .btn-row button { padding: 0 10px; }
 .shell .section .media-selected button.go { border-color: var(--mode); background: color-mix(in srgb, var(--mode) 22%, transparent); font-weight: 650; }
+.media-pads { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.media-pads[hidden] { display: none; }
+.shell .section .media-pads button { flex: 1 1 120px; height: 36px; min-height: 36px; padding: 0 10px; font-size: 13px; }
 .media-inline, .media-bar { display: flex; align-items: center; gap: var(--s2); font-size: 13px; color: var(--av-text); }
 .media-inline > :first-child, .media-bar > :first-child { flex: 1; min-width: 0; }
 .shell .section button.danger { border-color: var(--av-danger); color: var(--av-danger); }

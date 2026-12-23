@@ -607,7 +607,10 @@
     $('mediaSelected').hidden = !i;
     if (!i) return;
     $('btnMediaEdit').hidden = i.kind !== 'Text';
-    $('btnMediaAssign').textContent = target === null ? 'Assign to pad…' : `Assign to pad ${target}`;
+    // Only when it changes: WebKit (the Mac app) drops a click if the label is
+    // written again between press and release, even with the same words.
+    const label = target === null ? 'Assign to pad…' : `Assign to pad ${target}`;
+    if ($('btnMediaAssign').textContent !== label) $('btnMediaAssign').textContent = label;
     if (dragging !== 'clipFps' && document.activeElement !== $('clipFpsNum')) {
       $('clipFps').value = $('clipFpsNum').value = String(Math.round(i.fps));
     }
@@ -626,6 +629,24 @@
     if (on) parts.push(on.done ? 'done, blank' : `▶ ${on.frame + 1}/${on.frames}`);
     if (pads.length) parts.push(`on pad ${pads.join(', ')}`);
     $('clipInfo').textContent = parts.join(' · ');
+    // Take it off a pad again. The pad goes blank from its next fire (T248);
+    // what is on air stays. A built-in pattern is replaced, never taken off.
+    const off = $('mediaPads'), held = i.pattern ? [] : pads;
+    off.hidden = !held.length;
+    if (off.dataset.key !== `${i.id} ${held}`) {
+      off.dataset.key = `${i.id} ${held}`;
+      off.replaceChildren(...held.map(n => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = `Take off pad ${n}`;
+        b.title = 'The pad is blank from its next fire. What is on air does not change.';
+        b.onclick = async () => {
+          const next = await attempt(() => call('/api/cue_media', { cue: n, media: null }));
+          if (next) { state = next; render(); $('mediaList').focus({ preventScroll: true }); }
+        };
+        return b;
+      }));
+    }
     $('mediaNext').hidden = !waits;
     if (waits) $('mediaNext').textContent = `Pad ${waits.cue} · Next fire: ${waits.next}`;
     $('btnClipStop').disabled = !on;

@@ -23,6 +23,8 @@ numbers (D1 to D6, P1, P2) to [docs/DECISIONS.md](docs/DECISIONS.md).
 On `main` after `v0.9.0-test.3`.
 
 ### Added
+- **Take off pad** in the Clips tab takes a clip off a pad. The pad is blank from
+  its next fire; nothing on air changes (T248).
 - **Media browser.** **Browse** in the Clips tab opens the library large, with
   tiles that move under the pointer, sorting, and drag to a pad. The safety
   controls and live picture stay in view (T259).
@@ -104,6 +106,9 @@ On `main` after `v0.9.0-test.3`.
 - **Blackout with a drop-down list open.** Space and Esc now black out on the
   first press while any list in the console is open. A browser list used to
   take the key. Every list is now drawn in the page (T263).
+- **Lost clicks in the Mac app.** **Assign to pad** in Clips and **Play** in the
+  Timeline could ignore a press, because the console rewrote their labels many
+  times a second and the Mac web view then drops the click (T248).
 - **Video studio frames.** On a slow computer a converted clip could hold a
   wrong frame, because a player was still blank at its first read. Every player
   now shows it is awake first. Steady no longer leaves the outlines of earlier
