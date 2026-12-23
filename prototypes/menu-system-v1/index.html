@@ -3,163 +3,253 @@
 <head>
 <meta charset="utf-8">
 <title>Laser Live menu system</title>
-<meta name="claude:search" content="Clickable mockup of a laser show control console with a menu bar, a Setup area and an Inputs panel for OSC, DMX and MIDI. Open the menus, change signal states and try the arm, laser on and blackout controls. Flat, dark, square-cornered technical interface with a light theme.">
+<meta name="claude:search" content="Clickable mockup of a laser show control console with a menu bar, a Setup area and an Inputs panel for OSC, DMX and MIDI. Open the menus, change signal states and try the arm, laser on and blackout controls. Dark rack hardware finish with lit meters, metal faders and cue artwork, plus a silver light theme.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
 @font-face{font-family:"DM Sans";src:url(../../src/ui/vendor/fonts/dm-sans.woff2) format("woff2");font-weight:100 1000}
 @font-face{font-family:"IBM Plex Mono";src:url(../../src/ui/vendor/fonts/IBMPlexMono-Regular.woff2) format("woff2");font-weight:400}
 @font-face{font-family:"IBM Plex Mono";src:url(../../src/ui/vendor/fonts/IBMPlexMono-SemiBold.woff2) format("woff2");font-weight:600}
-/* Tokens: Laser Live finish (dark) and Warm Paper (light). */
-html{color-scheme:dark;--bg:#08090c;--sf:#0f1115;--sf2:#15181d;--sf3:#1b1f25;--ctl:#0b0d10;--line:#23272e;--line2:#3a4049;--inp:#5d6672;--tx:#f4f0e8;--mu:#b4ac9f;--ok:#78c997;--warn:#f0c36f;--err:#f08d7d;--info:#72b8ff;--vio:#b99be7;--emit:#ff4fd8;--emitk:#22001b;--stop:#c8261f;--stage:#050608;--r:3px}
-html[data-ui=light]{color-scheme:light;--bg:#eee8df;--sf:#fffcf7;--sf2:#f7f2ea;--sf3:#efe7dd;--ctl:#fff;--line:#d6cabc;--line2:#a99584;--inp:#8a7564;--tx:#211d1a;--mu:#62594f;--ok:#2e704e;--warn:#77510f;--err:#9a392d;--info:#2f658d;--vio:#6b4f91;--emit:#b0128f;--emitk:#fff;--stage:#101216}
+/* Hardware finish. Dark is a black rack unit, light is the same unit in silver. */
+html{color-scheme:dark;
+ --bg:#07080b;--sf:#101319;--sf2:#191d25;--sf3:#232833;--ctl:#050608;--line:#222732;--line2:#363d4b;--inp:#5d6672;--tx:#f3f5f9;--mu:#a3abba;
+ --ok:#2fe08c;--warn:#ffb937;--err:#ff8a76;--info:#4c9dff;--vio:#a77bff;--cyan:#35d3ea;--emit:#ff4fd8;--emitk:#22001b;--stop:#c8261f;--stage:#040507;
+ --hi:rgba(255,255,255,.09);--hi2:rgba(255,255,255,.035);--low:rgba(0,0,0,.6);--glow:1;--r:7px;
+ --face:linear-gradient(180deg,#1a1e27,#10131a 55%,#0d1015);--key:linear-gradient(180deg,#2a303c,#1a1e27 60%,#151921);--well:inset 0 2px 5px rgba(0,0,0,.85),0 1px 0 var(--hi2);
+ --keysh:inset 0 1px 0 var(--hi),0 2px 0 rgba(0,0,0,.55),0 6px 12px -6px rgba(0,0,0,.8);--dim:#1a1e26}
+html[data-ui=light]{color-scheme:light;
+ --bg:#b9bdc4;--sf:#d9dce1;--sf2:#e6e8ec;--sf3:#f4f5f7;--ctl:#1b1e24;--line:#a9aeb7;--line2:#8a909b;--inp:#59606c;--tx:#14171c;--mu:#434a55;
+ --ok:#0c6e40;--warn:#7a4c00;--err:#a12a1b;--info:#0f55a8;--vio:#5b35a8;--cyan:#0b6373;--emit:#a80f86;--emitk:#fff;--stage:#07080b;
+ --hi:rgba(255,255,255,.95);--hi2:rgba(255,255,255,.6);--low:rgba(40,46,56,.3);--glow:0;
+ --face:linear-gradient(180deg,#e9ebee,#d3d6db 60%,#c8ccd2);--key:linear-gradient(180deg,#fdfdfe,#e4e6ea 55%,#cfd3d9);--well:inset 0 2px 5px rgba(0,0,0,.6),0 1px 0 #fff;
+ --keysh:inset 0 1px 0 #fff,0 1px 0 #8d939d,0 4px 8px -4px rgba(30,36,46,.55);--dim:#2b3038}
+/* Readouts, meters and wells stay black glass in both themes, so lit colors read the same. */
+.glass{--ok:#2fe08c;--warn:#ffb937;--err:#ff8a76;--info:#4c9dff;--vio:#a77bff;--cyan:#35d3ea;--emit:#ff4fd8;--tx:#f3f5f9;--mu:#a3abba;--line:#222732;--line2:#363d4b;--dim:#1a1e26;color:var(--tx);background-color:#050608}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%;margin:0;overflow:hidden}
-body{background:var(--bg);color:var(--tx);font:13px/1.4 "DM Sans",system-ui,sans-serif;display:grid;grid-template-rows:32px 44px minmax(0,1fr) 28px;height:100dvh}
+body{background:var(--bg);color:var(--tx);font:13px/1.4 "DM Sans",system-ui,sans-serif;display:grid;grid-template-rows:32px 56px minmax(0,1fr) 30px;height:100dvh}
 button,input{font:inherit;color:inherit}
-button{background:var(--sf2);border:1px solid var(--line2);border-radius:var(--r);min-height:32px;padding:0 12px;font-weight:600;cursor:pointer}
-button:hover:not(:disabled){background:var(--sf3)}
-button:disabled{opacity:.45;cursor:default}
-button:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--info);outline-offset:1px}
+button{background:var(--key);border:1px solid var(--line2);border-bottom-color:#000;border-radius:var(--r);min-height:32px;padding:0 13px;font-weight:650;cursor:pointer;box-shadow:var(--keysh)}
+html[data-ui=light] button{border-bottom-color:var(--line2)}
+button:hover:not(:disabled){filter:brightness(1.16)}html[data-ui=light] button:hover:not(:disabled){filter:brightness(1.03)}
+button:active:not(:disabled){transform:translateY(1px);box-shadow:inset 0 2px 5px var(--low)}
+button:disabled{opacity:.48;cursor:default}
+button:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--info);outline-offset:2px}
 .m,input[type=number],input[type=text]{font-family:"IBM Plex Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}
-h1,h2,h3,p{margin:0}h1{font-size:20px;font-weight:700}h2{font-size:13px;font-weight:700}
+h1,h2,h3,p{margin:0}h1{font-size:21px;font-weight:750;letter-spacing:-.01em}h2{font-size:14px;font-weight:700}
 .mu{color:var(--mu)}[hidden]{display:none!important}
+svg.i{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.lit{color:var(--c,var(--info));filter:drop-shadow(0 0 calc(5px*var(--glow)) color-mix(in srgb,var(--c,var(--info)) 75%,transparent))}
 /* mockup strip, not part of the product */
-#mock{display:flex;align-items:center;gap:8px;padding:0 12px;background:#2a2f38;color:#e9edf3;font-size:12px;white-space:nowrap;overflow-x:auto}
+#mock{display:flex;align-items:center;gap:8px;padding:0 12px;background:#3a4252;color:#eef1f6;font-size:12px;white-space:nowrap;overflow-x:auto}
 #mock>*{flex:none}
-#mock button{min-height:22px;padding:0 8px;font-size:12px;background:#3a414d;border-color:#59626f;color:#fff}
-#mock button[aria-pressed=true]{background:#e9edf3;color:#15181d}
-#mock i{width:1px;height:16px;background:#59626f;flex:none}
+#mock button{min-height:22px;padding:0 8px;font-size:12px;background:#4a5366;border:1px solid #6b7588;color:#fff;box-shadow:none;border-radius:4px}
+#mock button[aria-pressed=true]{background:#eef1f6;color:#15181d}
+#mock i{width:1px;height:16px;background:#6b7588;flex:none}
 /* header */
-header{display:flex;align-items:center;gap:16px;padding:0 12px;background:var(--sf);border-bottom:1px solid var(--line);position:relative;z-index:30}
-.brand{font-weight:800;font-size:15px;white-space:nowrap}
+header{display:flex;align-items:center;gap:18px;padding:0 16px;background:var(--face);border-bottom:1px solid #000;box-shadow:inset 0 1px 0 var(--hi),0 8px 20px -10px #000;position:relative;z-index:30}
+html[data-ui=light] header{border-bottom-color:var(--line2);box-shadow:inset 0 1px 0 var(--hi),0 6px 14px -8px rgba(20,24,32,.6)}
+.brand{font-weight:800;font-size:21px;letter-spacing:-.015em;white-space:nowrap;display:flex;align-items:center;gap:10px}
+.brand::after{content:"";width:28px;height:4px;border-radius:2px;background:linear-gradient(90deg,#ff3b30 33%,#2fe08c 33% 66%,#3a7bff 66%);box-shadow:0 0 12px rgba(120,170,255,.6)}
 .menubar{display:flex;height:100%}
 .menubar>div{position:relative;height:100%}
-.menubar .top{height:100%;border:0;border-radius:0;background:none;padding:0 11px;font-weight:500}
-.menubar .top:hover,.menubar .top[aria-expanded=true]{background:var(--sf3)}
-.menu{position:absolute;top:100%;left:0;min-width:300px;background:var(--sf);border:1px solid var(--line2);padding:4px 0;z-index:50;box-shadow:0 12px 32px -12px #000}
-.menu button,.menu .info{display:grid;grid-template-columns:18px 1fr auto;gap:8px;align-items:center;width:100%;min-height:32px;padding:0 12px;border:0;border-radius:0;background:none;text-align:left;font-weight:500}
-.menu button:hover:not(:disabled),.menu button:focus{background:var(--sf3);outline:0;box-shadow:inset 2px 0 0 var(--info)}
-.menu .info{color:var(--mu);font-size:12px;line-height:1.35;padding:7px 12px}
-.menu .key,.menu .val{color:var(--mu);font:12px "IBM Plex Mono",monospace}
-.menu hr{border:0;border-top:1px solid var(--line);margin:4px 0}
-.sp{flex:1}.row>label,.row>b{flex:none}.row>input[type=range]{flex:1;width:0}
-.seg{display:flex;border:1px solid var(--line2);border-radius:var(--r);background:var(--ctl);width:max-content;max-width:100%}
-.seg button{border:0;border-radius:0;background:none;min-height:30px;color:var(--mu)}
-.seg button+button{border-left:1px solid var(--line2)}
-.seg button[aria-pressed=true],.seg button[aria-checked=true]{background:var(--sf3);color:var(--tx);box-shadow:inset 0 -2px 0 var(--sel,var(--info))}
-#mLive{--sel:var(--ok)}#mForge{--sel:var(--info)}#mBlind{--sel:var(--vio)}
-.state{min-width:96px;height:28px;display:grid;place-items:center;border:1px solid var(--line2);border-radius:var(--r);font-weight:700}
-.state[data-s=armed]{background:var(--warn);border-color:var(--warn);color:#1a1204}
-html[data-ui=light] .state[data-s=armed]{color:#fff}
-.state[data-s=on]{background:var(--emit);border-color:var(--emit);color:var(--emitk)}
-#burger{display:none}
+.menubar .top{height:100%;border:0;border-radius:0;background:none;box-shadow:none;padding:0 13px;font-weight:600;font-size:15px;color:var(--mu)}
+.menubar .top:hover,.menubar .top[aria-expanded=true]{color:var(--tx);filter:none}
+.menubar .top[aria-expanded=true]{box-shadow:inset 0 -3px 0 var(--info),inset 0 -22px 22px -20px var(--info)}
+.menu{position:absolute;top:calc(100% + 6px);left:0;min-width:318px;background:var(--face);border:1px solid var(--line2);border-radius:10px;padding:6px;z-index:50;box-shadow:inset 0 1px 0 var(--hi),0 24px 60px -12px #000,0 0 0 1px rgba(0,0,0,.5)}
+.menu button,.menu .info{display:grid;grid-template-columns:22px 1fr auto;gap:10px;align-items:center;width:100%;min-height:35px;padding:0 10px;border:0;border-radius:6px;background:none;box-shadow:none;text-align:left;font-weight:600;font-size:14px}
+.menu .i{color:var(--c,var(--mu))}
+.menu button:hover:not(:disabled),.menu button:focus{background:color-mix(in srgb,var(--info) 20%,transparent);outline:0;filter:none;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--info) 65%,transparent),0 0 16px -6px var(--info)}
+.menu .info{color:var(--mu);font-size:12px;line-height:1.35;padding:7px 10px;font-weight:500}
+.menu .key{color:var(--mu);font:12px "IBM Plex Mono",monospace;border:1px solid var(--line2);border-radius:4px;padding:1px 6px}.menu .key:empty{display:none}
+.menu hr{border:0;border-top:1px solid var(--line);margin:5px 4px}
+.tog{width:22px;height:5px;border-radius:3px;background:var(--dim);box-shadow:inset 0 1px 2px #000}
+[aria-checked=true] .tog{background:var(--ok);box-shadow:0 0 8px var(--ok)}
+.sp{flex:1}.row>label,.row>b{flex:none}
+.seg{display:flex;gap:3px;padding:3px;border-radius:9px;background:#050608;box-shadow:var(--well);width:max-content;max-width:100%}
+.seg button{border:1px solid transparent;border-radius:6px;background:none;box-shadow:none;min-height:30px;color:#a3abba}
+.seg button[aria-pressed=true],.seg button[aria-checked=true]{--s:var(--sel,#4c9dff);background:linear-gradient(180deg,#303744,#1c212b);color:#fff;border-color:#3b4352;box-shadow:inset 0 1px 0 rgba(255,255,255,.12),inset 0 -2px 0 var(--s),0 5px 12px -5px var(--s)}
+#mLive{--sel:#2fe08c}#mForge{--sel:#4c9dff}#mBlind{--sel:#a77bff}
+.state{min-width:128px;height:38px;display:grid;place-items:center;border-radius:9px;font-weight:800;font-size:16px;background:#050608;color:#c6ccd8;box-shadow:var(--well);border:1px solid #2b313d}
+.state[data-s=armed]{background:linear-gradient(180deg,#ffd27a,#f3a71c);border-color:#ffd27a;color:#1f1300;box-shadow:inset 0 1px 0 rgba(255,255,255,.6),0 0 22px -3px #ffb937}
+.state[data-s=on]{background:linear-gradient(180deg,#ff8be6,#f534c6);border-color:#ff9bea;color:#22001b;box-shadow:inset 0 1px 0 rgba(255,255,255,.6),0 0 28px -2px #ff4fd8}
+#burger{display:none}.clock{font-size:15px}
 /* body */
-main{display:grid;grid-template-columns:minmax(0,1fr) 400px;position:relative}
+main{display:grid;grid-template-rows:minmax(0,1fr);grid-template-columns:minmax(0,1fr) 404px;position:relative}
 .left{display:grid;grid-template-rows:minmax(0,1fr) auto;position:relative}
-.stage{margin:12px;border:1px solid var(--line);background:var(--stage);position:relative;overflow:hidden}
-.stage[data-s=armed]{outline:3px solid var(--warn);outline-offset:-3px}.stage[data-s=on]{outline:4px solid var(--emit);outline-offset:-4px}
+.stage{margin:14px;border:1px solid #1d222c;border-radius:12px;background:radial-gradient(ellipse at 50% 60%,#0b0f18,#040507 70%);position:relative;overflow:hidden;box-shadow:inset 0 0 0 1px #000,inset 0 3px 18px #000,0 1px 0 var(--hi)}
+.stage::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none}
+.stage[data-s=armed]::after{box-shadow:inset 0 0 0 3px #ffb937,inset 0 0 34px -10px #ffb937}.stage[data-s=on]::after{box-shadow:inset 0 0 0 4px #ff4fd8,inset 0 0 44px -8px #ff4fd8}
 .stage canvas{position:absolute;inset:0;width:100%;height:100%}
-.stage .wm{position:absolute;inset:0;display:grid;place-content:center;text-align:center;color:#8d96a3;font-size:22px;font-weight:700;pointer-events:none}
-.stage .wm span{font-size:13px;font-weight:400}
-.stage .tl{position:absolute;left:12px;top:10px;color:#e6e9ee}
-.deck{border-top:1px solid var(--line);background:var(--sf);padding:8px 12px;display:grid;gap:8px}
+.stage .wm{position:absolute;inset:0;display:grid;place-content:center;text-align:center;color:#a3abba;font-size:26px;font-weight:750;pointer-events:none}
+.stage .wm span{font-size:14px;font-weight:450}
+.stage .tl{position:absolute;left:18px;top:14px;color:#e6e9ee;font-weight:650}
+.deck{border-top:1px solid var(--line);background:var(--face);box-shadow:inset 0 1px 0 var(--hi);padding:10px 14px 14px;display:grid;gap:10px}
 .deck .row,.row{display:flex;align-items:center;gap:8px}
-.track{height:64px;border:1px solid var(--line);background:repeating-linear-gradient(90deg,var(--line) 0 1px,transparent 1px 10%),var(--ctl);position:relative}
-.track b{position:absolute;top:22px;height:30px;background:var(--sf3);border:1px solid var(--line2);padding:5px 8px;font-size:12px;font-weight:600;overflow:hidden;white-space:nowrap}
-aside{display:grid;grid-template-rows:36px minmax(0,1fr) auto auto;background:var(--sf);border-left:1px solid var(--line)}
+.deck button{min-width:74px;min-height:38px}.deck .gob{min-width:120px;font-weight:800;color:#2fe08c;border-color:#1f7a52}
+html[data-ui=light] .deck .gob{color:#0c6e40}
+.track{height:76px;border-radius:8px;box-shadow:var(--well);background:repeating-linear-gradient(90deg,#1d222c 0 1px,transparent 1px 5%),#050608;position:relative;overflow:hidden}
+.track b{position:absolute;top:22px;height:42px;border-radius:5px;background:linear-gradient(180deg,color-mix(in srgb,var(--c) 42%,#10131a),color-mix(in srgb,var(--c) 16%,#0b0d12));border:1px solid color-mix(in srgb,var(--c) 70%,#000);border-top:3px solid var(--c);padding:7px 9px;font-size:13px;color:#fff;font-weight:650;overflow:hidden;white-space:nowrap}
+.track em{position:absolute;left:34%;top:0;bottom:0;width:2px;background:#fff;box-shadow:0 0 10px #fff}
+aside{display:grid;grid-template-rows:42px minmax(0,1fr) auto auto;background:var(--face);border-left:1px solid #000;box-shadow:inset 1px 0 0 var(--hi)}
+html[data-ui=light] aside{border-left-color:var(--line2)}
 .tabs{display:flex;border-bottom:1px solid var(--line)}
-.tabs button{flex:1;border:0;border-radius:0;background:none;min-height:0;color:var(--mu)}
-.tabs button[aria-selected=true]{color:var(--tx);box-shadow:inset 0 -2px 0 var(--ok)}
-.pads{display:grid;grid-template-columns:repeat(3,1fr);grid-auto-rows:56px;gap:8px;padding:12px;overflow:auto;align-content:start}
-.pad{position:relative;text-align:left;padding:6px 8px;display:grid;align-content:space-between;font-size:14px;line-height:1.2}
-.pad small{font:11px "IBM Plex Mono",monospace;color:var(--mu)}
-.pad span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pad[aria-pressed=true]{border:2px solid var(--ok);background:color-mix(in srgb,var(--ok) 18%,var(--sf2));padding:5px 7px}
-.pad.none{border-style:dashed;color:var(--mu);font-weight:500}
-.dock{border-top:1px solid var(--line);padding:10px 12px;display:grid;gap:8px}
-.dock .pane{height:112px;overflow:auto;display:grid;gap:8px;align-content:start}
-input[type=range]{accent-color:var(--emit);width:100%}
-.chain{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;color:var(--mu)}
-.chain b{color:var(--tx);font-family:"IBM Plex Mono",monospace}
-.chain .res{margin-left:auto}
-.chain .lim{color:var(--warn)}.chain .lim b{color:var(--warn)}
-.out{border-top:1px solid var(--line);padding:10px 12px;display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
-.out button{min-height:52px;font-size:15px}
-.out small{display:block;font-size:11px;font-weight:500}
-#arm[aria-pressed=true]{background:var(--warn);color:#1a1204;border-color:var(--warn)}html[data-ui=light] #arm[aria-pressed=true]{color:#fff}
-#on[aria-pressed=true]{background:var(--emit);color:var(--emitk);border-color:var(--emit)}
-#bo{grid-column:1/-1;min-height:68px;background:var(--stop);border-color:var(--stop);color:#fff;font-size:24px;font-weight:800}
-#bo:hover{background:#b01f19}
+.tabs button{flex:1;border:0;border-radius:0;background:none;box-shadow:none;min-height:0;color:var(--mu);font-size:14px}
+.tabs button[aria-selected=true]{color:var(--tx);box-shadow:inset 0 -3px 0 var(--ok),inset 0 -20px 20px -20px var(--ok)}
+.pads{display:grid;grid-template-columns:repeat(3,1fr);grid-auto-rows:78px;gap:9px;padding:12px;overflow:auto;align-content:start}
+.pad{position:relative;text-align:left;padding:9px 9px 6px;display:grid;grid-template-rows:1fr auto;font-size:13px;line-height:1.2;border-radius:9px;overflow:hidden;border-color:#2a303c;color:#f3f5f9;background:linear-gradient(180deg,#161a22,#07080b 70%)}
+.pad::before,.cap::before{content:"";position:absolute;top:0;left:12px;right:12px;height:3px;border-radius:0 0 3px 3px;background:var(--c);box-shadow:0 0 10px var(--c)}
+.pad small{position:absolute;left:9px;top:9px;font:600 11px "IBM Plex Mono",monospace;color:#a3abba}
+.pad .g{justify-self:center;width:54px;height:36px;filter:drop-shadow(0 0 3px currentColor)}
+.pad span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center}
+.pad[aria-pressed=true]{border-color:#2fe08c;background:linear-gradient(180deg,#17402e,#0a1912 75%);box-shadow:0 0 0 1px #2fe08c,0 0 24px -4px #2fe08c,inset 0 1px 0 rgba(255,255,255,.2)}
+.pad.none{border:1px dashed var(--line2);background:none;color:var(--mu);box-shadow:none;place-content:center}.pad.none::before{content:none}
+.g{fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.dock{border-top:1px solid var(--line);box-shadow:inset 0 1px 0 var(--hi2);padding:12px;display:grid;gap:9px}
+.dock .pane{height:84px;overflow:auto;display:grid;gap:6px;align-content:start}
+.master{display:grid;grid-template-columns:124px minmax(0,1fr);gap:14px;align-items:center}
+.master .rt{display:grid;gap:9px}
+.ring{position:relative;display:block}.ring svg{display:block;width:100%;overflow:visible}
+.ring div{position:absolute;inset:0;display:grid;place-content:center;text-align:center;color:#f3f5f9}
+.ring b{font:500 30px/1 "IBM Plex Mono",monospace}.ring small{font:600 11px "IBM Plex Mono",monospace;color:var(--c);margin-top:4px}
+input[type=range]{-webkit-appearance:none;appearance:none;background:none;width:100%;height:30px;margin:0;--fc:#ff4fd8;cursor:pointer}
+input[type=range]::-webkit-slider-runnable-track{height:7px;border-radius:4px;background:linear-gradient(90deg,var(--fc) var(--f,0%),#050608 var(--f,0%));box-shadow:inset 0 1px 2px rgba(0,0,0,.9),0 1px 0 var(--hi2),0 0 12px -3px var(--fc)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:17px;height:28px;margin-top:-11px;border-radius:4px;border:1px solid #0c0e12;background:linear-gradient(90deg,transparent 7px,#fff 7px 9px,transparent 9px),repeating-linear-gradient(90deg,rgba(0,0,0,.22) 0 1px,transparent 1px 3px),linear-gradient(180deg,#c9ced7,#7e8590 45%,#4a505a 55%,#2c3038);box-shadow:0 4px 8px rgba(0,0,0,.75),inset 0 1px 0 rgba(255,255,255,.7)}
+input[type=range]::-moz-range-track{height:7px;border-radius:4px;background:#050608}input[type=range]::-moz-range-progress{height:7px;border-radius:4px;background:var(--fc)}
+input[type=range]::-moz-range-thumb{width:15px;height:26px;border-radius:4px;border:1px solid #0c0e12;background:linear-gradient(180deg,#c9ced7,#7e8590 45%,#4a505a 55%,#2c3038)}
+.chain{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}
+.chain div{border-radius:6px;box-shadow:var(--well);padding:4px 7px;font-size:11px;color:var(--mu);display:flex;justify-content:space-between;align-items:baseline}
+.chain b{color:var(--tx);font:600 13px "IBM Plex Mono",monospace}.chain .lim,.chain .lim b{color:var(--warn)}.chain .lim{box-shadow:var(--well),inset 0 0 0 1px color-mix(in srgb,var(--warn) 60%,transparent)}
+.leds{display:grid;grid-template-columns:12px 1fr;gap:4px 7px;align-items:center;font:600 11px "IBM Plex Mono",monospace;color:var(--mu)}
+.lad{display:block;position:relative;border-radius:3px;overflow:hidden;background:#050608;box-shadow:inset 0 0 0 1px #14171d}
+.lad::before,.lad i{content:"";position:absolute;inset:0;--d:90deg;background:repeating-linear-gradient(var(--d),#1b2029 0 3px,transparent 3px 5px)}
+.lad.h{height:9px}.lad.v::before,.lad.v i{--d:0deg}
+.lad i{background:repeating-linear-gradient(var(--d),var(--c) 0 3px,#050608 3px 5px)}
+.out{border-top:1px solid var(--line);box-shadow:inset 0 1px 0 var(--hi2);padding:12px;display:grid;grid-template-columns:repeat(3,1fr);gap:9px}
+.out button{min-height:54px;font-size:16px;font-weight:750;border-radius:10px}
+.out small{display:block;font-size:11px;font-weight:550}
+#arm[aria-pressed=true]{background:linear-gradient(180deg,#ffd27a,#f3a71c);color:#1f1300;border-color:#ffd27a;box-shadow:inset 0 1px 0 rgba(255,255,255,.6),0 0 22px -4px #ffb937}
+#on:not(:disabled){border-color:var(--emit);color:var(--emit);box-shadow:var(--keysh),0 0 16px -6px var(--emit)}
+#on[aria-pressed=true]{background:linear-gradient(180deg,#ff8be6,#f534c6);color:#22001b;border-color:#ff9bea;box-shadow:inset 0 1px 0 rgba(255,255,255,.6),0 0 30px -3px #ff4fd8}
+#bo{grid-column:1/-1;min-height:72px;background:linear-gradient(180deg,#e2483f,#c8261f 45%,#a51a14);border:1px solid #7d120d;color:#fff;font-size:27px;font-weight:800;letter-spacing:-.01em;border-radius:12px;box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 4px 0 #5e0d09,0 0 30px -8px #ff3b30;text-shadow:0 1px 2px rgba(0,0,0,.45)}
+#bo small{text-shadow:none}
 /* status bar */
-footer{display:flex;align-items:center;gap:16px;padding:0 12px;background:var(--sf);border-top:1px solid var(--line);font-size:12px;white-space:nowrap;overflow:hidden}
-footer b{font:600 12px "IBM Plex Mono",monospace}
-.lamp{display:inline-flex;align-items:center;gap:6px}
-.lamp::before{content:"";width:8px;height:8px;border:1px solid var(--inp);background:transparent;flex:none}
-.lamp[data-l=ok]::before{background:var(--ok);border-color:var(--ok)}
-.lamp[data-l=wait]::before{border-color:var(--info);background:linear-gradient(90deg,var(--info) 50%,transparent 50%)}
-.lamp[data-l=warn]::before{background:var(--warn);border-color:var(--warn)}
-.lamp[data-l=err]::before{background:var(--err);border-color:var(--err)}
-footer button{min-height:26px;border:0;border-left:1px solid var(--line);border-radius:0;background:none;padding:0 10px;font-weight:500}
-footer .grp{display:flex;border-right:1px solid var(--line)}
+footer{display:flex;align-items:center;gap:18px;padding:0 0 0 16px;background:var(--face);border-top:1px solid #000;box-shadow:inset 0 1px 0 var(--hi);font-size:12.5px;color:var(--mu);white-space:nowrap;overflow:hidden}
+html[data-ui=light] footer{border-top-color:var(--line2)}
+footer b{font:600 12.5px "IBM Plex Mono",monospace;color:var(--tx)}
+.lamp{display:inline-flex;align-items:center;gap:8px;color:var(--tx);font-weight:650}
+.lamp::before{content:"";width:10px;height:10px;border-radius:50%;background:#0a0c10;box-shadow:inset 0 1px 2px #000,0 0 0 1.5px var(--inp);flex:none}
+.lamp[data-l=ok]{--k:#2fe08c}.lamp[data-l=wait]{--k:#4c9dff}.lamp[data-l=warn]{--k:#ffb937}.lamp[data-l=err]{--k:#ff5a48}
+.lamp:not([data-l=off])::before{background:radial-gradient(circle at 35% 30%,#fff,var(--k) 45%);box-shadow:0 0 9px var(--k),0 0 0 1px rgba(0,0,0,.45)}
+.lamp[data-l=wait]::before{background:#0a0c10;box-shadow:inset 0 0 0 2.5px var(--k),0 0 8px var(--k)}
+.lamp[data-l=warn]::before{border-radius:2px;transform:rotate(45deg) scale(.88)}.lamp[data-l=err]::before{border-radius:2px}
+footer .grp{display:flex;height:100%}
+footer button{height:100%;min-height:0;border:0;border-left:1px solid var(--line);border-radius:0;background:none;box-shadow:none;padding:0 14px}
 /* setup */
-#setup{position:absolute;inset:0;background:var(--bg);display:grid;grid-template-columns:184px minmax(0,1fr);z-index:10}
-#setup nav{background:var(--sf);border-right:1px solid var(--line);padding:8px 0;overflow:auto}
-#setup nav p{color:var(--mu);font-size:12px;padding:12px 14px 4px}
-#setup nav button{display:flex;justify-content:space-between;align-items:center;width:100%;border:0;border-radius:0;background:none;text-align:left;font-weight:500;padding:0 14px}
-#setup nav button[aria-current=page]{background:var(--sf3);box-shadow:inset 2px 0 0 var(--info);font-weight:700}
-#setup nav .lamp{color:var(--mu);font-size:12px}
+#setup{position:absolute;inset:0;background:radial-gradient(ellipse at 40% 0,color-mix(in srgb,var(--sf2) 60%,var(--bg)),var(--bg) 60%);display:grid;grid-template-columns:196px minmax(0,1fr);z-index:10}
+#setup nav{background:var(--face);border-right:1px solid #000;box-shadow:inset -1px 0 0 var(--hi2);padding:6px 8px;overflow:auto}
+html[data-ui=light] #setup nav{border-right-color:var(--line2)}
+#setup nav p{color:var(--mu);font-size:12px;font-weight:600;padding:12px 8px 5px}
+#setup nav button{display:flex;gap:10px;align-items:center;width:100%;min-height:38px;border:1px solid transparent;background:none;box-shadow:none;text-align:left;font-weight:600;font-size:14px;padding:0 10px;margin-bottom:2px;color:var(--mu)}
+#setup nav button .lamp{margin-left:auto}
+#setup nav button[aria-current=page]{color:var(--tx);background:linear-gradient(180deg,var(--sf3),var(--sf2));border-color:var(--line2);box-shadow:inset 0 1px 0 var(--hi),inset 3px 0 0 var(--c),0 6px 18px -8px var(--c)}
+#setup nav button[aria-current=page] .i,#setup nav .in .i{color:var(--c)}
 .page{display:grid;grid-template-rows:auto minmax(0,1fr);overflow:hidden}
-.ph{display:flex;align-items:center;gap:14px;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--sf)}
-.ph .lamp{font-weight:600}
-.pb{padding:12px 16px;overflow:auto;display:grid;gap:12px;align-content:start}
-.box{border:1px solid var(--line);background:var(--sf);border-radius:var(--r)}
-.box>.bh{display:flex;align-items:center;gap:10px;min-height:40px;padding:4px 12px;border-bottom:1px solid var(--line)}
-.box>.bb{padding:12px;display:grid;gap:10px}
-.cols{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.form{display:grid;grid-template-columns:104px minmax(0,1fr);gap:8px 12px;align-items:center}
-input[type=number],input[type=text]{height:32px;width:100%;background:var(--ctl);border:1px solid var(--inp);border-radius:var(--r);padding:0 8px}
-input.bad{border-color:var(--err)}
-.hint{font-size:12px;color:var(--mu)}.bad-t{color:var(--err);font-size:12px}
-.pick{position:relative}.pick>button{width:100%;text-align:left;background:var(--ctl);border-color:var(--inp);font-weight:500;display:flex;justify-content:space-between;align-items:center}
-.pick>button::after{content:"";width:7px;height:7px;border:solid var(--mu);border-width:0 1.5px 1.5px 0;transform:rotate(45deg) translate(-2px,-2px)}
-.sw{display:inline-flex;align-items:center;gap:8px;padding:0 10px 0 6px}
-.sw::before{content:"";width:30px;height:16px;border:1px solid var(--inp);background:linear-gradient(var(--inp),var(--inp)) 2px 50%/11px 10px no-repeat var(--ctl)}
-.sw[aria-checked=true]::before{border-color:var(--ok);background:linear-gradient(var(--ok),var(--ok)) calc(100% - 2px) 50%/11px 10px no-repeat var(--ctl)}
+.ph{display:flex;align-items:center;gap:14px;padding:12px 16px 4px}
+.ph .badge{width:40px;height:40px;border-radius:9px;display:grid;place-items:center;background:#07080b;box-shadow:var(--well),inset 0 0 0 1px color-mix(in srgb,var(--c) 55%,transparent)}
+.badge .i{width:22px;height:22px}
+.ph>div small{display:block;color:var(--mu);font-size:12.5px;line-height:1.2}.ph h1{line-height:1.15}
+.pb{padding:10px 16px 14px;overflow:auto;display:grid;gap:12px;align-content:start}
+.pb.fill{align-content:stretch;grid-template-rows:auto minmax(290px,1fr)}.pb.fill.n{grid-template-rows:auto auto minmax(270px,1fr)}
+.box{border:1px solid var(--line);background:var(--face);border-radius:11px;box-shadow:inset 0 1px 0 var(--hi),0 10px 22px -14px #000;overflow:hidden}
+.box>.bh{display:flex;align-items:center;gap:10px;min-height:44px;padding:5px 12px;border-bottom:1px solid var(--line)}
+.box>.bb{padding:12px;display:grid;gap:11px}
+.top2{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:12px}
+.f4{display:flex;flex-wrap:wrap;gap:10px 14px}.f4>div{display:grid;gap:5px;align-content:start}.f4 label,.f4 .l{font-size:12px;color:var(--mu);font-weight:600}
+input[type=number],input[type=text]{height:36px;width:100%;background:#050608;color:#f3f5f9;border:1px solid #434b5a;border-radius:var(--r);padding:0 10px;box-shadow:var(--well);font-size:15px}
+input.bad{border-color:#ff8a76}
+.hint{font-size:12.5px;color:var(--mu)}.bad-t{color:var(--err);font-size:12.5px;font-weight:600}
+.pick>button{width:100%;min-height:36px;text-align:left;display:flex;gap:14px;justify-content:space-between;align-items:center}
+.pick>button::after{content:"";width:7px;height:7px;flex:none;border:solid var(--mu);border-width:0 2px 2px 0;transform:rotate(45deg) translate(-2px,-2px)}
+.sw{display:inline-flex;align-items:center;gap:10px;min-height:36px;padding:0 13px 0 9px}
+.sw::before{content:"";width:40px;height:20px;border-radius:10px;background:radial-gradient(circle at 10px 50%,#dfe3ea 0 3px,#7b828e 7px,transparent 8px),#050608;box-shadow:inset 0 1px 4px #000,0 0 0 1px #434b5a}
+.sw[aria-checked=true]::before{background:radial-gradient(circle at 30px 50%,#fff 0 3px,#c3cad4 7px,transparent 8px),linear-gradient(90deg,#1aa564,#2fe08c);box-shadow:0 0 12px -1px #2fe08c,0 0 0 1px #2fe08c}
 table{width:100%;border-collapse:collapse}
-th{font-weight:500;color:var(--mu);font-size:12px;text-align:left;position:sticky;top:0;background:var(--sf);z-index:1}
-th,td{padding:0 12px;height:32px;border-bottom:1px solid var(--line)}
+th{font-weight:600;color:var(--mu);font-size:12px;text-align:left;position:sticky;top:0;background:var(--sf);z-index:1}
+th,td{padding:0 12px;height:34px;border-bottom:1px solid var(--line)}
 tr:last-child td{border-bottom:0}td button{min-height:26px;padding:0 10px}
-td.r{text-align:right;white-space:nowrap}
-tr.off td{color:var(--mu)}
-.bar{display:block;height:8px;background:var(--ctl);border:1px solid var(--line2);min-width:80px}.bar i{display:block;height:100%;background:var(--info)}
+td.r{text-align:right;white-space:nowrap}tr.off td{color:var(--mu)}
 .scroll{overflow:auto}
-.note{border:1px solid var(--line2);padding:8px 12px;display:flex;gap:12px;align-items:center}
-.note.err{border-color:var(--err)}.note.warn{border-color:var(--warn)}
-.big{font:600 28px "IBM Plex Mono",monospace}
-.kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));border:1px solid var(--line);background:var(--sf)}
-.kv div{padding:8px 12px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);margin:0 -1px -1px 0}
-.kv span{display:block;color:var(--mu);font-size:12px}.kv b{font:600 15px "IBM Plex Mono",monospace}
-#live{position:absolute;left:12px;bottom:12px;width:160px;height:120px;border:1px solid var(--line2);background:var(--stage);z-index:12}
-#live span{position:absolute;left:6px;top:4px;font-size:11px;color:#e6e9ee}
-dialog{background:var(--sf);color:var(--tx);border:1px solid var(--line2);border-radius:var(--r);padding:20px}
-dialog{position:fixed;inset:auto;left:max(8px,calc((100vw - 400px)/2 - 220px));top:32%;margin:0;z-index:70;width:min(440px,calc(100vw - 16px));box-shadow:0 12px 32px -12px #000}dialog p{margin:10px 0 18px;color:var(--mu)}dialog .row{justify-content:flex-end;flex-wrap:wrap}
-.go{background:var(--tx);color:var(--bg);border-color:var(--tx)}.go:hover:not(:disabled){background:var(--mu)}
-#toast{position:absolute;left:200px;bottom:16px;z-index:15;background:var(--sf3);border:1px solid var(--line2);padding:8px 12px;max-width:60%}
-@media(pointer:coarse){button,.menu button,td button,.seg button,footer button{min-height:44px}}
-@media(max-width:1199px){.wide{display:none}}
+.note{border-radius:9px;background:#07080b;color:#f3f5f9;box-shadow:var(--well),inset 0 0 0 1px var(--k,#4c9dff);padding:9px 14px;display:flex;gap:12px;align-items:center;font-weight:600}
+.note::before{content:"";width:10px;height:10px;border-radius:2px;background:var(--k,#4c9dff);box-shadow:0 0 10px var(--k,#4c9dff);flex:none}
+.note.err{--k:#ff5a48}.note.warn{--k:#ffb937}
+.kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:9px}
+.kv div{padding:9px 12px;border-radius:8px;background:#050608;color:#f3f5f9;box-shadow:var(--well)}
+.kv span{display:block;color:#a3abba;font-size:12px}.kv b{font:600 19px "IBM Plex Mono",monospace}
+/* signal */
+.sig{display:grid;grid-template-columns:112px 1fr;gap:14px;padding:10px 14px;align-items:center;height:100%}
+.sig dl{margin:0;display:grid;gap:1px}.sig dt{font-size:11.5px;color:var(--mu)}.sig dd{margin:0 0 5px;font:600 14px "IBM Plex Mono",monospace}
+.trace{height:32px;width:100%;display:block}
+/* DMX strips */
+.bank{display:grid;grid-template-columns:repeat(4,minmax(86px,2.1fr)) repeat(12,minmax(30px,1fr));gap:5px;padding:10px;height:100%;overflow-x:auto}
+.strip{display:grid;grid-template-rows:auto minmax(80px,1fr) auto;gap:8px;border-radius:9px;padding:6px;background:linear-gradient(180deg,var(--sf2),var(--sf));box-shadow:inset 0 1px 0 var(--hi),inset 0 0 0 1px var(--line)}
+.cap{position:relative;border-radius:7px;padding:11px 4px 8px;text-align:center;display:grid;justify-items:center;gap:3px;box-shadow:var(--well);overflow:hidden}
+.cap b{font-size:13px;line-height:1.15}.cap small{font:600 11px "IBM Plex Mono",monospace;color:var(--mu)}.cap .i{width:22px;height:22px}
+.strip .mid{display:grid;grid-template-columns:auto 26px;gap:7px;justify-content:center}
+.scale{display:flex;flex-direction:column;justify-content:space-between;font:11px "IBM Plex Mono",monospace;color:var(--mu);text-align:right}
+.rd{border-radius:6px;box-shadow:var(--well);text-align:center;padding:4px 2px;font:600 17px "IBM Plex Mono",monospace;line-height:1.2}
+.rd small{display:block;font:600 11.5px "DM Sans",sans-serif;color:var(--c);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.strip.idle{padding:6px 3px;opacity:.82}.strip.idle .cap{padding:9px 1px 7px}.strip.idle .cap::before{background:#2b313d;box-shadow:none;left:5px;right:5px}.strip.idle .cap .i{width:17px;height:17px;color:#8d96a6}.strip.idle .mid{grid-template-columns:9px}.strip.idle .rd{font-size:11.5px;padding:5px 0}
+/* MIDI surface */
+.surf{display:grid;grid-template-columns:minmax(0,1fr) 256px;gap:12px;height:100%;padding:12px}
+.tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;grid-auto-rows:minmax(112px,1fr)}
+.tile{position:relative;border-radius:10px;display:grid;grid-template-rows:minmax(0,1fr) auto auto;gap:5px;padding:10px 8px 8px;overflow:hidden;box-shadow:var(--well),inset 0 0 0 1px var(--line)}
+.tile.has{box-shadow:var(--well),inset 0 0 0 1px color-mix(in srgb,var(--c) 60%,transparent),inset 0 -40px 40px -40px var(--c)}
+.tile .g,.tile .i{justify-self:center;align-self:center;height:100%;max-height:min(76px,8.5vh);width:min(80%,114px)}
+.tile .i{max-height:44px}
+.tile .n{text-align:center;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tile .b{text-align:center;font:600 12px "IBM Plex Mono",monospace;color:var(--c);min-height:17px}
+.tile .b.no{color:var(--mu)}
+.tile .acts{display:flex;gap:5px;justify-content:center}.tile button{min-height:28px;padding:0 9px;font-size:12px;background:linear-gradient(180deg,#2a303c,#161a22);border-color:#363d4b;color:#f3f5f9}.tile .x{padding:0 8px}
+.tile.learn{--c:#4c9dff;box-shadow:inset 0 0 0 2px #4c9dff,0 0 26px -4px #4c9dff;animation:p 1s ease-in-out infinite alternate}@keyframes p{to{box-shadow:inset 0 0 0 2px #4c9dff,0 0 34px 0 #4c9dff}}
+.tile.lt .g,.tile.lt .i{display:none}.tile .msg{align-self:center;text-align:center;font-weight:650;font-size:12.5px;line-height:1.25}
+.side{display:grid;grid-template-columns:112px 1fr;grid-template-rows:repeat(3,1fr);gap:9px}.side .tile:first-child{grid-row:1/-1}
+.side .lv{display:grid;grid-template-columns:16px 16px;gap:4px;justify-content:center;height:100%;min-height:60px}
+/* Stream Deck */
+.sd{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:9px;padding:14px;border-radius:14px;background:linear-gradient(180deg,#1a1d23,#0b0d10);box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 14px 30px -14px #000;height:100%}
+.sd button{position:relative;min-height:62px;padding:5px 3px;border-radius:9px;border:1px solid #2e3440;background:#000;color:#f3f5f9;display:grid;grid-template-rows:minmax(0,1fr) auto;justify-items:center;align-items:center;font-size:11.5px;line-height:1.15;box-shadow:inset 0 0 14px -4px color-mix(in srgb,var(--c,#000) 70%,transparent),0 2px 0 #000}
+.sd .g{height:100%;max-height:32px;width:46px}.sd .v{font:600 17px "IBM Plex Mono",monospace;color:var(--c)}
+.sd .on{background:linear-gradient(180deg,#17603f,#0a2519);border-color:#2fe08c;box-shadow:0 0 20px -3px #2fe08c}
+.sd .bo{background:linear-gradient(180deg,#e2483f,#a51a14);border-color:#ff7a6e;font-weight:800;grid-template-rows:1fr}.sd .sp0{background:#07080a;box-shadow:inset 0 0 0 1px #14171d;border-color:#14171d}
+.oscb{display:grid;grid-template-rows:auto minmax(120px,1fr);gap:0;min-height:0}
+.pb.osc{align-content:stretch;grid-template-rows:auto auto minmax(170px,1fr)}
+#live{position:absolute;left:10px;bottom:12px;width:176px;height:124px;border:1px solid #ff4fd8;border-radius:9px;background:var(--stage);z-index:12;overflow:hidden;box-shadow:0 0 20px -5px #ff4fd8}
+#live span{position:absolute;left:8px;top:5px;font-size:11px;color:#e6e9ee}
+dialog{position:fixed;inset:auto;left:max(8px,calc((100vw - 404px)/2 - 220px));top:32%;margin:0;z-index:70;width:min(440px,calc(100vw - 16px));background:var(--face);color:var(--tx);border:1px solid var(--line2);border-radius:14px;padding:22px;box-shadow:inset 0 1px 0 var(--hi),0 40px 90px -10px #000,0 0 0 1px #000}
+dialog p{margin:10px 0 20px;color:var(--mu);font-size:14px}dialog .row{justify-content:flex-end;flex-wrap:wrap}
+.go{background:linear-gradient(180deg,#6db1ff,#2f7de0);color:#00132c;border-color:#8cc2ff;box-shadow:inset 0 1px 0 rgba(255,255,255,.5),0 0 18px -5px #4c9dff}
+#toast{position:absolute;left:212px;bottom:16px;z-index:15;background:#07080b;color:#f3f5f9;border-radius:9px;box-shadow:inset 0 0 0 1px #4c9dff,0 14px 34px -8px #000;padding:10px 14px;max-width:60%;font-weight:600}
+@media(pointer:coarse){button,.menu button,td button,.seg button,.tile button{min-height:44px}#mock button{min-height:28px}}
+@media(max-width:1299px){.wide{display:none}.brand::after{display:none}header{gap:10px}.menubar .top{padding:0 9px}}
+@media(max-width:1199px){main{grid-template-columns:minmax(0,1fr) 340px}.top2{grid-template-columns:1fr}.surf{grid-template-columns:1fr}.pb.fill,.pb.fill.n{grid-template-rows:auto;align-content:start}.bank{height:340px}}
+@media(max-height:980px) and (min-width:900px){.pads{grid-auto-rows:63px;gap:7px;padding:9px 12px}.pad{padding:7px 9px 5px}.pad .g{height:28px;width:48px}.pad small{top:7px}.dock{padding:9px 12px;gap:7px}.master{grid-template-columns:112px minmax(0,1fr)}.out{padding:10px 12px 12px;gap:8px}.out button{min-height:50px}#bo{min-height:68px}}
 @media(max-width:899px){
- body{grid-template-rows:32px 48px minmax(0,1fr) 28px}
- header{gap:8px}.menubar{position:absolute;top:100%;left:0;right:0;height:auto;max-height:calc(100dvh - 108px);overflow:auto;background:var(--sf);display:none;flex-direction:column;border-bottom:1px solid var(--line2)}
- .menubar.show{display:flex}.menubar>div{height:auto}.menubar .top{width:100%;min-height:44px;text-align:left;font-weight:700}
- .menu{position:static;box-shadow:none;border-width:1px 0;background:var(--sf2)}
- #burger{display:block}.brand,#src,.clock{display:none}
- main{grid-template-columns:1fr;grid-template-rows:22% minmax(0,1fr)}.deck{display:none}.stage{margin:8px}
- .left{position:static}.dock .pane,.dock .tabs{display:none}aside{border-left:0}
- #setup{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr);bottom:158px}
- #setup nav{display:flex;padding:0;border-bottom:1px solid var(--line)}#setup nav p{display:none}#setup nav button{width:auto;flex:none;gap:8px;min-height:44px}
- .cols{grid-template-columns:1fr}#live{display:none}#toast{position:fixed;left:8px;right:8px;top:84px;bottom:auto;max-width:none}.ph{flex-wrap:wrap;gap:8px 12px}footer .sm{display:none}.ph .hint{display:none}
+ body{grid-template-rows:32px 52px minmax(0,1fr) 34px}
+ header{gap:8px;padding:0 8px}.menubar{position:absolute;top:100%;left:0;right:0;height:auto;max-height:calc(100dvh - 120px);overflow:auto;background:var(--sf);display:none;flex-direction:column;border-bottom:1px solid var(--line2)}
+ .menubar.show{display:flex}.menubar>div{height:auto}.menubar .top{width:100%;min-height:46px;text-align:left}
+ .menu{position:static;box-shadow:none;border-width:1px 0;border-radius:0;background:var(--sf2)}
+ #burger{display:block}.brand,#src,.clock{display:none}.state{min-width:92px;font-size:14px}.seg button{padding:0 9px}
+ main{grid-template-columns:1fr;grid-template-rows:20% minmax(0,1fr)}.deck{display:none}.stage{margin:8px}
+ .left{position:static}.dock .pane,.dock>.tabs,.leds,.master .ring{display:none}.master{grid-template-columns:1fr}aside{border-left:0}.dock{padding:8px 12px}.pads{grid-auto-rows:70px}
+ #setup{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr);bottom:168px}
+ #setup nav{display:flex;padding:4px;gap:4px;border-bottom:1px solid var(--line)}#setup nav p{display:none}#setup nav button{width:auto;flex:none;min-height:44px;margin:0}
+ #live{display:none}#toast{position:fixed;left:8px;right:8px;top:90px;bottom:auto;max-width:none}.ph{flex-wrap:wrap;gap:8px 12px}footer .sm{display:none}.ph small{display:none!important}
+ .tiles{grid-template-columns:repeat(2,1fr)}.sd{grid-template-columns:repeat(4,1fr);height:auto}.pb.osc{grid-template-rows:auto}.bank{grid-template-columns:repeat(4,96px) repeat(12,40px)}
 }
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+html .seg button:not([aria-pressed=true]):not([aria-checked=true]){border-color:transparent}
+html[data-ui=light] #setup nav .i{filter:brightness(.55) saturate(1.5)}
+@media(min-width:900px) and (max-width:1399px){.tiles{grid-template-columns:repeat(3,minmax(0,1fr))}.surf{grid-template-columns:minmax(0,1fr) 236px}.side{grid-template-columns:106px 1fr}}
+@media(min-width:900px) and (max-height:839px){.pb.osc,.pb.fill,.pb.fill.n{grid-template-rows:none;grid-auto-rows:max-content;align-content:start}.bank{height:330px}.surf{height:auto}.sd{height:auto}.pads{grid-auto-rows:58px}.pad .g{height:24px}}
+@media(max-width:899px){.seg button{padding:0 7px}.kv+.row{flex-wrap:wrap}.pb.osc,.pb.fill,.pb.fill.n{grid-template-rows:none;grid-auto-rows:max-content;align-content:start}.surf{height:auto}.bh{flex-wrap:wrap}.bh>.hint{flex-basis:100%}.pb .scroll{overflow-x:auto}}
 </style>
 </head>
 <body>
@@ -178,7 +268,7 @@ dialog{position:fixed;inset:auto;left:max(8px,calc((100vw - 400px)/2 - 220px));t
 <main>
  <div class="left">
   <section class="stage" id="stage"><canvas id="cv" aria-label="Output preview"></canvas><span class="tl">Live view</span><div class="wm" id="wm"></div></section>
-  <section class="deck" id="deck" aria-label="Timeline"><div class="row"><h2>Timeline</h2><span class="sp"></span><button>Back</button><button>Play</button><button>Stop</button><button>GO</button></div><div class="track"><b style="left:0;width:22%">RGB Circle</b><b style="left:22%;width:30%">Horizon Fan</b><b style="left:58%;width:18%">Tunnel</b></div></section>
+  <section class="deck" id="deck" aria-label="Timeline"><div class="row"><h2>Timeline</h2><span class="sp"></span><button>Back</button><button>Play</button><button>Stop</button><button class="gob">GO</button></div><div class="track"><b style="left:0;width:22%;--c:#2fe08c">RGB Circle</b><b style="left:22.3%;width:30%;--c:#35d3ea">Horizon Fan</b><b style="left:58%;width:18%;--c:#4c9dff">Tunnel</b><b style="left:76.3%;width:20%;--c:#a77bff">Hex Polygon</b><em></em></div></section>
   <section id="setup" hidden aria-label="Setup"><nav id="nav" aria-label="Setup pages"></nav><div class="page" id="page"></div></section>
   <div id="live" hidden><canvas id="cv2" style="width:100%;height:100%"></canvas><span>Live output</span></div>
   <div id="toast" role="status" hidden></div>
@@ -186,8 +276,7 @@ dialog{position:fixed;inset:auto;left:max(8px,calc((100vw - 400px)/2 - 220px));t
  <aside>
   <div class="tabs" role="tablist" id="rack"></div>
   <div class="pads" id="pads"></div>
-  <div class="dock"><div class="row"><label for="dim" style="white-space:nowrap">Master dimmer</label><input id="dim" type="range" min="0" max="100" value="40"><b class="m" id="dimv"></b></div>
-   <div class="chain" id="chain"></div>
+  <div class="dock"><div class="master"><div class="ring" id="mring" style="--c:#ff4fd8"></div><div class="rt"><div class="row"><label for="dim"><b>Master dimmer</b></label><span class="sp"></span><b class="m" id="dimv"></b></div><input id="dim" type="range" min="0" max="100" value="40"><div class="chain" id="chain"></div></div></div>
    <div class="tabs" role="tablist" id="dockTabs"></div><div class="pane" id="dockPane"></div></div>
   <div class="out"><button id="arm" aria-pressed="false">Arm</button><button id="on" aria-pressed="false" disabled>Laser on</button><button id="dis" disabled>Disarm<small>needs Arm again</small></button><button id="bo">Blackout<small>Laser off, stays armed. Space or Esc</small></button></div>
  </aside>
@@ -206,6 +295,28 @@ const init=()=>({out:'off',mode:'live',blind:false,view:'home',rack:'cues',dock:
 let S=init(),draft=null,timer=null,ltimer=null;
 if(matchMedia('(prefers-color-scheme: light)').matches)document.documentElement.dataset.ui='light';
 const dark=()=>document.documentElement.dataset.ui!=='light';
+/* ---- drawn marks: 24 px line icons and cue artwork ---- */
+const I={osc:'M3 12h3l2-6 4 13 3-9 2 4h4',dmx:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M8 10v.01M16 10v.01M9 15v.01M15 15v.01M12 7.5v.01',midi:'M3 5h18v14H3zM8 5v14M13 5v14M17.500 5v14M6.500 5v8h3V5M11.500 5v8h3V5',cube:'M12 3 4 7v10l8 4 8-4V7zM4 7l8 4 8-4M12 11v10',diag:'M4 20V10M9 20V4M14 20v-8M19 20V7',log:'M5 4h14v16H5zM8 8h8M8 12h8M8 16h5',report:'M12 4 3 20h18zM12 10v4M12 17v.01',keys:'M3 7h18v11H3zM6.500 11v.01M10 11v.01M14 11v.01M17.500 11v.01M8 14.500h8',about:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 11v5M12 8v.01',
+open:'M3 6h6l2 2h10v11H3zM3 11h18',save:'M4 4h13l3 3v13H4zM8 4v5h7V4M7 20v-7h10v7',out:'M12 15V4M8 8l4-4 4 4M4 14v6h16v-6',inn:'M12 4v11M8 11l4 4 4-4M4 14v6h16v-6',media:'M3 4h8v7H3zM13 4h8v7h-8zM3 13h8v7H3zM13 13h8v7h-8z',film:'M3 5h18v14H3zM7 5v14M17 5v14M3 10h4M3 14h4M17 10h4M17 14h4',text:'M5 6V4h14v2M12 4v16M9 20h6',pads:'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',time:'M3 7h9v4H3zM9 14h12v4H9zM12 3v18',move:'M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3',jump:'M4 18 9 7M15 17l5-11M10 9l1 1M13 13l1 1',pop:'M10 5H4v15h15v-6M14 4h6v6M20 4l-9 9',reset:'M5 12a7 7 0 1 0 2-5M5 4v4h4',light:'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2',plug:'M9 3v5M15 3v5M6 8h12v4a6 6 0 0 1-12 0zM12 18v3',unplug:'M9 3v5M15 3v5M6 8h12v4a6 6 0 0 1-12 0zM12 18v3M4 20 20 4',level:'M6 4v16M12 4v16M18 4v16M4 14h4M10 8h4M16 12h4',geo:'M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M9 9h6v6H9z',zone:'M4 4h16v16H4zM4 15h16M7 18l3-3M13 18l3-3',color:'M9 4a5 5 0 1 0 0 10A5 5 0 0 0 9 4M15 4a5 5 0 1 1 0 10M12 9a5 5 0 1 0 0 11 5 5 0 0 0 0-11',deck:'M3 5h18v14H3zM6 8h2v2H6zM11 8h2v2h-2zM16 8h2v2h-2zM6 14h2v2H6zM11 14h2v2h-2zM16 14h2v2h-2z',power:'M12 3v9M7 6a8 8 0 1 0 10 0',bolt:'M13 3 5 14h6l-1 7 8-11h-6z',shut:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 3l3 9M21 12l-9 3M12 21l-3-9M3 12l9-3',drop:'M12 3c4 5 6 8 6 11a6 6 0 0 1-12 0c0-3 2-6 6-11z',size:'M4 14v6h6M20 10V4h-6M4 20l7-7M20 4l-7 7',px:'M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4',py:'M12 3v18M8 7l4-4 4 4M8 17l4 4 4-4',rot:'M20 12a8 8 0 1 1-3-6M20 3v5h-5',speed:'M4 18a9 9 0 1 1 16 0M12 14l4-5',audio:'M4 10v4M8 6v12M12 9v6M16 4v16M20 10v4',none:'M6 12h12',off:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M6 6l12 12',tap:'M12 4v8M8 8l4 4 4-4M5 17h14'};
+const ic=(n,c)=>`<svg class="i${c?' lit':''}" ${c?`style="--c:${c}"`:''} viewBox="0 0 24 24" aria-hidden="true"><path d="${I[n]||I.none}"/></svg>`;
+const AC=['#35d3ea','#2fe08c','#35d3ea','#4c9dff','#ffb937','#a77bff','#2fe08c','#4c9dff','#7d8798','#a77bff','#ffb937'];
+const L=(c,d)=>`<path stroke="${c}" d="${d}"/>`;
+const poly=(n,r,a=0)=>'M'+[...Array(n)].map((_,i)=>{const t=a+i/n*6.2832;return(30+r*Math.cos(t)).toFixed(1)+' '+(20+r*Math.sin(t)).toFixed(1)}).join('L')+'Z';
+const GL=[L('#fff','M14 4h32')+L('#4c6fff','M14 36h32')+L('#ff5a3c','M14 4v32')+L('#2fe08c','M46 4v32')+L('#ffd84a','M30 12v16')+L('#35d3ea','M20 20h20'),
+ L('#ff5a4a',"M30 4A16 16 0 0 1 43.900 28")+L('#2fe08c',"M43.900 28A16 16 0 0 1 16.100 28")+L('#4c8dff',"M16.100 28A16 16 0 0 1 30 4"),
+ ['#ff5a4a','#ffb937','#2fe08c','#35d3ea','#4c8dff'].map((c,i)=>L(c,`M30 37 ${6+i*12} 5`)).join(''),
+ [17,12,7.5,3.5].map((r,i)=>L(['#4c8dff','#35a3ff','#35d3ea','#8ff0ff'][i],poly(8,r,i*.2))).join(''),
+ L('#2fe08c','M4 14c9-9 17 9 26 0s17-9 26 0')+L('#35d3ea','M4 21c9-9 17 9 26 0s17-9 26 0')+L('#4c8dff','M4 28c9-9 17 9 26 0s17-9 26 0'),
+ L('#a77bff',poly(6,16))+L('#ff6fe0',poly(6,9,.52)),
+ ['#ff5a4a','#2fe08c','#4c8dff'].map((c,i)=>L(c,`M${12+i*13} 6h10v28h-10z`)).join(''),
+ L('#2fe08c','M8 11v18h9M22 29l6-18 6 18M24 23h8')+L('#35d3ea','M52 13c-4-3-11-2-11 3 0 6 11 3 11 9 0 5-8 5-12 2'),
+ L('#7d8798','M20 20h20M30 10v20'),
+ L('#a77bff','M10 7h40v26H10z')+L('#fff','M26 14l10 6-10 6z'),
+ L('#ffb937','M12 6h36v28H12z')+L('#ff5a4a','M12 6l36 28')+L('#2fe08c','M48 6 12 34')+L('#4c8dff',poly(24,8))];
+const gl=i=>`<svg class="g" viewBox="0 0 60 40" aria-hidden="true">${GL[i-1]||''}</svg>`;
+const ring=(v,o={})=>{const T=44,A=-225,W=270,pt=(r,a)=>{a=a*Math.PI/180;return(60+r*Math.cos(a)).toFixed(1)+' '+(60+r*Math.sin(a)).toFixed(1)},arc=(r,p)=>`M${pt(r,A)}A${r} ${r} 0 ${W*p>180?1:0} 1 ${pt(r,A+W*p)}`,p=Math.max(0,Math.min(1,v/100)),c='var(--c)';
+ return`<svg viewBox="0 0 120 120" aria-hidden="true"><defs><radialGradient id="kf" cx=".4" cy=".25" r=".9"><stop offset="0" stop-color="#4a515e"/><stop offset=".5" stop-color="#1c2028"/><stop offset="1" stop-color="#0a0c10"/></radialGradient></defs>${[...Array(T+1)].map((_,i)=>`<path d="M${pt(54,A+W*i/T)}L${pt(i%11?58:60,A+W*i/T)}" stroke="${i/T<=p&&p>0?c:'var(--inp)'}" stroke-width="1.3"/>`).join('')}<path d="${arc(47.5,1)}" fill="none" stroke="#050608" stroke-width="7" stroke-linecap="round"/>${p>0?`<path d="${arc(47.5,p)}" fill="none" stroke="${c}" stroke-width="6" stroke-linecap="round" style="filter:drop-shadow(0 0 4px ${c})"/>`:''}<circle cx="60" cy="60" r="41" fill="url(#kf)" stroke="#000"/><circle cx="60" cy="60" r="38.500" fill="none" stroke="#3a414d" stroke-width="4" stroke-dasharray="1.500 2.200"/><circle cx="60" cy="60" r="33" fill="#090b0f" stroke="#2b313d"/><path d="M${pt(34,A+W*p)}L${pt(41,A+W*p)}" stroke="${c}" stroke-width="3.500" stroke-linecap="round"/></svg><div><b>${o.t??Math.round(v)}</b><small>${o.u||'%'}</small></div>`};
+const lad=(v,c,d='v')=>`<span class="lad ${d}" style="--c:${c}"><i style="clip-path:inset(${d==='v'?`${100-v}% 0 0 0`:`0 ${100-v}% 0 0`})"></i></span>`;
 /* ---- status ---- */
 const T={off:'Off',ok:'Receiving',wait:'Waiting for signal',lost:'Signal lost',busy:'Port in use'};
 function st(n){const i=S[n];if(!i.on)return{l:'off',t:'Off'};
@@ -227,8 +338,9 @@ const MENUS=()=>[
 ['Output',[{info:'Source: Simulator. To change it, use Source in the app menu bar.'},0,pick('Connect cube',null,{dis:1}),pick('Disconnect cube',null,{dis:1}),pick('Cube and USB',go('cube')),0,...['Level','Geometry','Zones','Color'].map(n=>pick(n,()=>{S.dock=n.toLowerCase();draw();$('dockTabs').querySelector('[aria-selected=true]').focus()},{c:S.dock===n.toLowerCase()})),0,pick('Reset geometry',todo('size 100%, centered.')),pick('Reset keystone',todo('corners back to square.'))]],
 ['Inputs',[...['osc','dmx','midi'].map(n=>pick(n.toUpperCase(),go(n),{v:st(n).t})),0,pick('Map MIDI controls…',go('midi')),pick('Stream Deck buttons…',()=>{S.osc.tab='fb';go('osc')()}),pick('Save fixture files…',todo('saves the GDTF and MA2 files.'))]],
 ['Help',[pick('Keyboard shortcuts',go('keys'),{k:'?'}),pick('Diagnostics',go('diag')),pick('Report a problem…',go('report')),0,pick('About Laser Live',go('about'))]]];
+const MI={'Open show…':'open','Save show…':'save','Session log':'log','Export log…':'out','Browse media':'media','Import files…':'inn','Import folder…':'open','Convert a movie…':'film','Write text…':'text',Cues:'pads',Clips:'film',Timeline:'time','Move tool':'move','Blanked jumps':'jump','Pop out side panel':'pop','Pop out timeline':'pop','Reset panel sizes':'reset','Light theme':'light','Connect cube':'plug','Disconnect cube':'unplug','Cube and USB':'cube',Level:'level',Geometry:'geo',Zones:'zone',Color:'color','Reset geometry':'reset','Reset keystone':'reset',OSC:'osc',DMX:'dmx',MIDI:'midi','Map MIDI controls…':'pads','Stream Deck buttons…':'deck','Save fixture files…':'save','Keyboard shortcuts':'keys',Diagnostics:'diag','Report a problem…':'report','About Laser Live':'about'};
 let open=-1;
-function menus(){const M=MENUS();$('menubar').innerHTML=M.map(([n],i)=>`<div><button class="top" role="menuitem" aria-haspopup="menu" aria-expanded="${open===i}" data-m="${i}" ${open<0?(i?'tabindex="-1"':''):(open===i?'':'tabindex="-1"')}>${n}</button>${open===i?`<div class="menu" role="menu" aria-label="${n}">${M[i][1].map((x,j)=>!x?'<hr>':x.info?`<div class="info"><span></span><span>${x.info}</span></div>`:`<button role="${'c'in x?'menuitemcheckbox':'menuitem'}" ${'c'in x?`aria-checked="${!!x.c}"`:''} tabindex="-1" data-i="${j}" ${x.dis?'disabled':''}><span aria-hidden="true">${x.c?'<svg width="12" height="12" viewBox="0 0 12 12"><path d="M2 6.5 5 9.5 10.5 3" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>':''}</span><span>${x.t}</span><span class="${x.v?'val':'key'}">${x.k||x.v||''}</span></button>`).join('')}</div>`:''}</div>`).join('')}
+function menus(){const M=MENUS();$('menubar').innerHTML=M.map(([n],i)=>`<div><button class="top" role="menuitem" aria-haspopup="menu" aria-expanded="${open===i}" data-m="${i}" ${open<0?(i?'tabindex="-1"':''):(open===i?'':'tabindex="-1"')}>${n}</button>${open===i?`<div class="menu" role="menu" aria-label="${n}">${M[i][1].map((x,j)=>!x?'<hr>':x.info?`<div class="info"><span></span><span>${x.info}</span></div>`:`<button role="${'c'in x?'menuitemcheckbox':'menuitem'}" ${'c'in x?`aria-checked="${!!x.c}"`:''} tabindex="-1" data-i="${j}" ${x.dis?'disabled':''}>${ic(MI[x.t])}<span>${x.t}</span>${'c'in x?`<span class="row">${x.k?`<span class="key">${x.k}</span>`:''}<span class="tog"></span></span>`:x.v?`<span class="lamp" data-l="${st(x.t.toLowerCase()).l}" style="font-size:12px">${x.v}</span>`:`<span class="key">${x.k||''}</span>`}</button>`).join('')}</div>`:''}</div>`).join('')}
 function openMenu(i,focus){open=i;menus();if(i>=0&&focus)$('menubar').querySelector('.menu button:not(:disabled)').focus()}
 function closeAll(back){const o=open;open=-1;menus();$('menubar').classList.remove('show');$('burger').setAttribute('aria-expanded','false');if(back&&o>=0)$('menubar').querySelector(`[data-m="${o}"]`).focus()}
 $('menubar').onclick=e=>{const t=e.target.closest('button');if(!t)return;if(t.dataset.m){const i=+t.dataset.m;openMenu(open===i?-1:i,open!==i)}else{const x=MENUS()[open][1][+t.dataset.i];closeAll(true);x.f&&x.f()}};
@@ -250,31 +362,37 @@ document.addEventListener('pointerdown',e=>{if(pop&&!pop.contains(e.target))shut
 function ask(t,b,btns){$('dt').textContent=t;$('db').textContent=b;$('dr').innerHTML='';for(const[l,f,g]of btns){const e=document.createElement('button');e.textContent=l;if(g)e.className='go';e.onclick=()=>{$('dlg').close();f&&f()};$('dr').append(e)}$('dlg').show();($('dr').querySelector('.go')||$('dr').lastChild).focus()}
 /* ---- setup pages ---- */
 const NAV=[['Inputs',[['osc','OSC'],['dmx','DMX'],['midi','MIDI']]],['Output',[['cube','Cube and USB']]],['System',[['diag','Diagnostics'],['log','Session log'],['report','Problem reports'],['keys','Keyboard'],['about','About']]]];
+const NC={osc:'#35d3ea',dmx:'#ffb937',midi:'#a77bff'},SUB={cube:'USB link to the laser',diag:'Engine readings',log:'What happened this session',report:'Kept on this computer',keys:'Shortcuts',about:'Version and engine'};
 const lamp=n=>{const s=st(n);return`<span class="lamp" data-l="${s.l}">${s.t}</span>`};
-const head=(t,x='',h='')=>`<div class="ph"><h1>${t}</h1>${x}<span class="hint">${h}</span><span class="sp"></span><button data-a="close">Close setup</button></div>`;
-const inHead=(n,t,h)=>head(t,`<button class="sw" role="switch" aria-checked="${S[n].on}" data-a="sw" data-n="${n}">${S[n].on?'On':'Off'}</button>${lamp(n)}`,h);
+const head=(t,x='',h='')=>{const v=S.view,c=NC[v]||'#4c9dff';return`<div class="ph"><span class="badge glass" style="--c:${c}">${ic(v,c)}</span><div><h1>${t}</h1><small>${h||SUB[v]||''}</small></div>${x}<span class="sp"></span><button data-a="close">Close setup</button></div>`};
+const inHead=(n,t,h)=>head(t,`<button class="sw" role="switch" aria-label="${t}" aria-checked="${S[n].on}" data-a="sw" data-n="${n}">${S[n].on?'On':'Off'}</button>${lamp(n)}`,h);
 const seg=(k,v,opts)=>`<div class="seg" role="radiogroup" aria-label="${k}">${opts.map(([a,b])=>`<button role="radio" aria-checked="${v===a}" data-a="seg" data-k="${k}" data-v="${a}">${b}</button>`).join('')}</div>`;
 const pickBtn=(k,v,opts)=>`<div class="pick"><button data-a="pick" data-k="${k}" data-o="${opts.join('|')}" aria-haspopup="menu" aria-label="${k}">${esc(v)}</button></div>`;
-const applyRow=(ok,dirty)=>`<div class="row"><button class="go" data-a="apply" ${dirty&&ok?'':'disabled'}>Apply</button><button data-a="revert" ${dirty?'':'disabled'}>Revert</button><span class="hint">${dirty?'Not applied yet. The current settings stay in use.':''}</span></div>`;
+const applyRow=(ok,dirty)=>`<div class="row" style="min-height:34px"><button class="go" data-a="apply" ${dirty&&ok?'':'disabled'}>Apply</button><button data-a="revert" ${dirty?'':'disabled'}>Revert</button><span class="hint">${dirty?'Not applied yet. The current settings stay in use.':''}</span></div>`;
 const busy=p=>S.sig==='busy'?`<div class="note err"><span>Another program is using UDP port ${p}. Close it, then try again.</span><span class="sp"></span><button data-a="retry">Try again</button></div>`:'';
 const CH=[['Enable','Output allowed',180],['Intensity','',0],['Cue select','Cue 3, Horizon Fan',32],['Shutter and strobe','Open',0],['Color mode','',0],['Red tint','',255],['Green tint','',255],['Blue tint','',255],['Size','',255],['X position','',128],['Y position','',128],['Rotation','',0],['Speed','',128],['Audio mode','',0],['Reserved','',0],['Reserved','',0]];
 const P={
-osc(){const d=draft||{...S.osc},ok=d.port>=1024&&d.port<=65535,dirty=!!draft&&(d.port!==S.osc.port||d.from!==S.osc.from);
- const mon=S.osc.on&&S.sig==='ok'?[['11:04:19.412','127.0.0.1','/lasercube/cue/3','','Cue 3'],['11:04:17.090','127.0.0.1','/lasercube/dimmer','0.40','Dimmer 40%'],['11:04:12.655','127.0.0.1','/lasercube/cue/99','','Ignored: no such cue'],['11:04:08.201','127.0.0.1','/lasercube/tap','','Tap tempo']]:[];
- return inHead('osc','OSC','Stream Deck, QLab, Millumin')+`<div class="pb">${busy(S.osc.port)}<div class="box"><div class="bh"><h2>Connection</h2></div><div class="bb"><div class="cols"><div class="form"><label for="oport">Listen port</label><input id="oport" type="number" data-f="port" value="${d.port}" class="${ok?'':'bad'}"><span>Accept from</span>${seg('from',d.from,[['local','This computer'],['net','Network']])}</div><div class="hint">${ok?(d.from==='net'?'Any device on the network can fire cues, change the dimmer, black out and disarm. None can arm.':'Only programs on this computer can send commands.'):'<span class="bad-t">Use a port from 1024 to 65535.</span>'}</div></div>${applyRow(ok,dirty)}</div></div>
- <div class="box"><div class="bh">${seg('otab',S.osc.tab,[['mon','Last messages'],['fb','Send status to'],['adr','Addresses']])}<span class="sp"></span><span class="hint">${S.osc.tab==='mon'?'0 dropped':S.osc.tab==='fb'?'OSC cannot confirm that a message arrived.':'Commands Laser Live accepts'}</span></div>${
- S.osc.tab==='mon'?(mon.length?`<div class="scroll"><table><thead><tr><th>Time</th><th>From</th><th>Address</th><th>Value</th><th>Result</th></tr></thead><tbody>${mon.map(r=>`<tr class="${/Ign/.test(r[4])?'off':''}">${r.map((c,i)=>`<td class="${i<4?'m':''}">${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`:'<div class="bb hint">No messages yet. Press a button on your controller to test it.</div>'):
- S.osc.tab==='fb'?`<div class="scroll"><table><thead><tr><th>Computer</th><th>Port</th><th>State</th><th></th></tr></thead><tbody>${S.osc.fb.map((f,i)=>`<tr><td class="m">${esc(f.h)}</td><td class="m">${f.p}</td><td>${S.osc.on?'Sending':'Off'}</td><td class="r"><button data-a="fbdel" data-i="${i}">Remove</button></td></tr>`).join('')||'<tr><td colspan="4" class="hint">Nothing receives status yet. Add Companion to light Stream Deck buttons.</td></tr>'}</tbody></table></div><div class="bb"><div class="row"><input id="fh" type="text" aria-label="Computer" value="127.0.0.1" style="max-width:180px"><input id="fp" type="number" aria-label="Port" value="12321" style="max-width:100px"><button data-a="fbadd">Add</button><span class="bad-t" id="fe" role="alert"></span></div><span class="hint">For Companion on this computer, use 127.0.0.1 and port 12321, then turn on Listen for feedback in its Generic OSC connection.</span></div>`:
- `<div class="scroll"><table><tbody>${[['/lasercube/cue/1 to 11','','Select a cue'],['/lasercube/dimmer','0.0 to 1.0','Master dimmer'],['/lasercube/blackout','','Laser off, stays armed'],['/lasercube/disarm','','Laser off and disarm'],['/lasercube/mode','show or burn','Switch mode, always disarms'],['/lasercube/tap','','Tap tempo'],['/lasercube/timeline/go','','Also back, play, pause, stop']].map(r=>`<tr><td class="m">${r[0]}</td><td class="m">${r[1]}</td><td>${r[2]}</td></tr>`).join('')}</tbody></table></div>`}</div></div>`},
+osc(){const d=draft||{...S.osc},ok=d.port>=1024&&d.port<=65535,dirty=!!draft&&(d.port!==S.osc.port||d.from!==S.osc.from),live=S.osc.on&&S.sig==='ok',fb=S.osc.on&&S.osc.fb.length>0;
+ const mon=live?[['11:04:19.412','127.0.0.1','/lasercube/cue/3','','Cue 3'],['11:04:17.090','127.0.0.1','/lasercube/dimmer','0.40','Dimmer 40%'],['11:04:12.655','127.0.0.1','/lasercube/cue/99','','Ignored: no such cue'],['11:04:08.201','127.0.0.1','/lasercube/tap','','Tap tempo']]:[];
+ const cue=i=>[gl(i),CUES[i-1],'/lasercube/cue/'+i,AC[i-1],fb&&S.cue===i?'on':''],dm=v=>[`<span class="v">${v}</span>`,'Dim %','/lasercube/dimmer '+(v/100).toFixed(2),'#ff4fd8',fb&&+$('dim').value===v?'on':''],bo=['','Blackout','/lasercube/blackout','','bo'],sp=0,fbk=(v,n,a,c)=>[`<span class="v" style="font-size:12px">${fb?v:'--'}</span>`,n,'/lasercube/status/'+a,c,''];
+ const D=[cue(1),cue(2),cue(3),cue(4),cue(5),dm(10),dm(25),bo,cue(6),cue(7),cue(8),cue(9),cue(10),dm(50),dm(100),bo,[ic('pads','#2fe08c'),'Live','/lasercube/mode show','#2fe08c',''],[ic('bolt','#4c9dff'),'Forge','/lasercube/mode burn','#4c9dff',''],cue(11),sp,sp,dm(0),sp,bo,fbk({off:'SAFE',armed:'ARMED',on:'ON'}[S.out],'State','state',S.out==='on'?'#ff4fd8':S.out==='armed'?'#ffb937':'#a3abba'),fbk($('dim').value+'%','Dimmer','dimmer_pct','#ff4fd8'),fbk('SIM','USB','usb','#4c9dff'),fbk('OK','Watchdog','watchdog','#2fe08c'),fbk('CUE '+S.cue,'Last event','event','#35d3ea'),sp,sp,bo];
+ return inHead('osc','OSC','Stream Deck, QLab, Millumin')+`<div class="pb osc"><div class="box"><div class="bb">${busy(S.osc.port)}<div class="f4"><div style="width:110px"><label for="oport">Listen port</label><input id="oport" type="number" data-f="port" value="${d.port}" class="${ok?'':'bad'}"></div><div><span class="l">Accept from</span>${seg('from',d.from,[['local','This computer'],['net','Network']])}</div><div style="flex:1 1 220px"><span class="l">&nbsp;</span><span class="hint">${ok?(d.from==='net'?'Any device on the network can fire cues, change the dimmer, black out and disarm. None can arm.':'Only programs on this computer can send commands.'):'<span class="bad-t">Use a port from 1024 to 65535.</span>'}</span></div><div><span class="l">&nbsp;</span>${applyRow(ok,dirty)}</div></div></div></div>
+ <div class="box"><div class="bh">${ic('deck','#35d3ea')}<h2>Stream Deck XL</h2><span class="hint">Click a key to copy its OSC address. Keys light when status is sent back.</span></div><div style="padding:10px"><div class="sd">${D.map(k=>k?`<button data-a="sdk" data-k="${k[2]}" class="${k[4]}" style="--c:${k[3]||'#000'}" title="${k[2]}">${k[4]==='bo'?'':k[0]}<span>${k[1]}</span></button>`:'<button class="sp0" disabled aria-label="Spare key"></button>').join('')}</div></div></div>
+ <div class="box" style="display:grid;grid-template-rows:auto minmax(0,1fr)"><div class="bh">${seg('otab',S.osc.tab,[['mon','Last messages'],['fb','Send status to'],['adr','Addresses']])}<span class="sp"></span><span class="hint">${S.osc.tab==='mon'?'0 dropped':S.osc.tab==='fb'?'OSC cannot confirm that a message arrived.':'Commands Laser Live accepts'}</span></div><div class="scroll">${
+ S.osc.tab==='mon'?(mon.length?`<table><tbody>${mon.map(r=>`<tr class="${/Ign/.test(r[4])?'off':''}">${r.map((c,i)=>`<td class="${i<4?'m':''}">${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`:'<div class="hint" style="padding:14px">No messages yet. Press a button on your controller to test it.</div>'):
+ S.osc.tab==='fb'?`<table><tbody>${S.osc.fb.map((f,i)=>`<tr><td class="m">${esc(f.h)}</td><td class="m">${f.p}</td><td><span class="lamp" data-l="${S.osc.on?'ok':'off'}">${S.osc.on?'Sending':'Off'}</span></td><td class="r"><button data-a="fbdel" data-i="${i}">Remove</button></td></tr>`).join('')||'<tr><td class="hint">Nothing receives status yet. Add Companion to light Stream Deck buttons.</td></tr>'}</tbody></table><div style="padding:10px 12px;display:grid;gap:8px"><div class="row"><input id="fh" type="text" aria-label="Computer" value="127.0.0.1" style="max-width:180px"><input id="fp" type="number" aria-label="Port" value="12321" style="max-width:110px"><button data-a="fbadd">Add</button><span class="bad-t" id="fe" role="alert"></span></div><span class="hint">For Companion on this computer, use 127.0.0.1 and port 12321, then turn on Listen for feedback in its Generic OSC connection.</span></div>`:
+ `<table><tbody>${[['/lasercube/cue/1 to 11','','Select a cue'],['/lasercube/dimmer','0.0 to 1.0','Master dimmer'],['/lasercube/blackout','','Laser off, stays armed'],['/lasercube/disarm','','Laser off and disarm'],['/lasercube/mode','show or burn','Switch mode, always disarms'],['/lasercube/tap','','Tap tempo'],['/lasercube/timeline/go','','Also back, play, pause, stop']].map(r=>`<tr><td class="m">${r[0]}</td><td class="m">${r[1]}</td><td>${r[2]}</td></tr>`).join('')}</tbody></table>`}</div></div></div>`},
 dmx(){const d=draft||{...S.dmx},a=d.proto==='artnet',uok=a?d.uni>=0&&d.uni<=32767:d.uni>=1&&d.uni<=63999,aok=d.addr>=1&&d.addr<=497,ok=uok&&aok,dirty=!!draft&&['proto','uni','addr','net'].some(k=>d[k]!==S.dmx[k]);const on=S.dmx.on,ok2=on&&S.sig==='ok';
- return inHead('dmx','DMX','Art-Net or sACN from a lighting desk')+`<div class="pb">${on?busy(S.dmx.proto==='artnet'?6454:5568):''}${on&&S.sig==='lost'?'<div class="note warn"><span>Signal lost 3 s ago. Output is dark. It disarms after 10 s without a signal.</span></div>':''}${on&&S.sig==='wait'?'<div class="note"><span>Output stays dark until the desk sends a signal.</span></div>':''}
- <div class="cols"><div class="box"><div class="bh"><h2>Connection</h2></div><div class="bb"><div class="form"><span>Protocol</span>${seg('proto',d.proto,[['artnet','Art-Net'],['sacn','sACN']])}<label for="uni">Universe</label><input id="uni" type="number" data-f="uni" value="${d.uni}" class="${uok?'':'bad'}"><label for="addr">Start address</label><input id="addr" type="number" data-f="addr" value="${d.addr}" class="${aok?'':'bad'}"><span>Network</span>${pickBtn('net',d.net,['All networks','Ethernet 192.168.1.40','Wi-Fi 10.0.0.12'])}</div><span class="${ok?'hint':'bad-t'}">${ok?`Uses addresses ${d.addr} to ${d.addr+15}.`:!aok?'Start address must be 1 to 497.':a?'Art-Net universe must be 0 to 32767.':'sACN universe must be 1 to 63999.'}</span>${applyRow(ok,dirty)}</div></div>
- <div class="box"><div class="bh"><h2>Signal</h2><span class="sp"></span>${lamp('dmx')}</div><div class="bb"><div class="row" style="align-items:end"><span class="big">${on?(ok2?S.dmx.lvl:0)+'%':'--'}</span><span class="hint" style="padding-bottom:6px">DMX level, under the master dimmer</span></div><span class="bar"><i style="width:${ok2?S.dmx.lvl:0}%"></i></span><div class="form"><span class="mu">From</span><span class="m">${ok2?'192.168.1.20':'--'}</span><span class="mu">Last packet</span><span class="m">${!on||S.sig==='wait'||S.sig==='busy'?'--':S.sig==='ok'?'23 ms ago':'3.1 s ago'}</span><span class="mu">If it stops</span><span>Dark after 2.5 s, disarm after 10 s</span></div></div></div></div>
- <div class="box"><div class="bh"><h2>Channels</h2><span class="sp"></span><button data-a="chall" aria-expanded="${S.dmx.all}">${S.dmx.all?'Show active only':'Show all 16'}</button></div><div class="scroll"><table><thead><tr><th>Channel</th><th>Address</th><th>Function</th><th style="width:24%">Value</th><th></th><th>Reads as</th></tr></thead><tbody>${CH.slice(0,S.dmx.all?16:4).map((c,i)=>{const v=!ok2?null:i===1?Math.round(S.dmx.lvl*2.55):c[2];return`<tr class="${i>3?'off':''}"><td class="m">${i+1}</td><td class="m">${S.dmx.addr+i}</td><td>${c[0]}</td><td><span class="bar"><i style="width:${(v||0)/2.55}%"></i></span></td><td class="m">${v??'--'}</td><td>${i>3?(i>13?'Not used':'Not applied yet'):v==null?'--':i===1?S.dmx.lvl+'%':c[1]}</td></tr>`}).join('')}</tbody></table></div></div></div>`},
-midi(){const R=[...CUES.map((c,i)=>['c'+(i+1),`Cue ${i+1}, ${c}`]),['lvl','Level'],['bo','Blackout'],['dis','Disarm'],['tap','Tap tempo']],L=S.midi.learn,on=S.midi.on&&S.sig!=='lost';
- const order=[...R.slice(11),...R.slice(0,11)];
- return inHead('midi','MIDI','Pads, keys and faders')+`<div class="pb">${S.midi.on&&S.sig==='lost'?`<div class="note warn"><span>${esc(S.midi.dev)} is unplugged. It reconnects by itself when you plug it back in.</span></div>`:''}<div class="box"><div class="bb"><div class="cols"><div class="form"><span>Device</span>${pickBtn('dev',S.midi.dev,['nanoKONTROL2','APC mini','IAC Driver Bus 1'])}</div><div class="form"><span class="mu">Last message</span><span class="m">${on&&S.sig==='ok'?'Note 36, ch 1, value 112':'--'}</span></div></div></div></div>
- <div class="box"><div class="bh"><h2>Controls</h2><span class="hint">Saved in the show file</span><span class="sp"></span><span class="hint">MIDI cannot arm or turn the laser on.</span></div><div class="scroll"><table><thead><tr><th>Action</th><th>MIDI control</th><th></th></tr></thead><tbody>${order.map(([k,n])=>{const m=S.midi.map[k],l=L&&L.k===k;return`<tr><td>${esc(n)}</td><td class="${m&&!l?'m':''}">${l?(L.got?`<b class="m">${L.got}</b>${L.dup?` <span style="color:var(--warn)">Also used by ${esc(L.dup)}</span>`:''}`:`<b>Press or move a control.</b> MIDI is paused. <span class="m mu" id="cd">${L.n} s</span>`):m?m+(k==='lvl'&&S.midi.lvl===100&&on?' <span class="mu" style="font-family:DM Sans">Move fader to 100% to pick up</span>':''):'<span class="mu">None</span>'}</td><td class="r">${l?(L.got?`<button class="go" data-a="lsave">Save</button> `:'')+'<button data-a="lcancel">Cancel</button>':`<button data-a="learn" data-k="${k}" ${on&&!L?'':'disabled'}>${m?'Change':'Learn'}</button>${m?` <button data-a="unmap" data-k="${k}" aria-label="Remove control for ${esc(n)}">Remove</button>`:''}`}</td></tr>`}).join('')}</tbody></table></div></div></div>`},
+ const nt=on&&S.sig==='busy'?busy(S.dmx.proto==='artnet'?6454:5568):on&&S.sig==='lost'?'<div class="note warn"><span>Signal lost 3 s ago. Output is dark. It disarms after 10 s without a signal.</span></div>':on&&S.sig==='wait'?'<div class="note"><span>Output stays dark until the desk sends a signal.</span></div>':'';
+ const CI=['power','level','pads','shut','color','drop','drop','drop','size','px','py','rot','speed','audio','none','none'],CC=['#2fe08c','#ffb937','#35d3ea','#a77bff'];
+ return inHead('dmx','DMX','Art-Net or sACN from a lighting desk')+`<div class="pb fill ${nt?'n':''}">${nt}
+ <div class="top2"><div class="box"><div class="bh"><h2>Connection</h2><span class="sp"></span><span class="${ok?'hint':'bad-t'}">${ok?`Uses addresses ${d.addr} to ${d.addr+15}.`:!aok?'Start address must be 1 to 497.':a?'Art-Net universe must be 0 to 32767.':'sACN universe must be 1 to 63999.'}</span></div><div class="bb"><div class="f4"><div><span class="l">Protocol</span>${seg('proto',d.proto,[['artnet','Art-Net'],['sacn','sACN']])}</div><div style="width:86px"><label for="uni">Universe</label><input id="uni" type="number" data-f="uni" value="${d.uni}" class="${uok?'':'bad'}"></div><div style="width:86px"><label for="addr">Address</label><input id="addr" type="number" data-f="addr" value="${d.addr}" class="${aok?'':'bad'}"></div><div style="flex:1 1 130px"><span class="l">Network</span>${pickBtn('net',d.net,['All networks','Ethernet 192.168.1.40','Wi-Fi 10.0.0.12'])}</div></div>${applyRow(ok,dirty)}</div></div>
+ <div class="box"><div class="sig"><div class="ring" style="--c:#ffb937">${ring(ok2?S.dmx.lvl:0,{t:on?undefined:'--',u:'% DMX'})}</div><div><canvas class="trace" data-n="dmx" data-c="#ffb937" aria-hidden="true"></canvas><dl style="margin-top:6px"><dt>Desk</dt><dd>${ok2?'192.168.1.20':'--'}</dd><dt>Last packet</dt><dd>${!on||S.sig==='wait'||S.sig==='busy'?'--':S.sig==='ok'?'23 ms ago':'3.1 s ago'}</dd></dl><span class="hint">If it stops: dark after 2.5 s, disarm after 10 s</span></div></div></div></div>
+ <div class="box"><div class="bank">${CH.map((c,i)=>{const v=!ok2?null:i===1?Math.round(S.dmx.lvl*2.55):c[2],p=(v||0)/2.55;return i<4?`<div class="strip" style="--c:${CC[i]}"><div class="cap glass">${ic(CI[i],CC[i])}<b>${['Enable','Intensity','Cue','Shutter'][i]}</b><small>Ch ${i+1} · ${S.dmx.addr+i}</small></div><div class="mid"><div class="scale"><span>255</span><span>192</span><span>128</span><span>64</span><span>0</span></div>${lad(p,CC[i])}</div><div class="rd glass">${v??'--'}<small>${v==null?'No signal':i===1?S.dmx.lvl+'%':['Allowed','','Horizon Fan','Open'][i]}</small></div></div>`:`<div class="strip idle" title="Channel ${i+1}, ${c[0]}: ${i>13?'not used':'read, but not applied yet'}"><div class="cap glass">${ic(CI[i])}<small>${i+1}</small></div><div class="mid">${lad(p,'#7d8798')}</div><div class="rd glass">${v??'--'}</div></div>`}).join('')}</div></div></div>`},
+midi(){const L=S.midi.learn,on=S.midi.on&&S.sig!=='lost',act=on&&S.sig==='ok';
+ const tile=(k,n,c,art)=>{const m=S.midi.map[k],l=L&&L.k===k;return`<div class="tile glass ${m?'has':''} ${l?'learn lt':''}" style="--c:${c}">${l?`<div class="msg">${L.got?`<span class="m" style="font-size:15px">${L.got}</span>${L.dup?`<br><span style="color:var(--warn)">Also used by ${esc(L.dup)}</span>`:''}`:'Press or move a control. MIDI is paused.'}</div>`:art}<div><div class="n">${esc(n)}</div><div class="b ${m||l?'':'no'}">${l?(L.got?'':`<span id="cd">${L.n} s left</span>`):m||'No control'}</div></div><div class="acts">${l?(L.got?'<button class="go" data-a="lsave">Save</button>':'')+'<button data-a="lcancel">Cancel</button>':`<button data-a="learn" data-k="${k}" aria-label="${m?'Change':'Learn'} control for ${esc(n)}" ${on&&!L?'':'disabled'}>${m?'Change':'Learn'}</button>${m?`<button class="x" data-a="unmap" data-k="${k}" aria-label="Remove control for ${esc(n)}"><svg width="10" height="10" viewBox="0 0 10 10"><path d="M1 1l8 8M9 1L1 9" stroke="currentColor" stroke-width="1.800"/></svg></button>`:''}`}</div></div>`};
+ return inHead('midi','MIDI','Pads, keys and faders')+`<div class="pb fill ${S.midi.on&&S.sig==='lost'?'n':''}">${S.midi.on&&S.sig==='lost'?`<div class="note warn"><span>${esc(S.midi.dev)} is unplugged. It reconnects by itself when you plug it back in.</span></div>`:''}<div class="box"><div class="bb"><div class="f4" style="align-items:end"><div style="width:220px"><span class="l">Device</span>${pickBtn('dev',S.midi.dev,['nanoKONTROL2','APC mini','IAC Driver Bus 1'])}</div><div style="width:210px"><span class="l">Last message</span><span class="rd glass" style="font-size:14px;padding:8px;--c:#a77bff">${act?'Note 36, ch 1, 112':'--'}</span></div><div style="flex:1 1 120px"><span class="l">Activity</span><canvas class="trace glass" data-n="midi" data-c="#a77bff" aria-hidden="true" style="border-radius:7px;height:36px"></canvas></div></div></div></div>
+ <div class="box" style="display:grid;grid-template-rows:auto minmax(0,1fr)"><div class="bh"><h2>Control map</h2><span class="hint">Saved in the show file</span><span class="sp"></span><span class="hint">MIDI cannot arm or turn the laser on.</span></div><div class="surf"><div class="tiles">${CUES.map((c,i)=>tile('c'+(i+1),(i+1)+' '+c,AC[i],gl(i+1))).join('')}</div><div class="side">${tile('lvl','Level','#ff4fd8',`<div class="lv">${lad(on?S.midi.lvl:0,'#ff4fd8')}${lad(on?S.midi.lvl:0,'#ff4fd8')}</div>`)}${tile('bo','Blackout','#ff5a48',ic('off','#ff5a48'))}${tile('dis','Disarm','#ffb937',ic('power','#ffb937'))}${tile('tap','Tap tempo','#35d3ea',ic('tap','#35d3ea'))}</div></div></div></div>`},
 cube(){return head('Cube and USB','<span class="lamp" data-l="off">Simulator</span>')+`<div class="pb"><div class="note"><span>This session uses the simulator. To use the cube, choose Source, then Hardware USB in the app menu bar.</span></div><div class="kv">${[['USB','--'],['Cube buffer','--'],['Samples per second','--'],['DAC rate','--'],['Cube output','--'],['Last USB error','none']].map(r=>`<div><span>${r[0]}</span><b>${r[1]}</b></div>`).join('')}</div><div class="row"><button disabled>Connect</button><button disabled>Disconnect</button><button class="sw" role="switch" aria-checked="true" data-a="noop">Reconnect automatically, disarmed</button></div></div>`},
 diag(){return head('Diagnostics','<span class="lamp" data-l="ok">No faults</span>')+`<div class="pb"><h2>Engine</h2><div class="kv">${[['Points per frame','194 / 833'],['Zone, dwell clips','0 / 0'],['Mask blanked','0'],['Peak red','0'],['Peak green','0'],['Peak blue','0'],['Lit points','--'],['Watchdog','OK']].map(r=>`<div><span>${r[0]}</span><b>${r[1]}</b></div>`).join('')}</div><h2>Room camera</h2><div class="kv"><div><span>Camera</span><b>None</b></div></div><h2>Last walkthrough</h2><p class="hint">No walkthrough report yet.</p></div>`},
 log(){return head('Session log')+`<div class="pb"><div class="row"><button data-a="noop">Export log…</button><span class="hint">Newest first</span></div><div class="box scroll"><table><tbody>${[['11:04:19','OSC','Cue 3, Horizon Fan'],['11:04:02','DMX','Listening: Art-Net, universe 0, address 1'],['11:04:02','MIDI','Connected: nanoKONTROL2'],['11:04:01','Engine','Started, simulator only, disarmed']].map(r=>`<tr><td class="m mu">${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('')}</tbody></table></div></div>`},
@@ -282,7 +400,7 @@ report(){return head('Problem reports')+`<div class="pb"><p class="hint">Reports
 keys(){return head('Keyboard')+`<div class="pb"><div class="box scroll"><table><tbody>${[['Space or Esc','Blackout. Works with a menu, list or question open.'],['Enter','Press the focused control'],['Arrow keys','Move in menus and lists, adjust a slider'],['M','Move tool'],[K('O'),'Open show'],[K('S'),'Save show'],[K('B'),'Browse media'],['?','This page']].map(r=>`<tr><td class="m">${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</tbody></table></div><p class="hint">Disarm has no shortcut. Space types normally in a text field.</p></div>`},
 about(){return head('About Laser Live')+`<div class="pb"><div class="kv"><div><span>Version</span><b>0.9.0-test.4</b></div><div><span>Engine</span><b>Running</b></div></div></div>`}};
 function setup(){const h=S.view==='home';$('setup').hidden=h;$('live').hidden=h||S.out!=='on';if(h)return;
- $('nav').innerHTML=NAV.map(([g,p])=>`<p>${g}</p>`+p.map(([k,n])=>`<button data-v="${k}" ${S.view===k?'aria-current="page"':''}>${n}${S[k]?.on!==undefined?`<span class="lamp" data-l="${st(k).l}" title="${st(k).t}"></span>`:''}</button>`).join('')).join('');
+ $('nav').innerHTML=NAV.map(([g,p])=>`<p>${g}</p>`+p.map(([k,n])=>`<button data-v="${k}" class="${NC[k]?'in':''}" style="--c:${NC[k]||'#4c9dff'}" ${S.view===k?'aria-current="page"':''}>${ic(k)}<span>${n}</span>${S[k]?.on!==undefined?`<span class="lamp" data-l="${st(k).l}" title="${st(k).t}"></span>`:''}</button>`).join('')).join('');
  const sc=$('page').querySelector('.pb')?.scrollTop||0,same=$('page').dataset.v===S.view;$('page').innerHTML=P[S.view]();$('page').dataset.v=S.view;if(same)$('page').querySelector('.pb').scrollTop=sc}
 $('nav').onclick=e=>{const b=e.target.closest('button');b&&go(b.dataset.v)()};
 const edit=(k,v)=>{draft=draft||{...S[S.view]};draft[k]=v};
@@ -290,7 +408,7 @@ $('page').oninput=e=>{const f=e.target.dataset.f;if(f){edit(f,e.target.value==='
 $('page').onchange=e=>{if(e.target.dataset.f)setTimeout(()=>{const id=document.activeElement.id;setup();id&&$(id)?.focus()},120)};
 function turn(n,v){S[n].on=v;if(n==='midi'&&!v)S.midi.learn=null;say(`${n.toUpperCase()} ${v?'on':'off'}.`);draw()}
 $('page').onclick=e=>{const b=e.target.closest('[data-a]');if(!b)return;const d=b.dataset,A={
- close:go('home'),noop:todo('not wired in the mockup.'),
+ close:go('home'),sdk(){const t=d.k;navigator.clipboard?.writeText(t).then(()=>say('Copied '+t),()=>say(t))},noop:todo('not wired in the mockup.'),
  sw(){const n=d.n,v=!S[n].on;if(n==='dmx'&&S.out==='on'){const now=Math.round(level()),after=Math.round(+$('dim').value*midG()/100);
    if(v&&S.sig!=='ok')return ask('Turn DMX on?','The laser is on. Output goes dark until the desk sends a signal.',[['Cancel'],['Turn on',()=>turn(n,true),1]]);
    if(!v&&after>now)return ask('Turn DMX off?',`The laser is on. DMX holds output at ${now}%. Turning it off raises output to ${after}%.`,[['Cancel'],['Turn off, keep light',()=>turn(n,false)],['Blackout, then turn off',()=>{black();turn(n,false)},1]])}
@@ -301,15 +419,15 @@ $('page').onclick=e=>{const b=e.target.closest('[data-a]');if(!b)return;const d=
  chall(){S.dmx.all=!S.dmx.all;draw()},
  fbdel(){S.osc.fb.splice(+d.i,1);draw()},fbadd(){const h=$('fh').value.trim(),p=+$('fp').value;const er=!h?'Enter a computer.':!(p>0&&p<65536)?'Use a port from 1 to 65535.':/^(127\.|localhost)/.test(h)&&p===S.osc.port?'That is the port Laser Live listens on. Use the other program’s port.':S.osc.fb.some(f=>f.h===h&&f.p===p)?'Already in the list.':'';if(er)return $('fe').textContent=er;S.osc.fb.push({h,p});draw()},
  learn(){learn(d.k)},lcancel(){S.midi.learn=null;clearTimeout(ltimer);draw()},lsave(){const L=S.midi.learn;S.midi.map[L.k]=L.got;S.midi.learn=null;say('Saved. Save the show to keep it.');draw()},unmap(){delete S.midi.map[d.k];draw()}};A[d.a]&&A[d.a]()};
-function learn(k){S.midi.learn={k,n:10};draw();const tick=()=>{const L=S.midi.learn;if(!L||L.got)return;L.n--;if(L.n===7&&S.sig==='ok'){L.got=k==='lvl'?'CC 11, ch 1':'Note 51, ch 1';const o=Object.entries(S.midi.map).find(([a,v])=>a!==k&&v===L.got);if(o)L.dup={bo:'Blackout',lvl:'Level',dis:'Disarm',tap:'Tap tempo'}[o[0]]||'Cue '+o[0].slice(1);setup();return}if(L.n<=0){S.midi.learn=null;say('No control pressed. Nothing changed.');draw();return}const c=$('cd');if(c)c.textContent=L.n+' s';ltimer=setTimeout(tick,1000)};ltimer=setTimeout(tick,1000)}
+function learn(k){S.midi.learn={k,n:10};draw();const tick=()=>{const L=S.midi.learn;if(!L||L.got)return;L.n--;if(L.n===7&&S.sig==='ok'){L.got=k==='lvl'?'CC 11, ch 1':'Note 51, ch 1';const o=Object.entries(S.midi.map).find(([a,v])=>a!==k&&v===L.got);if(o)L.dup={bo:'Blackout',lvl:'Level',dis:'Disarm',tap:'Tap tempo'}[o[0]]||'Cue '+o[0].slice(1);setup();return}if(L.n<=0){S.midi.learn=null;say('No control pressed. Nothing changed.');draw();return}const c=$('cd');if(c)c.textContent=L.n+' s left';ltimer=setTimeout(tick,1000)};ltimer=setTimeout(tick,1000)}
 /* ---- rack ---- */
 const PAD=(i)=>[['Fire',()=>{S.cue=i;draw()}],['Put media on this pad…',todo('opens Clips to pick media for pad '+i+'.')],['Learn MIDI control…',()=>{go('midi')();if(S.midi.on)learn('c'+i)},!S.midi.on],['Copy OSC address',()=>{navigator.clipboard?.writeText('/lasercube/cue/'+i).then(()=>say('Copied /lasercube/cue/'+i),()=>say('/lasercube/cue/'+i))}]];
 $('pads').onclick=e=>{const b=e.target.closest('.pad');if(b&&b.dataset.p){S.cue=+b.dataset.p;draw()}};
 $('pads').oncontextmenu=e=>{const b=e.target.closest('.pad');if(b&&b.dataset.p){e.preventDefault();const r=b.getBoundingClientRect();popup(e.clientX||r.left,e.clientY||r.bottom,240,PAD(+b.dataset.p))}};
 function rack(){const f=S.mode==='forge';$('rack').innerHTML=(f?[['job','Forge job']]:[['cues','Cues'],['clips','Clips']]).map(([k,n])=>`<button role="tab" data-k="${k}" aria-selected="${f||S.rack===k}">${n}</button>`).join('');
- $('pads').innerHTML=f?'<p class="hint" style="grid-column:1/-1">Burn job controls stay as they are today: safety confirmation, spectrum, speed, passes, framing, start and stop.</p>':S.rack==='clips'?'<p class="hint" style="grid-column:1/-1">Clips stays as it is today. Its Add button moves to the Media menu and stays here too.</p>':[...CUES.map((c,i)=>`<button class="pad" data-p="${i+1}" aria-pressed="${S.cue===i+1}" aria-haspopup="menu"><small>${i+1}</small><span>${c}</span></button>`),'<button class="pad none"><small>12</small><span>Empty</span></button>'].join('');
+ $('pads').innerHTML=f?'<p class="hint" style="grid-column:1/-1">Burn job controls stay as they are today: safety confirmation, spectrum, speed, passes, framing, start and stop.</p>':S.rack==='clips'?'<p class="hint" style="grid-column:1/-1">Clips stays as it is today. Its Add button moves to the Media menu and stays here too.</p>':[...CUES.map((c,i)=>`<button class="pad" style="--c:${AC[i]}" data-p="${i+1}" aria-pressed="${S.cue===i+1}" aria-haspopup="menu"><small>${i+1}</small>${gl(i+1)}<span>${c}</span></button>`),'<button class="pad none"><span>Empty</span></button>'].join('');
  $('dockTabs').innerHTML=['Level','Geometry','Zones','Color'].map(n=>`<button role="tab" style="min-height:32px" aria-selected="${S.dock===n.toLowerCase()}" data-d="${n.toLowerCase()}">${n}</button>`).join('');
- $('dockPane').innerHTML={level:'<div class="row"><span style="flex:none">Scan rate</span><input type="range" min="1000" max="25000" value="25000" aria-label="Scan rate" style="accent-color:var(--ok)"><b class="m">25000</b></div><p class="hint">Peak R, G, B meters and the ring knob stay here.</p>',geometry:'<p class="hint">Position pad, size, flips, trim and keystone: unchanged.</p>',zones:'<p class="hint">Keep-in horizon, camera keep-out, dwell guard and masks: unchanged. Blanked jumps moves to the View menu.</p>',color:'<p class="hint">Color balance and presets: unchanged.</p>'}[S.dock]}
+ $('dockPane').innerHTML={level:`<div class="row"><span style="flex:none">Scan rate</span><input type="range" min="1000" max="25000" value="25000" aria-label="Scan rate" style="--fc:#2fe08c;--f:100%" oninput="this.style.setProperty('--f',(this.value-1000)/240+'%');this.nextElementSibling.textContent=this.value"><b class="m">25000</b></div><div class="leds" id="rgb"></div>`,geometry:'<p class="hint">Position pad, size, flips, trim and keystone: unchanged.</p>',zones:'<p class="hint">Keep-in horizon, camera keep-out, dwell guard and masks: unchanged. Blanked jumps moves to the View menu.</p>',color:'<p class="hint">Color balance and presets: unchanged.</p>'}[S.dock]}
 $('rack').onclick=e=>{const k=e.target.dataset.k;if(k&&k!=='job'){S.rack=k;draw()}};$('dockTabs').onclick=e=>{if(e.target.dataset.d){S.dock=e.target.dataset.d;draw()}};
 $('dim').oninput=()=>draw(1);
 /* ---- output ---- */
@@ -323,20 +441,34 @@ addEventListener('keydown',e=>{const x=e.key==='Escape',s=e.key===' ',a=document
 $('mock').onclick=e=>{const s=e.target.dataset.sig;if(s){S.sig=s;draw()}if(e.target.id==='resetMock'){S=init();draft=null;$('dim').value=40;draw()}};
 $('lamps').onclick=e=>{const b=e.target.closest('button');b&&go(b.dataset.n)()};
 /* ---- draw ---- */
-function paint(cv){const w=cv.width=cv.clientWidth*devicePixelRatio,h=cv.height=cv.clientHeight*devicePixelRatio,c=cv.getContext('2d'),r=Math.min(w,h)*.32;c.translate(w/2,h/2);c.lineWidth=devicePixelRatio;c.strokeStyle='#3a4049';c.strokeRect(-r*1.25,-r*1.25,r*2.5,r*2.5);
- const lv=level()/100;if(S.out!=='on'||!lv)return;c.globalAlpha=.25+.75*lv;c.lineWidth=2.5*devicePixelRatio;const n=S.cue,col=['#ff3b30','#30ff6a','#3a6bff'];
- if(n===9)return;if(n===3)for(let i=0;i<9;i++){c.strokeStyle=col[i%3];c.beginPath();c.moveTo(0,r*.9);c.lineTo((i-4)*r*.28,-r*.9);c.stroke()}
- else if(n===7)for(let i=0;i<6;i++){c.strokeStyle=col[i%3];c.beginPath();c.moveTo((i-2.5)*r*.35,-r*.8);c.lineTo((i-2.5)*r*.35,r*.8);c.stroke()}
- else{const k=n===6?6:n===1||n===11?4:72;for(let i=0;i<k;i++){const a=i/k*6.2832+(k===4?.785:0),b=(i+1)/k*6.2832+(k===4?.785:0);c.strokeStyle=`hsl(${i/k*360} 100% 60%)`;c.beginPath();c.moveTo(Math.cos(a)*r,Math.sin(a)*r);c.lineTo(Math.cos(b)*r,Math.sin(b)*r);c.stroke()}}}
+const still=matchMedia('(prefers-reduced-motion: reduce)').matches;let ph=.35,raf=0;
+function paint(cv){const w=cv.width=cv.clientWidth*devicePixelRatio,h=cv.height=cv.clientHeight*devicePixelRatio,c=cv.getContext('2d'),r=Math.min(w,h)*.34,dp=devicePixelRatio;if(!w||!h)return;c.translate(w/2,h/2);
+ c.lineWidth=dp;c.strokeStyle='#171c26';c.beginPath();for(let i=-6;i<=6;i++){c.moveTo(i*r*.42,-h);c.lineTo(i*r*.42,h);c.moveTo(-w,i*r*.42);c.lineTo(w,i*r*.42)}c.stroke();c.strokeStyle='#4a5262';c.strokeRect(-r*1.26,-r*1.26,r*2.52,r*2.52);
+ const lv=level()/100;if(S.out!=='on'||!lv||S.cue===9)return;const n=S.cue,C=['#ff4a3a','#2fff7e','#3f7bff'],P=[],ln=(k,...p)=>P.push([k,p]);
+ const ng=(k,R,a,col)=>{for(let i=0;i<k;i++){const x=t=>[Math.cos(a+t/k*6.2832)*R,Math.sin(a+t/k*6.2832)*R];ln(typeof col==='function'?col(i/k):col,x(i),x(i+1))}},hue=o=>t=>`hsl(${(t*360+o)%360} 100% 60%)`;
+ if(n===1||n===11){const q=r*.95;ln('#fff',[-q,-q],[q,-q]);ln('#3f7bff',[-q,q],[q,q]);ln('#ff4a3a',[-q,-q],[-q,q]);ln('#2fff7e',[q,-q],[q,q]);ln('#ffd84a',[0,-q*.5],[0,q*.5]);ln('#35d3ea',[-q*.5,0],[q*.5,0])}
+ else if(n===3)for(let i=0;i<11;i++)ln(`hsl(${i*30} 100% 60%)`,[0,r*1.05],[(i-5)*r*.24+Math.sin(ph*2+i)*r*.05,-r*1.05]);
+ else if(n===4||n===10)for(let j=1;j<7;j++){const z=((j/6+ph*.16)%1);ng(8,r*1.15*z*z+4,ph*.4+j*.12,`hsl(${200+z*70} 100% 62%)`)}
+ else if(n===5)for(let j=0;j<4;j++){const p=[];for(let i=0;i<=60;i++)p.push([(i/30-1)*r*1.15,Math.sin(i*.16+ph*2+j*.7)*r*.3+(j-1.5)*r*.36]);ln(['#2fff7e','#35ffd8','#35b4ff','#5f7bff'][j],...p)}
+ else if(n===6){ng(6,r,ph*.5,'#a77bff');ng(6,r*.62,-ph*.5,'#ff6fe0')}
+ else if(n===7)for(let i=0;i<6;i++)ln(C[i%3],[(i-2.5)*r*.36,-r*.9],[(i-2.5)*r*.36,r*.9]);
+ else if(n===8){const g=[[[-1,-.4],[-1,.4],[-.65,.4]],[[-.55,.4],[-.35,-.4],[-.15,.4]],[[.3,-.35],[0,-.4],[0,0],[.3,.05],[.3,.4],[0,.4]],[[.65,-.4],[.4,-.4],[.4,.4],[.65,.4]],[[.78,.4],[.78,-.4],[1.05,-.3],[1.05,0],[.78,.02],[1.08,.4]]];g.forEach((p,i)=>ln(hue(130+i*30)(0),...p.map(([x,y])=>[x*r,y*r])))}
+ else ng(72,r,ph*.5,hue(ph*30));
+ c.globalCompositeOperation='lighter';c.lineJoin='round';c.lineCap=n===2?'butt':'round';for(const[W,al]of[[22,.06],[9,.14],[3.2,.75],[1.1,1]]){c.lineWidth=W*dp*(cv.id==='cv2'?.4:1);c.globalAlpha=al*(.35+.65*lv);for(const[k,p]of P){c.strokeStyle=W===1.1?'#fff':k;c.beginPath();p.forEach((q,i)=>i?c.lineTo(...q):c.moveTo(...q));c.stroke()}}}
+function trace(){const t=$('page').querySelector('.trace');if(!t)return;const w=t.width=t.clientWidth*devicePixelRatio,h=t.height=t.clientHeight*devicePixelRatio,c=t.getContext('2d'),ok=S[t.dataset.n].on&&S.sig==='ok',bw=4*devicePixelRatio;for(let x=0,i=0;x<w;x+=bw*1.5,i++){const a=ok?.35+.6*Math.abs(Math.sin(i*.9+Math.floor(ph*9))*Math.cos(i*.37+Math.floor(ph*9)*.6)):.06;c.fillStyle=ok?t.dataset.c:'#2b313d';c.fillRect(x,h-h*a,bw,h*a)}}
+let last=0;function step(t){raf=0;if(t-last>33){ph+=Math.min(.1,(t-last)/1000);last=t;if(S.view==='home')paint($('cv'));else{if(!$('live').hidden)paint($('cv2'));trace()}}spin()}
+function spin(){if(S.view!=='home'&&!raf)trace();if(!still&&!raf&&(S.out==='on'||S.view!=='home'))raf=requestAnimationFrame(step)}
 function draw(light){const o=S.out,N={off:'Disarmed',armed:'Armed',on:'Laser on'}[o];$('state').textContent=N;$('state').dataset.s=o;$('stage').dataset.s=o;
  const lv=Math.round(level()),dk=o==='on'&&!level();$('wm').innerHTML=o==='on'?(dk?`Dark<span>${dmxG()?'Level is 0%':S.sig==='lost'?'DMX signal lost':'Waiting for DMX'}</span>`:''):o==='armed'?'Armed<span>Laser on lights it</span>':'Disarmed<span>Output blanked</span>';
  $('arm').setAttribute('aria-pressed',o!=='off');$('on').disabled=o==='off';$('on').setAttribute('aria-pressed',o==='on');$('dis').disabled=o==='off';
  $('dimv').textContent=$('dim').value+'%';
- const lim=(n,v)=>`<span class="${v<100?'lim':''}">${n} <b>${v}%</b></span>`;$('chain').innerHTML=(S.dmx.on||S.midi.on)?`<span>Dimmer <b>${$('dim').value}%</b></span>${S.dmx.on?'<span>×</span>'+lim('DMX',dmxG()):''}${S.midi.on?'<span>×</span>'+lim('MIDI',midG()):''}<span class="res">Output level <b>${lv}%</b></span>`:`<span class="res">Output level <b>${lv}%</b></span>`;
+ $('dim').style.setProperty('--f',$('dim').value+'%');$('mring').innerHTML=ring(level(),{u:'% OUT'});
+ const lim=(n,v,on)=>`<div class="glass ${on&&v<100?'lim':''}"><span>${n}</span><b>${on?v+'%':'Off'}</b></div>`;$('chain').innerHTML=`<div class="glass"><span>Dim</span><b>${$('dim').value}%</b></div>`+lim('DMX',dmxG(),S.dmx.on)+lim('MIDI',midG(),S.midi.on);
+ const pk=o==='on'&&S.cue!==9?level():0,leds=()=>$('rgb')&&($('rgb').innerHTML=[['R','#ff5a4a'],['G','#2fe08c'],['B','#4c8dff']].map(([n,c])=>`<span>${n}</span>${lad(pk,c,'h')}`).join(''));
  for(const[i,m]of[['mLive','live'],['mForge','forge']])$(i).setAttribute('aria-pressed',S.mode===m);$('mBlind').setAttribute('aria-pressed',S.blind);
  $('deck').hidden=!S.deck;$('lamps').innerHTML=['osc','dmx','midi'].map(n=>`<button data-n="${n}" title="${n.toUpperCase()}: ${st(n).t}. Open setup"><span class="lamp" data-l="${st(n).l}">${n.toUpperCase()}</span></button>`).join('');
  document.querySelectorAll('[data-sig]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.sig===S.sig));
- if(!light){menus();rack();setup()}paint($('cv'));if(!$('live').hidden)paint($('cv2'))}
+ if(!light){menus();rack();setup()}leds();paint($('cv'));if(!$('live').hidden)paint($('cv2'));spin()}
 $('dlg').onkeydown=e=>{if(e.key==='Tab'){const b=[...$('dr').children],i=b.indexOf(document.activeElement);e.preventDefault();b[(i+(e.shiftKey?-1:1)+b.length)%b.length].focus()}};
 const ro=new ResizeObserver(()=>paint($('cv')));ro.observe($('stage'));
 const tick=()=>$('clock').textContent=new Date().toLocaleTimeString('en-US',{hour12:false});tick();setInterval(tick,1000);

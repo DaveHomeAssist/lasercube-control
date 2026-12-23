@@ -55,12 +55,12 @@ Approaches considered:
 
 | Zone | Holds |
 |---|---|
-| Header, 44 px | Name, menu bar, Live / Forge / Blind, output state, source, clock |
+| Header, 56 px | Name, menu bar, Live / Forge / Blind, output state, source, clock |
 | Preview and timeline | As today. Setup covers this area when open |
 | Side panel | Live: Cues, Clips. Forge: Forge job. No tab changes the mode |
 | Output filter dock | Dimmer, Level chain, then Level, Geometry, Zones, Color. The Show tab goes |
 | Output bar | Arm, Laser on, Disarm, Blackout. Unchanged |
-| Status bar, 28 px | Engine, watchdog, scan rate, frame rate, link, lock, then OSC, DMX and MIDI lamps |
+| Status bar, 30 px | Engine, watchdog, scan rate, frame rate, link, lock, then OSC, DMX and MIDI lamps |
 
 The header readouts move to the status bar, which is always visible. A readout in fault turns red there and also shows as one short line in the header, left of the mode control. That line is a button to the page that explains it.
 
@@ -118,15 +118,24 @@ Native menus stay this short on purpose. An open system menu probably takes the 
 
 ## 5. Look
 
-Flat, square and technical. No emoji, illustration, mascot or decorative icon.
+A rack unit, not a settings page. Revised 2026-12-23 after Dave turned down the first, flat version. The reference is his Redline mixer: black panels, lit meters, machined controls, colored channel marks. Still digital and serious: no emoji, mascot or cartoon.
 
-- Corners 3 px. Lines 1 px. No glow, gradient, bevel or drop shadow, except one plain shadow under an open menu.
-- The only drawn marks are a check, a chevron and the square lamp.
+| Part | Drawn as |
+|---|---|
+| Panels and keys | Black metal with a top highlight and a real edge. Corners 6 to 12 px |
+| Controls you move | Metal fader caps on a lit track, the ring knob |
+| Values coming in | Lit segment meters and black glass readouts, never a fader cap, so nothing looks draggable that is not |
+| Cues | Each pad shows its own pattern as line art in beam colors, with a colored bar. The same art marks the cue on the MIDI map and the Stream Deck keys |
+| Icons | One set of 24 px line icons, one weight, always beside a word or a number |
+| Preview | Beam with a soft glow and a white core |
+| Light theme | The same unit in silver. Readouts, pads and meters stay black glass, so lit colors read the same |
+
 - DM Sans for words, IBM Plex Mono for values, addresses and times. Sentence case. Nothing under 11 px.
-- Color means state only: green receiving, blue waiting or selected, amber limited or lost, red error, magenta Laser on, violet Blind. A lamp always has a word or a tooltip with it, so color is never the only signal.
-- Both themes, from the existing tokens. No new color and no new font.
+- State colors keep their meaning: green receiving, blue waiting or selected, amber armed, limited or lost, red error, magenta Laser on, violet Blind. Only Blackout is a red key.
+- OSC is cyan, DMX is amber and MIDI is violet in the page list and headings. The lamp beside each name carries the state, and its shape changes too: round, hollow, diamond, square.
+- Motion only shows something live: the beam and the signal trace. Reduced motion stops both.
 
-This replaces the glowing mixer finish of v5 (L38) for the header, menus, Setup and status bar. The mockup shows it on the side panel too, so the two do not clash. The decorative pad accent bars go, because they look like states.
+This extends the mixer finish of v5 (L38) to the header, menus, Setup and status bar. The silver theme replaces Warm Paper in the console. Its tokens are in the mockup.
 
 ## 6. Components
 
@@ -136,7 +145,7 @@ Sizes: rows and controls 32 px, 44 px with a touch screen. Every component has a
 
 | Component | Purpose | States |
 |---|---|---|
-| C1 Input lamp | 8 px square plus word | See the table below |
+| C1 Input lamp | 10 px LED plus word | See the table below |
 | C2 Status bar lamps | OSC, DMX, MIDI. Click opens that page | As C1 |
 | C3 Input switch | Turns one input on or off, at once | Off, On, Working (disabled until the engine answers) |
 | C4 Connection form | Settings as a draft, with Apply and Revert | Clean, Changed, Invalid, Applying, Failed |
@@ -144,22 +153,23 @@ Sizes: rows and controls 32 px, 44 px with a touch screen. Every component has a
 | C6 Pick list | Drawn in the page, never a browser list (finding 1) | Closed, open, empty, item missing |
 | C7 Number field | Keeps what was typed; says the allowed range | Normal, invalid, disabled |
 | C8 Signal readout | Level, sender, time since the last packet | Receiving, waiting, lost, off |
-| C9 Channel table | DMX values and what they mean | Live, no signal, not applied |
+| C9 Channel strips | One meter per DMX channel, with its value and what it means. Channels 1 to 4 wide, 5 to 16 narrow and gray | Live, no signal, not applied |
 | C10 Message list | Newest OSC messages with the result | Empty, live, ignored |
 | C11 Status target list | Where OSC feedback goes | Empty, sending, off, refused |
-| C12 Control map | One row per action | None, mapped, listening, captured, already used, waiting for pickup |
+| C12 Control map | One tile per action, laid out as pads, a level meter and three keys | None, mapped, listening, captured, already used, waiting for pickup |
 | C13 Notice | One line above the form, with an action if there is one | Information, warning, error |
+| C15 Stream Deck keys | The suggested XL page, 8 by 4. Click a key to copy its OSC address. Keys light only when status is being sent | Lit, unlit, spare |
 | C14 Level chain | Dimmer × DMX × MIDI = output level | Hidden parts when an input is off; the limiting part is amber |
 
 **C1 words**
 
 | Lamp | OSC | DMX | MIDI |
 |---|---|---|---|
-| Hollow | Off | Off | Off |
-| Half blue | Listening | Waiting for signal | Connected, idle; or Waiting for device |
+| Dark | Off | Off | Off |
+| Hollow blue ring | Listening | Waiting for signal | Connected, idle; or Waiting for device |
 | Green | Receiving (message in the last 2 s) | Receiving | Receiving (message in the last 2 s) |
-| Amber | none | Signal lost; Two senders | Device unplugged |
-| Red | Port in use | Port in use | Cannot open device |
+| Amber diamond | none | Signal lost; Two senders | Device unplugged |
+| Red square | Port in use | Port in use | Cannot open device |
 
 **C3 and C4 rules**
 
@@ -170,11 +180,11 @@ Sizes: rows and controls 32 px, 44 px with a touch screen. Every component has a
 
 **C12 learn steps**
 
-1. **Learn**: the row reads "Press or move a control" with a 10 s countdown. Other Learn buttons are disabled.
-2. **Captured**: the row shows the control. If another action uses it, it names that action. Both may be kept.
+1. **Learn**: the tile reads "Press or move a control" with a 10 s countdown. Other Learn buttons are disabled.
+2. **Captured**: the tile shows the control. If another action uses it, it names that action. Both may be kept.
 3. **Save** or **Cancel**. At 0 s nothing changes and the message is "No control pressed. Nothing changed."
 
-While learning, no MIDI control does anything, Blackout included. That is how the engine works today. The row must say "MIDI is paused" while listening. Space and Esc still black out.
+While learning, no MIDI control does anything, Blackout included. That is how the engine works today. The tile must say "MIDI is paused" while listening. Space and Esc still black out.
 
 **C14** sits under the master dimmer in the dock, always visible. It is what answers "why is it dark?". When output is at 0% with the laser on, the preview says the cause: Waiting for DMX, DMX signal lost, DMX level is 0%, MIDI level is 0% or Dimmer is 0%.
 
@@ -196,6 +206,7 @@ Close setup returns to the preview. Esc does not close Setup, so a Blackout neve
 ### OSC
 
 - **Connection:** Listen port (1024 to 65535, default 9000). Accept from: This computer (default) or Network.
+- **Stream Deck XL:** the layout from [the Companion page](../../tools/osc-templates/README.md), drawn as keys. It shows what the buttons will look like. It cannot tell whether a Stream Deck is plugged in, and must not say so.
 - **Last messages:** time, sender, address, value, result. Ignored messages show why. Dropped count.
 - **Send status to:** computer, port, state, Remove, Add. Helper text gives the Companion values, 127.0.0.1 and 12321. The state reads "Sending", never "Connected": OSC feedback is one-way.
 - **Addresses:** the command list, from the same source as [addresses.json](../../tools/osc-templates/addresses.json).
@@ -204,7 +215,7 @@ Close setup returns to the preview. Esc does not close Setup, so a Blackout neve
 
 - **Connection:** Art-Net or sACN, universe (0 to 32767, or 1 to 63999), start address (1 to 497), network.
 - **Signal:** level, sender, last packet, and "Dark after 2.5 s, disarm after 10 s".
-- **Channels:** 1 to 4 by default. Show all 16 marks 5 to 14 "Not applied yet" and 15 and 16 "Not used", because the engine reads them and does nothing with them.
+- **Channels:** all 16 as strips. 5 to 14 are gray and say "read, but not applied yet", 15 and 16 say "not used", because the engine reads them and does nothing with them.
 
 ### MIDI
 
@@ -257,7 +268,7 @@ These come from reading the code and have not been reproduced. Reproduce each wi
 | 1 | E1 to E7 and B1 to B3 | Rust tests with synthetic Art-Net, sACN, MIDI bytes and OSC; each new route proven unable to arm |
 | 2 | Setup with the three Inputs pages, lamps and Level chain, opened from the status bar | UI test covers every C1 state, both themes, 1440, 1920 and phone |
 | 3 | Menu bar, header and status bar, Setup's other pages; the drawer, Show tab and Forge tab go | Every row of "Where everything goes" has a test that reaches it. No navigation click changes mode or output state |
-| 4 | Pad menu, native menu names, E8, flat finish | Shell self-test passes on Mac and Windows |
+| 4 | Pad menu, native menu names, E8 | Shell self-test passes on Mac and Windows |
 
 Steps 0 and 2 can ship alone. Step 2 gives DMX, MIDI and Stream Deck setup without waiting for the rest. Existing control ids stay when a control moves, so the current tests keep their meaning.
 
