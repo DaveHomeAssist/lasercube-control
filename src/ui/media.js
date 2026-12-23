@@ -611,7 +611,7 @@
     if (dragging !== 'clipFps' && document.activeElement !== $('clipFpsNum')) {
       $('clipFps').value = $('clipFpsNum').value = String(Math.round(i.fps));
     }
-    if (document.activeElement !== $('clipPlayback')) $('clipPlayback').value = i.playback;
+    if (!pickBusy($('clipPlayback'))) $('clipPlayback').value = i.playback;
     const m = s.media || {};
     const live = i.pattern && s.pattern === i.pattern;
     const on = m.playing && m.playing.id === i.id ? m.playing : null;

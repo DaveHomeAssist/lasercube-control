@@ -101,6 +101,9 @@ On `main` after `v0.9.0-test.3`.
   the next tag's version, now that `v0.9.0-test.3` is cut (T234 rule).
 
 ### Fixed
+- **Blackout with a drop-down list open.** Space and Esc now black out on the
+  first press while any list in the console is open. A browser list used to
+  take the key. Every list is now drawn in the page (T263).
 - **Video studio frames.** On a slow computer a converted clip could hold a
   wrong frame, because a player was still blank at its first read. Every player
   now shows it is awake first. Steady no longer leaves the outlines of earlier

@@ -17,6 +17,7 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
 <link rel="stylesheet" href="/av/css/studio.css" />
 <link rel="stylesheet" href="/av/css/controls.css" />
 <link rel="stylesheet" href="/av/css/text.css" />
+<link rel="stylesheet" href="/av/css/pick.css" />
 </head>
 <body data-state="disarmed" data-op="live" data-blind="off">
   <!-- T231: browsers slow timers in a background tab, so the UI heartbeat can
@@ -804,6 +805,7 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
   </div>
 </dialog>
 
+<script src="/av/js/pick.js"></script>
 <script>
 const canvas = document.getElementById('scope');
 const ctx = canvas.getContext('2d');
@@ -1001,7 +1003,7 @@ const cbSame = (a, b) => ['r', 'g', 'b'].every(k =>
   Math.abs(a[k].gamma - b[k].gamma) < 0.005);
 function syncCbPreset(cb) {
   const sel = document.getElementById('cbPreset');
-  if (!cb || !cbPresets.length || document.activeElement === sel) return;
+  if (!cb || !cbPresets.length || pickBusy(sel)) return;
   const hit = cbPresets.find(p => cbSame(p.color_balance, cb));
   const v = hit ? hit.id : '';
   if (sel.value !== v) sel.value = v;
@@ -1100,7 +1102,7 @@ function syncControls(s) {
     put('burnPasses', c.passes);
     put('burnCool', Math.round(c.cooldown_secs * 2));
     put('burnMaxJob', Math.round(c.max_job_secs));
-    if (document.activeElement !== document.getElementById('burnSpec')) put('burnSpec', c.spectrum);
+    if (!pickBusy(document.getElementById('burnSpec'))) put('burnSpec', c.spectrum);
     showBurnSpeed(c.speed_units_per_sec);
     document.getElementById('burnPassesVal').textContent = c.passes;
     document.getElementById('burnCoolVal').textContent = c.cooldown_secs.toFixed(1);

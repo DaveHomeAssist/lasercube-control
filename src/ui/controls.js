@@ -157,7 +157,7 @@
     if ((e.key !== 'm' && e.key !== 'M') || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
     if (document.documentElement.dataset.pop || document.body.dataset.studio === 'on' || document.querySelector('dialog[open]')) return;
     const at = document.activeElement;
-    if (isTextEntry(at) || (at && at.tagName === 'SELECT')) return;
+    if (isTextEntry(at)) return;
     e.preventDefault();
     setMove(!moving);
   });

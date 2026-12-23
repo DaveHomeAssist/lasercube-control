@@ -75,6 +75,9 @@ const FINISH_JS: &str = include_str!("ui/finish.js");
 // Output filter tabs, position pad and Move tool (T260).
 const CONTROLS_CSS: &str = include_str!("ui/controls.css");
 const CONTROLS_JS: &str = include_str!("ui/controls.js");
+// Pick lists drawn in the page, so an open list never swallows Blackout.
+const PICK_CSS: &str = include_str!("ui/pick.css");
+const PICK_JS: &str = include_str!("ui/pick.js");
 const FONT_DM_SANS: &[u8] = include_bytes!("ui/vendor/fonts/dm-sans.woff2");
 const FONT_PLEX_REG: &[u8] = include_bytes!("ui/vendor/fonts/IBMPlexMono-Regular.woff2");
 const FONT_PLEX_MED: &[u8] = include_bytes!("ui/vendor/fonts/IBMPlexMono-Medium.woff2");
@@ -99,6 +102,8 @@ fn static_asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/av/css/finish.css" => Some(("text/css; charset=utf-8", FINISH_CSS.as_bytes())),
         "/av/js/finish.js" => Some(("text/javascript; charset=utf-8", FINISH_JS.as_bytes())),
         "/av/css/controls.css" => Some(("text/css; charset=utf-8", CONTROLS_CSS.as_bytes())),
+        "/av/css/pick.css" => Some(("text/css; charset=utf-8", PICK_CSS.as_bytes())),
+        "/av/js/pick.js" => Some(("text/javascript; charset=utf-8", PICK_JS.as_bytes())),
         "/av/js/controls.js" => Some(("text/javascript; charset=utf-8", CONTROLS_JS.as_bytes())),
         "/av/fonts/dm-sans.woff2" => Some(("font/woff2", FONT_DM_SANS)),
         "/av/fonts/IBMPlexMono-Regular.woff2" => Some(("font/woff2", FONT_PLEX_REG)),

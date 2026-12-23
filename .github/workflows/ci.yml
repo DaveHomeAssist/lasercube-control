@@ -168,6 +168,7 @@ jobs:
           node scripts/report_acceptance.js
           node scripts/text_acceptance.js
           node scripts/media_acceptance.js
+          node scripts/pick_acceptance.js
 
       - name: Run Video studio acceptance (Chromium, then WebKit as in the Mac app)
         env:
@@ -178,6 +179,7 @@ jobs:
           npx playwright install webkit
           LC_BROWSER=webkit node scripts/video_acceptance.js
           LC_BROWSER=webkit node scripts/media_acceptance.js
+          LC_BROWSER=webkit node scripts/pick_acceptance.js
 
   powershell-lint:
     name: PowerShell 5.1 lint (tools/**/*.ps1)

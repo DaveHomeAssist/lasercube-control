@@ -177,7 +177,7 @@ async function goLive(page) {
     for (const [label, sel] of [
       ['Burn SVG textarea', '#burnSvg'],
       ['speed slider', '#burnSpd'],
-      ['spectrum select', '#burnSpec'],
+      ['spectrum list', '#burnSpec + button.pick'],
       ['Burn tab button', '#tabBurn'],
     ]) {
       const s0 = await goLive(page);
@@ -697,7 +697,7 @@ async function goLive(page) {
           await page.click('#dockTab' + tab);
           const m = await page.evaluate(id => {
             const seen = el => { const r = el.getBoundingClientRect(); const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return r.width > 0 && r.bottom <= innerHeight && !!hit && (el.contains(hit) || hit.contains(el)); };
-            return { control: seen(document.getElementById(id)), dimmer: seen(document.getElementById('dimmer')), blackout: seen(document.getElementById('btnBlackout')),
+            return { control: seen(document.querySelector(`[data-pick="${id}"]`) || document.getElementById(id)), dimmer: seen(document.getElementById('dimmer')), blackout: seen(document.getElementById('btnBlackout')),
               open: document.querySelectorAll('.dock-pane:not([hidden])').length, scroll: document.documentElement.scrollHeight > innerHeight + 1 };
           }, id);
           if (!m.control || !m.dimmer || !m.blackout || m.open !== 1 || m.scroll) bad.push(`${tab} ${JSON.stringify(m)}`);
