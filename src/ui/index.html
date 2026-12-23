@@ -2363,6 +2363,7 @@ async function poll() {
   const t0 = performance.now();
   const cut = new AbortController();
   const timer = setTimeout(() => cut.abort(), POLL_TIMEOUT_MS);
+  const sent = LCLink.sending();
   let next;
   try {
     const res = await fetch('/api/state', { signal: cut.signal });
@@ -2376,7 +2377,7 @@ async function poll() {
   }
   const back = LCLink.lost();
   LCLink.seen();
-  LCLink.settle(next);
+  LCLink.settle(next, sent);
   try {
     if (back && state) render(); // take the "not answering" readouts down
     // A poll answered while a config edit is still on its way would paint the

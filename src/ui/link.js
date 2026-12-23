@@ -42,33 +42,43 @@
 
   // ---------- Blackout and Disarm that were not confirmed ----------
   const DONE = { Blackout: s => s !== 'laser_on', Disarm: s => s === 'disarmed' };
-  const open = new Set();
+  // Each open warning keeps the place of its last try in the order things were
+  // sent. An answer to a request sent before that try can predate the light, so
+  // it proves nothing about the stop and must not take the warning down (T270).
+  const open = new Map();
+  let order = 0;
+  const sending = () => ++order;
+  function unconfirmed(name, sent) {
+    open.set(name, Math.max(sent, open.get(name) || 0));
+    paintBanner();
+  }
   // Returns the new state, or null when the engine did not take it. The slow
   // request is left running: it may still land.
   async function stop(name, send) {
-    const late = setTimeout(() => { open.add(name); paintBanner(); }, CONFIRM_MS);
+    const sent = sending();
+    const late = setTimeout(() => unconfirmed(name, sent), CONFIRM_MS);
     try {
       const next = await send();
-      settle(next);
+      settle(next, sent);
       return next;
     } catch (_) {
-      open.add(name);
-      paintBanner();
+      unconfirmed(name, sent);
       return null;
     } finally {
       clearTimeout(late);
     }
   }
-  // An answer from the engine that already shows the stop clears its warning.
-  function settle(s) {
+  // An answer from the engine that already shows the stop clears its warning,
+  // when its request went out with or after the stop. `sent` is from sending().
+  function settle(s, sent) {
     let changed = false;
-    for (const name of open) if (DONE[name](s.output_state)) changed = open.delete(name) || changed;
+    for (const [name, tried] of open) if (sent >= tried && DONE[name](s.output_state)) changed = open.delete(name) || changed;
     if (changed) paintBanner();
   }
 
   function paintBanner() {
     const box = $('linkWarn');
-    const head = open.size ? `${[...open].join(' and ')} not confirmed. Press the E-stop.` : lost ? 'Engine not answering. Laser state unknown.' : '';
+    const head = open.size ? `${[...open.keys()].join(' and ')} not confirmed. Press the E-stop.` : lost ? 'Engine not answering. Laser state unknown.' : '';
     const sub = !head ? '' : open.size ? (lost ? 'The engine is not answering.' : 'The engine has not confirmed it.') : 'If the laser may be on, press the E-stop.';
     if ($('linkWarnHead').textContent !== head) $('linkWarnHead').textContent = head;
     if ($('linkWarnSub').textContent !== sub) $('linkWarnSub').textContent = sub;
@@ -99,5 +109,5 @@
     if (dlg.open) dlg.close(); // after inert is gone, so focus can go back
   }
 
-  window.LCLink = { seen, missed, lost: () => lost, repaint: () => { if (lost) paintLost(); }, stop, settle, openDialog, closeDialog };
+  window.LCLink = { seen, missed, lost: () => lost, repaint: () => { if (lost) paintLost(); }, sending, stop, settle, openDialog, closeDialog };
 })();

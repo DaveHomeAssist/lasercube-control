@@ -162,6 +162,9 @@ On `main` after `v0.9.0-test.3`.
   answer the console reads **Engine not answering**, in place of Laser on and
   Engine running. A Blackout or Disarm the engine does not confirm says to press
   the E-stop (T267).
+- The **not confirmed, press the E-stop** warning stays up until the engine shows
+  the stop in an answer to a request sent with or after it. An older answer still
+  on its way could take the warning down while the laser was on (T270).
 - **Blackout works in more places.** The button works while a question is open,
   Space works in number fields, and small windows keep it on screen (T267).
 - The safety zone outline keeps all four edges in small windows (T267).
