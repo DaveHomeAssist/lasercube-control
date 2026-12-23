@@ -745,7 +745,7 @@ fn safe_file_name(name: &str) -> String {
     }
 }
 
-fn atomic_write(path: &Path, data: &[u8]) -> Result<(), String> {
+pub(crate) fn atomic_write(path: &Path, data: &[u8]) -> Result<(), String> {
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(dir).map_err(|e| format!("write dir: {e}"))?;
     let tmp = dir.join(format!(

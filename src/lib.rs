@@ -1,4 +1,5 @@
 pub mod audio;
+pub mod autosave;
 pub mod blind;
 pub mod burn;
 pub mod cam;

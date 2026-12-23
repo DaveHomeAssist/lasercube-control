@@ -1257,4 +1257,8 @@ html[data-pop] .rack { border: 0; }
   border: 1px solid var(--av-warning-line); box-shadow: var(--av-shadow-pop); font-size: 13px;
 }
 .bg-warn[hidden] { display: none; }
-.bg-warn button { flex: none; }
+.bg-warn button {
+  flex: none; padding: 6px 12px; border-radius: 8px; font: inherit; font-weight: 600; cursor: pointer;
+  background: var(--av-surface); color: var(--av-text); border: 1px solid var(--av-warning-line);
+}
+.bg-warn:not([hidden]) ~ .bg-warn { top: 76px; } /* two banners at once */

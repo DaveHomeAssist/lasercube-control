@@ -26,6 +26,10 @@ On `main` after `v0.9.0-test.3`.
 - **The next cue shows before you light it.** While the laser is off, the
   preview draws the selected cue, or the loaded Forge path, as a gray dashed
   outline marked **not sent** (T267).
+- **Autosave.** The running show (pads, zones, masks, dimmer, timeline, MIDI
+  mappings) is saved every 2 seconds when it changes. After a crash or quit the
+  console offers to restore it. Nothing loads by itself, and restoring blacks out
+  and disarms like loading a show file. Simulator-verified only (T268, L45).
 - **Take off pad** in the Clips tab takes a clip off a pad. The pad is blank from
   its next fire; nothing on air changes (T248).
 - **Setup, with OSC, DMX and MIDI pages.** Click an input lamp in the status bar
@@ -144,6 +148,15 @@ On `main` after `v0.9.0-test.3`.
 - **Blackout works in more places.** The button works while a question is open,
   Space works in number fields, and small windows keep it on screen (T267).
 - The safety zone outline keeps all four edges in small windows (T267).
+- A keep-out mask now also holds for lit moves when a blanking offset is set;
+  before, a shifted point could light a move across it (T268).
+- A refused setting is reported in the console and the session log instead of
+  looking accepted (T268).
+- The session log records keystone, dim zone and blanking offset changes, and
+  gives mask positions (T268).
+- The show timeline no longer jumps when the computer corrects its clock (T268).
+- The session log keeps working in an open console after the engine restarts, and
+  the first start no longer files the computer's report name as corrupt (T268).
 - **Blackout with a drop-down list open.** Space and Esc now black out on the
   first press while any list in the console is open. A browser list used to
   take the key. Every list is now drawn in the page (T263).

@@ -1032,7 +1032,7 @@ impl FlightRecorder {
             if path.extension().and_then(|s| s.to_str()) != Some("json") {
                 continue;
             }
-            if path.file_name().and_then(|s| s.to_str()) == Some("index.json") {
+            if matches!(path.file_name().and_then(|s| s.to_str()), Some("index.json" | "host-alias.json")) {
                 continue;
             }
             match fs::read_to_string(&path)
@@ -2298,6 +2298,14 @@ mod tests {
         assert!(text.contains("Full diagnostic report available locally."));
         assert!(text.contains("PROBLEM"));
         assert!(text.contains("EXPECTED"));
+    }
+
+    #[test]
+    fn the_host_alias_survives_the_first_start() {
+        let dir = temp_dir("alias");
+        let first = FlightRecorder::new(dir.clone(), None, true).alias();
+        assert!(dir.join("host-alias.json").exists(), "not filed as a corrupt report");
+        assert_eq!(FlightRecorder::new(dir, None, true).alias(), first);
     }
 
     #[test]

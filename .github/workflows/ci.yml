@@ -166,6 +166,7 @@ jobs:
           node scripts/show_file_check.js
           node scripts/timeline_acceptance.js
           node scripts/report_acceptance.js
+          node scripts/autosave_acceptance.js
           node scripts/text_acceptance.js
           node scripts/media_acceptance.js
           node scripts/pick_acceptance.js

@@ -261,6 +261,8 @@ pub struct AppState {
     pub usb_connector: Mutex<Box<dyn Fn(&mut UsbOutputManager, u32) -> Result<(), String> + Send + Sync>>,
     /// Monotonic clock origin for `heartbeat_ms`.
     epoch: Instant,
+    /// Show autosave; `None` until `open_autosave`, so tests write nothing.
+    autosave: Mutex<Option<crate::autosave::Autosave>>,
     /// Last UI heartbeat, in ms since `epoch`. Atomic so the safety watchdog
     /// never waits on the `inner` or `usb` locks (a slow frame build or a
     /// stalled USB call must not delay an auto-blackout).
@@ -595,6 +597,7 @@ impl AppState {
             reconnect: Mutex::new(ReconnectPolicy::default()),
             usb_connector: Mutex::new(Box::new(|usb: &mut UsbOutputManager, pps| usb.connect(pps))),
             epoch: now,
+            autosave: Mutex::new(None),
             heartbeat_ms: AtomicU64::new(0),
             supervisor_beat: OnceLock::new(),
             watchdog_pass_ms: AtomicU64::new(0),
@@ -806,7 +809,7 @@ impl AppState {
                 .set_cues(show.timecode_cues.clone());
             // A new show rewinds the timeline (it never fires on load).
             let cues = self.timecode.lock().unwrap().cues().to_vec();
-            let now = crate::live::now_ms();
+            let now = self.now_ms();
             let mut tl = self.timeline.lock().unwrap();
             tl.stop();
             tl.apply_settings(&show.timeline, now);
@@ -827,6 +830,55 @@ impl AppState {
             );
         }
         Ok(missing)
+    }
+
+    /// Start the show autosave in `dir` and set the last session's copy aside
+    /// to offer. Nothing is loaded here.
+    pub fn open_autosave(&self, dir: PathBuf) {
+        let (a, notice) = crate::autosave::Autosave::open(dir, self.export_show("", ""));
+        if a.offer().is_some() {
+            self.log_event(EventSource::Engine, "show", "The last session's show can be restored");
+        }
+        if let Some(n) = notice {
+            self.log_event(EventSource::Engine, "show", n);
+        }
+        *self.autosave.lock().unwrap() = Some(a);
+    }
+
+    /// Write the running show to the autosave file if it changed.
+    pub fn autosave_now(&self) {
+        // Exported before the autosave lock, so that lock is never held around another.
+        let show = self.export_show("", &crate::walkthrough::runner::clock());
+        let note = self.autosave.lock().unwrap().as_mut().and_then(|a| a.save(show));
+        if let Some(n) = note {
+            self.log_event(EventSource::Engine, "show", n);
+        }
+    }
+
+    /// Restore the last session's show (the same path as loading a show file:
+    /// blackout, DISARMED), or turn it down. Returns the names of missing media.
+    pub fn autosave_decide_by(&self, source: EventSource, action: AutosaveAction) -> Result<Vec<String>, String> {
+        let show = self.autosave.lock().unwrap().as_ref().and_then(|a| a.offered_show());
+        let show = show.ok_or("there is nothing to restore")?;
+        match action {
+            AutosaveAction::Restore => {
+                if self.blind_on() {
+                    return Err("shows load live: Apply or Discard Blind first".into());
+                }
+                let missing = self.load_show(source, ShowFile { name: "last session".into(), ..show })?;
+                if let Some(a) = self.autosave.lock().unwrap().as_mut() {
+                    a.restored();
+                }
+                Ok(missing)
+            }
+            AutosaveAction::Dismiss => {
+                if let Some(a) = self.autosave.lock().unwrap().as_mut() {
+                    a.dismiss()?;
+                }
+                self.log_event(source, "show", "Last session's show not restored (kept as older.lcc)");
+                Ok(Vec::new())
+            }
+        }
     }
 
     /// The settings a config change log line compares against.
@@ -925,6 +977,7 @@ impl AppState {
         self.epoch.elapsed().as_secs_f64() * 1000.0
     }
 
+    /// Milliseconds since the engine started. Clock corrections never move it.
     fn now_ms(&self) -> u64 {
         self.epoch.elapsed().as_millis() as u64
     }
@@ -1820,7 +1873,7 @@ impl AppState {
         let blocked = self.timeline_blocked();
         let external = self.timecode.lock().unwrap().enabled;
         let cues = self.timeline_cues();
-        let mut snap = self.timeline.lock().unwrap().snapshot(&cues, crate::live::now_ms(), blocked, external);
+        let mut snap = self.timeline.lock().unwrap().snapshot(&cues, self.now_ms(), blocked, external);
         if !with_entries {
             snap.entries.clear();
         }
@@ -1835,7 +1888,7 @@ impl AppState {
         cmd: crate::osc::TimelineOsc,
     ) -> Result<(), String> {
         use crate::osc::TimelineOsc as T;
-        let now = crate::live::now_ms();
+        let now = self.now_ms();
         if matches!(cmd, T::Play | T::Go | T::Back) {
             if let Some(why) = self.timeline_blocked() {
                 let msg = format!("Timeline {cmd:?} refused: {why}");
@@ -1897,7 +1950,7 @@ impl AppState {
             return Err(format!("Timeline seek refused: {why}"));
         }
         let cues = self.timeline_cues();
-        let actions = self.timeline.lock().unwrap().seek(&cues, pos_ms, crate::live::now_ms());
+        let actions = self.timeline.lock().unwrap().seek(&cues, pos_ms, self.now_ms());
         self.log_event(source, "timeline", format!("Timeline seek {}", fmt_tl_ms(pos_ms)));
         self.apply_timeline_actions(&cues, &actions);
         Ok(())
@@ -1910,7 +1963,7 @@ impl AppState {
             tl.set_loop(l);
         }
         if let Some(len) = length_ms {
-            tl.set_length((len > 0).then_some(len), crate::live::now_ms());
+            tl.set_length((len > 0).then_some(len), self.now_ms());
         }
     }
 
@@ -1929,7 +1982,7 @@ impl AppState {
         let n = entries.len();
         self.timecode.lock().unwrap().set_cues(entries);
         let cues = self.timeline_cues();
-        self.timeline.lock().unwrap().on_entries_changed(&cues, crate::live::now_ms());
+        self.timeline.lock().unwrap().on_entries_changed(&cues, self.now_ms());
         self.log_event(source, "timeline", format!("Timeline entries set ({n})"));
         Ok(())
     }
@@ -1937,7 +1990,7 @@ impl AppState {
     /// Feeder tick: auto-pause on blackout, external clock or mode switch,
     /// then advance the playhead and fire what it crosses.
     pub fn tick_timeline(&self) {
-        let now = crate::live::now_ms();
+        let now = self.now_ms();
         let armed_or_on = self.safety.output_state() != OutputState::Disarmed;
         // Cheap path every tick: the output edge detector, and nothing else
         // unless the transport is running.
@@ -3444,6 +3497,19 @@ fn fmt_tl_ms(ms: u64) -> String {
     format!("{}:{:02}.{}", ms / 60_000, (ms / 1_000) % 60, (ms % 1_000) / 100)
 }
 
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutosaveAction {
+    Restore,
+    Dismiss,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AutosaveRequest {
+    action: AutosaveAction,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TimelineRequest {
@@ -3746,7 +3812,9 @@ pub fn run_server(
         Box::new(NoCamera)
     };
     let state = AppState::with_camera(allow_usb, input_flags.osc_port.unwrap_or(crate::inputs::DEFAULT_OSC_PORT), camera);
-    state.set_media_dir(crate::media::resolve_dir(media_dir.as_deref()));
+    let media_root = crate::media::resolve_dir(media_dir.as_deref());
+    state.open_autosave(media_root.join("autosave"));
+    state.set_media_dir(media_root);
     let reports = report_dir.unwrap_or_else(crate::flight::default_report_dir);
     state.flight.configure(reports, host_alias, true);
     state.flight.set_enabled(crate::flight::flight_enabled_from_env());
@@ -3890,6 +3958,11 @@ pub fn run_server(
     if state.flight.enabled() {
         spawn_flight_sampler(state.clone());
     }
+    let s = state.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(crate::autosave::PERIOD);
+        s.autosave_now();
+    });
     // A closed page leaves its movie frames behind; give the memory back.
     let studio = state.studio.clone();
     std::thread::spawn(move || loop {
@@ -4259,6 +4332,7 @@ pub(crate) fn handle_connection(
             let since = query_param(p, "since").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
             let log = state.events.lock().unwrap();
             let body = EventsResponse {
+                run: log.run(),
                 rev: log.rev(),
                 total: log.len(),
                 events: log.since(since),
@@ -4304,12 +4378,19 @@ pub(crate) fn handle_connection(
         ("GET", "/api/fixtures/gdtf") => send_response(&mut stream, "200 OK", "application/octet-stream", FIXTURE_GDTF),
         ("GET", "/api/fixtures/ma2") => send_response(&mut stream, "200 OK", "application/xml", FIXTURE_MA2),
         ("POST", "/api/config") => {
-            if let Ok(mut update) = serde_json::from_slice::<ConfigUpdate>(&body) {
-                // Blind: the look (pattern, scan rate) is staged; the safety
-                // settings still act on the live output.
-                state.stage_config_by(EventSource::Ui, &mut update);
-                state.apply_config_update(EventSource::Ui, update);
-            }
+            let mut update = match serde_json::from_slice::<ConfigUpdate>(&body) {
+                Ok(u) => u,
+                Err(e) => {
+                    let e = format!("Settings not changed: {e}");
+                    state.log_event(EventSource::Ui, "config", e.clone());
+                    let msg = serde_json::to_vec(&serde_json::json!({ "error": e })).unwrap_or_default();
+                    return send_response(&mut stream, "400 Bad Request", "application/json", &msg);
+                }
+            };
+            // Blind: the look (pattern, scan rate) is staged; the safety
+            // settings still act on the live output.
+            state.stage_config_by(EventSource::Ui, &mut update);
+            state.apply_config_update(EventSource::Ui, update);
             send_json(&mut stream, &build_state_response(state))
         }
         ("POST", "/api/show") if state.blind_on() => {
@@ -4342,6 +4423,27 @@ pub(crate) fn handle_connection(
                 send_response(&mut stream, "400 Bad Request", "application/json", &msg)
             }
         },
+        ("GET", "/api/autosave") => {
+            let offer = state.autosave.lock().unwrap().as_ref().and_then(|a| a.offer());
+            send_json(&mut stream, &serde_json::json!({ "offer": offer }))
+        }
+        ("POST", "/api/autosave") => {
+            let done = serde_json::from_slice::<AutosaveRequest>(&body)
+                .map_err(|e| format!("autosave: {e}"))
+                .and_then(|r| state.autosave_decide_by(EventSource::Ui, r.action));
+            match done {
+                Ok(missing) => {
+                    let mut v = serde_json::to_value(build_state_response(state)).unwrap_or_default();
+                    v["show_missing_media"] = serde_json::json!(missing);
+                    send_json(&mut stream, &v)
+                }
+                Err(e) => {
+                    state.log_event(EventSource::Ui, "show", format!("Last session: {e}"));
+                    let msg = serde_json::to_vec(&serde_json::json!({ "error": e })).unwrap_or_default();
+                    send_response(&mut stream, "409 Conflict", "application/json", &msg)
+                }
+            }
+        }
         ("POST", "/api/mode") => {
             if let Ok(req) = serde_json::from_slice::<ModeUpdate>(&body) {
                 state.set_operator_mode_by(EventSource::Ui, req.op_mode);
@@ -4890,6 +4992,8 @@ pub(crate) fn handle_connection(
 
 #[derive(Serialize)]
 struct EventsResponse {
+    /// Identifies this engine run: a console that sees it change starts its log over.
+    run: u64,
     rev: u64,
     total: usize,
     events: Vec<SessionEvent>,
@@ -4952,6 +5056,10 @@ fn pct(v: f32) -> String {
     format!("{:.0}%", v * 100.0)
 }
 
+fn bounds(x0: f32, x1: f32, y0: f32, y1: f32) -> String {
+    format!("[X {x0:.2} to {x1:.2}, Y {y0:.2} to {y1:.2}]")
+}
+
 /// Human-readable list of what changed between two settings snapshots.
 fn describe_config_change(
     a: &SafetyConfig,
@@ -5004,12 +5112,39 @@ fn describe_config_change(
     if a.color_balance != b.color_balance {
         out.push("Color balance updated".to_string());
     }
+    if a.keystone != b.keystone {
+        let k = |k: &Option<crate::safety::Keystone>| match k {
+            None => "off".to_string(),
+            Some(k) => [k.tl, k.tr, k.br, k.bl].iter().map(|c| format!("({:.2}, {:.2})", c[0], c[1])).collect::<Vec<_>>().join(" "),
+        };
+        out.push(format!("Keystone {} → {}", k(&a.keystone), k(&b.keystone)));
+    }
+    if a.path_timing != b.path_timing {
+        let t = |t: &crate::safety::PathTiming| format!("{} (R {} G {} B {})", t.blanking_shift, t.r_shift, t.g_shift, t.b_shift);
+        out.push(format!("Blanking offset {} → {} points", t(&a.path_timing), t(&b.path_timing)));
+    }
+    if a.attenuation_zones != b.attenuation_zones {
+        let z = |z: &[crate::safety::AttenuationZone]| {
+            if z.is_empty() {
+                "none".to_string()
+            } else {
+                z.iter()
+                    .map(|z| format!("{} {} at {}", z.label, pct(z.factor), bounds(z.x_min, z.x_max, z.y_min, z.y_max)))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            }
+        };
+        out.push(format!("Dim zones {} → {}", z(&a.attenuation_zones), z(&b.attenuation_zones)));
+    }
     if a.keep_out_masks != b.keep_out_masks {
         let names = |m: &[crate::safety::ZoneRect]| {
             if m.is_empty() {
                 "none".to_string()
             } else {
-                m.iter().map(|z| z.label.as_str()).collect::<Vec<_>>().join(", ")
+                m.iter()
+                    .map(|z| format!("{} {}", z.label, bounds(z.x_min, z.x_max, z.y_min, z.y_max)))
+                    .collect::<Vec<_>>()
+                    .join(", ")
             }
         };
         out.push(format!(
@@ -6055,6 +6190,46 @@ mod tests {
         filter.apply(&mut pts, pps);
         state.safety.set_output_state(prior);
         pts.iter().map(|p| format!("{:?}", Sample::from(p))).collect()
+    }
+
+    #[test]
+    fn every_safety_field_change_is_logged_with_its_values() {
+        let a = SafetyConfig::default();
+        let log = |b: &SafetyConfig| describe_config_change(&a, 25_000, PatternKind::Blank, b, 25_000, PatternKind::Blank).join(" · ");
+        let mut b = a.clone();
+        b.keystone = Some(crate::safety::Keystone { tl: [-0.9, 0.9], ..crate::safety::Keystone::identity() });
+        assert!(log(&b).starts_with("Keystone off → (-0.90, 0.90)"), "{}", log(&b));
+        let mut b = a.clone();
+        b.path_timing.blanking_shift = 4;
+        assert!(log(&b).contains("Blanking offset 0 (R 0 G 0 B 0) → 4"), "{}", log(&b));
+        let mut b = a.clone();
+        b.attenuation_zones = vec![crate::safety::AttenuationZone { label: "front".into(), x_min: -0.5, x_max: 0.5, y_min: -0.5, y_max: 0.0, factor: 0.2 }];
+        assert_eq!(log(&b), "Dim zones none → front 20% at [X -0.50 to 0.50, Y -0.50 to 0.00]");
+        let mut b = a.clone();
+        b.keep_out_masks = vec![crate::safety::ZoneRect { label: "door".into(), x_min: 0.1, x_max: 0.3, y_min: -0.1, y_max: 0.2 }];
+        assert_eq!(log(&b), "Keep-out masks none → door [X 0.10 to 0.30, Y -0.10 to 0.20]");
+    }
+
+    #[test]
+    fn a_crashed_show_comes_back_only_on_restore_and_disarmed() {
+        let dir = std::env::temp_dir().join(format!("lc-autosave-server-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let a = AppState::new(false, 0);
+        a.open_autosave(dir.clone());
+        let mut cfg = a.safety.config();
+        cfg.keep_out_masks = vec![crate::safety::ZoneRect { label: "door".into(), x_min: 0.1, x_max: 0.3, y_min: -0.1, y_max: 0.2 }];
+        a.safety.set_config(cfg);
+        a.autosave_now();
+
+        let b = AppState::new(false, 0);
+        b.open_autosave(dir.clone());
+        assert!(b.safety.config().keep_out_masks.is_empty(), "nothing loads by itself");
+        b.safety.set_output_state(OutputState::LaserOn);
+        b.autosave_decide_by(EventSource::Ui, AutosaveAction::Restore).unwrap();
+        assert_eq!(b.safety.output_state(), OutputState::Disarmed);
+        assert_eq!(b.safety.config().keep_out_masks.len(), 1);
+        assert!(b.autosave_decide_by(EventSource::Ui, AutosaveAction::Restore).is_err(), "only once");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -1272,9 +1272,11 @@ impl SafetyFilter {
             // Check any segment ending on a lit point from the previous galvo position
             // (whether the previous point was lit or blank), and keep the current
             // position as `prev_pos` even when blanked so back-to-back crossings are caught.
+            // With a path timing shift, light from a neighbour can land on a point that is
+            // blank here, so its crossings count too.
             let point_in_keepout = cfg.keep_out_masks.iter().any(|m| m.contains(p.x, p.y));
             let segment_crosses_keepout = !point_in_keepout
-                && is_lit(p)
+                && (is_lit(p) || track_blocked)
                 && self.prev_pos.is_some_and(|(px, py)| {
                     cfg.keep_out_masks
                         .iter()
@@ -2490,6 +2492,26 @@ mod tests {
         assert!(!is_lit(&pts[2]), "original index 2 must now be blanked");
         assert!(is_lit(&pts[4]) && pts[4].g == 65535, "pulse from index 2 must land at index 4");
         assert!(!is_lit(&pts[6]), "index 6 is inside keep-out mask and must stay blanked");
+    }
+
+    /// Audit 2026-12-23: a shift put light on points that were blank before it,
+    /// and their moves across a mask had not been checked.
+    #[test]
+    fn path_timing_never_lights_a_move_across_a_mask() {
+        let shared = SharedSafety::default();
+        let mask = ZoneRect { label: "m".into(), x_min: -0.1, x_max: 0.1, y_min: -0.5, y_max: 0.5 };
+        let mut cfg = SafetyConfig { brightness_cap: 1.0, dwell_guard_enabled: false, keep_out_masks: vec![mask.clone()], ..SafetyConfig::default() };
+        cfg.path_timing.blanking_shift = 1;
+        shared.set_config(cfg);
+        shared.set_output_state(OutputState::LaserOn);
+        let mut f = SafetyFilter::new(shared);
+        // Lit on the left, then a blank jump over the mask.
+        let mut pts = vec![white(-0.4, 0.0), white(-0.3, 0.0), LaserPoint::blanked(0.3, 0.0), LaserPoint::blanked(0.4, 0.0)];
+        f.apply(&mut pts, 25_000);
+        assert!(is_lit(&pts[1]), "the shift still works away from the mask");
+        for w in pts.windows(2) {
+            assert!(!is_lit(&w[1]) || !mask.segment_crosses_interior(w[0].x, w[0].y, w[1].x, w[1].y), "{w:?}");
+        }
     }
 
     #[test]

@@ -66,6 +66,8 @@ pub struct SessionEvent {
 
 pub struct EventLog {
     start: Instant,
+    /// Wall clock at engine start: tells one engine run from the next.
+    run: u64,
     next_id: u64,
     rev: u64,
     events: Vec<SessionEvent>,
@@ -81,6 +83,7 @@ impl EventLog {
     pub fn new() -> Self {
         Self {
             start: Instant::now(),
+            run: unix_ms(),
             next_id: 1,
             rev: 0,
             events: Vec::new(),
@@ -180,6 +183,10 @@ impl EventLog {
     /// Every entry created or updated after `rev`, oldest first.
     pub fn since(&self, rev: u64) -> Vec<SessionEvent> {
         self.events.iter().filter(|e| e.rev > rev).cloned().collect()
+    }
+
+    pub fn run(&self) -> u64 {
+        self.run
     }
 
     /// The highest `rev` handed out so far (0 when empty).

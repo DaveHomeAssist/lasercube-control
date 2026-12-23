@@ -159,6 +159,7 @@ Every frame passes through the deterministic `SafetyFilter` before reaching USB 
 - **Scan-rate cap:** Clamped to `<= 25,000` PPS by default for Gen 1 AT-25K scanners.
 - **Static-beam / dwell guard:** Show mode blanks any beam dwelling within `0.015` normalized radius for more than `10 ms` (flickering lit/blank on one spot still counts as one dwell until the beam moves). Running Burn jobs use a stall guard scaled to `1.5x` planned travel time. A beam that alternates between 2 or 3 spots (with or without blanked jumps between them) is blanked after the same limit by the hot-spot guard (T139); it counts in the same dwell counter.
 - **Show files (`.lcc`):** Save and load cues, PPS, zones, masks, keystone, and color balance. Loading a show always blacks out first.
+- **Autosave:** the running show is written every 2 seconds when it changes, so a crash loses at most the last few seconds. At the next start the console asks whether to restore the last session. **Restore** loads it like a show file: blackout, then DISARMED. **Not now** keeps the fresh show and sets the old one aside as `older.lcc` in the `autosave` folder of the media library. Until you press Restore, zones and masks are the defaults, not the ones you had. Edits staged in Blind are not autosaved.
 
 ## 6. OSC and Companion Safety Rules
 

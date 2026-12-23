@@ -31,6 +31,12 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
   </div>
   <!-- The engine stopped answering, or a Blackout or Disarm was not confirmed (link.js). -->
   <div id="linkWarn" class="link-warn" role="alert" hidden><b id="linkWarnHead"></b><span id="linkWarnSub"></span></div>
+  <!-- The show from before the last quit or crash. Nothing loads until Restore. -->
+  <div id="lastShow" class="bg-warn" role="status" hidden>
+    <span id="lastShowText"></span>
+    <button id="lastShowRestore" type="button">Restore</button>
+    <button id="lastShowDismiss" type="button">Not now</button>
+  </div>
 <div class="shell">
   <header class="status" aria-label="Status">
     <div class="brand">
@@ -859,7 +865,16 @@ function orderedPoster(url) {
     return run;
   };
 }
-const postConfigInOrder = orderedPoster('/api/config');
+const queueConfig = orderedPoster('/api/config');
+// A setting the engine refused must not look applied: say so. The next state
+// poll puts the real value back in the control.
+const postConfigInOrder = (body) => queueConfig(body).catch(e => {
+  if (!/^\/api\/config: 400 /.test(e.message)) throw e;
+  let why = e.message;
+  try { why = JSON.parse(why.replace(/^\S+ 400 /, '')).error; } catch (_) {}
+  bgWarnShow(why);
+  return null;
+});
 const postBurnConfigInOrder = orderedPoster('/api/burn');
 
 async function pushSafety() {
@@ -2106,7 +2121,7 @@ function render() {
   fbEl.textContent = floors.length
     ? `Colour floor ${floors.map(([c, m]) => `${c} ${Math.round(m * 100)}%`).join(' · ')} · capped by dimmer`
     : '';
-  if (typeof s.events_rev === 'number' && s.events_rev > logRev) pollEvents();
+  if (typeof s.events_rev === 'number' && s.events_rev !== logRev) pollEvents();
   document.getElementById('eventMsg').textContent = s.last_event || '';
 
   const isBurn = s.op_mode === 'burn';
@@ -2191,6 +2206,7 @@ function fillRow(li, ev) {
   }
   li.append(t, src, msg);
 }
+let logRun = null; // which engine run the log rows came from
 async function pollEvents() {
   if (logBusy) return;
   logBusy = true;
@@ -2198,6 +2214,13 @@ async function pollEvents() {
     const res = await fetch('/api/events?since=' + logRev);
     const data = await res.json();
     const list = document.getElementById('logList');
+    if (logRun !== null && data.run !== logRun) {
+      // The engine restarted: its log starts over, and so does its autosave.
+      logRun = data.run; logRev = 0; logRows.clear(); list.replaceChildren();
+      loadLastShow();
+      return;
+    }
+    logRun = data.run;
     const empty = document.getElementById('logEmpty');
     if (empty && data.events.length) empty.remove();
     for (const ev of data.events) {
@@ -2290,6 +2313,38 @@ document.getElementById('showFileInput').onchange = async (ev) => {
     status.textContent = 'Not loaded: ' + e.message;
   }
 };
+
+async function loadLastShow() {
+  if (document.documentElement.dataset.pop) return;
+  let offer = null;
+  try { offer = (await (await fetch('/api/autosave')).json()).offer; } catch (_) { return; }
+  document.getElementById('lastShow').hidden = !offer;
+  if (!offer) return;
+  const n = (v, one) => `${v} ${one}${v === 1 ? '' : 's'}`;
+  const parts = [n(offer.cues, 'pad'), n(offer.keep_out_masks, 'keep-out mask'), `dimmer ${Math.round(offer.dimmer * 100)}%`];
+  if (offer.timeline_entries) parts.push(n(offer.timeline_entries, 'timeline cue'));
+  document.getElementById('lastShowText').textContent =
+    `Restore your last session from ${new Date(offer.saved_ms).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}? ${parts.join(', ')}. Restoring turns the laser off and disarms.`;
+}
+async function decideLastShow(action) {
+  const box = document.getElementById('lastShow');
+  try {
+    if (action === 'restore') editSeq++; // drop any edit in flight: the controls follow the show
+    const res = await fetch('/api/autosave', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }) });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.error || res.status);
+    box.hidden = true;
+    state = body;
+    render();
+    const lost = body.show_missing_media || [];
+    if (lost.length) bgWarnShow(`Missing media, plays blank: ${lost.join(', ')}`);
+  } catch (e) {
+    document.getElementById('lastShowText').textContent = `Not ${action === 'restore' ? 'restored' : 'dismissed'}: ${e.message}`;
+  }
+}
+document.getElementById('lastShowRestore').onclick = () => decideLastShow('restore');
+document.getElementById('lastShowDismiss').onclick = () => decideLastShow('dismiss');
+loadLastShow();
 
 // One poll at a time: a hung engine must not collect requests that would keep a
 // Blackout waiting for a free connection.
