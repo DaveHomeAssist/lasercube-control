@@ -381,7 +381,7 @@ impl TrackKind {
                 for k in keys {
                     k.easing.check()?;
                     if parse_rgb(&k.stroke).is_none() {
-                        return Err(format!("'{}' is not a colour", k.stroke));
+                        return Err(format!("'{}' is not a color", k.stroke));
                     }
                 }
                 Ok(())
@@ -1548,7 +1548,7 @@ mod tests {
             (serde_json::json!({ "kind": "fade", "keys": [] }), "at least one key"),
             (serde_json::json!({ "kind": "fade", "keys": [{ "t": 0, "opacity": 1.5 }] }), "opacity"),
             (serde_json::json!({ "kind": "fade", "keys": [{ "t": 1, "opacity": 1 }, { "t": 0, "opacity": 1 }] }), "time order"),
-            (serde_json::json!({ "kind": "color", "keys": [{ "t": 0, "stroke": "mauveish" }] }), "'mauveish' is not a colour"),
+            (serde_json::json!({ "kind": "color", "keys": [{ "t": 0, "stroke": "mauveish" }] }), "'mauveish' is not a color"),
             (serde_json::json!({ "kind": "transform", "keys": [{ "t": 0, "scale": 1e39 }] }), ""),
             (serde_json::json!({ "kind": "transform", "keys": [{ "t": 0, "scale": 1, "scale_xy": [1, 1] }] }), "not both"),
             (serde_json::json!({ "kind": "draw_on", "from_s": 0, "to_s": 1, "easing": { "cubic_bezier": [2, 0, 1, 1] } }), "cubic_bezier"),

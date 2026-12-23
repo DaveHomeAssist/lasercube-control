@@ -37,7 +37,7 @@ pub fn presets() -> Vec<ColorPreset> {
         ColorPreset {
             id: "default",
             label: "Default (no balance)",
-            note: "Full output on every diode, linear. Byte-identical to no colour balance.",
+            note: "Full output on every diode, linear. Byte-identical to no color balance.",
             color_balance: ColorBalance::default(),
         },
         ColorPreset {

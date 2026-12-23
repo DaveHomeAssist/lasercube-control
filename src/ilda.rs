@@ -272,7 +272,7 @@ pub fn parse_ilda(data: &[u8], limits: &ParseLimits) -> Result<IldaFile, String>
                 palettes += 1;
                 if !(2..=256).contains(&s.records) {
                     return Err(format!(
-                        "Colour palette '{}' has {} entries (IDTF allows 2 to 256)",
+                        "Color palette '{}' has {} entries (IDTF allows 2 to 256)",
                         frame_name(s.name),
                         s.records
                     ));
@@ -294,7 +294,7 @@ pub fn parse_ilda(data: &[u8], limits: &ParseLimits) -> Result<IldaFile, String>
     }
     if frames == 0 {
         return Err(if palettes > 0 {
-            format!("ILDA file contained no frames, only {palettes} colour palette(s)")
+            format!("ILDA file contained no frames, only {palettes} color palette(s)")
         } else {
             "ILDA file contained no frames (it starts with the end-of-file header)".to_string()
         });
@@ -324,7 +324,7 @@ pub fn parse_ilda(data: &[u8], limits: &ParseLimits) -> Result<IldaFile, String>
 
     if stray.count > 0 {
         out.warnings.push(format!(
-            "{} lit point{} use{} a colour index past the end of the active palette (highest {}); drawn blanked",
+            "{} lit point{} use{} a color index past the end of the active palette (highest {}); drawn blanked",
             stray.count,
             if stray.count == 1 { "" } else { "s" },
             if stray.count == 1 { "s" } else { "" },
@@ -626,7 +626,7 @@ mod tests {
         assert_eq!(names, ["DEFAULT", "PAL A", "TRUE", "PAL A 2", "PAL B"]);
         assert_eq!(rgb16(&f[0].points[0]), scaled([0, 0, 255]), "default blue before any palette");
         assert_eq!(rgb16(&f[1].points[0]), scaled([4, 5, 6]));
-        assert_eq!(rgb16(&f[2].points[0]), scaled([9, 8, 7]), "true colour ignores palettes");
+        assert_eq!(rgb16(&f[2].points[0]), scaled([9, 8, 7]), "true color ignores palettes");
         assert_eq!(rgb16(&f[3].points[0]), scaled([1, 2, 3]), "palette A still active");
         assert_eq!(rgb16(&f[4].points[0]), scaled([130, 140, 150]), "palette B replaced A");
         assert_eq!(rgb16(&f[4].points[1]), scaled([160, 170, 180]));
@@ -715,7 +715,7 @@ mod tests {
         // Zero-length frames: an end-of-file header first, or palettes only.
         assert!(err(&eof()).contains("no frames"));
         assert!(err(&file(&[eof(), good.clone()])).contains("no frames"));
-        assert!(err(&file(&[palette(0, &[[1, 2, 3], [4, 5, 6]]), eof()])).contains("only 1 colour palette"));
+        assert!(err(&file(&[palette(0, &[[1, 2, 3], [4, 5, 6]]), eof()])).contains("only 1 color palette"));
 
         // Palette sizes outside IDTF s. 4.2.6 (2 to 256 entries).
         assert!(err(&file(&[palette(0, &[[1, 2, 3]]), good.clone()])).contains("has 1 entries"));

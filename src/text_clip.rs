@@ -215,9 +215,9 @@ impl Color {
             _ => {}
         }
         let hex = s.strip_prefix('#').filter(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()));
-        let n = hex.and_then(|h| u32::from_str_radix(h, 16).ok()).ok_or_else(|| format!("'{s}' is not a colour"))?;
+        let n = hex.and_then(|h| u32::from_str_radix(h, 16).ok()).ok_or_else(|| format!("'{s}' is not a color"))?;
         if n == 0 {
-            return Err("Black is no light. Pick another colour".into());
+            return Err("Black is no light. Pick another color".into());
         }
         let c = |shift: u32| ((n >> shift) & 255) as u16 * 257;
         Ok(Color::Fixed((c(16), c(8), c(0))))

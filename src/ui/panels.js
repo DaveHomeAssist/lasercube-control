@@ -172,6 +172,7 @@
   function toWide() {
     if (root.dataset.ws === 'on') return;
     root.dataset.ws = 'on';
+    side.removeAttribute('role');
     $('deckBody').append($('panelTimeline'));
     for (const id of IDS) for (const q of PANELS[id][2]) { const e = document.querySelector(q); e.hidden = false; box[id].append(e); }
     ws.hidden = false;
@@ -183,7 +184,13 @@
     ws.hidden = true;
     ws.replaceChildren();
     sideStacks.replaceChildren();
-    for (const id of IDS) { const t = tabOf(id); t.className = t.dataset.cls; t.style.removeProperty('--c'); }
+    for (const id of IDS) {
+      const t = tabOf(id), body = document.querySelector(PANELS[id][2][0]);
+      t.className = t.dataset.cls;
+      t.style.removeProperty('--c');
+      if (body.id) t.setAttribute('aria-controls', body.id);
+    }
+    side.setAttribute('role', 'main'); // .ws, the wide layout's main region, is hidden
     max = guest = null;
     drawn = [];
   }
@@ -218,6 +225,8 @@
         const k = stack(s);
         const shut = s.on === 'timeline' && !deckOpen && !POP;
         k.classList.toggle('shut', shut);
+        // A built-in layout keeps two rows of pads in a low window.
+        k.classList.toggle('roomy', s === big && !!c.out && !!BUILT_IN[name]);
         k.style.flex = s === big && !shut ? '1 1 0' : shut ? '0 0 auto' : `0 1 ${s.h}px`;
         into.append(k);
         return { s, e: k };
@@ -242,6 +251,7 @@
     for (const id of s.tabs) {
       const t = tabOf(id);
       t.className = 'pt';
+      t.setAttribute('aria-controls', `pn-${id}`);
       t.hidden = false;
       tabs.append(t);
       body.append(box[id]);
@@ -473,6 +483,7 @@
     // Every part gets the size it has now, so only these two change.
     function freeze() {
       for (const x of e.parentNode.children) {
+        x.classList.remove('roomy');
         if (x.classList.contains('bar') || x.classList.contains('shut')) continue;
         const p = part(x), s = px(x);
         p[v ? 'w' : 'h'] = s;

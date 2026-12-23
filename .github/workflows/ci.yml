@@ -171,6 +171,7 @@ jobs:
           node scripts/media_acceptance.js
           node scripts/pick_acceptance.js
           node scripts/audit_fixes_acceptance.js
+          node scripts/audit_rest_acceptance.js
           node scripts/setup_acceptance.js
           node scripts/panels_acceptance.js
           node scripts/menubar_acceptance.js
@@ -186,6 +187,7 @@ jobs:
           LC_BROWSER=webkit node scripts/media_acceptance.js
           LC_BROWSER=webkit node scripts/pick_acceptance.js
           LC_BROWSER=webkit node scripts/audit_fixes_acceptance.js
+          LC_BROWSER=webkit node scripts/audit_rest_acceptance.js
           LC_BROWSER=webkit node scripts/setup_acceptance.js
           LC_BROWSER=webkit node scripts/panels_acceptance.js
           LC_BROWSER=webkit node scripts/menubar_acceptance.js

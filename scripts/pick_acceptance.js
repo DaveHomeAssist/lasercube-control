@@ -140,7 +140,9 @@ function check(name, ok, detail = '') {
     const art = n => ({ name: `turn_${n}.svg`, mimeType: 'image/svg+xml', buffer: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect x="${10 + n}" y="20" width="50" height="50" fill="none" stroke="#0f0"/></svg>`) });
     await page.setInputFiles('#clipFiles', [art(1), art(2), art(3)]);
     await page.waitForFunction(() => /imported/.test(document.getElementById('mediaNote').textContent));
+    await page.click('#btnMediaAdd'); // the framing sits with the imports
     await each('#clipFraming');
+    await page.click('#btnMediaAdd');
     await each('#clipPlayback');
     await page.click('#btnMediaBrowse');
     await each('#mediaSort');

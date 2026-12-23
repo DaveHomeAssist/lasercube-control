@@ -83,8 +83,8 @@
         { id: 'zones', icon: 'zone', label: 'Zones', run: panel('zones') },
         { id: 'color', icon: 'color', label: 'Color', run: panel('color') },
         0,
-        { id: 'geo-reset', icon: 'reset', label: 'Reset geometry', run: press('btnGeoReset') },
-        { id: 'ks-reset', icon: 'reset', label: 'Reset keystone', run: press('btnKsReset') },
+        { id: 'geo-reset', icon: 'reset', label: $('btnGeoReset').dataset.undo ? 'Undo geometry reset' : 'Reset geometry', run: press('btnGeoReset') },
+        { id: 'ks-reset', icon: 'reset', label: $('btnKsReset').dataset.undo ? 'Undo keystone reset' : 'Reset keystone', run: press('btnKsReset') },
       ];
     },
     inputs: () => [

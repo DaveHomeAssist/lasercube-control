@@ -15,18 +15,26 @@ html[data-ws="off"] .stacks { display: none; }
 .ws.tight .col { min-width: 0; }
 .stk { display: flex; flex-direction: column; min-width: 0; min-height: 72px; overflow: hidden; background: var(--p-face); box-shadow: inset 0 1px 0 var(--fx-hi-2); }
 .stk-body { flex: 1 1 0; min-height: 0; display: flex; }
+/* Low windows: two rows of pads and the whole Master panel stay in view. */
+.stk.roomy { min-height: min(200px, 48%); }
+.stk:has(> .stk-body > .pn[data-panel="master"]:not([hidden])) { min-height: 112px; }
 .stk.shut .stk-body { flex: 0 0 auto; }
 .pn { flex: 1 1 0; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: var(--s2) var(--s3); scrollbar-width: thin; scrollbar-color: var(--av-line-strong) transparent; container-type: inline-size; }
 .pn[hidden] { display: none; }
 .pn > .section { min-height: 100%; box-sizing: border-box; }
 .stk.shut .pn { container-type: normal; }
+/* Narrow pads: the whole name on two lines, not one line cut short. */
+@container (max-width: 420px) {
+  html[data-ws="on"] .shell .cue:not(.note, .empty) { padding: 7px 8px 3px; gap: 1px; }
+  html[data-ws="on"] .shell .cue:not(.note) .cue-name { font-size: 13px; line-height: 1.12; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+}
 @container (min-width: 480px) { .cues { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @container (min-width: 620px) { .cues { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
 /* Phones keep the side panel, which measures its own width. */
 .rack-pane { container-type: inline-size; }
 
 /* ---------- Tab strip ---------- */
-.strip { flex: none; display: flex; align-items: stretch; height: 32px; background: var(--p-strip); border-bottom: 1px solid var(--av-line); }
+.strip { flex: none; padding: 0; display: flex; align-items: stretch; height: 32px; background: var(--p-strip); border-bottom: 1px solid var(--av-line); }
 .strip-tabs { flex: 1 1 auto; min-width: 0; display: flex; overflow: auto hidden; scrollbar-width: none; }
 html .shell .pt { flex: 0 1 auto; min-width: 34px; height: 100%; min-height: 0; margin: 0; padding: 0 12px; border: 0; border-radius: 0; background: none; box-shadow: none; color: var(--av-muted); font-size: 13px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: grab; touch-action: none; transform: none; }
 html .shell .pt[hidden] { display: none; }
@@ -115,3 +123,50 @@ html[data-pop] .shell > :is(.setup, .browser, .studio, .su-toast) { grid-row: 1;
 /* A phone has fixed tabs, so there is no layout to choose. */
 html[data-ws="off"] #btnLayout, html[data-pop] #btnLayout { display: none; }
 .pn[data-panel="master"] .level-chain:not([hidden]) { margin: 0 0 4px; }
+
+@media (max-height: 800px) {
+  .pn[data-panel="master"] { grid-template-columns: 74px minmax(0, 1fr); padding-block: 2px; }
+  .pn[data-panel="master"] .row { min-height: 26px; }
+}
+@media (max-width: 1240px) { html .shell .pt { padding: 0 6px; } }
+
+/* ---------- Skip link: the first Tab stop, out of sight until it has focus ---------- */
+.skip { position: fixed; left: 8px; top: -80px; z-index: 90; height: 44px; padding: 0 16px; border: 2px solid var(--av-focus); border-radius: 8px; background: var(--av-surface); color: var(--av-text); font: 650 15px/1 var(--av-font-ui); }
+.skip:focus { top: 6px; }
+html[data-pop] .skip { display: none; }
+
+/* ---------- Fingers: 44 px targets ---------- */
+@media (pointer: coarse) {
+  .strip { height: 45px; }
+  html:root { --header-h: 56px; }
+  html .modesw { height: 50px; }
+  html .shell :is(.pm, .deck-toggle, .pt) { min-width: 44px; }
+  html .shell .tab { height: 44px; min-height: 44px; }
+  html .shell .dock-tabs .dock-tab { height: 44px; min-height: 44px; }
+  html .shell .frame .overlay-tools button, html .shell .frame .move-hud button { height: 44px; min-height: 44px; min-width: 44px; }
+  html .shell :is(.section, .dock-pane, .browser) button:not(.cue), html .shell .media-tabs button.media-tab { min-height: 44px; }
+  html .shell .bar-v { width: 14px; }
+  html .shell .bar-h { height: 14px; }
+  .shell input[type="range"] { height: 44px; }
+  html:root:not([data-pop]) { --sb-h: 45px; }
+}
+
+/* ---------- Short and wide, such as a laptop at 200% zoom: side by side ---------- */
+@media (min-width: 600px) and (max-width: 899px) and (max-height: 600px) {
+  html:not([data-pop]) body .shell:not(#_) { grid-template-columns: minmax(0, 1fr) minmax(330px, 46%); grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "header header" "stage rack"; }
+  html .shell .cue:not(.note) .cue-name { font-size: 13px; }
+  html .shell .tab { height: 36px; min-height: 36px; }
+  html .shell .rack-pane { padding-top: 4px; }
+  html .shell .cues { gap: 6px; }
+  html .shell .cue { height: 42px; min-height: 42px; padding-block: 6px 2px; }
+}
+@media (min-width: 600px) and (max-width: 899px) and (max-height: 600px) and (pointer: coarse) {
+  html .shell :is(.cue, .tab) { height: 44px; min-height: 44px; }
+}
+/* A phone on its side: the filter tabs give their room to the pads. Menu, then
+   Output, still opens each one. */
+@media (min-width: 600px) and (max-width: 899px) and (max-height: 430px) {
+  html:root:not([data-pop]) { --sb-h: 36px; }
+  html:not([data-pop]) body[data-dock="closed"] .shell .safety-dock .dock-tabs { display: none; }
+}
+@media (max-width: 480px) { html .shell .cue:not(.note) .cue-name { font-size: 14px; } }

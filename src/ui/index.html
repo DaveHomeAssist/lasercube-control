@@ -39,8 +39,10 @@ var pop = /^#pop=(preview|timeline|cues|clips|master|level|geometry|zones|color|
     <button id="lastShowRestore" type="button">Restore</button>
     <button id="lastShowDismiss" type="button">Not now</button>
   </div>
+<button id="skipBlackout" class="skip" type="button">Skip to Blackout</button>
 <div class="shell">
   <header class="status" aria-label="Status">
+    <h1 class="visually-hidden">Laser Live operator console</h1>
     <div class="brand">
       <span class="brand-mark" aria-hidden="true"></span>
       <span class="brand-name" id="brandName">Laser Live</span>
@@ -186,7 +188,7 @@ var pop = /^#pop=(preview|timeline|cues|clips|master|level|geometry|zones|color|
           <div class="vs-row"><label for="vsDetail">Simplify</label><input id="vsDetail" type="range" min="0.25" max="8" step="0.25" /><output class="mono" id="vsDetailVal"></output></div>
           <div class="vs-row"><label for="vsClean">Drop small bits</label><input id="vsClean" type="range" min="6" max="100" /><output class="mono" id="vsCleanVal"></output></div>
           <div class="vs-row"><label for="vsSteady">Steady</label><input id="vsSteady" type="range" min="0" max="0.5" step="0.05" /><output class="mono" id="vsSteadyVal"></output></div>
-          <div class="vs-row vs-colours"><span id="vsColLabel">Colour</span><div id="vsColours" role="radiogroup" aria-labelledby="vsColLabel"></div><button id="vsAuto" type="button" title="Pick the levels from the movie again">Auto</button></div>
+          <div class="vs-row vs-colours"><span id="vsColLabel">Color</span><div id="vsColours" role="radiogroup" aria-labelledby="vsColLabel"></div><button id="vsAuto" type="button" title="Pick the levels from the movie again">Auto</button></div>
         </div>
       </div>
 
@@ -228,7 +230,7 @@ var pop = /^#pop=(preview|timeline|cues|clips|master|level|geometry|zones|color|
         </label>
         <div class="tx-field"><span id="txFontLabel">Letters</span><div class="tx-chips" id="txFonts" role="radiogroup" aria-labelledby="txFontLabel"></div></div>
         <div class="tx-field"><span id="txMotionLabel">Motion</span><div class="tx-chips" id="txMotions" role="radiogroup" aria-labelledby="txMotionLabel"></div></div>
-        <div class="tx-field"><span id="txColLabel">Colour</span><div class="tx-chips" id="txColours" role="radiogroup" aria-labelledby="txColLabel"></div></div>
+        <div class="tx-field"><span id="txColLabel">Color</span><div class="tx-chips" id="txColours" role="radiogroup" aria-labelledby="txColLabel"></div></div>
         <div class="vs-row"><label for="txSize">Size</label><input id="txSize" type="range" min="20" max="100" value="80" /><output class="mono" id="txSizeVal"></output></div>
         <div class="vs-row" id="txSecsRow"><label for="txSecs">One pass</label><input id="txSecs" type="range" min="0.5" max="30" step="0.5" value="3" /><output class="mono" id="txSecsVal"></output></div>
       </div>
@@ -306,7 +308,7 @@ var pop = /^#pop=(preview|timeline|cues|clips|master|level|geometry|zones|color|
           <div class="cell" title="CMD_GET_OUTPUT (0x81) read back from the cube"><span class="label">Cube output</span><span class="v" id="lvOut">-</span></div>
           <div class="cell" title="Highest R / G / B byte sent over the last second (0-255)"><span class="label">Peak RGB</span>
             <span class="v"><span class="sw" id="lvSwR"></span><b id="lvR">0</b><span class="sw" id="lvSwG"></span><b id="lvG">0</b><span class="sw" id="lvSwB"></span><b id="lvB">0</b></span></div>
-          <div class="cell" title="Share of samples with any colour in the last USB write"><span class="label">Lit points</span><span class="v" id="lvLit">-</span></div>
+          <div class="cell" title="Share of samples with any color in the last USB write"><span class="label">Lit points</span><span class="v" id="lvLit">-</span></div>
         </div>
 
         <h3>Camera</h3>
@@ -451,9 +453,9 @@ var pop = /^#pop=(preview|timeline|cues|clips|master|level|geometry|zones|color|
 
   <aside class="rack" aria-label="Controls">
     <div class="tabs" role="tablist" aria-label="Rack">
-      <button id="tabShow" class="tab active" type="button">Cues</button>
-      <button id="tabClips" class="tab" type="button">Clips</button>
-      <button id="tabTimeline" class="tab" type="button">Timeline</button>
+      <button id="tabShow" class="tab active" type="button" role="tab" aria-controls="panelShow">Cues</button>
+      <button id="tabClips" class="tab" type="button" role="tab" aria-controls="panelClips">Clips</button>
+      <button id="tabTimeline" class="tab" type="button" role="tab" aria-controls="panelTimeline">Timeline</button>
     </div>
     <div class="rack-pane">
       <div id="panelShow" class="section">
@@ -483,6 +485,13 @@ var pop = /^#pop=(preview|timeline|cues|clips|master|level|geometry|zones|color|
               <button id="btnMediaFolder" type="button" title="Every laser file, image and movie in a folder">Import folder…</button>
               <button id="btnVideo" type="button" title="Turn a movie into laser lines">Convert a movie…</button>
               <button id="btnText" type="button" title="Type words and make a clip of them">Write text…</button>
+              <div class="media-frame">
+                <label for="clipFraming">SVG framing, used at import</label>
+                <select id="clipFraming" title="One scale covers a whole sequence, so motion is kept.">
+                  <option value="content">Artwork (fit all frames)</option>
+                  <option value="viewbox">Page (first file's viewBox)</option>
+                </select>
+              </div>
             </div>
           </div>
           <button id="btnMediaBrowse" type="button" title="Open the library large, over the preview">Browse</button>
@@ -513,7 +522,7 @@ var pop = /^#pop=(preview|timeline|cues|clips|master|level|geometry|zones|color|
           <div id="mediaActions" class="btn-row">
             <button id="btnClipPlay" type="button" title="Put it on the Clip Player pad (10) and fire that pad">Play</button>
             <button id="btnClipStop" type="button" disabled title="Fire the Blank pad">Stop</button>
-            <button id="btnMediaEdit" type="button" title="Change the words, colour or motion" hidden>Edit</button>
+            <button id="btnMediaEdit" type="button" title="Change the words, color or motion" hidden>Edit</button>
             <button id="btnMediaRename" type="button">Rename</button>
             <button id="btnMediaDelete" type="button">Delete</button>
           </div>
@@ -543,13 +552,6 @@ var pop = /^#pop=(preview|timeline|cues|clips|master|level|geometry|zones|color|
             </div>
           </div>
           <details id="mediaWarnings" class="media-warnings" hidden><summary></summary><ul></ul></details>
-        </div>
-        <div class="media-set">
-          <label for="clipFraming">SVG framing, set at import</label>
-          <select id="clipFraming" title="One scale covers a whole sequence, so motion is kept.">
-            <option value="content">Artwork (fit all frames)</option>
-            <option value="viewbox">Page (first file's viewBox)</option>
-          </select>
         </div>
       </div>
 
@@ -650,7 +652,7 @@ var pop = /^#pop=(preview|timeline|cues|clips|master|level|geometry|zones|color|
         <div class="floor-badge" id="floorBadge" role="status" aria-live="polite" hidden></div>
       </div>
       <div class="dock-tabs" role="tablist" aria-label="Output filter">
-        <button id="dockTabLevel" class="dock-tab" type="button" role="tab" data-dock="level" aria-controls="dockLevel" aria-selected="true" title="Output level, peak colour meters and scan rate">Level</button>
+        <button id="dockTabLevel" class="dock-tab" type="button" role="tab" data-dock="level" aria-controls="dockLevel" aria-selected="true" title="Output level, peak color meters and scan rate">Level</button>
         <button id="dockTabGeometry" class="dock-tab" type="button" role="tab" data-dock="geometry" aria-controls="dockGeometry" aria-selected="false" tabindex="-1" title="Size, position, flip, trim and keystone">Geometry</button>
         <button id="dockTabZones" class="dock-tab" type="button" role="tab" data-dock="zones" aria-controls="dockZones" aria-selected="false" tabindex="-1" title="Keep-in horizon, keep-out masks and guards">Zones</button>
         <button id="dockTabColor" class="dock-tab" type="button" role="tab" data-dock="color" aria-controls="dockColor" aria-selected="false" tabindex="-1" title="Color balance">Color</button>
@@ -664,7 +666,7 @@ var pop = /^#pop=(preview|timeline|cues|clips|master|level|geometry|zones|color|
         <div class="out-ring" id="outRing" role="img" aria-label="Output level"></div>
         <div class="mon-side">
           <p class="mon-title">Master</p>
-          <p class="mon-sub">Peak colour to the cube, 1 s</p>
+          <p class="mon-sub" id="monSub">Peak color to the cube, 1 s</p>
           <div class="ledrow"><span class="label ch-r">R</span><div class="leds" id="ledR" aria-hidden="true"></div><span class="mono" id="ledRv">0</span></div>
           <div class="ledrow"><span class="label ch-g">G</span><div class="leds" id="ledG" aria-hidden="true"></div><span class="mono" id="ledGv">0</span></div>
           <div class="ledrow"><span class="label ch-b">B</span><div class="leds" id="ledB" aria-hidden="true"></div><span class="mono" id="ledBv">0</span></div>
@@ -912,6 +914,7 @@ const postBurnConfigInOrder = orderedPoster('/api/burn');
 async function pushSafety() {
   if (!state) return;
   const mySeq = ++editSeq;
+  settleResets();
   const dim = Number(document.getElementById('dimmer').value) / 100;
   const pps = Number(document.getElementById('pps').value);
   const ymin = Number(document.getElementById('ymin').value) / 100;
@@ -1035,12 +1038,36 @@ document.getElementById('geoSize').addEventListener('input', e => {
   pushSafety();
 });
 document.getElementById('geoSize').addEventListener('change', () => { sizeFrom = null; });
-document.getElementById('btnGeoReset').addEventListener('click', () => {
-  document.getElementById('geoScaleX').value = '100';
-  document.getElementById('geoScaleY').value = '100';
-  document.getElementById('geoOffX').value = '0';
-  document.getElementById('geoOffY').value = '0';
-  pushSafety();
+// A reset can be taken back: until that setting is changed again, its button
+// puts the old values back.
+const resets = [];
+function undoable(id, { read, plain, write, settled = () => true }) {
+  const btn = document.getElementById(id), label = btn.textContent;
+  let before = null;
+  const keep = v => {
+    before = v;
+    btn.textContent = v ? 'Undo reset' : label;
+    btn.dataset.undo = v ? '1' : '';
+  };
+  // The setting moved on, here or from another window or a loaded show.
+  resets.push(() => { if (before && settled() && !plain(read())) keep(null); });
+  btn.addEventListener('click', e => {
+    if (e.detail > 1) return; // a double click must not reset and undo at once
+    const old = before, now = read();
+    keep(old || plain(now) ? null : now);
+    write(old);
+  });
+}
+const settleResets = () => resets.forEach(f => f());
+const GEO_FIELDS = ['geoScaleX', 'geoScaleY', 'geoOffX', 'geoOffY'];
+const CB_FIELDS = ['R', 'G', 'B'].flatMap(c => ['Min', 'Max', 'Gamma'].map(k => `cb${c}${k}`));
+undoable('btnGeoReset', {
+  read: () => GEO_FIELDS.map(id => document.getElementById(id).value),
+  plain: v => v.every((x, i) => Number(x) === (i < 2 ? 100 : 0)),
+  write: v => {
+    GEO_FIELDS.forEach((id, i) => { document.getElementById(id).value = v ? v[i] : i < 2 ? '100' : '0'; });
+    pushSafety();
+  },
 });
 
 ['dimmer', 'pps', 'ymin', 'flipX', 'flipY', 'dwellGuard',
@@ -1083,14 +1110,16 @@ document.getElementById('cbPreset').addEventListener('change', e => {
   document.getElementById('cbPresetNote').textContent = p.note;
   pushSafety();
 });
-document.getElementById('btnCbReset').addEventListener('click', () => {
-  for (const p of ['R', 'G', 'B']) {
-    document.getElementById(`cb${p}Min`).value = '0';
-    document.getElementById(`cb${p}Max`).value = '100';
-    document.getElementById(`cb${p}Gamma`).value = '1.0';
-  }
-  pushSafety();
+undoable('btnCbReset', {
+  read: () => CB_FIELDS.map(id => document.getElementById(id).value),
+  plain: v => v.every((x, i) => Number(x) === [0, 100, 1][i % 3]),
+  write: v => {
+    CB_FIELDS.forEach((id, i) => { document.getElementById(id).value = v ? v[i] : ['0', '100', '1.0'][i % 3]; });
+    pushSafety();
+  },
 });
+
+document.getElementById('skipBlackout').onclick = () => document.getElementById('btnBlackout').focus();
 
 document.querySelectorAll('input[type="range"]').forEach(el => {
   el.addEventListener('pointerdown', () => { dragging = el.id; });
@@ -1165,6 +1194,7 @@ function syncControls(s) {
     document.getElementById('burnMaxJobVal').textContent = Math.round(c.max_job_secs);
   }
 
+  settleResets();
   document.getElementById('dimVal').textContent = Math.round(s.safety.brightness_cap * 100) + '%';
   document.getElementById('ppsVal').textContent = s.pps;
   document.getElementById('yminVal').textContent = s.safety.y_min.toFixed(2);
@@ -1204,12 +1234,12 @@ function noCubeHelp(s) {
   return 'No LaserCube on USB' + (err ? ` (${err})` : '') + '. '
     + 'Plug the cube\'s USB cable into this computer and power the cube on, then choose Connect cube in the Output menu. '
     + (s && s.usb_auto_reconnect ? (pending ? 'Auto-reconnect is trying now. ' : 'Auto-reconnect is on. ') : '')
-    + 'It always comes up DISARMED.';
+    + 'It always comes up disarmed.';
 }
 function armBlockReason() {
   if (state && state.output_state !== 'disarmed') return '';
-  if (pausedReason) return pausedReason + '. ARM stays disabled until the lock is cleared (lasercube-control pause clear).';
-  if (noCubeLink(state)) return 'No cube linked over USB. ARM stays disabled until the cube connects: plug in its USB, then choose Connect cube in the Output menu.';
+  if (pausedReason) return pausedReason + '. Arm stays off until the lock is cleared (lasercube-control pause clear).';
+  if (noCubeLink(state)) return 'No cube linked over USB. Arm stays off until the cube connects: plug in its USB, then choose Connect cube in the Output menu.';
   return '';
 }
 function syncPauseArm() {
@@ -1314,7 +1344,7 @@ async function setOpMode(m) {
   if (!state || state.op_mode === m) return;
   const name = m === 'burn' ? 'Laser Forge' : 'Laser Live';
   if (state.output_state === 'laser_on') {
-    const go = await ask(`Switch to ${name}?`, 'The laser is ON: switching turns it off and DISARMS it.',
+    const go = await ask(`Switch to ${name}?`, 'The laser is on. Switching turns it off and disarms it.',
       [{ value: 'stay', label: 'Stay', focus: true }, { value: 'go', label: `Switch to ${m === 'burn' ? 'Forge' : 'Live'}`, cls: 'go' }]);
     if (go !== 'go' || !state || state.op_mode === m) return;
   }
@@ -1362,7 +1392,7 @@ document.getElementById('btnBlindApply').onclick = async () => {
   if (!state || !state.blind) return;
   const n = plural(state.blind.edits, 'staged edit');
   if (state.output_state === 'laser_on') {
-    const go = await ask(`Apply ${n}?`, 'The laser is ON: this changes the live output now.',
+    const go = await ask(`Apply ${n}?`, 'The laser is on. This changes the live output now.',
       [{ value: 'no', label: 'Cancel', focus: true }, { value: 'apply', label: 'Apply to live', cls: 'apply' }]);
     if (go !== 'apply' || !state || !state.blind) return;
   }
@@ -1517,8 +1547,8 @@ function renderDacs(s) {
       b.type = 'button'; b.textContent = 'Clear fault';
       b.disabled = !disarmed;
       b.title = disarmed
-        ? 'Clear the fault flag. The DAC stays DISARMED until ARM, then LASER ON.'
-        : 'DISARM first: Clear Fault works only while DISARMED.';
+        ? 'Clear the fault flag. The DAC stays disarmed until Arm, then Laser on.'
+        : 'Disarm first: Clear Fault works only while disarmed.';
       b.onclick = () => clearDacFault(d.id);
       li.append(b);
     }
@@ -1535,7 +1565,7 @@ async function clearDacFault(id) {
     if (!res.ok) { note.textContent = body.error || `Clear fault failed (${res.status})`; return; }
     note.textContent = res.status === 202
       ? `${id}: clear requested (DAC busy)`
-      : `${id}: fault cleared · stays DISARMED until ARM → LASER ON`;
+      : `${id}: fault cleared · stays disarmed until Arm, then Laser on`;
     state = body; render();
   } catch (e) {
     note.textContent = 'Clear fault failed: ' + e.message;
@@ -1848,7 +1878,12 @@ canvas.addEventListener('pointermove', (e) => {
   pushKeystone(k);
 }));
 document.getElementById('ksEdit').addEventListener('change', () => { if (state) drawScope(state); });
-document.getElementById('btnKsReset').addEventListener('click', () => pushKeystone(null));
+undoable('btnKsReset', {
+  read: () => (state && state.safety.keystone) || null,
+  plain: k => !k,
+  write: k => pushKeystone(k),
+  settled: () => configPending === 0, // it reads the engine's answer, not a field
+});
 
 function decorate(s) {
   const st = s.output_state === 'laser_on' ? 'laser_on' : (s.output_state === 'armed' ? 'armed' : 'disarmed');
@@ -1856,9 +1891,9 @@ function decorate(s) {
 
   const head = document.getElementById('stageMsgHead');
   const sub = document.getElementById('stageMsgSub');
-  if (st === 'armed') { head.textContent = 'Armed'; sub.textContent = 'Output blanked · Laser On ready'; }
-  else if (pausedReason) { head.textContent = 'Hardware locked'; sub.textContent = 'ARM disabled'; }
-  else if (noCubeLink(s)) { head.textContent = 'No cube linked'; sub.textContent = 'ARM disabled · plug in the cube\'s USB, then Output, Connect cube'; }
+  if (st === 'armed') { head.textContent = 'Armed'; sub.textContent = 'Output blanked · Laser on is ready'; }
+  else if (pausedReason) { head.textContent = 'Hardware locked'; sub.textContent = 'Arm is off until the lock is cleared'; }
+  else if (noCubeLink(s)) { head.textContent = 'No cube linked'; sub.textContent = 'Arm is off · plug in the cube\'s USB, then Output, Connect cube'; }
   else { head.textContent = 'Disarmed'; sub.textContent = 'Output blanked'; }
   // The dashed outline is on screen: say what it is, below the drawing.
   const next = st !== 'laser_on' && !s.blind && (s.next_preview || []).length > 0;
@@ -1931,7 +1966,7 @@ function decorate(s) {
     document.getElementById('burnFraming').textContent = b.framing_ready
       ? (b.status === 'paused' ? 're-frame done · Start resumes' : 'done · Start Burn enabled')
       : (b.status === 'framing_preview' || (b.status === 'paused' && b.reframing))
-        ? `${b.framing_secs.toFixed(1)} / ${b.framing_required_secs.toFixed(0)} s with LASER ON`
+        ? `${b.framing_secs.toFixed(1)} / ${b.framing_required_secs.toFixed(0)} s with Laser on`
         : b.status === 'paused'
           ? 'paused · re-frame, then Start'
           : 'required before Start';
@@ -2130,7 +2165,7 @@ function render() {
   fp.hidden = !s.flicker_warn;
   if (s.flicker_warn) fp.title = `Frame rate ${Number(s.est_fps).toFixed(1)} Hz (below 20 Hz): the frame will visibly flicker. Use fewer points or a higher pps.`;
   fbEl.textContent = floors.length
-    ? `Colour floor ${floors.map(([c, m]) => `${c} ${Math.round(m * 100)}%`).join(' · ')} · capped by dimmer`
+    ? `Color floor ${floors.map(([c, m]) => `${c} ${Math.round(m * 100)}%`).join(' · ')} · capped by dimmer`
     : '';
   if (typeof s.events_rev === 'number' && s.events_rev !== logRev) pollEvents();
   document.getElementById('eventMsg').textContent = s.last_event || '';
@@ -2313,7 +2348,7 @@ document.getElementById('showFileInput').onchange = async (ev) => {
     state = body;
     render();
     const lost = body.show_missing_media || [];
-    showNote(`Loaded ${show.name || f.name}: DISARMED, re-arm to output` + (lost.length ? `. Missing media, plays blank: ${lost.join(', ')}` : ''));
+    showNote(`Loaded ${show.name || f.name}: disarmed, arm again to output` + (lost.length ? `. Missing media, plays blank: ${lost.join(', ')}` : ''));
   } catch (e) {
     showNote('Not loaded: ' + e.message);
   }
@@ -2522,7 +2557,7 @@ if (!document.documentElement.dataset.pop) document.addEventListener('visibility
   if (document.visibilityState === 'hidden') {
     bgWatch.hiddenAt = Date.now();
     bgWatch.armedWhenHidden = bgArmed();
-    if (bgWatch.armedWhenHidden) document.title = '\u26a0 ARMED - keep Laser Live in front';
+    if (bgWatch.armedWhenHidden) document.title = '\u26a0 Armed: keep Laser Live in front';
     return;
   }
   document.title = bgWatch.title;

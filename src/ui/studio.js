@@ -25,7 +25,7 @@
       recipe: { look: 'Stable Colour', moving: true, blur: 1.4, detail: 1.25, clean: 24, stability: 0.25 } },
   ];
   const COLOURS = [
-    ['vivid', 'Vivid', 'The movie\'s hues at full laser drive'], ['source', 'Movie', 'The movie\'s own colours. Dark areas draw dim'],
+    ['vivid', 'Vivid', 'The movie\'s hues at full laser drive'], ['source', 'Movie', 'The movie\'s own colors. Dark areas draw dim'],
     ['#ffffff', 'White'], ['#ff0000', 'Red'], ['#ffb000', 'Amber'], ['#00ff00', 'Green'], ['#00ffff', 'Cyan'], ['#0040ff', 'Blue'], ['#ff00ff', 'Magenta'],
   ];
 

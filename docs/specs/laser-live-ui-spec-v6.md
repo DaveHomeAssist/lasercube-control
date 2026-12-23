@@ -191,6 +191,7 @@ Every revision bumps the version in the title and adds a row here, newest first.
 
 | Version | Date | Change |
 |---|---|---|
+| v6.1 | Dec 23, 2026 | Audit findings 10 to 30 (T271): meters show simulated output, Undo on resets, 44 px touch targets, two rows of pads in low windows, side by side layout under 900 px wide and 600 px high, neutral question buttons. |
 | v6 | Dec 22, 2026 | Controls in reach: dimmer pinned, settings dock split into Level, Geometry, Zones, Color and Show tabs, position pad, Move tool on the preview (M). Safety rules unchanged from v5. |
 | v5 | Dec 22, 2026 | Finish pass from Dave's audio-mixer screenshots ("Make it look like this"): near-black layered panels, text tabs with glowing underline, chunky keys, cue pads as channel cards with accent bars, glowing faders with metallic caps, master ring knob with RGB LED meters, LED checkboxes, glossy Blackout, alert banner and a bottom status bar. Layout, behavior and safety rules unchanged from v4. |
 | v4 | Dec 21, 2026 | From Dave's screenshots: Live, Forge and Blind act as one segmented control, so pressing the current mode leaves Blind and staged edits ask Apply, Discard or Keep editing; a Live/Forge switch keeps Blind and says so. Questions are in-page dialogs, never `confirm()`. A late heartbeat is amber while Disarmed. Cube mode with no cube says why and what to do. The Blind strip never squeezes the Output filter. |

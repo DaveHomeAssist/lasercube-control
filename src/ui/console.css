@@ -395,7 +395,7 @@ body[data-blind="on"] .frame::before {
   transform: translate(-50%, -50%);
   z-index: 2;
   text-align: center;
-  opacity: 0.4;
+  opacity: 0.85;
   pointer-events: none;
   background: none;
   border: 0;
@@ -791,7 +791,9 @@ body[data-state="laser_on"] .shell .btn-on:disabled {
 #askDlg .row, #showDlg .row { display: flex; gap: 10px; justify-content: flex-end; margin-top: 14px; }
 body[data-blind="on"] #askDlg { border-color: var(--av-purple); }
 #askDlg button.apply { border-color: var(--av-purple); background: var(--av-purple); color: var(--av-primary-ink); }
-#askDlg button.go { border-color: var(--av-warning); background: var(--av-warning); color: var(--av-primary-ink); }
+/* Neutral: amber is the Armed color. */
+#askDlg button.go { border-color: var(--av-text); background: var(--av-text); color: var(--av-surface-1, var(--av-bg)); }
+#askDlg button { padding: 0 18px; }
 .usb-help { margin: 0; font-size: 13px; color: var(--av-text); }
 #estopDlg h2 { margin: 0 0 10px; font-size: 20px; letter-spacing: 0; text-transform: none; color: var(--av-warning); }
 #estopDlg ol { margin: 0; padding-left: 20px; display: grid; gap: 6px; font-size: 15px; }

@@ -98,7 +98,7 @@ fn probes_from_the_gap_report_now_import_correctly() {
     assert_eq!(cols, [(65535, 0, 0), (65535, 0, 0), (0, 65535, 0)]);
     // C1: an unreadable colour is reported, not silently full white.
     let u = parse_svg(r##"<svg><line x2="10" stroke="notacolour"/></svg>"##).unwrap();
-    assert!(u.warnings.iter().any(|w| w.contains("unreadable colour 'notacolour'")), "{:?}", u.warnings);
+    assert!(u.warnings.iter().any(|w| w.contains("unreadable color 'notacolour'")), "{:?}", u.warnings);
     // N2: shapes in defs and comments are not drawn.
     let d = parse_svg(r##"<svg><!-- <line x2="5"/> --><defs><line x2="5"/></defs><line x2="9"/></svg>"##).unwrap();
     assert_eq!(d.polylines.len(), 1);

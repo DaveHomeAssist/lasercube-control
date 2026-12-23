@@ -54,8 +54,13 @@ body[data-next="on"]:not([data-engine="lost"]) .watermark b { font-size: 15px; }
 body[data-next="on"]:not([data-engine="lost"]) .watermark span { font-size: 12px; margin-top: 0; }
 /* Small preview: under the view name, where nothing else is written. */
 @container (max-width: 640px) or (max-height: 260px) {
-  body[data-next="on"]:not([data-engine="lost"]) .watermark { left: 14px; top: 34px; bottom: auto; transform: none; max-width: 38%; text-align: left; white-space: normal; }
+  body[data-next="on"]:not([data-engine="lost"]) .watermark { left: 14px; top: 34px; bottom: auto; transform: none; max-width: 60%; padding: 1px 5px; margin-left: -5px; border-radius: 4px; background: color-mix(in srgb, var(--av-stage-bg) 85%, transparent); text-align: left; white-space: normal; }
   body[data-next="on"]:not([data-engine="lost"]) .watermark b { display: none; }
+}
+
+/* No room for the zone's numbers beside the caption. The outline shows the zone. */
+@container (max-width: 880px) or (max-height: 260px) {
+  body[data-next="on"] .corner.bl { display: none; }
 }
 
 /* A short stacked window gives up preview height before the output bar. */

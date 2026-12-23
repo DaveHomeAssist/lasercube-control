@@ -26,7 +26,7 @@
   const COLOURS = [
     ['#00ff50', 'Laser green'], ['#ffffff', 'White'], ['#ff0000', 'Red'], ['#ffb000', 'Amber'],
     ['#00ffff', 'Cyan'], ['#0040ff', 'Blue'], ['#ff00ff', 'Magenta'],
-    ['rainbow', 'Rainbow', 'A colour for each letter'], ['rainbow_move', 'Rainbow, moving', 'The colours run through the letters'],
+    ['rainbow', 'Rainbow', 'A color for each letter'], ['rainbow_move', 'Rainbow, moving', 'The colors run through the letters'],
   ];
   const START = { text: 'LASER', font: 'plain', color: '#00ff50', size: 0.8, motion: 'still', secs: 3 };
 
@@ -140,8 +140,8 @@
     group($('txMotions'), MOTIONS, 'motion');
     group($('txColours'), COLOURS, 'color');
     const own = document.createElement('input');
-    own.type = 'color'; own.id = 'txOwn'; own.value = '#ff6000'; own.title = 'Any colour';
-    own.setAttribute('aria-label', 'Any colour');
+    own.type = 'color'; own.id = 'txOwn'; own.value = '#ff6000'; own.title = 'Any color';
+    own.setAttribute('aria-label', 'Any color');
     own.oninput = () => { recipe.color = own.value; changed(); };
     $('txColours').append(own);
     mark.push(() => {

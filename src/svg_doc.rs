@@ -1225,7 +1225,7 @@ impl<'a> Ctx<'a> {
             };
             let id = inner.trim().trim_matches(['"', '\'']).trim_start_matches('#');
             if let Some(p) = self.gradient_first_stop(id) {
-                self.warn.add("gradient paint drawn as its first stop colour".into());
+                self.warn.add("gradient paint drawn as its first stop color".into());
                 return Some(p);
             }
             if !fallback.is_empty() {
@@ -1237,7 +1237,7 @@ impl<'a> Ctx<'a> {
         match parse_color(t) {
             Ok(p) => Some(p),
             Err(()) => {
-                self.warn.add(format!("unreadable colour '{t}' ignored"));
+                self.warn.add(format!("unreadable color '{t}' ignored"));
                 None
             }
         }
@@ -1308,7 +1308,7 @@ impl<'a> Ctx<'a> {
                 "color" => match parse_color(&v) {
                     Ok(Paint::Color(r, g, b, _)) => st.color = (r, g, b),
                     Ok(Paint::CurrentColor) => {}
-                    _ => self.warn.add(format!("unreadable colour '{v}' ignored")),
+                    _ => self.warn.add(format!("unreadable color '{v}' ignored")),
                 },
                 "stroke-opacity" | "fill-opacity" | "opacity" => match opacity_val(&v) {
                     Some(x) if k == "opacity" => opacity = x,
@@ -1586,7 +1586,7 @@ impl<'a> Ctx<'a> {
                 (r, g, b, a * st.fill_opacity)
             }
             _ if !st.stroke_set && !st.fill_set => {
-                self.warn.add("shapes with no stroke colour drawn white".into());
+                self.warn.add("shapes with no stroke color drawn white".into());
                 (255, 255, 255, 1.0)
             }
             _ => {
@@ -2133,11 +2133,11 @@ mod tests {
     #[test]
     fn c1_unreadable_colour_warns_instead_of_silently_white() {
         let (c, w) = colors(r##"<svg><g stroke="#00ff00"><line x2="1" stroke="bogus"/></g></svg>"##);
-        assert_eq!(c, [(0, 65535, 0)], "invalid value ignored, inherited colour kept");
-        assert!(w.iter().any(|x| x.contains("unreadable colour 'bogus'")), "{w:?}");
+        assert_eq!(c, [(0, 65535, 0)], "invalid value ignored, inherited color kept");
+        assert!(w.iter().any(|x| x.contains("unreadable color 'bogus'")), "{w:?}");
         let (c, w) = colors(r##"<svg><line x2="1" stroke="#12"/></svg>"##);
         assert_eq!(c, [(65535, 65535, 65535)]);
-        assert!(w.iter().any(|x| x.contains("unreadable colour")) && w.iter().any(|x| x.contains("drawn white")), "{w:?}");
+        assert!(w.iter().any(|x| x.contains("unreadable color")) && w.iter().any(|x| x.contains("drawn white")), "{w:?}");
     }
 
     #[test]

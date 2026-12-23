@@ -184,7 +184,7 @@ impl EffectLayer {
             EffectLayer::Mirror { axis: MirrorAxis::Y } => "mirror y",
             EffectLayer::Mirror { axis: MirrorAxis::Xy } => "mirror xy",
             EffectLayer::Wave { .. } => "wave",
-            EffectLayer::ColourCycle { .. } => "colour cycle",
+            EffectLayer::ColourCycle { .. } => "color cycle",
         }
     }
 }

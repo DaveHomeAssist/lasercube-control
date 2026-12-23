@@ -113,7 +113,7 @@
             <thead><tr><th>#</th><th>Start s</th><th>Cue</th><th>Fade ms</th><th title="Hold for GO">Hold</th><th>Label</th><th></th></tr></thead>
             <tbody id="tlRows"></tbody>
           </table>
-          <p class="hint">Entries, loop and length are saved in the .lcc show file. External timecode (--timecode) and this clock never run at once. Blackout keeps the timeline running dark (LASER ON relights in sync); Disarm pauses it. The timeline never arms.</p>
+          <p class="hint">Entries, loop and length are saved in the .lcc show file. External timecode (--timecode) and this clock never run at once. Blackout keeps the timeline running dark (Laser on relights in sync); Disarm pauses it. The timeline never arms.</p>
         </div>
       </div>`;
 
@@ -292,8 +292,8 @@
     for (const id of ['tlPlay', 'tlGo', 'tlBack']) $(id).disabled = blocked && !(id === 'tlPlay' && t.state === 'playing');
     $('tlGo').disabled = blocked || t.next_index === null;
     $('tlBack').disabled = blocked || !t.active_index;
-    if (blocked) note(`Transport off: ${t.blocked}`, true);
-    else if ($('tlNote').textContent.startsWith('Transport off')) note('');
+    if (blocked) note(`Timeline off: ${t.blocked}.`, true);
+    else if ($('tlNote').textContent.startsWith('Timeline off')) note('');
     if (document.activeElement !== $('tlLoop')) $('tlLoop').checked = t.loop_enabled;
     if (document.activeElement !== $('tlLen')) $('tlLen').value = t.length_auto ? '' : String(t.length_ms / 1000);
     paintStrip();

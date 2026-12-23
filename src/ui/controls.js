@@ -116,7 +116,7 @@
     paint();
   }, { passive: false });
   $('btnMoveCenter').addEventListener('click', () => place(0, 0));
-  $('btnMoveReset').addEventListener('click', () => { $('btnGeoReset').click(); paint(); });
+  $('btnMoveReset').addEventListener('click', e => { if (e.detail < 2) $('btnGeoReset').click(); paint(); });
 
   window.addEventListener('keydown', e => {
     if ((e.key !== 'm' && e.key !== 'M') || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -131,6 +131,7 @@
   // ---------- Readouts ----------
   const put = (id, v) => { if ($(id).textContent !== v) $(id).textContent = v; };
   function paint() {
+    put('btnMoveReset', $('btnGeoReset').dataset.undo ? 'Undo reset' : 'Reset');
     const c = center();
     const xy = `X ${c.x.toFixed(2)} Y ${c.y.toFixed(2)}`;
     put('posRead', xy);

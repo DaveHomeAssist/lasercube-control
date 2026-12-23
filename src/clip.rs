@@ -781,7 +781,7 @@ mod tests {
         let clip = load_clip((1..=3).map(f).collect(), None).unwrap();
         let w = clip.warnings.join(" | ");
         assert!(w.contains("w_1.svg and 2 more: <text> is not supported"), "{w}");
-        assert!(w.contains("unreadable colour 'bogus'"), "{w}");
+        assert!(w.contains("unreadable color 'bogus'"), "{w}");
         // A blank frame inside a sequence is allowed and said.
         let clip = load_clip(vec![svg_named("b_1.svg", r##"<svg><line x2="1"/></svg>"##), svg_named("b_2.svg", "<svg/>")], None).unwrap();
         assert_eq!(clip.frames.len(), 2);

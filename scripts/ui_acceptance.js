@@ -452,7 +452,7 @@ async function goLive(page) {
             return { assign: at('#btnMediaAssign'), pane: Math.round(pane.getBoundingClientRect().bottom), list: at('#mediaList'), chips: at('.media-filter') };
           });
           check(`Picker at ${w}x${h} ${theme}: preview and Assign show without scrolling the pane`, reach.assign <= reach.pane + 1, JSON.stringify(reach));
-          check(`Picker at ${w}x${h} ${theme}: no page scroll, list scrolls in its own box`, g.page && g.list && g.wide && g.row === 56, JSON.stringify(g));
+          check(`Picker at ${w}x${h} ${theme}: no page scroll, list scrolls in its own box`, g.page && g.list && g.wide && g.row === 44, JSON.stringify(g));
           if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/media-${theme}-${w}x${h}.png` });
         }
       }
@@ -907,7 +907,7 @@ async function goLive(page) {
         sub: document.getElementById('stageMsgSub').textContent,
         usbHelp: document.getElementById('usbHelp').hidden ? '' : document.getElementById('usbHelp').textContent }));
       check('No cube linked: Link says No cube and its tooltip says why and what to do',
-        help.link === 'No cube' && /No LaserCube on USB/.test(help.linkTitle) && /Connect cube/.test(help.linkTitle) && /DISARMED/.test(help.linkTitle),
+        help.link === 'No cube' && /No LaserCube on USB/.test(help.linkTitle) && /Connect cube/.test(help.linkTitle) && /disarmed/i.test(help.linkTitle),
         `${help.link} · ${help.linkTitle}`);
       check('No cube linked: stage message and Diagnostics give the next step',
         /Connect cube/.test(help.sub) && /plug the cube's USB cable/i.test(help.usbHelp), `${help.sub} · ${help.usbHelp}`);
@@ -1412,7 +1412,7 @@ async function goLive(page) {
       await lightUp();
       await setVis('hidden');
       const hiddenTitle = await page.title();
-      check('Hidden tab while LASER ON: the title warns', /ARMED/.test(hiddenTitle), hiddenTitle);
+      check('Hidden tab while LASER ON: the title warns', /Armed/.test(hiddenTitle), hiddenTitle);
       await sleep(300);
       await setVis('visible');
       await page.waitForSelector('#bgWarn:not([hidden])', { timeout: 3000 }).catch(() => {});

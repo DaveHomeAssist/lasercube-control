@@ -139,7 +139,7 @@
     $('mediaEmpty').hidden = !loaded || (items.length > 0 && (!none || !!asked));
     $('mediaEmpty').textContent = lib.items.length && (asked || !none) ? 'Nothing matches.'
       : tab === 'picture' ? 'No images or video yet. Import a PNG or JPG, or a movie, which opens the Video studio.'
-      : 'No media yet. Drop files or a folder here, or press Add. A movie opens the Video studio.';
+      : 'No media yet. Drop files here or press Add.';
     const list = $('mediaList');
     // Rows stay in the page while they can: a drag ends if its row goes away.
     const mark = () => {
@@ -791,7 +791,7 @@
   };
   $('btnMediaAdd').onclick = () => menu(!$('mediaAdd').classList.contains('open'));
   // Any press closes it: a choice, or a press somewhere else.
-  document.addEventListener('click', e => { if (!e.target.closest('#btnMediaAdd')) menu(false); });
+  document.addEventListener('click', e => { if (!e.composedPath().some(x => x.matches && x.matches('#btnMediaAdd, .media-frame, .pick-list'))) menu(false); });
   $('btnMediaImport').onclick = () => $('clipFiles').click();
   $('clipFiles').onchange = async e => {
     const files = Array.from(e.target.files || []);

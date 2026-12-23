@@ -4,7 +4,7 @@
   'use strict';
   const $ = id => document.getElementById(id);
 
-  // ---- Fader fill: the slot fills up to the thumb, in the slider's colour.
+  // ---- Fader fill: the slot fills up to the thumb, in the slider's color.
   function fillRange(el) {
     const min = Number(el.min || 0), max = Number(el.max || 100);
     const pct = max > min ? ((Number(el.value) - min) / (max - min)) * 100 : 0;
@@ -14,7 +14,18 @@
   const ranges = () => document.querySelectorAll('.shell input[type="range"]');
   document.addEventListener('input', e => { if (e.target.matches && e.target.matches('input[type="range"]')) fillRange(e.target); }, true);
 
-  // ---- RGB LED meters from the Peak RGB readout (0-255).
+  // ---- RGB LED meters (0-255): the Peak RGB readout with a cube, and the
+  // brightest point of the simulated output without one.
+  function peaks() {
+    const s = typeof state === 'undefined' ? null : state;
+    const sim = !!s && !s.allow_usb;
+    put('monSub', sim ? 'Peak color, simulated output' : 'Peak color to the cube, 1 s');
+    const title = $('monSub').textContent;
+    if ($('ledR').parentNode.parentNode.title !== title) $('ledR').parentNode.parentNode.title = title;
+    if (!sim) return meters.map(m => parseInt(m.src && m.src.textContent, 10) || 0);
+    const on = s.output_state === 'laser_on' && !LCLink.lost();
+    return ['r', 'g', 'b'].map(k => (on ? s.preview.reduce((a, p) => Math.max(a, p[k]), 0) : 0));
+  }
   const SEG = 16;
   const meters = ['R', 'G', 'B'].map(c => {
     const box = $('led' + c);
@@ -34,12 +45,13 @@
   const put = (id, v) => { const el = $(id); if (el && el.textContent !== v) el.textContent = v; };
   function tick() {
     ranges().forEach(fillRange);
-    meters.forEach(m => {
-      const n = Math.max(0, Math.min(255, parseInt(m.src && m.src.textContent, 10) || 0));
+    const now = peaks();
+    meters.forEach((m, i) => {
+      const n = Math.max(0, Math.min(255, now[i]));
       if (n === m.last) return;
       m.last = n;
       const lit = Math.round((n / 255) * SEG);
-      m.segs.forEach((s, i) => s.classList.toggle('on', i < lit));
+      m.segs.forEach((s, j) => s.classList.toggle('on', j < lit));
       m.val.textContent = String(n);
     });
     const bar = $('statusBar');

@@ -78,7 +78,7 @@ impl ShowFile {
             }
             let hex = c.color.strip_prefix('#').unwrap_or("");
             if hex.len() != 6 || !hex.chars().all(|h| h.is_ascii_hexdigit()) {
-                return Err(format!("cue {} colour '{}' is not #rrggbb", c.id, c.color));
+                return Err(format!("cue {} color '{}' is not #rrggbb", c.id, c.color));
             }
             c.effects = crate::effects::sanitize_stack(std::mem::take(&mut c.effects))
                 .map_err(|e| format!("cue {}: {e}", c.id))?;

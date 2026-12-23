@@ -3,12 +3,15 @@
    in its own box, and the pane when it is too short for the rest. */
 #panelClips { min-height: 100%; }
 .media-filter input[type="search"] {
-  flex: 1; min-width: 0; min-height: var(--control-md); padding: 4px 10px; font-size: 15px;
+  flex: 1 0 40px; min-width: 0; min-height: var(--control-md); padding: 4px 10px 4px 34px; font-size: 15px; -webkit-appearance: none; appearance: none;
   border: 1px solid var(--av-input-border); border-radius: var(--av-radius-control);
-  background: var(--av-control); color: var(--av-text);
+  background: var(--av-control) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%238b93a3' stroke-width='1.8' stroke-linecap='round'%3E%3Ccircle cx='7' cy='7' r='4.5'/%3E%3Cpath d='M10.5 10.5 14 14'/%3E%3C/svg%3E") 11px 50% / 16px no-repeat; color: var(--av-text);
 }
+/* Beside seven kinds it is a button's width, and opens when used. */
+.section .media-filter input[type="search"]:is(:focus, :not(:placeholder-shown)) { flex-basis: 55%; }
 .media-filter { display: flex; flex: none; align-items: center; gap: var(--s2); }
-.media-chips { flex: none; display: flex; gap: 4px; }
+.media-chips { flex: 0 1 auto; min-width: 0; display: flex; gap: 4px; overflow: auto hidden; scrollbar-width: none; }
+.media-chip { flex: none; }
 .shell :is(.section, .browser) button.media-chip { height: 32px; min-height: 32px; padding: 0 6px; font-size: 13px; border-radius: 999px; }
 .shell :is(.section, .browser) button.media-chip[aria-pressed="true"] { border-color: var(--mode); background: color-mix(in srgb, var(--mode) 20%, transparent); }
 .media-count { margin-left: auto; font-size: 11px; color: var(--av-muted); }
@@ -21,10 +24,10 @@
   border: 1px solid var(--av-line); border-radius: var(--av-radius-control);
   scrollbar-color: var(--av-line-strong) transparent;
 }
-.media-row { display: flex; align-items: center; gap: var(--s2); height: 56px; padding: 0 var(--s2) 0 4px; cursor: pointer; border-bottom: 1px solid var(--av-line); }
+.media-row { display: flex; align-items: center; gap: var(--s2); height: 44px; padding: 0 var(--s2) 0 4px; cursor: pointer; border-bottom: 1px solid var(--av-line); }
 .media-row:hover { background: var(--av-surface-2); }
 .media-row[aria-selected="true"] { background: color-mix(in srgb, var(--mode) 18%, transparent); box-shadow: inset 3px 0 0 var(--mode); }
-.media-thumb { flex: none; width: 48px; height: 48px; border-radius: 4px; background: var(--av-stage-bg, black); }
+.media-thumb { flex: none; width: 38px; height: 38px; border-radius: 4px; background: var(--av-stage-bg, black); }
 .media-text { flex: 1; min-width: 0; }
 .media-name { font-size: 15px; color: var(--av-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .media-meta { font-size: 11px; color: var(--av-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -80,8 +83,11 @@ html .shell .cue .cue-name { max-width: 100%; overflow: hidden; text-overflow: e
 .section :is(#mediaSort, .media-count) { display: none; }
 .media-import { position: relative; }
 .media-menu { display: none; }
-.media-menu.open { position: absolute; right: 0; top: calc(100% + 4px); z-index: 6; display: grid; gap: 4px; width: 190px; padding: 6px; border: 1px solid var(--av-line-strong); border-radius: var(--av-radius-control); background: var(--av-raised); box-shadow: var(--av-shadow-pop); }
+.media-menu.open { position: absolute; right: 0; top: calc(100% + 4px); z-index: 6; display: grid; gap: 4px; width: 236px; padding: 6px; border: 1px solid var(--av-line-strong); border-radius: var(--av-radius-control); background: var(--av-raised); box-shadow: var(--av-shadow-pop); }
 .shell .media-menu button { height: 40px; min-height: 40px; padding: 0 14px; text-align: left; }
+/* How the next SVG import is fitted: with the imports, not under the list. */
+.media-frame { display: grid; gap: 4px; margin-top: 2px; padding: 8px 4px 2px; border-top: 1px solid var(--av-line); font-size: 13px; color: var(--av-text-2); }
+.browser .media-frame { display: flex; align-items: center; gap: var(--s2); margin: 0; padding: 0 0 0 var(--s2); border: 0; white-space: nowrap; }
 .media-tabs { display: grid; grid-template-columns: auto auto; gap: 3px; padding: 3px; border-radius: var(--av-radius-control); background: var(--fx-well); }
 html .shell .media-tabs button.media-tab { height: 32px; min-height: 32px; padding: 0 4px; font-size: 13px; white-space: nowrap; border-color: transparent; background: transparent; color: var(--av-text-2); box-shadow: none; }
 html .shell .media-tabs button.media-tab[aria-selected="true"] { border-color: var(--mode); background: color-mix(in srgb, var(--mode) 22%, var(--av-surface-2)); color: var(--av-text); font-weight: 700; }

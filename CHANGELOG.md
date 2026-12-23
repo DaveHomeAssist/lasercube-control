@@ -23,6 +23,10 @@ numbers (D1 to D6, P1, P2) to [docs/DECISIONS.md](docs/DECISIONS.md).
 On `main` after `v0.9.0-test.3`.
 
 ### Added
+- **Undo for resets** (T271): after Reset geometry, Reset keystone or Reset color
+  balance, the same button (and its Output menu item) reads Undo until that
+  setting changes again.
+- **Skip to Blackout** is the first Tab stop (T271).
 - **A menu bar for everything** (T266): Show, Media, View, Layout, Output, Inputs
   and Help, with arrow keys and shortcuts for open, save, browse media and help.
   Live readouts moved to the bottom bar. Setup gained Cube and USB, Diagnostics,
@@ -153,6 +157,14 @@ On `main` after `v0.9.0-test.3`.
   the next tag's version, now that `v0.9.0-test.3` is cut (T234 rule).
 
 ### Fixed
+- **The rest of the UX audit** (T271, findings 10 to 30): the R, G and B meters
+  follow the simulated output; four clips show at once instead of two, and Search
+  opens to a readable width; SVG framing moved into the Add menu. Low windows and
+  200% zoom keep two rows of pads, the Master panel and whole names in view. Touch
+  screens get 44 px targets. Panel tabs were only 19 px tall to click and are 31.
+  Questions no longer use the Armed amber. The preview caption covers no other
+  text. Color, Arm and Laser on are written one way. Tabs, title and main region
+  are named for screen readers.
 - **DMX loss on a busy network.** When your universe stopped while others kept
   sending, the output stayed lit. It now goes dark after 2.5 s and disarms after
   10 s, whatever else is on the network (T264).

@@ -407,7 +407,7 @@ fn map_point(file_name: &str, frame: usize, index: usize, p: &[i64]) -> Result<L
     }
     if !(0..=255).contains(&r) || !(0..=255).contains(&g) || !(0..=255).contains(&b) {
         return Err(format!(
-            "{file_name}: frame {} point {} has invalid colour",
+            "{file_name}: frame {} point {} has invalid color",
             frame + 1,
             index + 1
         ));
