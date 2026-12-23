@@ -125,6 +125,8 @@ function check(name, ok, detail = '') {
     await page.setViewportSize({ width: 1440, height: 900 });
 
     // ---- Empty timeline ----
+    // The deck comes back a moment after the window grows past the stacked layout.
+    await page.waitForSelector('#deck #tlPlay', { state: 'visible', timeout: 2000 }).catch(() => {});
     check('An empty timeline starts collapsed', !(await page.isVisible('#tlStrip')) && await page.isVisible('#tlPlay') && await text('deckToggle') === 'Expand');
     check('so the preview gets the space', box.height > 560, `${Math.round(box.height)} px`);
     await engine('/api/timeline/entries', { entries: [{ start_ms: 0, cue_id: 1 }] });
