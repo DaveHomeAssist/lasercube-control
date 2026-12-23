@@ -156,7 +156,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     const want = got.map((n, k) => (k % 3 === 2 ? k - 1 : k));
     check('Uneven frame times keep the movie in time', got.length >= 98 && got.every((n, k) => n === want[k]), `wrong: ${got.map((n, k) => (n === want[k] ? '' : `${k} shows ${n}`)).filter(Boolean).join(', ') || 'none'}`);
     // A busy computer: the picture trails the seeks, so several old pictures
-    // can still be on their way, in order.
+    // can still be on their way, in order. Its first real seek hangs for
+    // three seconds.
     await page.evaluate(() => {
       const proto = CanvasRenderingContext2D.prototype, draw = proto.drawImage, players = new WeakMap();
       let seed = 7;
@@ -166,12 +167,12 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
         if (v.className !== 'vs-finder') return draw.call(this, v, ...rest);
         const now = performance.now();
         let p = players.get(v);
-        if (!p) { p = { queue: [], shown: null, t: -1, due: 0 }; players.set(v, p); }
+        if (!p) { p = { queue: [], shown: null, t: -1, due: 0, seeks: 0 }; players.set(v, p); }
         if (v.currentTime !== p.t) {
           const c = document.createElement('canvas');
           c.width = v.videoWidth; c.height = v.videoHeight;
           draw.call(c.getContext('2d'), v, 0, 0);
-          p.due = p.t < 0 ? 0 : Math.max(p.due, now + (random() < 0.3 ? random() * 700 : 0));
+          p.due = p.t < 0 ? 0 : Math.max(p.due, now + (++p.seeks === 1 ? 3000 : random() < 0.3 ? random() * 700 : 0));
           p.queue.push({ c, due: p.due });
           p.t = v.currentTime;
         }

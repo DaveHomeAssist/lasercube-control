@@ -331,6 +331,13 @@
           }
           list.push({ t, rgb });
         }
+        // All alike is a still clip, or a player that has not woken up yet: a
+        // slow computer can take seconds over the first seek. Give it time
+        // before calling the clip still.
+        if (list.every(m => near(m.rgb, list[0].rgb))) {
+          const seen = await until(x => !near(x, list[0].rgb), 15000);
+          if (!near(seen, list[0].rgb)) return learn();
+        }
         return list;
       };
       try {
@@ -356,11 +363,15 @@
             // change is this sample. With no different picture the clip is
             // still, and a late picture does no harm.
             marks = marks || await learn();
-            const mark = other();
-            if (mark) {
+            let mark = other();
+            for (let tries = 0; mark; tries++) {
               await seek(v, mark.t);
               ok();
-              if (!near(await until(x => near(x, mark.rgb), 4000), mark.rgb)) throw new Error('timeout');
+              if (near(await until(x => near(x, mark.rgb), 4000), mark.rgb)) break;
+              // The known picture was itself a late one.
+              if (tries === 2) throw new Error('timeout');
+              marks = await learn();
+              mark = other();
             }
             await seek(v, t);
             ok();
