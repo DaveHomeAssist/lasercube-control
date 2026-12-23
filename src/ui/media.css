@@ -2,18 +2,16 @@
    only, so light and dark both work. The page never scrolls: the list scrolls
    in its own box, and the pane when it is too short for the rest. */
 #panelClips { min-height: 100%; }
-.media-top { display: flex; gap: var(--s2); }
-.media-top input[type="search"] {
+.media-filter input[type="search"] {
   flex: 1; min-width: 0; min-height: var(--control-md); padding: 4px 10px; font-size: 15px;
   border: 1px solid var(--av-input-border); border-radius: var(--av-radius-control);
   background: var(--av-control); color: var(--av-text);
 }
-.media-top button { flex: none; }
-.media-filter { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
-.media-chips { display: flex; gap: 4px; }
-.shell .section button.media-chip { height: 32px; min-height: 32px; padding: 0 6px; font-size: 13px; border-radius: 999px; }
-.shell .section button.media-chip[aria-pressed="true"] { border-color: var(--mode); background: color-mix(in srgb, var(--mode) 20%, transparent); }
-.media-count { flex: 1 1 60px; min-width: 0; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--av-muted); }
+.media-filter { display: flex; flex: none; align-items: center; gap: var(--s2); }
+.media-chips { flex: none; display: flex; gap: 4px; }
+.shell :is(.section, .browser) button.media-chip { height: 32px; min-height: 32px; padding: 0 6px; font-size: 13px; border-radius: 999px; }
+.shell :is(.section, .browser) button.media-chip[aria-pressed="true"] { border-color: var(--mode); background: color-mix(in srgb, var(--mode) 20%, transparent); }
+.media-count { margin-left: auto; font-size: 11px; color: var(--av-muted); }
 #mediaNote { margin: 0; overflow-wrap: anywhere; }
 #mediaNote:empty { display: none; }
 #mediaNote[data-bad="1"] { color: var(--av-danger); }
@@ -63,3 +61,74 @@ html .shell .cue .cue-name { max-width: 100%; overflow: hidden; text-overflow: e
 .shell .cue.note .cue-name { font-size: 13px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The note gets two lines, so the name after "Next fire:" can be read. */
 .shell .cue.note .cue-num { flex: none; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; color: var(--av-warning); font-weight: 650; }
+
+/* Two kinds of content: made for a scanner, or traced from pictures. */
+.media-find { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-rows: auto auto auto minmax(126px, 1fr) auto; gap: 0 var(--s2); flex: 1 1 auto; max-height: 560px; }
+.media-find > #mediaNote { grid-row: 3; }
+/* Margins, not a row gap: a line that is not there takes no room. */
+.section .media-find > :is(.media-filter, #mediaNote, .media-list, .media-empty) { margin-top: var(--s2); }
+/* The list takes the room there is and never asks for more. */
+.media-find > .media-list { grid-row: 4; height: 0; min-height: calc(100% - var(--s2)); max-height: none; }
+.media-find > .media-empty { grid-row: 5; padding: 0; }
+.media-find > :is(.media-filter, #mediaNote, .media-list, .media-empty) { grid-column: 1 / -1; }
+.section .media-tabs { align-self: center; }
+.shell .media-find > button, .shell .media-import > button { height: 38px; min-height: 38px; padding: 0 12px; }
+.section .media-filter input[type="search"] { height: 34px; min-height: 34px; }
+.section :is(#mediaSort, .media-count) { display: none; }
+.media-import { position: relative; }
+.media-menu { display: none; }
+.media-menu.open { position: absolute; right: 0; top: calc(100% + 4px); z-index: 6; display: grid; gap: 4px; width: 190px; padding: 6px; border: 1px solid var(--av-line-strong); border-radius: var(--av-radius-control); background: var(--av-raised); box-shadow: var(--av-shadow-pop); }
+.shell .media-menu button { height: 40px; min-height: 40px; padding: 0 14px; text-align: left; }
+.media-tabs { display: grid; grid-template-columns: auto auto; gap: 3px; padding: 3px; border-radius: var(--av-radius-control); background: var(--fx-well); }
+html .shell .media-tabs button.media-tab { height: 32px; min-height: 32px; padding: 0 4px; font-size: 13px; white-space: nowrap; border-color: transparent; background: transparent; color: var(--av-text-2); box-shadow: none; }
+html .shell .media-tabs button.media-tab[aria-selected="true"] { border-color: var(--mode); background: color-mix(in srgb, var(--mode) 22%, var(--av-surface-2)); color: var(--av-text); font-weight: 700; }
+#mediaActions[data-pattern="1"] > * { display: none; }
+#mediaTiming[hidden] { display: none; }
+
+/* The media browser: the same finder, over the preview and timeline. */
+.shell > .browser {
+  grid-column: 1; grid-row: 2 / 4; z-index: 8; position: relative;
+  min-width: 0; min-height: 0; overflow: hidden;
+  display: flex; flex-direction: column;
+  background: var(--av-surface);
+  box-shadow: inset 0 2px 0 var(--mode);
+}
+.shell > .browser[hidden], .browser [hidden] { display: none !important; }
+.browser .vs-head button { flex: none; height: 34px; min-height: 34px; padding: 0 14px; }
+.mb-body { flex: 1; min-height: 0; display: flex; padding: var(--s3); }
+.browser .media-find { flex: 1; max-height: none; min-width: 0; grid-template-columns: minmax(260px, 340px) minmax(160px, 1fr) auto auto; grid-template-rows: auto auto auto minmax(0, 1fr); gap: var(--s2) var(--s3); align-items: center; }
+.browser .media-tabs { grid-area: 1 / 1; grid-template-columns: 1fr 1fr; }
+.shell .browser .media-tabs button.media-tab { font-size: 14px; }
+.browser .media-filter { display: contents; }
+.browser .media-filter input[type="search"] { grid-area: 1 / 2; width: 100%; height: 40px; min-height: 40px; }
+.browser #mediaSort { grid-area: 1 / 3; width: auto; height: 40px; min-height: 40px; }
+.browser .media-import { grid-area: 2 / 2 / 3 / -1; justify-self: end; }
+.browser :is(#btnMediaAdd, #btnMediaBrowse) { display: none; }
+.browser .media-menu, .browser .media-menu.open { position: static; display: flex; gap: var(--s2); width: auto; padding: 0; border: 0; background: none; box-shadow: none; }
+.browser .media-chips { grid-area: 2 / 1; }
+.browser .media-count { grid-area: 1 / 4; }
+.browser #mediaNote { grid-area: 3 / 1 / 4 / -1; }
+.browser .media-list { grid-area: 4 / 1 / 5 / -1; align-self: stretch; }
+.browser .media-find > .media-empty { grid-area: 4 / 1 / 5 / -1; align-self: end; justify-self: center; z-index: 1; padding: var(--s2) var(--s4); border-radius: 999px; background: var(--av-surface-3); }
+.browser .media-find > .media-list {
+  height: auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); grid-auto-rows: max-content; align-content: start; gap: var(--s3);
+  padding: var(--s2); border: 0; background: transparent;
+}
+.browser .media-row { position: relative; flex-direction: column; align-items: stretch; gap: 0; height: auto; padding: 0; overflow: hidden; border: 2px solid var(--av-line); border-radius: 10px; background: var(--av-surface-2); cursor: grab; }
+.browser .media-row:hover { border-color: var(--av-line-strong); }
+.browser .media-row[aria-selected="true"] { border-color: var(--mode); box-shadow: 0 0 16px -6px var(--mode); }
+.browser .media-thumb { width: 100%; height: auto; aspect-ratio: 1; border-radius: 0; }
+.browser .media-text { flex: none; padding: 6px 10px 8px; }
+.browser .media-side { position: absolute; top: 6px; right: 6px; padding: 2px 7px; border-radius: 6px; background: color-mix(in srgb, var(--av-surface) 85%, transparent); }
+.mb-live { position: absolute; right: 18px; bottom: 18px; width: 180px; height: 180px; border-radius: 8px; border: 2px solid var(--emit); box-shadow: 0 0 18px -4px var(--emit); pointer-events: none; }
+.cues > .drop { outline: 3px solid var(--mode) !important; }
+
+body[data-browser="on"] #deckSizer { display: none; }
+/* All twelve pads fit beside the browser while one is being chosen. */
+body[data-browser="on"] .cues.assigning > .cue { height: 46px; min-height: 46px; padding-block: 3px; }
+
+html[data-pop] #btnMediaBrowse { display: none; }
+@media (max-width: 899px), (orientation: portrait) and (max-width: 1100px) {
+  #btnMediaBrowse, .shell > .browser { display: none; }
+}

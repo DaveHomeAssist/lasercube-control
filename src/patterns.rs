@@ -33,6 +33,23 @@ impl PatternKind {
     pub fn is_media(self) -> bool {
         matches!(self, PatternKind::Clip | PatternKind::Media)
     }
+
+    /// What the console calls a built-in pattern. `None`: nothing to draw, or
+    /// a pad that plays media.
+    pub fn built_in_name(self) -> Option<&'static str> {
+        Some(match self {
+            PatternKind::TestGrid => "Test Grid",
+            PatternKind::Circle => "RGB Circle",
+            PatternKind::HorizonFan => "Horizon Fan",
+            PatternKind::Tunnel => "Tunnel",
+            PatternKind::LiquidSheet => "Liquid Sheet",
+            PatternKind::Polygon => "Polygon",
+            PatternKind::RgbBars => "RGB Bars",
+            PatternKind::VectorText => "LASER Text",
+            PatternKind::IldaTest => "ILDA Test",
+            PatternKind::Blank | PatternKind::Clip | PatternKind::Media => return None,
+        })
+    }
 }
 
 pub fn generate_pattern(kind: PatternKind, phase: f32) -> Vec<LaserPoint> {

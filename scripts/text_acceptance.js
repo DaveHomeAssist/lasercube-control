@@ -73,6 +73,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     const before = await state();
 
     // Type, look, save.
+    await page.click('#btnMediaAdd');
     await page.click('#btnText');
     await seen();
     check('the editor opens with LASER, drawn', await page.inputValue('#txText') === 'LASER' && await ink() > 300, `${await ink()} px`);

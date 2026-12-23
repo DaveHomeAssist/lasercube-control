@@ -255,6 +255,18 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
     </aside>
   </section>
 
+  <!-- Media browser (media.js): the Clips finder, large. It covers the preview
+       and timeline; the safety bar and side panel stay in reach. -->
+  <section class="browser" id="mediaBrowser" aria-label="Media browser" hidden>
+    <header class="vs-head">
+      <h2>Media</h2>
+      <p class="vs-file">Drag a tile to a pad, or select it and press Assign. The output does not change until the pad fires.</p>
+      <button id="mbClose" type="button">Close</button>
+    </header>
+    <div id="mbBody" class="mb-body"></div>
+    <canvas id="mbLive" class="mb-live" width="240" height="240" aria-label="Live output" hidden></canvas>
+  </section>
+
   <!-- Video studio (studio.js): a movie in, a clip in the library out. It covers
        the preview and timeline; the safety bar and side panel stay in reach. -->
   <section class="studio" id="studio" aria-label="Video studio" hidden>
@@ -411,24 +423,39 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
 
       <div id="panelClips" class="section" style="display:none">
         <h2 class="pane-title">Clips</h2>
-        <input id="clipFiles" type="file" accept=".ild,.svg,.llvclip,.preview,video/*,.mp4,.mov,.m4v,.webm" multiple aria-label="Choose .ild, .svg, clip or movie files" style="display:none" />
+        <input id="clipFiles" type="file" accept=".ild,.svg,.llvclip,.preview,video/*,.mp4,.mov,.m4v,.webm,image/*,.png,.jpg,.jpeg,.gif,.webp" multiple aria-label="Choose .ild, .svg, clip, image or movie files" style="display:none" />
+        <input id="clipFolder" type="file" webkitdirectory multiple aria-label="Choose a folder of media" style="display:none" />
         <div id="pickBar" class="media-bar" hidden>
           <span id="pickText"></span>
           <button id="pickCancel" type="button">Cancel</button>
         </div>
-        <div class="media-top">
-          <input id="mediaSearch" type="search" data-space="blackout" placeholder="Search media" aria-label="Search media. Space is Blackout here; spaces in names are ignored." autocomplete="off" spellcheck="false" />
-          <button id="btnMediaImport" type="button" title=".ild, .svg, .llvclip or a movie. Numbered files come in as one sequence. You can also drop files anywhere on the console.">Import</button>
-          <button id="btnVideo" type="button" title="Turn a movie into laser lines">Video</button>
-          <button id="btnText" type="button" title="Type words and make a clip of them">Text</button>
+        <div id="mediaHome" hidden></div>
+        <div id="mediaFind" class="media-find">
+          <div id="mediaTabs" class="media-tabs" role="tablist" aria-label="Content"></div>
+          <div class="media-import">
+            <button id="btnMediaAdd" type="button" aria-expanded="false" aria-controls="mediaAdd" title="Import, convert or write something new. You can also drop files or folders anywhere on the console.">Add</button>
+            <div id="mediaAdd" class="media-menu">
+              <button id="btnMediaImport" type="button" title=".ild, .svg, .llvclip, images or a movie. Numbered laser files come in as one sequence.">Import files…</button>
+              <button id="btnMediaFolder" type="button" title="Every laser file, image and movie in a folder">Import folder…</button>
+              <button id="btnVideo" type="button" title="Turn a movie into laser lines">Convert a movie…</button>
+              <button id="btnText" type="button" title="Type words and make a clip of them">Write text…</button>
+            </div>
+          </div>
+          <button id="btnMediaBrowse" type="button" title="Open the library large, over the preview">Browse</button>
+          <div class="media-filter">
+            <div id="mediaKinds" class="media-chips" role="group" aria-label="Kind"></div>
+            <input id="mediaSearch" type="search" data-space="blackout" placeholder="Search" aria-label="Search media. Space is Blackout here; spaces in names are ignored." autocomplete="off" spellcheck="false" />
+            <select id="mediaSort" aria-label="Sort by">
+              <option value="added">Oldest first</option>
+              <option value="new">Newest first</option>
+              <option value="name">Name</option>
+            </select>
+            <span id="mediaCount" class="media-count mono"></span>
+          </div>
+          <p id="mediaNote" class="hint" role="status"></p>
+          <div id="mediaList" class="media-list" role="listbox" tabindex="0" aria-label="Media library" hidden></div>
+          <p id="mediaEmpty" class="media-empty" hidden></p>
         </div>
-        <div class="media-filter">
-          <div id="mediaKinds" class="media-chips" role="group" aria-label="Kind"></div>
-          <span id="mediaCount" class="media-count mono"></span>
-        </div>
-        <p id="mediaNote" class="hint" role="status"></p>
-        <div id="mediaList" class="media-list" role="listbox" tabindex="0" aria-label="Media library" hidden></div>
-        <p id="mediaEmpty" class="media-empty" hidden></p>
         <div id="mediaSelected" class="media-selected" hidden>
           <div class="media-head">
             <canvas id="mediaPreview" aria-label="Source preview, before the output filter"></canvas>
@@ -456,7 +483,7 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
             <button id="mediaDeleteYes" class="danger" type="button">Delete</button>
             <button id="mediaDeleteNo" type="button">Keep</button>
           </div>
-          <div class="media-set">
+          <div id="mediaTiming" class="media-set">
             <label for="clipPlayback">Playback</label>
             <select id="clipPlayback">
               <option value="loop">Loop</option>

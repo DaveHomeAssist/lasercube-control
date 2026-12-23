@@ -109,6 +109,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     console.log(`      ${BROWSER}, test movies as .${ext}`);
 
     // ---- Opening ----
+    await page.click('#btnMediaAdd');
     await page.click('#btnVideo');
     check('Video opens the studio with one clear thing to do', await page.isVisible('#vsPick') && !(await page.isVisible('#vsWork')));
     check('Arm and Blackout stay on screen beside the studio', await page.isVisible('#btnBlackout') && await page.isVisible('#btnArm'));

@@ -22,7 +22,7 @@
 
 use crate::burn::BurnConfig;
 use crate::clip::{Clip, ClipSnapshot, Playback};
-use crate::cues::{assign_media, CuePad};
+use crate::cues::{assign_media, assign_pattern, CuePad};
 use crate::effects::{apply_effects, EffectLayer};
 use crate::media::MediaRef;
 use crate::patterns::{generate_pattern, PatternKind};
@@ -66,6 +66,9 @@ pub struct BlindStage {
     pub edited_cues: Vec<usize>,
     /// Cue pads whose media Blind assigned or cleared, in edit order.
     pub edited_media: Vec<usize>,
+    /// Cue pads Blind put a built-in pattern on, in edit order. A pad is in
+    /// this list or in `edited_media`, whichever came last.
+    pub edited_patterns: Vec<usize>,
 }
 
 /// `/api/state.blind`: what the console edits while Blind is on.
@@ -113,6 +116,7 @@ impl BlindStage {
             pps_edited: false,
             edited_cues: Vec::new(),
             edited_media: Vec::new(),
+            edited_patterns: Vec::new(),
         }
     }
 
@@ -169,18 +173,34 @@ impl BlindStage {
             // An item already staged keeps its staged rate and mode.
             self.media.entry(r.id).or_insert(clip);
         }
+        self.edited_patterns.retain(|&id| id != cue_id);
+        if !self.edited_media.contains(&cue_id) {
+            self.edited_media.push(cue_id);
+        }
+        self.pad_content_changed(cue_id);
+        Ok(label)
+    }
+
+    /// Stage a built-in pattern on a cue pad. Returns the pad's label.
+    pub fn set_cue_pattern(&mut self, cue_id: usize, pattern: PatternKind) -> Result<String, String> {
+        let label = assign_pattern(&mut self.cues, cue_id, pattern)?;
+        self.edited_media.retain(|&id| id != cue_id);
+        if !self.edited_patterns.contains(&cue_id) {
+            self.edited_patterns.push(cue_id);
+        }
+        self.pad_content_changed(cue_id);
+        Ok(label)
+    }
+
+    fn pad_content_changed(&mut self, cue_id: usize) {
         if cue_id == self.active_cue {
-            // The staged look is this pad, so Apply puts the new media on air,
+            // The staged look is this pad, so Apply puts its new content on air,
             // the same picture the Blind preview shows.
             self.pattern = self.cues.iter().find(|c| c.id == cue_id).map_or(self.pattern, |c| c.pattern);
             self.look_edited = true;
             self.media_started_at = Instant::now();
         }
-        if !self.edited_media.contains(&cue_id) {
-            self.edited_media.push(cue_id);
-        }
         self.note_edit();
-        Ok(label)
     }
 
     /// Stage a rate or playback change for an item a staged pad plays.
@@ -258,6 +278,12 @@ impl BlindStage {
             let media = self.cues.iter().find(|c| c.id == id).and_then(|c| c.media.clone());
             if let Err(e) = assign_media(live, id, media) {
                 notes.push(format!("Cue {id} media not applied: {e}"));
+            }
+        }
+        for &id in &self.edited_patterns {
+            let staged = self.cues.iter().find(|c| c.id == id).map(|c| c.pattern);
+            if let Err(e) = assign_pattern(live, id, staged.unwrap_or_default()) {
+                notes.push(format!("Cue {id} pattern not applied: {e}"));
             }
         }
         for &id in &self.edited_cues {

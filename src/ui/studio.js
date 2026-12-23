@@ -121,7 +121,7 @@
     fail('');
     $('vsFile').textContent = '';
     show(false);
-    $('btnVideo').focus({ preventScroll: true });
+    ($('btnVideo').offsetParent ? $('btnVideo') : $('btnMediaAdd')).focus({ preventScroll: true });
   }
 
   /// Resolve on an event of a media element, reject on its error or a timeout.

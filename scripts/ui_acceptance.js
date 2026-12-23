@@ -320,14 +320,25 @@ async function goLive(page) {
     {
       const names = async () => page.$$eval('.media-name', els => els.map(e => e.textContent));
       const chip = k => page.locator('.media-chip', { hasText: new RegExp(`^${k}$`) }).click();
-      const pick = n => page.locator('.media-row', { hasText: n }).click();
+      // Choose an item in the tab that holds it.
+      const pick = async n => {
+        const row = page.locator('.media-row', { hasText: n });
+        if (!await row.count()) await page.click('.media-tab[aria-selected="false"]');
+        await row.click();
+      };
       const firstLine = id => page.textContent(`#cue-${id} .cue-num`).catch(() => '');
       await api(page, 'POST', '/api/disarm');
       await page.click('#tabClips');
-      check('Picker lists every imported item', (await names()).length === 3, (await names()).join(', '));
+      const own = async () => page.$$eval('.media-row:not([id^="media-pattern-"]) .media-name', els => els.map(e => e.textContent));
+      const tab = n => page.locator('.media-tab', { hasText: n }).click();
+      await tab('Scanner');
+      const scanner = await own();
+      await tab('Images & video');
+      check('Picker lists every imported item, each in one tab', scanner.length === 2 && (await own()).join() === 'ui logo', `${scanner.join(', ')} | ${(await own()).join(', ')}`);
       await chip('Video');
       check('Kind chip filters the list', (await names()).join() === 'ui logo', (await names()).join(', '));
       await chip('All');
+      await tab('Scanner');
       await page.fill('#mediaSearch', 'demo');
       check('Search filters the list', (await names()).length === 1 && /demo/.test((await names())[0]), (await names()).join(', '));
       await page.fill('#mediaSearch', 'zzz');
@@ -401,9 +412,9 @@ async function goLive(page) {
       await page.keyboard.press('Enter');
       await page.waitForFunction(() => /big logo/.test(document.getElementById('mediaList').textContent), null, { timeout: 3000 }).catch(() => {});
       check('Rename takes a name with a space', (await names()).includes('big logo'), (await names()).join(', '));
-      const before = (await names()).length;
+      const before = (await api(page, 'GET', '/api/media')).items.length;
       await page.click('#btnMediaDelete');
-      check('Delete asks inline first', await page.isVisible('#mediaDeleteConfirm') && (await names()).length === before);
+      check('Delete asks inline first', await page.isVisible('#mediaDeleteConfirm') && (await api(page, 'GET', '/api/media')).items.length === before);
       await page.click('#mediaDeleteYes');
       await page.waitForFunction(() => document.getElementById('mediaNote').dataset.bad === '1', null, { timeout: 3000 }).catch(() => {});
       check('An item a pad uses is not deleted, and the message says why', (await api(page, 'GET', '/api/media')).items.length === before, await page.textContent('#mediaNote'));

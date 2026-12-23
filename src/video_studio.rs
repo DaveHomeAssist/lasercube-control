@@ -366,6 +366,29 @@ impl Studio {
     }
 }
 
+/// Trace one still image into a one-frame clip file (T258). It has a studio of
+/// its own, so a movie that is open keeps its place.
+pub fn still_image(name: &str, content: Content, rgb: &[u8]) -> Result<SourceFile, String> {
+    let studio = Studio::default();
+    let open = OpenRequest { name: name.into(), fps: 10, start_us: 0, end_us: 100_000, content };
+    let job = studio.open(open)?["job"].as_u64().unwrap_or_default();
+    studio.put_frames(job, 0, rgb)?;
+    let mut recipe: Recipe = serde_json::from_value(json!({
+        "width": WIDTH, "look": "Colour Outline", "threshold": 200, "blur": 1.0, "detail": 1.25,
+        "clean": 14, "stability": 0.25, "colour": "vivid",
+    }))
+    .map_err(|e| format!("image look: {e}"))?;
+    let auto = studio.auto(job, vec![recipe.clone()])?;
+    if let Some(level) = auto["thresholds"][0].as_u64() {
+        recipe.threshold = level as u16;
+    }
+    let bake = studio.bake(BakeRequest { job, recipe })?["bake"].as_u64().unwrap_or_default();
+    while studio.results(job, bake, 0)?["state"] == "running" {}
+    studio
+        .clip_file(&SaveRequest { job, bake, name: name.into(), playback: "loop".into() })
+        .map_err(|e| if e.starts_with("nothing to draw") { "no lines found in this image".into() } else { e })
+}
+
 impl Clipwide {
     fn scene(&self) -> Scene<'_> {
         Scene { content: self.content, background: Some(&self.background) }
@@ -410,6 +433,19 @@ mod tests {
                 return r;
             }
         }
+    }
+
+    #[test]
+    fn a_still_image_becomes_a_one_frame_clip() {
+        let content = Content { x: 0, y: 0, w: 320, h: 180 };
+        let file = still_image("Logo", content, &picture(90)).unwrap();
+        assert_eq!(file.name, "Logo.llvclip");
+        let clip: Value = serde_json::from_slice(&file.bytes).unwrap();
+        assert_eq!(clip["frames"].as_array().unwrap().len(), 1);
+        assert!(clip["frames"][0]["kept"].as_u64().unwrap() > 0);
+        assert_eq!(still_image("Black", content, &vec![0; frame_bytes(WIDTH)]).unwrap_err(), "no lines found in this image");
+        assert!(still_image("Short", content, &[0; 9]).is_err());
+        assert!(still_image("Off", Content { x: 300, y: 0, w: 320, h: 180 }, &picture(90)).is_err());
     }
 
     #[test]

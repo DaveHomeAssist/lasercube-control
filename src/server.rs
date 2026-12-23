@@ -5,7 +5,7 @@ use crate::burn::{BeamSpectrum, BurnConfig, BurnController, BurnSnapshot, BurnSt
 use crate::clip::{decode_files, Clip, ClipFile, ClipSnapshot, Framing, Playback, SourceFile};
 use crate::cues::{default_cue_pads, CuePad};
 use crate::effects::{apply_effects, EffectLayer};
-use crate::video_studio::{SaveRequest, Studio};
+use crate::video_studio::{still_image, SaveRequest, Studio};
 use crate::media::{ImportOptions, MediaItem, MediaLibrary, MediaRef};
 use crate::showfile::ShowFile;
 use crate::events::{EventLog, EventSource, SessionEvent};
@@ -438,9 +438,13 @@ impl EngineInner {
         if !changed && now == look(pad.pattern, next.as_ref().map(|m| m.id.as_str())) {
             return None;
         }
+        let next_name = match &next {
+            Some(m) => m.name.clone(),
+            None => pad.pattern.built_in_name().unwrap_or("blank").to_string(),
+        };
         Some(PendingMedia {
             cue: pad.id,
-            next: next.as_ref().map_or_else(|| "blank".into(), |m| m.name.clone()),
+            next: next_name,
             id: next.map(|m| m.id),
         })
     }
@@ -1305,6 +1309,25 @@ impl AppState {
         drop(library);
         self.log_media_notices();
         done
+    }
+
+    /// `POST /api/cue_media` with a `pattern` (T257): put a built-in pattern on
+    /// a pad. The same rule as media: it plays from the pad's next fire.
+    pub fn set_cue_pattern(&self, source: EventSource, cue_id: usize, pattern: PatternKind) -> Result<(), String> {
+        let mut inner = self.inner.lock().unwrap();
+        if let Some(stage) = inner.blind.as_mut() {
+            let label = stage.set_cue_pattern(cue_id, pattern)?;
+            drop(inner);
+            self.log_event(source, "blind", format!("Blind: Cue {cue_id}: pattern {label} staged (not live)"));
+            return Ok(());
+        }
+        let label = crate::cues::assign_pattern(&mut inner.cues, cue_id, pattern)?;
+        inner.prune_media();
+        let pending = inner.pending_media().is_some_and(|p| p.cue == cue_id);
+        drop(inner);
+        let when = if pending { " (plays on the next fire)" } else { "" };
+        self.log_event(source, "cue", format!("Cue {cue_id}: pattern {label}{when}"));
+        Ok(())
     }
 
     fn assign(&self, source: EventSource, cue_id: usize, media: Option<(MediaRef, Arc<Clip>)>) -> Result<(), String> {
@@ -3241,10 +3264,12 @@ struct TextSave {
 }
 
 /// `POST /api/cue_media`: `{"cue": 4, "media": "<id>"}`, `null` clears.
+/// `{"cue": 4, "pattern": "tunnel"}` puts a built-in pattern on the pad.
 #[derive(Deserialize)]
 struct CueMediaUpdate {
     cue: usize,
     media: Option<String>,
+    pattern: Option<PatternKind>,
 }
 
 #[derive(Deserialize, Default)]
@@ -3787,10 +3812,10 @@ fn check_request(
 
         let is_json = headers.content_type.as_deref().is_some_and(|ct| {
             let ct = ct.split(';').next().unwrap_or("").trim();
-            // Movie frames are raw bytes. Like JSON, this type needs a CORS
+            // Movie frames and still images are raw bytes. Like JSON, this type needs a CORS
             // preflight, so a page on another site cannot send it.
             ct.eq_ignore_ascii_case("application/json")
-                || (path.starts_with("/api/video/frames?") && ct.eq_ignore_ascii_case("application/octet-stream"))
+                || ((path.starts_with("/api/video/frames?") || path.starts_with("/api/video/still?")) && ct.eq_ignore_ascii_case("application/octet-stream"))
         });
         if !is_json {
             return Err((
@@ -3826,6 +3851,13 @@ fn handle_video(stream: &mut TcpStream, state: &AppState, method: &str, path: &s
     let result = match (method, path.split('?').next().unwrap_or(path)) {
         ("POST", "/api/video/open") => read(body).and_then(|r| studio.open(r)),
         ("POST", "/api/video/frames") => studio.put_frames(num("job"), num("at") as usize, body),
+        ("POST", "/api/video/still") => still_image(
+            &percent_decode(query_param(path, "name").unwrap_or("Image")),
+            crate::video_trace::Content { x: num("x") as usize, y: num("y") as usize, w: num("w") as usize, h: num("h") as usize },
+            body,
+        )
+        .and_then(|file| state.import_media(EventSource::Ui, vec![file], &ImportOptions::default()))
+        .map(|item| serde_json::to_value(item).unwrap_or_default()),
         ("POST", "/api/video/auto") => read::<Auto>(body).and_then(|r| studio.auto(r.job, r.recipes)),
         ("POST", "/api/video/looks") => read(body).and_then(|r| studio.looks(r)),
         ("POST", "/api/video/bake") => read(body).and_then(|r| studio.bake(r)),
@@ -4171,8 +4203,11 @@ pub(crate) fn handle_connection(
         }
         ("GET", p) if p.starts_with("/api/media/preview?") => {
             let num = |key, default| query_param(p, key).and_then(|v| v.parse().ok()).unwrap_or(default);
-            let id = query_param(p, "id").unwrap_or("");
-            match state.media_preview(id, num("frame", 0), num("count", 1), num("max", 200)) {
+            let result = match query_param(p, "pattern") {
+                Some(kind) => pattern_preview(kind, num("frame", 0), num("count", 1), num("max", 200)),
+                None => state.media_preview(query_param(p, "id").unwrap_or(""), num("frame", 0), num("count", 1), num("max", 200)),
+            };
+            match result {
                 Ok(v) => send_json(&mut stream, &v),
                 Err(e) => send_error(&mut stream, "404 Not Found", &e),
             }
@@ -4197,7 +4232,11 @@ pub(crate) fn handle_connection(
         ("POST", "/api/cue_media") => {
             let result = serde_json::from_slice::<CueMediaUpdate>(&body)
                 .map_err(|e| format!("cue media: {e}"))
-                .and_then(|req| state.set_cue_media(EventSource::Ui, req.cue, req.media.as_deref()));
+                .and_then(|req| match (req.pattern, &req.media) {
+                    (Some(_), Some(_)) => Err("send media or a pattern, not both".into()),
+                    (Some(p), None) => state.set_cue_pattern(EventSource::Ui, req.cue, p),
+                    (None, _) => state.set_cue_media(EventSource::Ui, req.cue, req.media.as_deref()),
+                });
             match result {
                 Ok(()) => send_json(&mut stream, &build_state_response(state)),
                 Err(e) => {
@@ -4939,6 +4978,29 @@ fn build_state_response(state: &AppState) -> StateResponse {
 }
 
 /// Display points for a preview, at most `MAX_PREVIEW_POINTS`.
+/// A built-in pattern repeats every 4 s (its phase runs at a quarter turn a
+/// second), so this many frames at 25 fps show all of it.
+const PATTERN_PREVIEW_FRAMES: usize = 100;
+
+/// `GET /api/media/preview?pattern=`: a built-in pattern, before effects,
+/// scene geometry and the output filter.
+fn pattern_preview(kind: &str, first: usize, count: usize, max: usize) -> Result<serde_json::Value, String> {
+    let pattern: PatternKind = serde_json::from_value(kind.into()).map_err(|_| "no such pattern")?;
+    pattern.built_in_name().ok_or("no such pattern")?;
+    let frames: Vec<Vec<PreviewPoint>> = (first.min(PATTERN_PREVIEW_FRAMES)..PATTERN_PREVIEW_FRAMES)
+        .take(count.clamp(1, MEDIA_PREVIEW_FRAMES))
+        .map(|f| generate_pattern(pattern, f as f32 / PATTERN_PREVIEW_FRAMES as f32))
+        .map(|pts| preview_points(&crate::media::down_sample(&pts, max.clamp(2, 1_000))))
+        .collect();
+    Ok(serde_json::json!({
+        "pattern": pattern,
+        "source": true,
+        "frame": first,
+        "total": PATTERN_PREVIEW_FRAMES,
+        "frames": frames,
+    }))
+}
+
 fn preview_points(frame: &[LaserPoint]) -> Vec<PreviewPoint> {
     let stride = frame.len().div_ceil(MAX_PREVIEW_POINTS).max(1);
     frame
@@ -6725,6 +6787,62 @@ mod tests {
         assert_eq!(blues(&state), [40]);
         assert_eq!(badge(&state), None);
         assert_eq!(state.safety.output_state(), OutputState::LaserOn);
+    }
+
+    #[test]
+    fn a_built_in_pattern_goes_on_a_pad_and_plays_from_its_next_fire() {
+        let state = AppState::new(false, 0);
+        let id = media(&state, "a.svg", 40);
+        assign(&state, 2, &id);
+        state.trigger_cue_by(EventSource::Ui, 2);
+        go_live(&state);
+        state.set_cue_pattern(EventSource::Ui, 2, PatternKind::TestGrid).unwrap();
+        assert_eq!(blues(&state), [40], "the clip stays on air");
+        assert_eq!(badge(&state), Some((2, "Test Grid".into())));
+        assert_eq!(state.safety.output_state(), OutputState::LaserOn);
+        state.trigger_cue_by(EventSource::Ui, 2);
+        assert_eq!(badge(&state), None);
+        {
+            let inner = state.inner.lock().unwrap();
+            let pad = inner.cues.iter().find(|c| c.id == 2).unwrap();
+            assert_eq!((pad.label.as_str(), pad.pattern, pad.media.is_none()), ("Test Grid", PatternKind::TestGrid, true));
+            assert_eq!(inner.pattern, PatternKind::TestGrid);
+        }
+        // Not on the Clip Player, and never a pattern with nothing to draw.
+        for (pad, kind) in [(10, PatternKind::Tunnel), (3, PatternKind::Media), (3, PatternKind::Blank), (0, PatternKind::Tunnel)] {
+            assert!(state.set_cue_pattern(EventSource::Ui, pad, kind).is_err(), "{pad} {kind:?}");
+        }
+        state.set_cue_pattern(EventSource::Ui, 12, PatternKind::Tunnel).unwrap();
+        assert_eq!(state.inner.lock().unwrap().cues.iter().find(|c| c.id == 12).unwrap().label, "Tunnel");
+    }
+
+    #[test]
+    fn a_pattern_staged_in_blind_reaches_the_pad_on_apply_only() {
+        let state = AppState::new(false, 0);
+        let id = media(&state, "a.svg", 40);
+        let pad = |s: &AppState, id: usize| s.inner.lock().unwrap().cues.iter().find(|c| c.id == id).cloned().unwrap();
+        state.blind_enter_by(EventSource::Ui);
+        state.set_cue_pattern(EventSource::Ui, 4, PatternKind::RgbBars).unwrap();
+        // The last choice for a pad wins, whichever kind it is.
+        state.set_cue_pattern(EventSource::Ui, 5, PatternKind::RgbBars).unwrap();
+        assign(&state, 5, &id);
+        assign(&state, 6, &id);
+        state.set_cue_pattern(EventSource::Ui, 6, PatternKind::Circle).unwrap();
+        assert_eq!(pad(&state, 4).pattern, PatternKind::Tunnel, "live pads wait for Apply");
+        state.blind_apply_by(EventSource::Ui);
+        assert_eq!(pad(&state, 4).pattern, PatternKind::RgbBars);
+        assert_eq!(pad(&state, 5).media.unwrap().id, id);
+        assert_eq!((pad(&state, 6).pattern, pad(&state, 6).media.is_none()), (PatternKind::Circle, true));
+    }
+
+    #[test]
+    fn pattern_previews_cover_one_repeat() {
+        let p = pattern_preview("horizon_fan", 60, 50, 200).unwrap();
+        assert_eq!((p["total"].as_u64(), p["frames"].as_array().unwrap().len()), (Some(100), 40));
+        assert!(p["frames"][0].as_array().unwrap().iter().any(|q| q["lit"] == true));
+        for bad in ["blank", "media", "clip", "nope", ""] {
+            assert!(pattern_preview(bad, 0, 1, 200).is_err(), "{bad}");
+        }
     }
 
     #[test]

@@ -66,6 +66,28 @@ pub fn assign_media(cues: &mut Vec<CuePad>, id: usize, media: Option<MediaRef>) 
     Ok(pad.label.clone())
 }
 
+/// Put a built-in pattern on a pad, in place of what it held. The pad takes the
+/// pattern's name, so it never reads as something else. The Clip Player pad
+/// stays the Clip Player. A free pad number gets a new pad. Returns its label.
+pub fn assign_pattern(cues: &mut Vec<CuePad>, id: usize, pattern: PatternKind) -> Result<String, String> {
+    let name = pattern.built_in_name().ok_or("choose one of the built-in patterns")?;
+    let full = cues.len() >= MAX_CUES;
+    match cues.iter_mut().find(|c| c.id == id) {
+        Some(pad) if pad.pattern == PatternKind::Clip => {
+            return Err(format!("pad {id} is the Clip Player; choose another pad for a pattern"));
+        }
+        Some(pad) => {
+            pad.pattern = pattern;
+            pad.media = None;
+            pad.label = name.to_string();
+        }
+        None if id == 0 || id > 999 => return Err(format!("cue id {id} is outside 1..999")),
+        None if full => return Err(format!("the show already has {MAX_CUES} cue pads")),
+        None => cues.push(CuePad::new(id, name, pattern, "#e3b341")),
+    }
+    Ok(name.to_string())
+}
+
 pub fn default_cue_pads() -> Vec<CuePad> {
     vec![
         CuePad::new(1, "Test Grid", PatternKind::TestGrid, "#58a6ff"),
