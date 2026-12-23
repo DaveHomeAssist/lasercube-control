@@ -146,6 +146,7 @@ const star = n => svg(`<polygon points="${Array.from({ length: 10 }, (_, i) => {
       window.__box = () => { const r = document.getElementById('btnMediaAssign').getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round).join(); };
     });
     for (let round = 0; round < 3; round++) {
+      await page.locator('#btnMediaAssign').scrollIntoViewIfNeeded();
       const q = await page.locator('#btnMediaAssign').boundingBox();
       const b0 = await page.evaluate(() => window.__box());
       await page.mouse.move(q.x + q.width / 2, q.y + q.height / 2);
@@ -157,6 +158,7 @@ const star = n => svg(`<polygon points="${Array.from({ length: 10 }, (_, i) => {
       console.log('ORDER', r.log.filter(l => !/ mut /.test(l)).join(' | '));
       if (r.bar) await page.click('#assignCancel');
     }
+    await page.locator('#btnMediaAssign').scrollIntoViewIfNeeded();
     const at = await page.locator('#btnMediaAssign').boundingBox();
     await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
     await page.mouse.down();
