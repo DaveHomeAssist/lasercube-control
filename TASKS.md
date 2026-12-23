@@ -55,7 +55,7 @@ Next two weeks, phases in order. Take rows in this order within your lane; a row
 | T14, T15 | MICKEY | open | none | none | none | none | Confirmed done or closed with reason |  |
 | T188 | MICKEY | open | none | none | none | none | Adversarial ILDA tests in safety path pass | Before T206 |
 | T168 | MICKEY | open | none | none | none | none | Receipt written every server session | After T188 |
-| T202 | CLOUD engine | open | none | none | none | none | Spec 5.4/5.5 bake core tests pass |  |
+| T202 | CLOUD engine | claimed | claude:cloud-engine | 2026-12-23 05:23 -05:00 | 2026-12-23 07:23 -05:00 | claude/svg-motion-t202 | Spec 5.4/5.5 bake core tests pass | PR #13 (`cursor/svg-motion-editor-74e8`, unmerged, unclaimed) has an earlier build of T202 to T205; used as a reference, not merged |
 | T203 | CLOUD engine | open | none | none | none | none | SMIL subset fixtures pass | After T202 |
 | T204 | CLOUD engine | open | none | none | none | none | Bake checks + POST /api/motion pass | Before T205, T206 |
 | T205 | CLOUD UI | open | none | none | none | none | Motion editor UI acceptance passes | After T204 |
