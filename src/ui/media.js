@@ -33,6 +33,7 @@
       SVG: i => i.kind === 'Svg',
       Seq: i => i.kind === 'IldSeq' || i.kind === 'SvgSeq',
       Text: i => i.kind === 'Text',
+      Motion: i => i.kind === 'Motion',
       'Built-in': i => !!i.pattern,
     } },
     picture: { name: 'Images & video', has: traced, kinds: {
@@ -48,7 +49,7 @@
   ].map(([pattern, name]) => ({
     id: `pattern-${pattern}`, pattern, name, kind: 'Pattern', files: [], frames: 100, fps: 25, playback: 'loop', warnings: [],
   }));
-  const KIND_LABEL = { Ild: 'ILD', IldSeq: 'ILD sequence', Svg: 'SVG', SvgSeq: 'SVG sequence', Video: 'Video', Text: 'Text', Pattern: 'Built-in' };
+  const KIND_LABEL = { Ild: 'ILD', IldSeq: 'ILD sequence', Svg: 'SVG', SvgSeq: 'SVG sequence', Video: 'Video', Text: 'Text', Motion: 'Motion', Pattern: 'Built-in' };
   const kindLabel = i => still(i) ? 'Image' : KIND_LABEL[i.kind] || i.kind;
   const MODE_LABEL = { loop: 'Loop', once: 'Once', hold: 'Hold', ping_pong: 'Ping-pong' };
 
