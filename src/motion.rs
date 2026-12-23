@@ -1,77 +1,64 @@
-//! SVG motion bake (T202 to T204, spec `media-picker-and-svg-motion-spec-v2.md` 5).
+//! SVG motion bake (T202, spec `media-picker-and-svg-motion-spec-v2.md` 5.4, 5.5).
 //!
-//! A static SVG plus a recipe, or an SVG that already carries a SMIL subset,
-//! becomes an ordered list of laser frames. Bake is a pure function: the same
-//! inputs give byte-identical frames. Nothing here talks to the DAC or the
-//! live SafetyFilter; the advisory dry run uses a fresh filter copy.
+//! A drawing plus a recipe becomes an ordered list of laser frames. The bake
+//! is a pure function: the same input gives the same frames, bit for bit. It
+//! never sees the output: baked frames play like any clip, through effects,
+//! crossfade and the SafetyFilter.
+//!
+//! Three rules keep a bake calm on 25 kpps scanners:
+//! - one mapping into laser units for the whole bake, so motion survives,
+//! - one distance between lit points, taken from the full drawing: half a
+//!   drawing has half the points, not the same light on half the line,
+//! - one drawing order, so the blanked jumps do not reshuffle.
 
-use crate::clip::{
-    sanitize_fps, svg_show_frame_with, svg_show_order, svg_show_spacing, Playback, ShowFrameOptions,
-    MAX_FRAME_POINTS, SVG_FRAME_POINTS,
-};
-use crate::ilda::BIG_FRAME_POINTS;
-use crate::safety::{is_lit, OutputState, SafetyConfig, SafetyFilter, SharedSafety};
-use crate::sha256::sha256_hex;
-use crate::svg_doc::{import_parsed_tagged, PathTag, TaggedImport};
-use crate::svg_path::{compute_bounds, normalize_polylines, union_bounds, Bounds, Polyline};
-use crate::svg_xml::{parse_xml, XmlElement, XmlNode};
+use crate::clip::{sanitize_fps, svg_show_frame_with, svg_show_layout, Playback, ShowFrameOptions, DEFAULT_CLIP_FPS, MAX_FRAME_POINTS, SVG_FRAME_POINTS};
+use crate::safety::is_lit;
+use crate::svg_doc::{import_tagged, parse_rgb, TaggedImport, TaggedPath};
+use crate::svg_path::{compute_bounds, no_shapes_message, normalize_polylines, union_bounds, Bounds, Polyline};
+use crate::svg_xml::{parse_xml, XmlElement};
 use laser_dac::LaserPoint;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 pub const RECIPE_FORMAT: &str = "lasercube-motion";
 pub const RECIPE_VERSION: u32 = 1;
-pub const MAX_DURATION_S: f32 = 60.0;
+pub const MAX_DURATION_S: f64 = 60.0;
 pub const MAX_MOTION_FRAMES: usize = 1_500;
 pub const MAX_ELEMENTS: usize = 2_000;
-pub const MAX_FLAT_POINTS: usize = 200_000;
-pub const BAKE_CPU: Duration = Duration::from_secs(10);
-pub const FLICKER_WARN_HZ: f32 = 20.0;
-const DEFAULT_PPS: u32 = 25_000;
+pub const MAX_BAKE_TIME: Duration = Duration::from_secs(10);
+pub const MAX_TRACKS: usize = 64;
+pub const MAX_KEYS: usize = 256;
+/// Slack for frame times that should land exactly on a key.
+const EPS: f64 = 1e-9;
+/// Chord error of flattened curves, in laser units.
+const FLATTEN_TOLERANCE: f64 = 0.002;
+/// Largest scale, shift or pivot a recipe may ask for.
+const MAX_FACTOR: f32 = 100.0;
 
-/// Hard limits, overridable in tests.
-#[derive(Clone, Copy, Debug)]
-pub struct BakeLimits {
-    pub max_duration_s: f32,
-    pub max_frames: usize,
-    pub max_elements: usize,
-    pub max_flat_points: usize,
-    pub cpu: Duration,
-}
+// ---------------------------------------------------------------- recipe
 
-impl Default for BakeLimits {
-    fn default() -> Self {
-        Self {
-            max_duration_s: MAX_DURATION_S,
-            max_frames: MAX_MOTION_FRAMES,
-            max_elements: MAX_ELEMENTS,
-            max_flat_points: MAX_FLAT_POINTS,
-            cpu: BAKE_CPU,
-        }
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// What to do with a drawing, as saved in `recipe.json`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MotionRecipe {
     pub format: String,
     pub version: u32,
-    #[serde(default = "default_duration")]
-    pub duration_s: f32,
+    /// Left out: until the last track ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_s: Option<f64>,
     #[serde(default = "default_fps")]
     pub fps: f32,
     #[serde(default)]
     pub playback: Playback,
+    /// Points of a frame that shows the whole drawing.
     #[serde(default = "default_points")]
     pub points_per_frame: usize,
     #[serde(default)]
     pub tracks: Vec<Track>,
 }
 
-fn default_duration() -> f32 {
-    6.0
-}
 fn default_fps() -> f32 {
-    25.0
+    DEFAULT_CLIP_FPS
 }
 fn default_points() -> usize {
     SVG_FRAME_POINTS
@@ -82,8 +69,8 @@ impl Default for MotionRecipe {
         Self {
             format: RECIPE_FORMAT.into(),
             version: RECIPE_VERSION,
-            duration_s: 6.0,
-            fps: 25.0,
+            duration_s: None,
+            fps: DEFAULT_CLIP_FPS,
             playback: Playback::Loop,
             points_per_frame: SVG_FRAME_POINTS,
             tracks: Vec::new(),
@@ -91,1665 +78,1109 @@ impl Default for MotionRecipe {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// One change over time, aimed at an element id, a group id or `*`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Track {
-    #[serde(default = "star")]
+    #[serde(default = "everything")]
     pub target: String,
-    pub kind: String,
-    #[serde(default)]
-    pub from_s: f32,
-    #[serde(default)]
-    pub to_s: f32,
-    #[serde(default)]
-    pub easing: Easing,
-    #[serde(default)]
-    pub stagger_s: f32,
-    #[serde(default = "document_order")]
-    pub order: String,
-    #[serde(default)]
-    pub window: f32,
-    #[serde(default)]
-    pub pivot: [f32; 2],
-    #[serde(default)]
-    pub keys: Vec<Key>,
+    #[serde(flatten)]
+    pub kind: TrackKind,
 }
 
-fn star() -> String {
+fn everything() -> String {
     "*".into()
 }
-fn document_order() -> String {
-    "document".into()
+
+/// Tracks on the same path add up: reveals overlap, fades multiply,
+/// transforms follow one another, and the last colour wins.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TrackKind {
+    /// Hidden until its time, then drawn from start to end.
+    DrawOn(Reveal),
+    /// Drawn until its time, then removed from start to end.
+    DrawOff(Reveal),
+    /// Only a piece `window` long is lit, travelling along the path. Changes
+    /// nothing outside its time.
+    Trace {
+        #[serde(default = "default_window")]
+        window: f32,
+        #[serde(flatten)]
+        reveal: Reveal,
+    },
+    /// Laser units, Y up, positive angles turn anticlockwise. Applied after
+    /// the SVG's own transforms: scale, skew, turn around `pivot`, then shift.
+    Transform {
+        #[serde(default)]
+        pivot: [f32; 2],
+        keys: Vec<TransformKey>,
+    },
+    Fade { keys: Vec<FadeKey> },
+    Color { keys: Vec<ColorKey> },
+    /// Drawn only from the first to the second time of any window.
+    Visible { windows: Vec<[f64; 2]> },
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Key {
-    pub t: f32,
+fn default_window() -> f32 {
+    0.2
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Reveal {
+    pub from_s: f64,
+    pub to_s: f64,
     #[serde(default)]
+    pub easing: Easing,
+    /// Each path starts this much after the one before.
+    #[serde(default)]
+    pub stagger_s: f64,
+    #[serde(default)]
+    pub order: PathOrder,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PathOrder {
+    #[default]
+    Document,
+    /// The order the beam draws them in.
+    Nearest,
+    Reverse,
+}
+
+/// A value left out of a key is not touched by that key: it runs on between
+/// the keys that do have it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TransformKey {
+    pub t: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub translate: Option<[f32; 2]>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scale: Option<f32>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scale_xy: Option<[f32; 2]>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rotate_deg: Option<f32>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skew_deg: Option<f32>,
+    /// How the value gets here from the key before.
     #[serde(default)]
-    pub opacity: Option<f32>,
-    #[serde(default)]
-    pub stroke: Option<String>,
-    #[serde(default)]
-    pub easing: Option<Easing>,
+    pub easing: Easing,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(untagged)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FadeKey {
+    pub t: f64,
+    pub opacity: f32,
+    #[serde(default)]
+    pub easing: Easing,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ColorKey {
+    pub t: f64,
+    pub stroke: String,
+    #[serde(default)]
+    pub easing: Easing,
+}
+
+/// JSON: `"ease_out"`, or `{"cubic_bezier": [0.4, 0, 0.2, 1]}`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Easing {
-    Named(String),
-    Bezier([f32; 4]),
+    #[default]
+    Linear,
+    EaseIn,
+    EaseOut,
+    EaseInOut,
+    /// Stay, then jump at the end.
+    Step,
+    CubicBezier([f32; 4]),
 }
 
-impl Default for Easing {
-    fn default() -> Self {
-        Easing::Named("linear".into())
-    }
-}
-
-#[derive(Clone, Debug)]
-pub struct BakedMotion {
-    pub frames: Vec<Vec<LaserPoint>>,
-    pub fps: f32,
-    pub playback: Playback,
-    pub warnings: Vec<String>,
-    pub duration_s: f32,
-    pub max_points: usize,
-}
-
-#[derive(Clone, Debug, Serialize)]
-pub struct InspectElement {
-    pub id: Option<String>,
-    pub tag: String,
-    pub path_length: f32,
-    pub has_animation: bool,
-}
-
-#[derive(Clone, Debug, Serialize)]
-pub struct InspectResult {
-    pub elements: Vec<InspectElement>,
-    pub animations: Vec<String>,
-    pub duration_s: f32,
-    pub warnings: Vec<String>,
-}
-
-/// Parse and check a recipe JSON document.
-pub fn parse_recipe(json: &str) -> Result<MotionRecipe, String> {
-    let r: MotionRecipe = serde_json::from_str(json).map_err(|e| format!("recipe JSON: {e}"))?;
-    check_recipe(&r)?;
-    Ok(r)
-}
-
-pub fn check_recipe(r: &MotionRecipe) -> Result<(), String> {
-    if r.format != RECIPE_FORMAT {
-        return Err(format!("recipe format must be {RECIPE_FORMAT}"));
-    }
-    if r.version != RECIPE_VERSION {
-        return Err(format!("recipe version must be {RECIPE_VERSION}"));
-    }
-    if !r.duration_s.is_finite() || r.duration_s <= 0.0 {
-        return Err("recipe duration_s must be a positive number".into());
-    }
-    if r.duration_s > MAX_DURATION_S {
-        return Err(format!("bake duration is over {MAX_DURATION_S} s"));
-    }
-    let fps = sanitize_fps(r.fps);
-    let frames = frame_count(r.duration_s, fps);
-    if frames > MAX_MOTION_FRAMES {
-        return Err(format!("bake is over {MAX_MOTION_FRAMES} frames"));
-    }
-    if r.points_per_frame == 0 || r.points_per_frame > MAX_FRAME_POINTS {
-        return Err(format!("points_per_frame must be 1..={MAX_FRAME_POINTS}"));
-    }
-    for t in &r.tracks {
-        match t.kind.as_str() {
-            "draw_on" | "draw_off" | "trace" | "transform" | "fade" | "color" | "visible" => {}
-            other => return Err(format!("unknown track kind '{other}'")),
+impl Easing {
+    pub fn at(self, u: f64) -> f64 {
+        let u = u.clamp(0.0, 1.0);
+        match self {
+            Easing::Linear => u,
+            Easing::EaseIn => u * u,
+            Easing::EaseOut => 1.0 - (1.0 - u) * (1.0 - u),
+            Easing::EaseInOut if u < 0.5 => 2.0 * u * u,
+            Easing::EaseInOut => 1.0 - 2.0 * (1.0 - u) * (1.0 - u),
+            Easing::Step => u.floor(),
+            Easing::CubicBezier([x1, y1, x2, y2]) => cubic_bezier([x1 as f64, y1 as f64, x2 as f64, y2 as f64], u),
         }
-        easing_ok(&t.easing)?;
-        for k in &t.keys {
-            if let Some(e) = &k.easing {
-                easing_ok(e)?;
+    }
+}
+
+/// y at `x` on the CSS / SMIL timing curve from (0,0) to (1,1). With x1 and x2
+/// inside 0..1 the curve never turns back, so halving always finds the point.
+pub(crate) fn cubic_bezier([x1, y1, x2, y2]: [f64; 4], x: f64) -> f64 {
+    if x <= 0.0 || x >= 1.0 {
+        return x.clamp(0.0, 1.0);
+    }
+    let coord = |a: f64, b: f64, s: f64| {
+        let u = 1.0 - s;
+        3.0 * u * u * s * a + 3.0 * u * s * s * b + s * s * s
+    };
+    let (mut lo, mut hi) = (0.0f64, 1.0f64);
+    for _ in 0..48 {
+        let mid = (lo + hi) / 2.0;
+        if coord(x1, x2, mid) < x {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    coord(y1, y2, (lo + hi) / 2.0)
+}
+
+impl MotionRecipe {
+    pub fn from_json(bytes: &[u8]) -> Result<Self, String> {
+        let r: Self = serde_json::from_slice(bytes).map_err(|e| format!("motion recipe: {e}"))?;
+        r.check()?;
+        Ok(r)
+    }
+
+    /// Everything that can be refused without the drawing.
+    pub fn check(&self) -> Result<(), String> {
+        if self.format != RECIPE_FORMAT || self.version != RECIPE_VERSION {
+            return Err(format!("motion recipe '{}' version {} is not supported here", self.format, self.version));
+        }
+        if let Some(d) = self.duration_s {
+            check_duration(d)?;
+        }
+        if !self.fps.is_finite() {
+            return Err("fps must be a number".into());
+        }
+        if !(2..=MAX_FRAME_POINTS).contains(&self.points_per_frame) {
+            return Err(format!("points_per_frame must be 2 to {MAX_FRAME_POINTS}"));
+        }
+        if self.tracks.len() > MAX_TRACKS {
+            return Err(format!("more than {MAX_TRACKS} tracks"));
+        }
+        for (i, t) in self.tracks.iter().enumerate() {
+            t.kind.check().map_err(|e| format!("track {}: {e}", i + 1))?;
+        }
+        Ok(())
+    }
+
+    /// When the last track is done.
+    fn tracks_end(&self) -> f64 {
+        let last = |ts: &mut dyn Iterator<Item = f64>| ts.fold(0.0, f64::max);
+        last(&mut self.tracks.iter().map(|t| match &t.kind {
+            TrackKind::DrawOn(r) | TrackKind::DrawOff(r) | TrackKind::Trace { reveal: r, .. } => r.to_s,
+            TrackKind::Transform { keys, .. } => last(&mut keys.iter().map(|k| k.t)),
+            TrackKind::Fade { keys } => last(&mut keys.iter().map(|k| k.t)),
+            TrackKind::Color { keys } => last(&mut keys.iter().map(|k| k.t)),
+            TrackKind::Visible { windows } => last(&mut windows.iter().map(|w| w[1])),
+        }))
+    }
+
+    /// Largest scale any track reaches: curves are flattened finely enough
+    /// for it.
+    fn max_scale(&self) -> f64 {
+        let mut max = 1.0f32;
+        for t in &self.tracks {
+            if let TrackKind::Transform { keys, .. } = &t.kind {
+                for k in keys {
+                    let [x, y] = k.scale_pair().unwrap_or([1.0, 1.0]);
+                    max = max.max(x.abs()).max(y.abs());
+                }
             }
         }
+        max as f64
+    }
+}
+
+fn check_duration(d: f64) -> Result<(), String> {
+    if !(d.is_finite() && d > 0.0) {
+        return Err("duration must be more than 0 s".into());
+    }
+    if d > MAX_DURATION_S {
+        return Err(format!("motion is {d} s long (limit {MAX_DURATION_S} s)"));
     }
     Ok(())
 }
 
-fn easing_ok(e: &Easing) -> Result<(), String> {
-    match e {
-        Easing::Named(n) => match n.as_str() {
-            "linear" | "ease_in" | "ease_out" | "ease_in_out" | "step" => Ok(()),
-            other => Err(format!("unknown easing '{other}'")),
-        },
-        Easing::Bezier(p) => {
-            if p.iter().all(|v| v.is_finite()) {
+fn check_times(ts: impl Iterator<Item = f64>) -> Result<(), String> {
+    let mut before = 0.0f64;
+    let mut n = 0;
+    for t in ts {
+        if !(t.is_finite() && t >= 0.0) {
+            return Err("key times must be 0 or more".into());
+        }
+        if t < before {
+            return Err("keys must be in time order".into());
+        }
+        before = t;
+        n += 1;
+    }
+    match n {
+        0 => Err("needs at least one key".into()),
+        n if n > MAX_KEYS => Err(format!("more than {MAX_KEYS} keys")),
+        _ => Ok(()),
+    }
+}
+
+impl TrackKind {
+    fn check(&self) -> Result<(), String> {
+        let reveal = |r: &Reveal| {
+            if ![r.from_s, r.to_s, r.stagger_s].iter().all(|v| v.is_finite() && *v >= 0.0) || r.to_s < r.from_s {
+                return Err("from_s, to_s and stagger_s must be 0 or more, with to_s after from_s".to_string());
+            }
+            r.easing.check()
+        };
+        match self {
+            TrackKind::DrawOn(r) | TrackKind::DrawOff(r) => reveal(r),
+            TrackKind::Trace { window, reveal: r } => {
+                if !(*window > 0.0 && *window <= 1.0) {
+                    return Err("window must be more than 0 and at most 1".into());
+                }
+                reveal(r)
+            }
+            TrackKind::Transform { pivot, keys } => {
+                check_times(keys.iter().map(|k| k.t))?;
+                for k in keys {
+                    k.easing.check()?;
+                    if k.scale.is_some() && k.scale_xy.is_some() {
+                        return Err("a key has scale or scale_xy, not both".into());
+                    }
+                    let sizes = pivot.iter().chain(k.translate.iter().flatten()).chain(k.scale.iter()).chain(k.scale_xy.iter().flatten());
+                    if !sizes.copied().all(|v| v.is_finite() && v.abs() <= MAX_FACTOR) {
+                        return Err(format!("pivot, translate and scale must stay within {MAX_FACTOR}"));
+                    }
+                    if !k.rotate_deg.unwrap_or(0.0).is_finite() {
+                        return Err("rotate_deg must be a number".into());
+                    }
+                    if !k.skew_deg.is_none_or(|s| s.abs() <= 80.0) {
+                        return Err("skew_deg must be -80 to 80".into());
+                    }
+                }
                 Ok(())
-            } else {
-                Err("cubic-bezier easing is not finite".into())
+            }
+            TrackKind::Fade { keys } => {
+                check_times(keys.iter().map(|k| k.t))?;
+                for k in keys {
+                    k.easing.check()?;
+                    if !(0.0..=1.0).contains(&k.opacity) {
+                        return Err("opacity must be 0 to 1".into());
+                    }
+                }
+                Ok(())
+            }
+            TrackKind::Color { keys } => {
+                check_times(keys.iter().map(|k| k.t))?;
+                for k in keys {
+                    k.easing.check()?;
+                    if parse_rgb(&k.stroke).is_none() {
+                        return Err(format!("'{}' is not a colour", k.stroke));
+                    }
+                }
+                Ok(())
+            }
+            TrackKind::Visible { windows } => {
+                check_times(windows.iter().map(|w| w[0]))?;
+                if windows.iter().any(|w| !(w[1].is_finite() && w[1] >= w[0])) {
+                    return Err("a visible window must end after it starts".into());
+                }
+                Ok(())
             }
         }
     }
 }
 
-fn frame_count(duration_s: f32, fps: f32) -> usize {
-    ((duration_s * fps).round() as usize).max(1)
-}
-
-/// Canonical JSON used in the media id (sorted keys via serde).
-pub fn canonical_recipe(r: &MotionRecipe) -> Result<String, String> {
-    serde_json::to_string(r).map_err(|e| format!("recipe json: {e}"))
-}
-
-pub fn motion_id(svg: &[u8], recipe: &MotionRecipe) -> Result<String, String> {
-    let mut data = svg.to_vec();
-    data.push(0);
-    data.extend_from_slice(canonical_recipe(recipe)?.as_bytes());
-    Ok(sha256_hex(&data)[..12].to_string())
-}
-
-pub fn frames_hash(frames: &[Vec<LaserPoint>]) -> String {
-    let mut data = Vec::new();
-    for f in frames {
-        data.extend_from_slice(&(f.len() as u32).to_le_bytes());
-        for p in f {
-            data.extend_from_slice(&p.x.to_le_bytes());
-            data.extend_from_slice(&p.y.to_le_bytes());
-            for c in [p.r, p.g, p.b, p.intensity] {
-                data.extend_from_slice(&c.to_le_bytes());
+impl Easing {
+    fn check(self) -> Result<(), String> {
+        match self {
+            Easing::CubicBezier([x1, y1, x2, y2])
+                if !([x1, x2].iter().all(|x| (0.0..=1.0).contains(x)) && y1.is_finite() && y2.is_finite()) =>
+            {
+                Err("cubic_bezier needs x1 and x2 from 0 to 1".into())
             }
+            _ => Ok(()),
         }
     }
-    sha256_hex(&data)
 }
 
-// ---------------------------------------------------------------- inspect
-
-pub fn inspect(svg: &str) -> Result<InspectResult, String> {
-    let root = parse_xml(svg)?;
-    if root.local() != "svg" {
-        return Err(format!("root element is <{}>, not <svg>", root.local()));
+impl TransformKey {
+    fn scale_pair(&self) -> Option<[f32; 2]> {
+        self.scale_xy.or(self.scale.map(|s| [s, s]))
     }
-    let n = count_elements(&root);
-    if n > MAX_ELEMENTS {
-        return Err(format!("SVG has more than {MAX_ELEMENTS} elements"));
-    }
-    let mut warnings = Vec::new();
-    let anims = collect_smil(&root, &mut warnings);
-    let tagged = import_parsed_tagged(&root).unwrap_or_default();
-    warnings.extend(tagged.warnings.iter().cloned());
-    let mut elements = Vec::new();
-    walk_inspect(&root, &tagged, &anims, &mut elements);
-    let duration_s = smil_duration(&anims).unwrap_or(0.0).min(MAX_DURATION_S);
-    Ok(InspectResult { elements, animations: anims.iter().map(|a| a.label.clone()).collect(), duration_s, warnings })
 }
 
-fn walk_inspect(el: &XmlElement, tagged: &TaggedImport, anims: &[SmilAnim], out: &mut Vec<InspectElement>) {
-    let tag = el.local();
-    if matches!(tag, "path" | "line" | "polyline" | "polygon" | "rect" | "circle" | "ellipse" | "g" | "svg") {
-        let id = el.attr("id").map(|s| s.to_string());
-        let path_length = tagged
-            .polylines
-            .iter()
-            .zip(tagged.tags.iter())
-            .filter(|(_, t)| id.as_ref().is_some_and(|i| t.id.as_ref() == Some(i) || t.ancestors.iter().any(|a| a == i)))
-            .map(|(p, _)| poly_len(&p.points))
-            .sum();
-        let has_animation = anims.iter().any(|a| match (&a.target_id, &id) {
-            (Some(tid), Some(i)) => tid == i,
-            (None, _) => a.parent_is(el),
-            _ => false,
-        });
-        out.push(InspectElement { id, tag: tag.into(), path_length, has_animation });
+// ---------------------------------------------------------------- tracks
+
+/// Value of a keyed property at `t`: held before the first key that has it and
+/// after the last, eased in between. `None` when no key has it.
+fn key_value<K, const N: usize>(keys: &[K], t: f64, time: impl Fn(&K) -> f64, easing: impl Fn(&K) -> Easing, get: impl Fn(&K) -> Option<[f64; N]>) -> Option<[f64; N]> {
+    let mut before: Option<(f64, [f64; N])> = None;
+    for k in keys {
+        let Some(v) = get(k) else { continue };
+        let at = time(k);
+        if t < at - EPS {
+            let Some((t0, v0)) = before else { return Some(v) };
+            let u = easing(k).at((t - t0) / (at - t0));
+            return Some(std::array::from_fn(|i| v0[i] + (v[i] - v0[i]) * u));
+        }
+        before = Some((at, v));
     }
-    for c in el.elements() {
-        walk_inspect(c, tagged, anims, out);
+    before.map(|b| b.1)
+}
+
+/// `x' = a x + c y + e`, `y' = b x + d y + f`.
+type Matrix = [f64; 6];
+
+fn transform_at(pivot: [f32; 2], keys: &[TransformKey], t: f64) -> Matrix {
+    let pair = |v: [f32; 2]| v.map(f64::from);
+    let one = |v: f32| [v as f64];
+    let (time, ease) = (|k: &TransformKey| k.t, |k: &TransformKey| k.easing);
+    let [sx, sy] = key_value(keys, t, time, ease, |k| k.scale_pair().map(pair)).unwrap_or([1.0, 1.0]);
+    let [turn] = key_value(keys, t, time, ease, |k| k.rotate_deg.map(one)).unwrap_or([0.0]);
+    let [skew] = key_value(keys, t, time, ease, |k| k.skew_deg.map(one)).unwrap_or([0.0]);
+    let [tx, ty] = key_value(keys, t, time, ease, |k| k.translate.map(pair)).unwrap_or([0.0, 0.0]);
+    // No turn, no trigonometry: plain moves and scales stay exact.
+    let (sin, cos) = if turn == 0.0 { (0.0, 1.0) } else { turn.to_radians().sin_cos() };
+    let lean = if skew == 0.0 { 0.0 } else { skew.to_radians().tan() };
+    let (a, b) = (cos * sx, sin * sx);
+    let (c, d) = ((cos * lean - sin) * sy, (sin * lean + cos) * sy);
+    let [px, py] = pair(pivot);
+    [a, b, c, d, px + tx - a * px - c * py, py + ty - b * px - d * py]
+}
+
+fn apply_matrix(points: &mut [(f32, f32)], [a, b, c, d, e, f]: Matrix) {
+    for p in points {
+        let (x, y) = (p.0 as f64, p.1 as f64);
+        *p = ((a * x + c * y + e) as f32, (b * x + d * y + f) as f32);
     }
+}
+
+/// Lit parts of a path as fractions of its length, in order.
+type Windows = Vec<(f32, f32)>;
+
+fn overlap(a: &Windows, b: (f32, f32)) -> Windows {
+    a.iter().map(|w| (w.0.max(b.0), w.1.min(b.1))).filter(|w| w.1 > w.0).collect()
+}
+
+/// How far a path is through its reveal, 0 to 1. `rank` is its turn.
+fn reveal_progress(r: &Reveal, rank: usize, t: f64) -> f64 {
+    let start = r.from_s + rank as f64 * r.stagger_s;
+    let len = r.to_s - r.from_s;
+    if t < start - EPS {
+        0.0
+    } else if t >= start + len - EPS {
+        1.0
+    } else {
+        r.easing.at((t - start) / len)
+    }
+}
+
+/// The piece of a polyline between two fractions of its length.
+fn cut(points: &[(f32, f32)], (a, b): (f32, f32)) -> Vec<(f32, f32)> {
+    if a <= 0.0 && b >= 1.0 {
+        return points.to_vec();
+    }
+    // `hypot` differs in the last bit between platforms; a square root does not.
+    let len = |p: (f32, f32), q: (f32, f32)| {
+        let (dx, dy) = ((q.0 - p.0) as f64, (q.1 - p.1) as f64);
+        (dx * dx + dy * dy).sqrt()
+    };
+    let total: f64 = points.windows(2).map(|w| len(w[0], w[1])).sum();
+    let (from, to) = (a as f64 * total, b as f64 * total);
+    let mut out: Vec<(f32, f32)> = Vec::new();
+    let mut at = 0.0;
+    for w in points.windows(2) {
+        let (p, q) = (w[0], w[1]);
+        let l = len(p, q);
+        let end = at + l;
+        if l > 0.0 && end > from && at < to {
+            let mix = |s: f64| {
+                let u = ((s - at) / l).clamp(0.0, 1.0) as f32;
+                (p.0 + (q.0 - p.0) * u, p.1 + (q.1 - p.1) * u)
+            };
+            if out.is_empty() {
+                out.push(if from <= at { p } else { mix(from) });
+            }
+            out.push(if to >= end { q } else { mix(to) });
+        }
+        at = end;
+    }
+    out
+}
+
+// ---------------------------------------------------------------- bake
+
+/// Frames of a motion clip, ready to play.
+#[derive(Clone, Debug)]
+pub struct Baked {
+    pub frames: Vec<Vec<LaserPoint>>,
+    pub fps: f32,
+    pub playback: Playback,
+    pub duration_s: f64,
+    pub warnings: Vec<String>,
+}
+
+pub fn bake(svg: &str, recipe: &MotionRecipe) -> Result<Baked, String> {
+    bake_within(svg, recipe, MAX_BAKE_TIME)
+}
+
+fn bake_within(svg: &str, recipe: &MotionRecipe, time: Duration) -> Result<Baked, String> {
+    let clock = Clock { start: Instant::now(), limit: time };
+    let mut scene = Scene::new(svg, recipe, &clock)?;
+    let mut frames = Vec::with_capacity(scene.frames);
+    let mut outside = Vec::new();
+    for i in 0..scene.frames {
+        clock.check()?;
+        let (frame, cut_off) = scene.frame(i as f64 / scene.fps as f64)?;
+        if cut_off {
+            outside.push(i);
+        }
+        frames.push(frame);
+    }
+    if !outside.is_empty() {
+        scene.warn(format!("{}: art moves outside the laser field and is cut off there", frame_ranges(&outside)));
+    }
+    Ok(Baked { frames, fps: scene.fps, playback: recipe.playback, duration_s: scene.duration_s, warnings: scene.warnings })
+}
+
+struct Clock {
+    start: Instant,
+    limit: Duration,
+}
+
+impl Clock {
+    fn check(&self) -> Result<(), String> {
+        if self.start.elapsed() > self.limit {
+            return Err(format!("this motion takes more than {} s to bake; make it shorter or simpler", self.limit.as_secs()));
+        }
+        Ok(())
+    }
+}
+
+/// `frames 1 to 6, 12`, counting from 1.
+fn frame_ranges(frames: &[usize]) -> String {
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    for &f in frames {
+        match runs.last_mut() {
+            Some(r) if r.1 + 1 == f => r.1 = f,
+            _ => runs.push((f, f)),
+        }
+    }
+    let more = runs.len().saturating_sub(4);
+    let mut text: Vec<String> = runs.iter().take(4).map(|&(a, b)| if a == b { format!("{}", a + 1) } else { format!("{} to {}", a + 1, b + 1) }).collect();
+    if more > 0 {
+        text.push(format!("{more} more"));
+    }
+    format!("frame{} {}", if frames.len() == 1 { "" } else { "s" }, text.join(", "))
+}
+
+/// A drawing and its recipe with everything that stays the same from frame to
+/// frame worked out. [`Scene::frame`] then draws any moment on its own.
+struct Scene<'r> {
+    recipe: &'r MotionRecipe,
+    still: Vec<TaggedPath>,
+    /// Place of each path (by key) in `order`, and its turn per [`PathOrder`].
+    slots: HashMap<Vec<u32>, Slot>,
+    bounds: Bounds,
+    spacing: f32,
+    duration_s: f64,
+    fps: f32,
+    frames: usize,
+    warnings: Vec<String>,
+}
+
+#[derive(Clone, Copy)]
+struct Slot {
+    /// Position in the drawing order, and whether the beam runs it backwards.
+    turn: usize,
+    reversed: bool,
+    document: usize,
+}
+
+impl<'r> Scene<'r> {
+    fn new(svg: &str, recipe: &'r MotionRecipe, clock: &Clock) -> Result<Self, String> {
+        recipe.check()?;
+        let root = parse_xml(svg)?;
+        let elements = count_elements(&root);
+        if elements > MAX_ELEMENTS {
+            return Err(format!("SVG has {elements} elements (limit {MAX_ELEMENTS})"));
+        }
+        let fps = sanitize_fps(recipe.fps);
+        let duration_s = recipe.duration_s.unwrap_or_else(|| recipe.tracks_end().max(1.0 / fps as f64));
+        check_duration(duration_s)?;
+        let frames = frame_count(duration_s, fps, recipe.playback);
+        if frames > MAX_MOTION_FRAMES {
+            return Err(format!("motion has {frames} frames (limit {MAX_MOTION_FRAMES}); use a shorter time or a lower rate"));
+        }
+
+        // One tolerance for the whole bake, or curves would shimmer.
+        let first = import_tagged(&root, None)?;
+        let span = match first.viewbox {
+            Some((_, _, w, h)) => Some(w.max(h)),
+            None => path_bounds(&first.paths).map(|b| ((b.x_max - b.x_min).max(b.y_max - b.y_min)) as f64),
+        };
+        let TaggedImport { paths: still, warnings, viewbox } = match span {
+            Some(span) if span > 0.0 => import_tagged(&root, Some(span * FLATTEN_TOLERANCE / recipe.max_scale()))?,
+            _ => first,
+        };
+        clock.check()?;
+
+        let content = path_bounds(&still).ok_or_else(|| no_shapes_message(&warnings))?;
+        let bounds = match viewbox {
+            Some((x, y, w, h)) => Bounds { x_min: x as f32, x_max: (x + w) as f32, y_min: y as f32, y_max: (y + h) as f32 },
+            None => content,
+        };
+        let mut whole: Vec<Polyline> = still.iter().map(|p| Polyline { points: p.points.clone(), color: p.color }).collect();
+        normalize_polylines(&mut whole, bounds, 0.5);
+        let (spacing, order) = svg_show_layout(&whole, recipe.points_per_frame);
+        let slots = order
+            .into_iter()
+            .enumerate()
+            .map(|(turn, (i, reversed))| (still[i].key.clone(), Slot { turn, reversed, document: i }))
+            .collect();
+
+        let mut scene = Scene { recipe, still, slots, bounds, spacing, duration_s, fps, frames, warnings: Vec::new() };
+        for w in warnings {
+            scene.warn(w);
+        }
+        scene.check_targets();
+        Ok(scene)
+    }
+
+    fn warn(&mut self, w: String) {
+        if !self.warnings.contains(&w) {
+            self.warnings.push(w);
+        }
+    }
+
+    fn check_targets(&mut self) {
+        for (i, t) in self.recipe.tracks.iter().enumerate() {
+            if !self.still.iter().any(|p| aims_at(&t.target, p)) {
+                self.warn(format!("track {}: nothing in the drawing is called '{}'", i + 1, t.target));
+            }
+        }
+        let turns_only = |t: &Track| {
+            matches!(&t.kind, TrackKind::Transform { keys, .. } if keys.iter().all(|k| k.translate.is_none() && k.skew_deg.is_none()))
+        };
+        if !self.recipe.tracks.is_empty() && self.recipe.tracks.iter().all(|t| t.target == "*" && turns_only(t)) {
+            self.warn("this only turns or scales the whole drawing; a Rotate or Scale effect layer on the pad does that live".into());
+        }
+    }
+
+    /// The frame at `t` seconds, and whether any of it left the laser field.
+    fn frame(&self, t: f64) -> Result<(Vec<LaserPoint>, bool), String> {
+        let count = self.slots.len();
+        let mut pieces: Vec<(Slot, Vec<Polyline>)> = Vec::with_capacity(count);
+        for path in &self.still {
+            let slot = self.slots[&path.key];
+            pieces.push((slot, self.draw(path, slot, t)));
+        }
+        pieces.sort_by_key(|p| p.0.turn);
+        let mut lines = Vec::new();
+        for (slot, mut parts) in pieces {
+            if slot.reversed {
+                parts.reverse();
+                parts.iter_mut().for_each(|p| p.points.reverse());
+            }
+            lines.extend(parts);
+        }
+        let opts = ShowFrameOptions { spacing: Some(self.spacing), keep_order: true };
+        let mut frame = svg_show_frame_with(&lines, self.recipe.points_per_frame, opts);
+        let mut cut_off = false;
+        for p in &mut frame {
+            if p.x.abs() > 1.0 || p.y.abs() > 1.0 {
+                cut_off |= is_lit(p);
+                // Dark at the edge: a clamped line would run along it, lit.
+                *p = LaserPoint::blanked(p.x.clamp(-1.0, 1.0), p.y.clamp(-1.0, 1.0));
+            }
+        }
+        Ok((frame, cut_off))
+    }
+
+    /// One path at `t`: the parts that are lit, in laser units.
+    fn draw(&self, path: &TaggedPath, slot: Slot, t: f64) -> Vec<Polyline> {
+        let paths = self.slots.len();
+        // Something that runs to the end of the motion is not over on its last frame.
+        let over = |end: f64| t >= end - EPS && end < self.duration_s - EPS;
+        let begun = |start: f64| t >= start - EPS;
+        let mut windows: Windows = path.dashes.clone().unwrap_or_else(|| vec![(0.0, 1.0)]);
+        let mut matrices: Vec<Matrix> = Vec::new();
+        let mut own_color = path.color;
+        let mut opacity = 1.0;
+        for track in self.recipe.tracks.iter().filter(|k| aims_at(&k.target, path)) {
+            let turn = |r: &Reveal| match r.order {
+                PathOrder::Document => slot.document,
+                PathOrder::Reverse => paths - 1 - slot.document,
+                PathOrder::Nearest => slot.turn,
+            };
+            match &track.kind {
+                TrackKind::DrawOn(r) => windows = overlap(&windows, (0.0, reveal_progress(r, turn(r), t) as f32)),
+                TrackKind::DrawOff(r) => windows = overlap(&windows, (reveal_progress(r, turn(r), t) as f32, 1.0)),
+                TrackKind::Trace { window, reveal: r } => {
+                    let start = r.from_s + turn(r) as f64 * r.stagger_s;
+                    let last_end = r.to_s + (paths - 1) as f64 * r.stagger_s;
+                    if begun(start) && !over(start + r.to_s - r.from_s) {
+                        let a = (reveal_progress(r, turn(r), t) as f32).clamp(0.0, 1.0) * (1.0 - window);
+                        windows = overlap(&windows, (a, a + window));
+                    } else if begun(r.from_s) && !over(last_end) {
+                        windows.clear();
+                    }
+                }
+                TrackKind::Transform { pivot, keys } => matrices.push(transform_at(*pivot, keys, t)),
+                TrackKind::Fade { keys } => {
+                    let [o] = key_value(keys, t, |k| k.t, |k| k.easing, |k| Some([k.opacity as f64])).unwrap_or([1.0]);
+                    opacity *= o.clamp(0.0, 1.0);
+                }
+                TrackKind::Color { keys } => {
+                    let rgb = |k: &ColorKey| parse_rgb(&k.stroke).map(|(r, g, b)| [r as f64, g as f64, b as f64]);
+                    if let Some(c) = key_value(keys, t, |k| k.t, |k| k.easing, rgb) {
+                        let [r, g, b] = c.map(|v| (v.clamp(0.0, 65535.0) * path.alpha as f64).round() as u16);
+                        own_color = (r, g, b);
+                    }
+                }
+                TrackKind::Visible { windows: on } => {
+                    if !on.iter().any(|w| begun(w[0]) && !over(w[1])) {
+                        windows.clear();
+                    }
+                }
+            }
+        }
+        let dim = |c: u16| if opacity >= 1.0 { c } else { (c as f64 * opacity) as u16 };
+        let color = (dim(own_color.0), dim(own_color.1), dim(own_color.2));
+        if windows.is_empty() || color == (0, 0, 0) {
+            return Vec::new();
+        }
+        let mut whole = [Polyline { points: path.points.clone(), color }];
+        normalize_polylines(&mut whole, self.bounds, 0.5);
+        windows
+            .into_iter()
+            .map(|w| {
+                let mut points = cut(&whole[0].points, w);
+                for m in &matrices {
+                    apply_matrix(&mut points, *m);
+                }
+                Polyline { points, color }
+            })
+            .filter(|p| p.points.len() >= 2)
+            .collect()
+    }
+}
+
+fn aims_at(target: &str, path: &TaggedPath) -> bool {
+    target == "*" || path.ids.iter().any(|id| id == target.strip_prefix('#').unwrap_or(target))
+}
+
+fn path_bounds(paths: &[TaggedPath]) -> Option<Bounds> {
+    union_bounds(paths.iter().filter_map(|p| compute_bounds(&[Polyline { points: p.points.clone(), color: p.color }])))
 }
 
 fn count_elements(el: &XmlElement) -> usize {
     1 + el.elements().map(count_elements).sum::<usize>()
 }
 
-// ---------------------------------------------------------------- SMIL
-
-#[derive(Clone, Debug)]
-struct SmilAnim {
-    kind: SmilKind,
-    target_id: Option<String>,
-    attr: String,
-    transform_type: String,
-    begin: Vec<f32>,
-    dur: f32,
-    end: Option<f32>,
-    repeat_count: Repeat,
-    fill_freeze: bool,
-    values: Vec<String>,
-    key_times: Vec<f32>,
-    calc: CalcMode,
-    splines: Vec<[f32; 4]>,
-    path: Option<String>,
-    rotate: MotionRotate,
-    additive_sum: bool,
-    label: String,
-    unsupported: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum SmilKind {
-    Animate,
-    Transform,
-    Motion,
-    Set,
-}
-
-#[derive(Clone, Copy, Debug)]
-enum Repeat {
-    Count(f32),
-    Indefinite,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum CalcMode {
-    Linear,
-    Discrete,
-    Paced,
-    Spline,
-}
-
-#[derive(Clone, Copy, Debug)]
-enum MotionRotate {
-    None,
-    Auto,
-    AutoReverse,
-    Deg(f32),
-}
-
-impl SmilAnim {
-    fn parent_is(&self, _el: &XmlElement) -> bool {
-        self.target_id.is_none()
+/// Frames at `i / fps`. A loop leaves out the end, which is its start again;
+/// the other modes stop on it, so a drawing that ends whole is held whole.
+fn frame_count(duration_s: f64, fps: f32, playback: Playback) -> usize {
+    let n = ((duration_s * fps as f64).round() as usize).max(1);
+    match playback {
+        Playback::Loop => n,
+        Playback::Once | Playback::Hold | Playback::PingPong => n + 1,
     }
-}
-
-fn collect_smil(root: &XmlElement, warnings: &mut Vec<String>) -> Vec<SmilAnim> {
-    let mut out = Vec::new();
-    collect_smil_walk(root, None, warnings, &mut out);
-    out
-}
-
-fn collect_smil_walk(el: &XmlElement, parent_id: Option<&str>, warnings: &mut Vec<String>, out: &mut Vec<SmilAnim>) {
-    let name = el.local();
-    if matches!(name, "animate" | "animateTransform" | "animateMotion" | "set" | "animateColor") {
-        if let Some(a) = parse_smil(el, parent_id, warnings) {
-            out.push(a);
-        }
-    }
-    let next_parent = el.attr("id").or(parent_id);
-    for c in el.elements() {
-        collect_smil_walk(c, next_parent, warnings, out);
-    }
-}
-
-fn parse_smil(el: &XmlElement, parent_id: Option<&str>, warnings: &mut Vec<String>) -> Option<SmilAnim> {
-    let name = el.local();
-    if name == "animateColor" {
-        warnings.push("animateColor is not supported; ignored".into());
-        return None;
-    }
-    if el.attr("accumulate").is_some_and(|v| v == "sum") {
-        warnings.push("accumulate=\"sum\" is not supported; ignored".into());
-    }
-    let href = el.attr("href").or_else(|| el.attr("xlink:href")).map(|h| h.trim().trim_start_matches('#').to_string());
-    let target_id = href.or_else(|| parent_id.map(|s| s.to_string()));
-    let begin_raw = el.attr("begin").unwrap_or("0s");
-    if begin_is_event(begin_raw) {
-        warnings.push(format!("SMIL begin '{begin_raw}' is an event or syncbase; animation ignored"));
-        return Some(SmilAnim {
-            kind: SmilKind::Animate,
-            target_id,
-            attr: String::new(),
-            transform_type: String::new(),
-            begin: vec![0.0],
-            dur: 0.0,
-            end: None,
-            repeat_count: Repeat::Count(1.0),
-            fill_freeze: false,
-            values: Vec::new(),
-            key_times: Vec::new(),
-            calc: CalcMode::Linear,
-            splines: Vec::new(),
-            path: None,
-            rotate: MotionRotate::None,
-            additive_sum: false,
-            label: format!("{name} ignored"),
-            unsupported: true,
-        });
-    }
-    let begin = parse_begin_list(begin_raw, warnings);
-    let dur = el.attr("dur").and_then(|s| parse_clock(s).ok()).unwrap_or(0.0);
-    let end = el.attr("end").and_then(|s| {
-        if begin_is_event(s) {
-            warnings.push(format!("SMIL end '{s}' is an event or syncbase; ignored"));
-            None
-        } else {
-            parse_clock(s).ok()
-        }
-    });
-    let repeat_count = match el.attr("repeatCount") {
-        Some("indefinite") => Repeat::Indefinite,
-        Some(v) => Repeat::Count(v.parse().unwrap_or(1.0)),
-        None => {
-            if let Some(rd) = el.attr("repeatDur").and_then(|s| parse_clock(s).ok()) {
-                if dur > 0.0 {
-                    Repeat::Count((rd / dur).max(1.0))
-                } else {
-                    Repeat::Count(1.0)
-                }
-            } else {
-                Repeat::Count(1.0)
-            }
-        }
-    };
-    let fill_freeze = el.attr("fill").unwrap_or("remove") == "freeze";
-    let mut values: Vec<String> = if let Some(v) = el.attr("values") {
-        v.split(';').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
-    } else {
-        let from = el.attr("from").map(|s| s.to_string());
-        let to = el.attr("to").map(|s| s.to_string());
-        let by = el.attr("by").map(|s| s.to_string());
-        match (from, to, by) {
-            (Some(f), Some(t), _) => vec![f, t],
-            (None, Some(t), _) => vec![t.clone(), t],
-            (Some(f), None, Some(b)) => vec![f.clone(), add_numeric(&f, &b).unwrap_or(b)],
-            (None, None, Some(b)) => vec!["0".into(), b],
-            (Some(f), None, None) => vec![f.clone(), f],
-            _ => el.attr("to").map(|t| vec![t.to_string()]).unwrap_or_default(),
-        }
-    };
-    if name == "set" {
-        if let Some(t) = el.attr("to") {
-            values = vec![t.to_string()];
-        }
-    }
-    let key_times = el
-        .attr("keyTimes")
-        .map(|s| s.split(';').filter_map(|p| p.trim().parse().ok()).collect())
-        .unwrap_or_default();
-    let calc = match el.attr("calcMode").unwrap_or(if name == "animateMotion" { "paced" } else { "linear" }) {
-        "discrete" => CalcMode::Discrete,
-        "paced" => CalcMode::Paced,
-        "spline" => CalcMode::Spline,
-        _ => CalcMode::Linear,
-    };
-    let splines = el
-        .attr("keySplines")
-        .map(|s| {
-            s.split(';')
-                .filter_map(|p| {
-                    let n: Vec<f32> = p.split(|c: char| c.is_whitespace() || c == ',').filter_map(|x| x.parse().ok()).collect();
-                    (n.len() == 4).then_some([n[0], n[1], n[2], n[3]])
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    let path = el.attr("path").map(|s| s.to_string()).or_else(|| {
-        el.elements().find(|c| c.local() == "mpath").and_then(|m| {
-            m.attr("href").or_else(|| m.attr("xlink:href")).map(|h| h.trim().trim_start_matches('#').to_string())
-        })
-    });
-    let rotate = match el.attr("rotate").unwrap_or("") {
-        "auto" => MotionRotate::Auto,
-        "auto-reverse" => MotionRotate::AutoReverse,
-        "" => MotionRotate::None,
-        other => other.parse().map(MotionRotate::Deg).unwrap_or(MotionRotate::None),
-    };
-    let kind = match name {
-        "animateTransform" => SmilKind::Transform,
-        "animateMotion" => SmilKind::Motion,
-        "set" => SmilKind::Set,
-        _ => SmilKind::Animate,
-    };
-    Some(SmilAnim {
-        kind,
-        target_id,
-        attr: el.attr("attributeName").unwrap_or("").to_string(),
-        transform_type: el.attr("type").unwrap_or("translate").to_string(),
-        begin,
-        dur,
-        end,
-        repeat_count,
-        fill_freeze,
-        values,
-        key_times,
-        calc,
-        splines,
-        path,
-        rotate,
-        additive_sum: el.attr("additive").unwrap_or("replace") == "sum",
-        label: format!("{name} {}", el.attr("attributeName").unwrap_or(el.attr("type").unwrap_or(""))),
-        unsupported: false,
-    })
-}
-
-fn begin_is_event(s: &str) -> bool {
-    let t = s.trim();
-    t.contains("click")
-        || t.contains("begin")
-        || t.contains("end")
-        || t.contains("repeat")
-        || t.contains("accesskey")
-        || t.chars().any(|c| c.is_ascii_alphabetic() && !matches!(c, 's' | 'm' | 'h' | 'i' | 'n'))
-            && !t.ends_with('s')
-            && parse_clock(t).is_err()
-}
-
-fn parse_begin_list(s: &str, warnings: &mut Vec<String>) -> Vec<f32> {
-    let mut out = Vec::new();
-    for part in s.split(';') {
-        let p = part.trim();
-        if p.is_empty() {
-            continue;
-        }
-        if begin_is_event(p) {
-            warnings.push(format!("SMIL begin '{p}' is an event or syncbase; ignored"));
-            continue;
-        }
-        match parse_clock(p) {
-            Ok(t) => out.push(t),
-            Err(_) => warnings.push(format!("SMIL begin '{p}' is not a clock value; ignored")),
-        }
-    }
-    if out.is_empty() {
-        out.push(0.0);
-    }
-    out
-}
-
-fn parse_clock(s: &str) -> Result<f32, ()> {
-    let t = s.trim();
-    if t.is_empty() || t == "indefinite" {
-        return Err(());
-    }
-    if let Some(n) = t.strip_suffix("ms") {
-        return n.parse::<f32>().map(|v| v / 1000.0).map_err(|_| ());
-    }
-    if let Some(n) = t.strip_suffix("min") {
-        return n.parse::<f32>().map(|v| v * 60.0).map_err(|_| ());
-    }
-    if let Some(n) = t.strip_suffix('h') {
-        return n.parse::<f32>().map(|v| v * 3600.0).map_err(|_| ());
-    }
-    if let Some(n) = t.strip_suffix('s') {
-        return n.parse().map_err(|_| ());
-    }
-    t.parse().map_err(|_| ())
-}
-
-fn add_numeric(a: &str, b: &str) -> Option<String> {
-    let pa: Vec<f32> = a.split(|c: char| c.is_whitespace() || c == ',').filter_map(|s| s.parse().ok()).collect();
-    let pb: Vec<f32> = b.split(|c: char| c.is_whitespace() || c == ',').filter_map(|s| s.parse().ok()).collect();
-    if pa.is_empty() || pa.len() != pb.len() {
-        return None;
-    }
-    Some(pa.iter().zip(pb.iter()).map(|(x, y)| (x + y).to_string()).collect::<Vec<_>>().join(" "))
-}
-
-fn smil_duration(anims: &[SmilAnim]) -> Option<f32> {
-    let mut max = 0.0f32;
-    let mut any = false;
-    for a in anims.iter().filter(|a| !a.unsupported) {
-        any = true;
-        let start = a.begin.iter().copied().fold(0.0f32, f32::min);
-        let span = match a.repeat_count {
-            Repeat::Indefinite => a.dur.max(0.001),
-            Repeat::Count(n) => a.dur * n.max(1.0),
-        };
-        let end = a.end.unwrap_or(start + span);
-        max = max.max(end);
-    }
-    any.then_some(max.max(0.04))
-}
-
-fn local_time(a: &SmilAnim, t: f32) -> Option<f32> {
-    if a.unsupported || a.dur < 0.0 {
-        return None;
-    }
-    if a.unsupported || a.dur < 0.0 {
-        return None;
-    }
-    let mut started = None;
-    for &b in &a.begin {
-        if t + 1e-6 >= b {
-            started = Some(b);
-        }
-    }
-    let start = started?;
-    if let Some(end) = a.end {
-        if t >= end && !a.fill_freeze {
-            return None;
-        }
-    }
-    let elapsed = (t - start).max(0.0);
-    let dur = if a.dur > 0.0 { a.dur } else { 0.001 };
-    match a.repeat_count {
-        Repeat::Count(n) => {
-            let total = dur * n.max(1.0);
-            if elapsed >= total {
-                if a.fill_freeze {
-                    Some(dur)
-                } else {
-                    None
-                }
-            } else {
-                Some(elapsed % dur)
-            }
-        }
-        Repeat::Indefinite => Some(elapsed % dur),
-    }
-}
-
-fn interpolate_smil(a: &SmilAnim, local: f32) -> String {
-    if a.kind == SmilKind::Set || a.values.len() <= 1 {
-        return a.values.first().cloned().unwrap_or_default();
-    }
-    let n = a.values.len();
-    let times: Vec<f32> = if a.key_times.len() == n {
-        a.key_times.clone()
-    } else {
-        (0..n).map(|i| i as f32 / (n - 1) as f32).collect()
-    };
-    let u = if a.dur > 0.0 { (local / a.dur).clamp(0.0, 1.0) } else { 1.0 };
-    if a.calc == CalcMode::Discrete {
-        let mut i = 0;
-        for (k, &kt) in times.iter().enumerate() {
-            if u + 1e-6 >= kt {
-                i = k;
-            }
-        }
-        return a.values[i].clone();
-    }
-    let mut i = 0;
-    while i + 1 < n && u > times[i + 1] {
-        i += 1;
-    }
-    let t0 = times[i];
-    let t1 = times[(i + 1).min(n - 1)];
-    let mut f = if (t1 - t0).abs() < 1e-9 { 1.0 } else { ((u - t0) / (t1 - t0)).clamp(0.0, 1.0) };
-    if a.calc == CalcMode::Spline {
-        if let Some(sp) = a.splines.get(i) {
-            f = cubic_bezier(sp[0], sp[1], sp[2], sp[3], f);
-        }
-    }
-    if a.calc == CalcMode::Paced {
-        return paced_value(&a.values, u);
-    }
-    lerp_value(&a.values[i], &a.values[(i + 1).min(n - 1)], f)
-}
-
-fn paced_value(values: &[String], u: f32) -> String {
-    if values.len() < 2 {
-        return values.first().cloned().unwrap_or_default();
-    }
-    let nums: Vec<Vec<f32>> = values.iter().map(|v| parse_nums(v)).collect();
-    if nums.iter().any(|n| n.is_empty()) {
-        return lerp_value(&values[0], values.last().unwrap(), u);
-    }
-    let mut dist = vec![0.0f32];
-    for w in nums.windows(2) {
-        dist.push(dist.last().unwrap() + num_dist(&w[0], &w[1]));
-    }
-    let total = *dist.last().unwrap();
-    if total < 1e-9 {
-        return values[0].clone();
-    }
-    let target = u.clamp(0.0, 1.0) * total;
-    let mut i = 0;
-    while i + 1 < dist.len() && dist[i + 1] < target {
-        i += 1;
-    }
-    let span = (dist[i + 1] - dist[i]).max(1e-9);
-    let f = ((target - dist[i]) / span).clamp(0.0, 1.0);
-    lerp_value(&values[i], &values[i + 1], f)
-}
-
-fn parse_nums(s: &str) -> Vec<f32> {
-    s.split(|c: char| c.is_whitespace() || c == ',').filter_map(|p| p.parse().ok()).collect()
-}
-
-fn num_dist(a: &[f32], b: &[f32]) -> f32 {
-    a.iter().zip(b.iter()).map(|(x, y)| (x - y).powi(2)).sum::<f32>().sqrt()
-}
-
-fn lerp_value(a: &str, b: &str, t: f32) -> String {
-    if a.starts_with('#') || b.starts_with('#') {
-        return lerp_color(a, b, t);
-    }
-    let na = parse_nums(a);
-    let nb = parse_nums(b);
-    if !na.is_empty() && na.len() == nb.len() {
-        return na.iter().zip(nb.iter()).map(|(x, y)| (x + (y - x) * t).to_string()).collect::<Vec<_>>().join(" ");
-    }
-    if t < 0.5 {
-        a.to_string()
-    } else {
-        b.to_string()
-    }
-}
-
-fn lerp_color(a: &str, b: &str, t: f32) -> String {
-    let pa = parse_hex(a).unwrap_or((255, 255, 255));
-    let pb = parse_hex(b).unwrap_or((255, 255, 255));
-    let m = |x: u8, y: u8| ((x as f32) + (y as f32 - x as f32) * t).round().clamp(0.0, 255.0) as u8;
-    format!("#{:02x}{:02x}{:02x}", m(pa.0, pb.0), m(pa.1, pb.1), m(pa.2, pb.2))
-}
-
-fn parse_hex(s: &str) -> Option<(u8, u8, u8)> {
-    let h = s.trim().strip_prefix('#')?;
-    if h.len() == 3 {
-        let n = |i: usize| u8::from_str_radix(&h[i..i + 1].repeat(2), 16).ok();
-        Some((n(0)?, n(1)?, n(2)?))
-    } else if h.len() >= 6 {
-        Some((
-            u8::from_str_radix(&h[0..2], 16).ok()?,
-            u8::from_str_radix(&h[2..4], 16).ok()?,
-            u8::from_str_radix(&h[4..6], 16).ok()?,
-        ))
-    } else {
-        None
-    }
-}
-
-fn apply_smil(root: &mut XmlElement, anims: &[SmilAnim], t: f32, warnings: &mut Vec<String>) {
-    // Resolve mpath ids to path data.
-    let mut paths = std::collections::HashMap::new();
-    collect_path_d(root, &mut paths);
-    for a in anims {
-        let Some(local) = local_time(a, t) else { continue };
-        let Some(id) = a.target_id.as_deref() else { continue };
-        let Some(el) = find_id_mut(root, id) else { continue };
-        match a.kind {
-            SmilKind::Set | SmilKind::Animate => {
-                if matches!(a.attr.as_str(), "opacity" | "stroke-opacity") {
-                    continue; // applied as colour multiply after flatten
-                }
-                if matches!(a.attr.as_str(), "d" | "points") && !same_structure(&a.values) {
-                    warnings.push(format!("{} animation ignored: values do not share a command structure", a.attr));
-                    continue;
-                }
-                if a.attr.is_empty() {
-                    continue;
-                }
-                let v = interpolate_smil(a, local);
-                set_attr(el, &a.attr, v);
-            }
-            SmilKind::Transform => {
-                let v = interpolate_smil(a, local);
-                let piece = format!("{}({v})", a.transform_type);
-                let cur = el.attr("transform").unwrap_or("").to_string();
-                let next = if a.additive_sum && !cur.is_empty() { format!("{cur} {piece}") } else { piece };
-                set_attr(el, "transform", next);
-            }
-            SmilKind::Motion => {
-                let d = a.path.clone().and_then(|p| {
-                    if p.starts_with('M') || p.starts_with('m') {
-                        Some(p)
-                    } else {
-                        paths.get(&p).cloned()
-                    }
-                });
-                let Some(d) = d else {
-                    warnings.push("animateMotion without a path; ignored".into());
-                    continue;
-                };
-                if let Some((x, y, ang)) = sample_path(&d, if a.dur > 0.0 { local / a.dur } else { 1.0 }) {
-                    let rot = match a.rotate {
-                        MotionRotate::None => 0.0,
-                        MotionRotate::Auto => ang,
-                        MotionRotate::AutoReverse => ang + 180.0,
-                        MotionRotate::Deg(d) => d,
-                    };
-                    let piece = if rot.abs() > 1e-4 {
-                        format!("translate({x} {y}) rotate({rot})")
-                    } else {
-                        format!("translate({x} {y})")
-                    };
-                    let cur = el.attr("transform").unwrap_or("").to_string();
-                    let next = if cur.is_empty() { piece } else { format!("{cur} {piece}") };
-                    set_attr(el, "transform", next);
-                }
-            }
-        }
-    }
-}
-
-fn collect_path_d(el: &XmlElement, out: &mut std::collections::HashMap<String, String>) {
-    if el.local() == "path" {
-        if let (Some(id), Some(d)) = (el.attr("id"), el.attr("d")) {
-            out.insert(id.to_string(), d.to_string());
-        }
-    }
-    for c in el.elements() {
-        collect_path_d(c, out);
-    }
-}
-
-fn same_structure(values: &[String]) -> bool {
-    let cmds = |s: &str| s.chars().filter(|c| c.is_ascii_alphabetic()).collect::<String>();
-    values.windows(2).all(|w| cmds(&w[0]) == cmds(&w[1]))
-}
-
-fn find_id_mut<'a>(el: &'a mut XmlElement, id: &str) -> Option<&'a mut XmlElement> {
-    if el.attr("id") == Some(id) {
-        return Some(el);
-    }
-    for c in &mut el.children {
-        if let XmlNode::Element(e) = c {
-            if let Some(found) = find_id_mut(e, id) {
-                return Some(found);
-            }
-        }
-    }
-    None
-}
-
-fn set_attr(el: &mut XmlElement, name: &str, value: String) {
-    if let Some((_, v)) = el.attrs.iter_mut().find(|(k, _)| k == name) {
-        *v = value;
-    } else {
-        el.attrs.push((name.to_string(), value));
-    }
-}
-
-fn sample_path(d: &str, u: f32) -> Option<(f32, f32, f32)> {
-    let svg = format!(r##"<svg><path d="{d}" stroke="#fff"/></svg>"##);
-    let imp = crate::svg_doc::import_svg(&svg).ok()?;
-    let pts = &imp.polylines.first()?.points;
-    if pts.len() < 2 {
-        return None;
-    }
-    let total = poly_len(pts);
-    let target = u.clamp(0.0, 1.0) * total;
-    let mut acc = 0.0;
-    for w in pts.windows(2) {
-        let (a, b) = (w[0], w[1]);
-        let len = ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt();
-        if acc + len >= target || (w[1] == *pts.last().unwrap() && acc + len >= target - 1e-4) {
-            let f = if len < 1e-9 { 0.0 } else { ((target - acc) / len).clamp(0.0, 1.0) };
-            let x = a.0 + (b.0 - a.0) * f;
-            let y = a.1 + (b.1 - a.1) * f;
-            let ang = (b.1 - a.1).atan2(b.0 - a.0).to_degrees();
-            return Some((x, y, ang));
-        }
-        acc += len;
-    }
-    let last = *pts.last()?;
-    Some((last.0, last.1, 0.0))
-}
-
-// ---------------------------------------------------------------- easing
-
-pub fn ease(e: &Easing, t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    match e {
-        Easing::Named(n) => match n.as_str() {
-            "ease_in" => t * t,
-            "ease_out" => 1.0 - (1.0 - t) * (1.0 - t),
-            "ease_in_out" => {
-                if t < 0.5 {
-                    2.0 * t * t
-                } else {
-                    1.0 - (-2.0 * t + 2.0).powi(2) / 2.0
-                }
-            }
-            "step" => {
-                if t < 1.0 {
-                    0.0
-                } else {
-                    1.0
-                }
-            }
-            _ => t,
-        },
-        Easing::Bezier(p) => cubic_bezier(p[0], p[1], p[2], p[3], t),
-    }
-}
-
-fn cubic_bezier(x1: f32, y1: f32, x2: f32, y2: f32, x: f32) -> f32 {
-    // Solve x(s) = x for s, then return y(s). Same maths as CSS / SMIL keySplines.
-    let mut s = x;
-    for _ in 0..8 {
-        let xs = bezier_coord(x1, x2, s) - x;
-        let dx = bezier_deriv(x1, x2, s);
-        if dx.abs() < 1e-6 {
-            break;
-        }
-        s = (s - xs / dx).clamp(0.0, 1.0);
-    }
-    bezier_coord(y1, y2, s)
-}
-
-fn bezier_coord(a: f32, b: f32, s: f32) -> f32 {
-    let u = 1.0 - s;
-    3.0 * u * u * s * a + 3.0 * u * s * s * b + s * s * s
-}
-
-fn bezier_deriv(a: f32, b: f32, s: f32) -> f32 {
-    let u = 1.0 - s;
-    3.0 * u * u * a + 6.0 * u * s * (b - a) + 3.0 * s * s * (1.0 - b)
-}
-
-// ---------------------------------------------------------------- bake
-
-pub fn bake(svg: &str, recipe: &MotionRecipe) -> Result<BakedMotion, String> {
-    bake_with(svg, recipe, BakeLimits::default(), DEFAULT_PPS, None)
-}
-
-pub fn bake_with(
-    svg: &str,
-    recipe: &MotionRecipe,
-    limits: BakeLimits,
-    pps: u32,
-    safety: Option<&SafetyConfig>,
-) -> Result<BakedMotion, String> {
-    check_recipe(recipe)?;
-    if recipe.duration_s > limits.max_duration_s {
-        return Err(format!("bake duration is over {} s", limits.max_duration_s));
-    }
-    let fps = sanitize_fps(recipe.fps);
-    let nframes = frame_count(recipe.duration_s, fps);
-    if nframes > limits.max_frames {
-        return Err(format!("bake is over {} frames", limits.max_frames));
-    }
-    let root = parse_xml(svg)?;
-    if root.local() != "svg" {
-        return Err(format!("root element is <{}>, not <svg>", root.local()));
-    }
-    let nelem = count_elements(&root);
-    if nelem > limits.max_elements {
-        return Err(format!("SVG has more than {} elements", limits.max_elements));
-    }
-
-    let t0 = Instant::now();
-    let mut warnings = Vec::new();
-    let anims = collect_smil(&root, &mut warnings);
-    if recipe.tracks.iter().all(|t| t.kind == "transform") && !recipe.tracks.is_empty() && anims.is_empty() {
-        warnings.push("this recipe is only a whole-frame transform; an effect layer can do the same".into());
-    }
-
-    // Fully drawn rest pose of the authored SVG (no SMIL, no reveal, no
-    // recipe transform) for spacing and order. A later scale-up keeps that
-    // spacing, so the frame can grow and the 8,000-point cap still means
-    // something. Sampling t=0 would drop a path that SMIL hides at the start.
-    let mut rest_recipe = recipe.clone();
-    rest_recipe.tracks.clear();
-    let full = sample_user(&root, &[], &rest_recipe, 0.0, &mut warnings)?;
-    if full.polylines.iter().map(|p| p.points.len()).sum::<usize>() > limits.max_flat_points {
-        return Err(format!("SVG has more than {} flattened points", limits.max_flat_points));
-    }
-
-    let mut samples: Vec<Sampled> = Vec::with_capacity(nframes);
-    for i in 0..nframes {
-        if t0.elapsed() > limits.cpu {
-            return Err(format!("bake CPU budget of {} s exceeded", limits.cpu.as_secs()));
-        }
-        let t = i as f32 / fps;
-        samples.push(sample_user(&root, &anims, recipe, t, &mut warnings)?);
-    }
-
-    let viewbox = full.viewbox;
-    let bounds = if let Some((x, y, w, h)) = viewbox {
-        Bounds { x_min: x as f32, x_max: (x + w) as f32, y_min: y as f32, y_max: (y + h) as f32 }
-    } else {
-        let mut all: Vec<Bounds> = samples.iter().filter_map(|s| compute_bounds(&s.polylines)).collect();
-        if let Some(b) = compute_bounds(&full.polylines) {
-            all.push(b);
-        }
-        union_bounds(all).ok_or_else(|| "No drawable SVG shapes found".to_string())?
-    };
-
-    let mut full_n = full.polylines.clone();
-    normalize_polylines(&mut full_n, bounds, 0.5);
-    let spacing = svg_show_spacing(&full_n, recipe.points_per_frame);
-    let order = svg_show_order(&full_n);
-    let opts = ShowFrameOptions { lit_spacing: Some(spacing), path_order: Some(order) };
-
-    let mut frames = Vec::with_capacity(nframes);
-    let mut max_points = 0usize;
-    let mut over_big = Vec::new();
-    let mut under_hz = Vec::new();
-    for (i, mut s) in samples.into_iter().enumerate() {
-        if t0.elapsed() > limits.cpu {
-            return Err(format!("bake CPU budget of {} s exceeded", limits.cpu.as_secs()));
-        }
-        normalize_polylines(&mut s.polylines, bounds, 0.5);
-        apply_recipe_space(&mut s, recipe, i as f32 / fps);
-        let frame = svg_show_frame_with(&s.polylines, recipe.points_per_frame, &opts);
-        if frame.len() > MAX_FRAME_POINTS {
-            return Err(format!("frame {i} has {} points (limit {MAX_FRAME_POINTS})", frame.len()));
-        }
-        if frame.len() > BIG_FRAME_POINTS {
-            over_big.push(i);
-        }
-        let hz = pps as f32 / frame.len().max(1) as f32;
-        if hz < FLICKER_WARN_HZ {
-            under_hz.push(i);
-        }
-        max_points = max_points.max(frame.len());
-        frames.push(frame);
-    }
-    if !over_big.is_empty() {
-        warnings.push(format!(
-            "frames {} to {}: over {BIG_FRAME_POINTS} points",
-            over_big[0],
-            over_big[over_big.len() - 1]
-        ));
-    }
-    if !under_hz.is_empty() {
-        warnings.push(format!(
-            "frames {} to {}: under {FLICKER_WARN_HZ} Hz at {pps} pps",
-            under_hz[0],
-            under_hz[under_hz.len() - 1]
-        ));
-    }
-    if let Some(cfg) = safety {
-        warnings.extend(dry_run(&frames, cfg, pps));
-    }
-    warnings.sort();
-    warnings.dedup();
-    Ok(BakedMotion {
-        frames,
-        fps,
-        playback: recipe.playback,
-        warnings,
-        duration_s: recipe.duration_s,
-        max_points,
-    })
-}
-
-struct Sampled {
-    polylines: Vec<Polyline>,
-    tags: Vec<PathTag>,
-    viewbox: Option<(f64, f64, f64, f64)>,
-}
-
-fn sample_user(
-    root: &XmlElement,
-    anims: &[SmilAnim],
-    recipe: &MotionRecipe,
-    t: f32,
-    warnings: &mut Vec<String>,
-) -> Result<Sampled, String> {
-    let mut tree = root.clone();
-    apply_smil(&mut tree, anims, t, warnings);
-    apply_smil_paint(&mut tree, anims, t);
-    let tagged = import_parsed_tagged(&tree)?;
-    if tagged.polylines.iter().map(|p| p.points.len()).sum::<usize>() > MAX_FLAT_POINTS {
-        return Err(format!("SVG has more than {MAX_FLAT_POINTS} flattened points"));
-    }
-    let mut polylines = tagged.polylines;
-    let tags = tagged.tags;
-    apply_reveals(&mut polylines, &tags, recipe, t);
-    apply_recipe_paint(&mut polylines, &tags, recipe, t);
-    apply_smil_opacity(&mut polylines, &tags, anims, t);
-    Ok(Sampled { polylines, tags, viewbox: tagged.viewbox })
-}
-
-fn apply_smil_paint(tree: &mut XmlElement, anims: &[SmilAnim], t: f32) {
-    for a in anims {
-        if a.kind != SmilKind::Animate && a.kind != SmilKind::Set {
-            continue;
-        }
-        if !matches!(a.attr.as_str(), "stroke" | "display" | "visibility") {
-            continue;
-        }
-        let Some(local) = local_time(a, t) else { continue };
-        let Some(id) = a.target_id.as_deref() else { continue };
-        if let Some(el) = find_id_mut(tree, id) {
-            set_attr(el, &a.attr, interpolate_smil(a, local));
-        }
-    }
-}
-
-fn apply_smil_opacity(pls: &mut [Polyline], tags: &[PathTag], anims: &[SmilAnim], t: f32) {
-    for a in anims {
-        if !matches!(a.attr.as_str(), "opacity" | "stroke-opacity") {
-            continue;
-        }
-        let Some(local) = local_time(a, t) else { continue };
-        let v: f32 = interpolate_smil(a, local).parse().unwrap_or(1.0);
-        let v = v.clamp(0.0, 1.0);
-        for (pl, tag) in pls.iter_mut().zip(tags.iter()) {
-            if target_hit(tag, a.target_id.as_deref().unwrap_or("*")) {
-                mul_color(&mut pl.color, v);
-            }
-        }
-    }
-}
-
-fn apply_recipe_space(s: &mut Sampled, recipe: &MotionRecipe, t: f32) {
-    for track in recipe.tracks.iter().filter(|tr| tr.kind == "transform") {
-        let xf = transform_at(track, t);
-        for (pl, tag) in s.polylines.iter_mut().zip(s.tags.iter()) {
-            if target_hit(tag, &track.target) {
-                apply_xf(pl, &xf, track.pivot);
-            }
-        }
-    }
-}
-
-fn apply_recipe_paint(pls: &mut [Polyline], tags: &[PathTag], recipe: &MotionRecipe, t: f32) {
-    for track in &recipe.tracks {
-        match track.kind.as_str() {
-            "fade" => {
-                let op = fade_at(track, t);
-                for (pl, tag) in pls.iter_mut().zip(tags.iter()) {
-                    if target_hit(tag, &track.target) {
-                        mul_color(&mut pl.color, op);
-                    }
-                }
-            }
-            "color" => {
-                if let Some(rgb) = color_at(track, t) {
-                    for (pl, tag) in pls.iter_mut().zip(tags.iter()) {
-                        if target_hit(tag, &track.target) {
-                            pl.color = rgb;
-                        }
-                    }
-                }
-            }
-            "visible" => {
-                let on = visible_at(track, t);
-                if !on {
-                    for (pl, tag) in pls.iter_mut().zip(tags.iter()) {
-                        if target_hit(tag, &track.target) {
-                            pl.points.clear();
-                        }
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-fn apply_reveals(pls: &mut [Polyline], tags: &[PathTag], recipe: &MotionRecipe, t: f32) {
-    let mut order: Vec<usize> = (0..pls.len()).collect();
-    for track in &recipe.tracks {
-        if !matches!(track.kind.as_str(), "draw_on" | "draw_off" | "trace") {
-            continue;
-        }
-        if track.order == "reverse" {
-            order.reverse();
-        } else if track.order == "nearest" {
-            let refs: Vec<&Polyline> = pls.iter().collect();
-            order = crate::clip::order_paths_nearest(&refs, (0.0, 0.0)).into_iter().map(|(i, _)| i).collect();
-        }
-        let mut rank = 0usize;
-        for &i in &order {
-            if i >= pls.len() || !target_hit(&tags[i], &track.target) {
-                continue;
-            }
-            let start = track.from_s + rank as f32 * track.stagger_s;
-            let end = track.to_s + rank as f32 * track.stagger_s;
-            rank += 1;
-            let u = progress(t, start, end, &track.easing);
-            match track.kind.as_str() {
-                "draw_on" => pls[i] = clip_poly(&pls[i], 0.0, u),
-                "draw_off" => pls[i] = clip_poly(&pls[i], 0.0, 1.0 - u),
-                "trace" => {
-                    let w = track.window.clamp(0.01, 1.0);
-                    let head = u;
-                    let tail = (u - w).max(0.0);
-                    pls[i] = clip_poly(&pls[i], tail, head);
-                }
-                _ => {}
-            }
-        }
-    }
-}
-
-fn progress(t: f32, from: f32, to: f32, easing: &Easing) -> f32 {
-    if to <= from {
-        return if t >= to { 1.0 } else { 0.0 };
-    }
-    if t <= from {
-        0.0
-    } else if t >= to {
-        1.0
-    } else {
-        ease(easing, (t - from) / (to - from))
-    }
-}
-
-fn clip_poly(pl: &Polyline, a: f32, b: f32) -> Polyline {
-    let a = a.clamp(0.0, 1.0);
-    let b = b.clamp(0.0, 1.0);
-    if b <= a + 1e-6 || pl.points.len() < 2 {
-        return Polyline { points: Vec::new(), color: pl.color };
-    }
-    let total = poly_len(&pl.points);
-    if total < 1e-9 {
-        return pl.clone();
-    }
-    let (s0, s1) = (a * total, b * total);
-    let mut out = Vec::new();
-    let mut acc = 0.0;
-    for w in pl.points.windows(2) {
-        let (p, q) = (w[0], w[1]);
-        let len = ((q.0 - p.0).powi(2) + (q.1 - p.1).powi(2)).sqrt();
-        let next = acc + len;
-        if next >= s0 && acc <= s1 && len > 1e-9 {
-            let t0 = ((s0 - acc) / len).clamp(0.0, 1.0);
-            let t1 = ((s1 - acc) / len).clamp(0.0, 1.0);
-            let a_pt = (p.0 + (q.0 - p.0) * t0, p.1 + (q.1 - p.1) * t0);
-            let b_pt = (p.0 + (q.0 - p.0) * t1, p.1 + (q.1 - p.1) * t1);
-            if out.is_empty() {
-                out.push(a_pt);
-            }
-            out.push(b_pt);
-        }
-        acc = next;
-    }
-    Polyline { points: out, color: pl.color }
-}
-
-fn poly_len(pts: &[(f32, f32)]) -> f32 {
-    pts.windows(2).map(|w| ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt()).sum()
-}
-
-fn target_hit(tag: &PathTag, target: &str) -> bool {
-    if target == "*" || target.is_empty() {
-        return true;
-    }
-    let id = target.trim().trim_start_matches('#');
-    tag.id.as_deref() == Some(id) || tag.ancestors.iter().any(|a| a == id)
-}
-
-fn mul_color(c: &mut (u16, u16, u16), op: f32) {
-    let op = op.clamp(0.0, 1.0);
-    c.0 = ((c.0 as f32) * op).round() as u16;
-    c.1 = ((c.1 as f32) * op).round() as u16;
-    c.2 = ((c.2 as f32) * op).round() as u16;
-}
-
-struct Xf {
-    tx: f32,
-    ty: f32,
-    sx: f32,
-    sy: f32,
-    rot: f32,
-    skew: f32,
-}
-
-fn transform_at(track: &Track, t: f32) -> Xf {
-    let keys = &track.keys;
-    if keys.is_empty() {
-        return Xf { tx: 0.0, ty: 0.0, sx: 1.0, sy: 1.0, rot: 0.0, skew: 0.0 };
-    }
-    if t <= keys[0].t {
-        return key_xf(&keys[0]);
-    }
-    if t >= keys[keys.len() - 1].t {
-        return key_xf(&keys[keys.len() - 1]);
-    }
-    let mut i = 0;
-    while i + 1 < keys.len() && t > keys[i + 1].t {
-        i += 1;
-    }
-    let a = &keys[i];
-    let b = &keys[i + 1];
-    let span = (b.t - a.t).max(1e-6);
-    let e = b.easing.as_ref().unwrap_or(&track.easing);
-    let u = ease(e, (t - a.t) / span);
-    let xa = key_xf(a);
-    let xb = key_xf(b);
-    Xf {
-        tx: xa.tx + (xb.tx - xa.tx) * u,
-        ty: xa.ty + (xb.ty - xa.ty) * u,
-        sx: xa.sx + (xb.sx - xa.sx) * u,
-        sy: xa.sy + (xb.sy - xa.sy) * u,
-        rot: xa.rot + (xb.rot - xa.rot) * u,
-        skew: xa.skew + (xb.skew - xa.skew) * u,
-    }
-}
-
-fn key_xf(k: &Key) -> Xf {
-    let (sx, sy) = if let Some(xy) = k.scale_xy {
-        (xy[0], xy[1])
-    } else {
-        let s = k.scale.unwrap_or(1.0);
-        (s, s)
-    };
-    let tr = k.translate.unwrap_or([0.0, 0.0]);
-    Xf { tx: tr[0], ty: tr[1], sx, sy, rot: k.rotate_deg.unwrap_or(0.0), skew: k.skew_deg.unwrap_or(0.0) }
-}
-
-fn apply_xf(pl: &mut Polyline, xf: &Xf, pivot: [f32; 2]) {
-    let (px, py) = (pivot[0], pivot[1]);
-    let (s, c) = xf.rot.to_radians().sin_cos();
-    let sk = xf.skew.to_radians().tan();
-    for p in &mut pl.points {
-        let mut x = p.0 - px;
-        let mut y = p.1 - py;
-        x *= xf.sx;
-        y *= xf.sy;
-        x += sk * y;
-        let xr = x * c - y * s;
-        let yr = x * s + y * c;
-        p.0 = xr + px + xf.tx;
-        p.1 = yr + py + xf.ty;
-    }
-}
-
-fn fade_at(track: &Track, t: f32) -> f32 {
-    interp_key(track, t, |k| k.opacity.unwrap_or(1.0), 1.0)
-}
-
-fn color_at(track: &Track, t: f32) -> Option<(u16, u16, u16)> {
-    if track.keys.is_empty() {
-        return None;
-    }
-    let hex = if t <= track.keys[0].t {
-        track.keys[0].stroke.clone()
-    } else if t >= track.keys[track.keys.len() - 1].t {
-        track.keys[track.keys.len() - 1].stroke.clone()
-    } else {
-        let mut i = 0;
-        while i + 1 < track.keys.len() && t > track.keys[i + 1].t {
-            i += 1;
-        }
-        let a = track.keys[i].stroke.clone().unwrap_or_else(|| "#ffffff".into());
-        let b = track.keys[i + 1].stroke.clone().unwrap_or_else(|| "#ffffff".into());
-        let span = (track.keys[i + 1].t - track.keys[i].t).max(1e-6);
-        let e = track.keys[i + 1].easing.as_ref().unwrap_or(&track.easing);
-        let u = ease(e, (t - track.keys[i].t) / span);
-        Some(lerp_color(&a, &b, u))
-    };
-    hex.and_then(|h| parse_hex(&h)).map(|(r, g, b)| {
-        ((r as u16) * 257, (g as u16) * 257, (b as u16) * 257)
-    })
-}
-
-fn visible_at(track: &Track, t: f32) -> bool {
-    if track.keys.is_empty() {
-        return t >= track.from_s && t < track.to_s.max(track.from_s + 1e-6) || (track.to_s <= track.from_s && t >= track.from_s);
-    }
-    let mut on = true;
-    for k in &track.keys {
-        if t + 1e-6 >= k.t {
-            on = k.opacity.unwrap_or(1.0) > 0.0;
-        }
-    }
-    on
-}
-
-fn interp_key(track: &Track, t: f32, get: impl Fn(&Key) -> f32, default: f32) -> f32 {
-    let keys = &track.keys;
-    if keys.is_empty() {
-        return default;
-    }
-    if t <= keys[0].t {
-        return get(&keys[0]);
-    }
-    if t >= keys[keys.len() - 1].t {
-        return get(&keys[keys.len() - 1]);
-    }
-    let mut i = 0;
-    while i + 1 < keys.len() && t > keys[i + 1].t {
-        i += 1;
-    }
-    let span = (keys[i + 1].t - keys[i].t).max(1e-6);
-    let e = keys[i + 1].easing.as_ref().unwrap_or(&track.easing);
-    let u = ease(e, (t - keys[i].t) / span);
-    let a = get(&keys[i]);
-    a + (get(&keys[i + 1]) - a) * u
-}
-
-/// One frame at time `t`, optionally through a SafetyFilter copy.
-pub fn preview_frame(
-    svg: &str,
-    recipe: &MotionRecipe,
-    t: f32,
-    filtered: bool,
-    cfg: &SafetyConfig,
-    pps: u32,
-) -> Result<Vec<LaserPoint>, String> {
-    let baked = bake_with(svg, recipe, BakeLimits::default(), pps, None)?;
-    if baked.frames.is_empty() {
-        return Err("bake produced no frames".into());
-    }
-    let idx = ((t * baked.fps).floor() as usize).min(baked.frames.len() - 1);
-    let mut frame = baked.frames[idx].clone();
-    if filtered {
-        let shared = SharedSafety::new(cfg.clone());
-        shared.set_output_state(OutputState::LaserOn);
-        SafetyFilter::new(shared).apply(&mut frame, pps);
-    }
-    Ok(frame)
-}
-
-/// Advisory: frames where dwell, hot-spot or keep-out would blank most lit points.
-pub fn dry_run(frames: &[Vec<LaserPoint>], cfg: &SafetyConfig, pps: u32) -> Vec<String> {
-    let shared = SharedSafety::new(cfg.clone());
-    shared.set_output_state(OutputState::LaserOn);
-    let mut filter = SafetyFilter::new(shared);
-    let mut flagged = Vec::new();
-    for (i, frame) in frames.iter().enumerate() {
-        let lit_before = frame.iter().filter(|p| is_lit(p)).count();
-        if lit_before == 0 {
-            let mut copy = frame.clone();
-            filter.apply(&mut copy, pps);
-            continue;
-        }
-        let mut copy = frame.clone();
-        filter.apply(&mut copy, pps);
-        let lit_after = copy.iter().filter(|p| is_lit(p)).count();
-        let span = {
-            let lit: Vec<_> = frame.iter().filter(|p| is_lit(p)).collect();
-            if lit.is_empty() {
-                0.0
-            } else {
-                let (mut x0, mut x1, mut y0, mut y1) = (f32::INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::NEG_INFINITY);
-                for p in &lit {
-                    x0 = x0.min(p.x);
-                    x1 = x1.max(p.x);
-                    y0 = y0.min(p.y);
-                    y1 = y1.max(p.y);
-                }
-                (x1 - x0).max(y1 - y0)
-            }
-        };
-        // Most lit points gone, or a near-static head the dwell guard ate.
-        if lit_after * 2 < lit_before || (lit_after < lit_before && span <= cfg.dwell_radius * 2.0) {
-            flagged.push(i);
-        }
-    }
-    if flagged.is_empty() {
-        return Vec::new();
-    }
-    vec![format!(
-        "frames {} to {}: draw-on head is a near-static spot, the dwell, hot-spot or keep-out guard will blank it",
-        flagged[0],
-        flagged[flagged.len() - 1]
-    )]
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::clip::{svg_show_frame, svg_show_frame_with, ShowFrameOptions, SVG_FRAME_POINTS};
-    use crate::safety::SafetyConfig;
+    use crate::clip::svg_show_frame;
     use crate::svg_path::parse_svg_polylines;
 
-    const LINE: &str = r##"<svg viewBox="0 0 100 100"><path id="logo" d="M 10 50 L 90 50" stroke="#00ff66"/></svg>"##;
+    /// The recipe printed in the spec (5.4), word for word.
+    const SPEC_RECIPE: &str = r##"{
+      "format": "lasercube-motion", "version": 1,
+      "duration_s": 6.0, "fps": 25, "playback": "loop",
+      "points_per_frame": 500,
+      "tracks": [
+        { "target": "*", "kind": "draw_on", "from_s": 0.0, "to_s": 2.0,
+          "easing": "ease_out", "stagger_s": 0.08, "order": "document" },
+        { "target": "#logo", "kind": "transform", "pivot": [0.0, 0.0],
+          "keys": [ { "t": 2.0, "scale": 1.0, "rotate_deg": 0 },
+                    { "t": 4.0, "scale": 1.15, "rotate_deg": 15, "easing": "ease_in_out" } ] },
+        { "target": "*", "kind": "trace", "from_s": 4.0, "to_s": 5.5, "window": 0.2 },
+        { "target": "*", "kind": "draw_off", "from_s": 5.5, "to_s": 6.0 }
+      ]
+    }"##;
 
-    fn recipe_draw() -> MotionRecipe {
-        parse_recipe(
-            r#"{
-              "format": "lasercube-motion", "version": 1,
-              "duration_s": 2.0, "fps": 25, "playback": "loop",
-              "points_per_frame": 500,
-              "tracks": [
-                { "target": "*", "kind": "draw_on", "from_s": 0.0, "to_s": 2.0, "easing": "linear" }
-              ]
-            }"#,
-        )
-        .unwrap()
+    const LINE: &str = r##"<svg viewBox="0 0 100 100"><path id="logo" d="M0,50 L100,50" stroke="#00ff66"/></svg>"##;
+    /// Three strokes; file order red, green, blue. The beam starts at the
+    /// centre, so it draws blue first.
+    const THREE: &str = r##"<svg viewBox="0 0 100 100">
+        <path d="M10,10 L40,10" stroke="#ff0000"/>
+        <path d="M10,90 L40,90" stroke="#00ff00"/>
+        <g id="near"><path d="M55,50 L85,50" stroke="#0000ff"/></g></svg>"##;
+
+    fn recipe(duration_s: f64, tracks: serde_json::Value) -> MotionRecipe {
+        let r = serde_json::json!({ "format": RECIPE_FORMAT, "version": 1, "duration_s": duration_s, "fps": 10, "tracks": tracks });
+        MotionRecipe::from_json(r.to_string().as_bytes()).unwrap()
     }
-
-    fn lit_count(frame: &[LaserPoint]) -> usize {
-        frame.iter().filter(|p| is_lit(p)).count()
+    fn frames(svg: &str, r: &MotionRecipe) -> Vec<Vec<LaserPoint>> {
+        bake(svg, r).unwrap().frames
     }
-
-    #[test]
-    fn golden_hash_is_deterministic() {
-        let r = recipe_draw();
-        let a = bake(LINE, &r).unwrap();
-        let b = bake(LINE, &r).unwrap();
-        assert_eq!(frames_hash(&a.frames), frames_hash(&b.frames));
-        assert_eq!(a.frames.len(), 50);
+    fn lit(frame: &[LaserPoint]) -> Vec<LaserPoint> {
+        frame.iter().filter(|p| is_lit(p)).copied().collect()
     }
-
-    #[test]
-    fn half_drawn_frame_has_about_half_the_lit_points() {
-        let baked = bake(LINE, &recipe_draw()).unwrap();
-        let full = lit_count(baked.frames.last().unwrap());
-        let half = lit_count(&baked.frames[25]);
-        assert!(full > 20, "full {full}");
-        let ratio = half as f32 / full as f32;
-        assert!((0.35..0.70).contains(&ratio), "half {half} / full {full} = {ratio}");
+    fn lit_x(frame: &[LaserPoint]) -> (f32, f32) {
+        lit(frame).iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(a, b), p| (a.min(p.x), b.max(p.x)))
     }
-
-    #[test]
-    fn path_order_is_identical_across_frames() {
-        let svg = r##"<svg viewBox="0 0 100 100">
-            <path id="a" d="M 10 10 L 40 10" stroke="#ff0000"/>
-            <path id="b" d="M 10 80 L 40 80" stroke="#00ff00"/>
-            <path id="c" d="M 70 40 L 90 40" stroke="#0000ff"/>
-        </svg>"##;
-        let mut r = recipe_draw();
-        r.duration_s = 1.0;
-        r.tracks[0].to_s = 1.0;
-        let baked = bake(svg, &r).unwrap();
-        let colors = |f: &[LaserPoint]| {
-            let mut v = Vec::new();
+    /// Colours in drawing order.
+    fn colors(frame: &[LaserPoint]) -> Vec<(u16, u16, u16)> {
+        let mut out: Vec<_> = lit(frame).iter().map(|p| (p.r, p.g, p.b)).collect();
+        out.dedup();
+        out
+    }
+    fn bits(frames: &[Vec<LaserPoint>]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for f in frames {
+            out.extend_from_slice(&(f.len() as u32).to_le_bytes());
             for p in f {
-                if is_lit(p) {
-                    let c = (p.r, p.g, p.b);
-                    if v.last() != Some(&c) {
-                        v.push(c);
-                    }
+                out.extend_from_slice(&p.x.to_bits().to_le_bytes());
+                out.extend_from_slice(&p.y.to_bits().to_le_bytes());
+                for c in [p.r, p.g, p.b, p.intensity] {
+                    out.extend_from_slice(&c.to_le_bytes());
                 }
             }
-            v
+        }
+        out
+    }
+    fn close(a: f32, b: f32) -> bool {
+        (a - b).abs() < 2e-3
+    }
+
+    #[test]
+    fn the_spec_recipe_reads_bakes_and_survives_a_round_trip() {
+        let r = MotionRecipe::from_json(SPEC_RECIPE.as_bytes()).unwrap();
+        let again = MotionRecipe::from_json(serde_json::to_string(&r).unwrap().as_bytes()).unwrap();
+        assert_eq!(r, again);
+        let f = frames(LINE, &r);
+        assert_eq!(f.len(), 150);
+        assert!(lit(&f[0]).is_empty(), "nothing drawn yet");
+        let (a, b) = lit_x(&f[75]);
+        assert!(b - a > 1.0, "drawn whole between draw-on and trace: {a} {b}");
+        let (a, b) = lit_x(&f[118]);
+        assert!(b - a < 0.3, "only the trace window is lit: {a} {b}");
+        assert!(lit(&f[149]).len() < lit(&f[75]).len() / 4, "nearly gone at the end");
+    }
+
+    /// Plain moves only, so every platform gives the same bits.
+    #[test]
+    fn a_bake_is_the_same_bits_every_time() {
+        let svg = r##"<svg viewBox="0 0 100 100"><path id="a" d="M10,20 C30,80 60,80 90,20" stroke="#ff8800"/><rect x="20" y="60" width="50" height="25" stroke="#00aaff"/></svg>"##;
+        let r = recipe(1.0, serde_json::json!([
+            { "kind": "draw_on", "from_s": 0, "to_s": 0.6, "easing": "ease_out", "stagger_s": 0.2 },
+            { "target": "a", "kind": "transform", "keys": [ { "t": 0, "scale": 1, "translate": [0, 0] }, { "t": 1, "scale": 0.5, "translate": [0.25, 0.125] } ] },
+            { "kind": "fade", "keys": [ { "t": 0, "opacity": 0.25 }, { "t": 1, "opacity": 1 } ] },
+        ]));
+        let a = bits(&frames(svg, &r));
+        assert_eq!(a, bits(&frames(svg, &r)));
+        assert_eq!(crate::sha256::sha256_hex(&a), GOLDEN);
+    }
+    const GOLDEN: &str = "6a41cced693b58bdc5288615fd9b46ac37a18fe0b8a7b903ff18fd043bf34bba";
+
+    #[test]
+    fn a_whole_drawing_at_rest_is_the_still_clip_frame() {
+        let svg = r##"<svg><path d="M0,0 L60,0 L60,40 Z" stroke="#ffffff"/><circle cx="90" cy="20" r="15" stroke="#ff0000"/><line x1="0" y1="60" x2="90" y2="60" stroke="#00ff00"/></svg>"##;
+        let r = recipe(0.1, serde_json::json!([]));
+        let got = &frames(svg, &r)[0];
+        let still = svg_show_frame(&parse_svg_polylines(svg, 0.5).unwrap(), SVG_FRAME_POINTS);
+        assert_eq!(colors(got), colors(&still), "same order");
+        assert!(got.len().abs_diff(still.len()) <= 8, "{} vs {}", got.len(), still.len());
+        // Lines alone are the same bits: curves differ by the flattening tolerance.
+        let lines = r##"<svg><path d="M0,0 L60,0 L60,40 Z" stroke="#ffffff"/><line x1="0" y1="60" x2="90" y2="60" stroke="#00ff00"/></svg>"##;
+        let still = svg_show_frame(&parse_svg_polylines(lines, 0.5).unwrap(), SVG_FRAME_POINTS);
+        assert_eq!(bits(&frames(lines, &r)), bits(&[still]));
+    }
+
+    #[test]
+    fn half_a_drawing_has_half_the_points_at_the_same_spacing() {
+        let r = recipe(1.0, serde_json::json!([{ "kind": "draw_on", "from_s": 0, "to_s": 1 }]));
+        let f = frames(LINE, &r);
+        let whole = 494.0;
+        for (i, frame) in f.iter().enumerate().skip(1) {
+            let n = lit(frame).len() as f32;
+            let want = whole * i as f32 / 10.0;
+            assert!((n - want).abs() < 6.0, "frame {i}: {n} lit, want about {want}");
+            let p = lit(frame);
+            let gap = p[n as usize - 1].x - p[n as usize - 2].x;
+            assert!((gap - 1.0 / 493.0).abs() < 1e-4, "frame {i}: lit points {gap} apart");
+        }
+    }
+
+    #[test]
+    fn the_drawing_order_never_changes() {
+        let (red, green, blue) = ((65535, 0, 0), (0, 65535, 0), (0, 0, 65535));
+        // Green would be the nearest once blue has not started.
+        let r = recipe(1.0, serde_json::json!([
+            { "kind": "draw_on", "from_s": 0, "to_s": 0.2, "stagger_s": 0.3 },
+            { "target": "near", "kind": "transform", "keys": [ { "t": 0, "translate": [0, 0] }, { "t": 1, "translate": [-0.6, 0.45] } ] },
+        ]));
+        let f = frames(THREE, &r);
+        let order = colors(&f[9]);
+        assert_eq!(order.len(), 3);
+        assert_eq!(order[0], blue);
+        for (i, frame) in f.iter().enumerate() {
+            let shown = colors(frame);
+            let want: Vec<_> = order.iter().copied().filter(|c| shown.contains(c)).collect();
+            assert_eq!(shown, want, "frame {i}");
+        }
+        assert_eq!(colors(&f[1]), [red], "document order staggers red first");
+        assert!(colors(&f[4]).contains(&green) && !colors(&f[4]).contains(&blue));
+    }
+
+    #[test]
+    fn stagger_follows_the_chosen_order() {
+        let first = |order: &str| {
+            let r = recipe(1.0, serde_json::json!([{ "kind": "draw_on", "from_s": 0, "to_s": 0.2, "stagger_s": 0.3, "order": order }]));
+            colors(&frames(THREE, &r)[1])
         };
-        let last = colors(baked.frames.last().unwrap());
-        assert!(last.len() >= 2, "{last:?}");
-        for f in baked.frames.iter().skip(baked.frames.len() / 2) {
-            let c = colors(f);
-            assert!(c.windows(2).all(|w| {
-                last.iter().position(|x| x == &w[0]).unwrap_or(0) <= last.iter().position(|x| x == &w[1]).unwrap_or(0)
-                    || w[0] == w[1]
-            }) || c == last, "order drifted: {c:?} vs {last:?}");
-            // Stronger: the colour run order is a prefix or equal of the full order.
-            assert!(last.starts_with(&c) || c == last || last.iter().filter(|x| c.contains(x)).cloned().collect::<Vec<_>>() == c,
-                "path order {c:?} vs {last:?}");
+        assert_eq!(first("document"), [(65535, 0, 0)]);
+        assert_eq!(first("reverse"), [(0, 0, 65535)]);
+        assert_eq!(first("nearest"), [(0, 0, 65535)]);
+    }
+
+    #[test]
+    fn draw_off_and_trace_light_the_right_piece() {
+        // Laser x runs -0.5 to 0.5 along the line.
+        let off = frames(LINE, &recipe(1.0, serde_json::json!([{ "kind": "draw_off", "from_s": 0, "to_s": 1 }])));
+        let (a, b) = lit_x(&off[5]);
+        assert!(close(a, 0.0) && close(b, 0.5), "erased from the start: {a} {b}");
+        let trace = frames(LINE, &recipe(1.0, serde_json::json!([{ "kind": "trace", "from_s": 0, "to_s": 1, "window": 0.2 }])));
+        for (i, frame) in trace.iter().enumerate() {
+            let (a, b) = lit_x(frame);
+            let want = -0.5 + 0.8 * i as f32 / 10.0;
+            assert!(close(a, want) && close(b, want + 0.2), "frame {i}: {a} {b}");
+        }
+        // Paths that wait for their turn, or had it, stay dark.
+        let r = recipe(1.0, serde_json::json!([{ "kind": "trace", "from_s": 0, "to_s": 0.3, "stagger_s": 0.3 }]));
+        let f = frames(THREE, &r);
+        assert_eq!([1, 4, 7].map(|i| colors(&f[i]).len()), [1, 1, 1]);
+        assert_eq!(colors(&f[9]).len(), 3, "over: all drawn again");
+    }
+
+    #[test]
+    fn transforms_hit_only_their_target_and_leave_unset_values_alone() {
+        let r = recipe(1.0, serde_json::json!([{ "target": "#near", "kind": "transform", "pivot": [0.05, 0], "keys": [
+            { "t": 0, "rotate_deg": 0, "scale": 1 }, { "t": 0.5, "scale": 1 }, { "t": 1, "rotate_deg": 180 } ] }]));
+        let f = frames(THREE, &r);
+        let blue = |frame: &[LaserPoint]| lit(frame).into_iter().filter(|p| p.b > 0).collect::<Vec<_>>();
+        let rest = blue(&f[0]);
+        assert!(close(rest[0].x, 0.05) && close(rest[rest.len() - 1].x, 0.35));
+        // Half way through the turn at 0.5 s, though that key sets only scale.
+        let up = blue(&f[5]);
+        let end = up[up.len() - 1];
+        assert!(close(end.x, 0.05) && close(end.y, 0.3), "anticlockwise, Y up: {} {}", end.x, end.y);
+        let red = |frame: &[LaserPoint]| lit(frame).into_iter().filter(|p| p.r > 0).map(|p| (p.x.to_bits(), p.y.to_bits())).collect::<Vec<_>>();
+        assert_eq!(red(&f[0]), red(&f[9]), "the others stay put");
+    }
+
+    #[test]
+    fn fade_color_and_visible() {
+        let r = recipe(1.0, serde_json::json!([
+            { "kind": "fade", "keys": [ { "t": 0, "opacity": 0 }, { "t": 1, "opacity": 1 } ] } ]));
+        let f = frames(LINE, &r);
+        assert!(lit(&f[0]).is_empty());
+        let p = lit(&f[5])[0];
+        assert_eq!((p.r, p.g, p.b), (0, 32767, 13107));
+
+        let half = r##"<svg viewBox="0 0 100 100"><path d="M0,50 L100,50" stroke="#ffffff" stroke-opacity="0.5"/></svg>"##;
+        let r = recipe(1.0, serde_json::json!([
+            { "kind": "color", "keys": [ { "t": 0, "stroke": "red" }, { "t": 1, "stroke": "#0000ff", "easing": "step" } ] } ]));
+        let p = lit(&frames(half, &r)[9])[0];
+        assert_eq!((p.r, p.g, p.b), (32768, 0, 0), "keeps the drawing's own opacity");
+
+        let r = recipe(1.0, serde_json::json!([{ "kind": "visible", "windows": [[0.2, 0.4], [0.8, 1.0]] }]));
+        let on: Vec<usize> = frames(LINE, &r).iter().enumerate().filter(|(_, f)| !lit(f).is_empty()).map(|(i, _)| i).collect();
+        assert_eq!(on, [2, 3, 8, 9]);
+    }
+
+    /// S4: tracks other than colour can only take light away.
+    #[test]
+    fn no_random_recipe_is_brighter_than_the_drawing() {
+        let mut seed = 0x9E37_79B9u32;
+        let mut rnd = move |n: u32| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed % n
+        };
+        let svg = r##"<svg viewBox="0 0 100 100"><path d="M10,10 L90,30 L20,80" stroke="#804020" opacity="0.7"/></svg>"##;
+        let source = import_tagged(&parse_xml(svg).unwrap(), None).unwrap().paths[0].color;
+        for _ in 0..60 {
+            let mut tracks = Vec::new();
+            for _ in 0..1 + rnd(5) {
+                let mut s = |n: u32| rnd(n) as f32 / 10.0;
+                let (a, b) = (s(5), s(5));
+                tracks.push(match rnd(5) {
+                    0 => serde_json::json!({ "kind": "draw_on", "from_s": a, "to_s": a + b, "easing": { "cubic_bezier": [0.2, -1.5, 0.8, 2.5] } }),
+                    1 => serde_json::json!({ "kind": "draw_off", "from_s": a, "to_s": a + b }),
+                    2 => serde_json::json!({ "kind": "trace", "from_s": a, "to_s": a + b, "window": 0.1 + b }),
+                    3 => serde_json::json!({ "kind": "fade", "keys": [ { "t": a, "opacity": b }, { "t": a + 0.3, "opacity": a, "easing": { "cubic_bezier": [0.2, -1.5, 0.8, 2.5] } } ] }),
+                    _ => serde_json::json!({ "kind": "transform", "keys": [ { "t": a, "scale": 1.0 + b, "rotate_deg": b * 700.0 }, { "t": a + 0.4, "scale": 0.2, "skew_deg": 40 } ] }),
+                });
+            }
+            for f in frames(svg, &recipe(1.0, serde_json::Value::Array(tracks.clone()))) {
+                assert!(f.iter().all(|p| p.r <= source.0 && p.g <= source.1 && p.b <= source.2), "{tracks:?}");
+                assert!(f.iter().all(|p| p.x.abs() <= 1.0 && p.y.abs() <= 1.0), "{tracks:?}");
+            }
         }
     }
 
     #[test]
-    fn default_show_frame_options_are_byte_identical() {
-        let svg = r##"<svg viewBox="0 0 10 10"><path d="M 0 0 L 10 0 L 10 10 Z" stroke="#ffffff"/></svg>"##;
-        let pls = parse_svg_polylines(svg, 0.5).unwrap();
-        let a = svg_show_frame(&pls, SVG_FRAME_POINTS);
-        let b = svg_show_frame_with(&pls, SVG_FRAME_POINTS, &ShowFrameOptions::default());
-        assert_eq!(a.len(), b.len());
-        for (p, q) in a.iter().zip(b.iter()) {
-            assert_eq!(p.x.to_bits(), q.x.to_bits());
-            assert_eq!(p.y.to_bits(), q.y.to_bits());
-            assert_eq!((p.r, p.g, p.b, p.intensity), (q.r, q.g, q.b, q.intensity));
+    fn art_that_leaves_the_field_goes_dark_there() {
+        let r = recipe(1.0, serde_json::json!([{ "kind": "transform", "keys": [ { "t": 0, "translate": [0, 0] }, { "t": 1, "translate": [1.0, 0] } ] }]));
+        let b = bake(LINE, &r).unwrap();
+        assert!(b.frames.iter().flatten().all(|p| p.x <= 1.0));
+        let edge = lit(&b.frames[9]).iter().filter(|p| p.x > 0.999).count();
+        assert!(edge <= 1, "{edge} lit points piled up on the edge");
+        assert!(b.warnings.iter().any(|w| w.starts_with("frames 7 to 10: art moves outside")), "{:?}", b.warnings);
+    }
+
+    #[test]
+    fn dashes_split_the_path_as_drawn() {
+        // 100 long: on 20, off 30, on 20, off 30.
+        let svg = r##"<svg viewBox="0 0 100 100"><path d="M0,50 L100,50" stroke="#fff" stroke-dasharray="20 30"/></svg>"##;
+        let f = &frames(svg, &recipe(0.1, serde_json::json!([])))[0];
+        let xs: Vec<f32> = lit(f).iter().map(|p| p.x).collect();
+        assert!(xs.iter().all(|x| (-0.501..=-0.299).contains(x) || (-0.001..=0.201).contains(x)), "{xs:?}");
+        assert!(xs.iter().any(|x| *x < -0.4) && xs.iter().any(|x| *x > 0.1));
+        // The still importer never looked at dashes and still does not.
+        let still = crate::clip::load_files(vec![crate::clip::SourceFile { name: "d.svg".into(), bytes: svg.as_bytes().to_vec() }], Default::default()).unwrap();
+        assert!(lit(&still.frames[0]).iter().any(|p| p.x > -0.29 && p.x < -0.01));
+    }
+
+    #[test]
+    fn dash_offsets_path_length_and_scaled_shapes() {
+        let windows = |attrs: &str| {
+            let svg = format!(r##"<svg><path d="M0,0 L100,0" stroke="#fff" {attrs}/></svg>"##);
+            import_tagged(&parse_xml(&svg).unwrap(), None).unwrap().paths[0].dashes.clone()
+        };
+        assert_eq!(windows(""), None);
+        assert_eq!(windows(r#"stroke-dasharray="none""#), None);
+        assert_eq!(windows(r#"stroke-dasharray="5 -1""#), None);
+        assert_eq!(windows(r#"stroke-dasharray="100" stroke-dashoffset="100""#), Some(vec![]), "the usual draw-on start");
+        assert_eq!(windows(r#"stroke-dasharray="1" stroke-dashoffset="1" pathLength="1""#), Some(vec![]));
+        assert_eq!(windows(r#"stroke-dasharray="1" stroke-dashoffset="0.75" pathLength="1""#), Some(vec![(0.0, 0.25)]));
+        assert_eq!(windows(r#"stroke-dasharray="50" stroke-dashoffset="-25""#), Some(vec![(0.25, 0.75)]));
+        // Dashes are measured before the transform, on each side of the corner.
+        let svg = r##"<svg><path transform="scale(3 1)" d="M0,0 L10,0 L10,10" stroke="#fff" stroke-dasharray="10"/></svg>"##;
+        let w = import_tagged(&parse_xml(svg).unwrap(), None).unwrap().paths[0].dashes.clone().unwrap();
+        assert_eq!(w, [(0.0, 0.75)], "30 of 40 drawn units");
+        let fine = r##"<svg><path d="M0,0 L100,0" stroke="#fff" stroke-dasharray="0.001"/></svg>"##;
+        let t = import_tagged(&parse_xml(fine).unwrap(), None).unwrap();
+        assert_eq!(t.paths[0].dashes, None);
+        assert!(t.warnings.iter().any(|w| w.contains("drawn solid")), "{:?}", t.warnings);
+    }
+
+    #[test]
+    fn paths_keep_their_key_and_ids_through_groups_and_use() {
+        let svg = r##"<svg><defs><g id="part"><path id="leaf" d="M0,0 L1,0 M0,1 L1,1"/></g></defs><use id="left" href="#part"/><use href="#part" x="5"/></svg>"##;
+        let t = import_tagged(&parse_xml(svg).unwrap(), None).unwrap();
+        assert_eq!(t.paths.len(), 4);
+        let keys: std::collections::HashSet<_> = t.paths.iter().map(|p| p.key.clone()).collect();
+        assert_eq!(keys.len(), 4, "every copy is its own path");
+        assert_eq!(t.paths[0].ids, ["left", "part", "leaf"]);
+        assert_eq!(t.paths[2].ids, ["part", "leaf"]);
+    }
+
+    #[test]
+    fn easing_curves() {
+        for e in [Easing::Linear, Easing::EaseIn, Easing::EaseOut, Easing::EaseInOut, Easing::Step, Easing::CubicBezier([0.42, 0.0, 0.58, 1.0])] {
+            assert_eq!((e.at(0.0), e.at(1.0)), (0.0, 1.0), "{e:?}");
         }
-        let loaded = crate::svg_path::parse_svg_polylines(svg, 0.5).unwrap();
-        let clip_frame = svg_show_frame(&loaded, SVG_FRAME_POINTS);
-        assert_eq!(clip_frame.len(), a.len());
-    }
-
-    #[test]
-    fn limits_are_refused() {
-        let mut r = recipe_draw();
-        r.duration_s = 61.0;
-        assert!(bake(LINE, &r).unwrap_err().contains("60"));
-        r = recipe_draw();
-        r.duration_s = 60.0;
-        r.fps = 60.0;
-        assert!(bake(LINE, &r).unwrap_err().contains("frames"));
-        let mut many = String::from(r##"<svg viewBox="0 0 10 10">"##);
-        for i in 0..2001 {
-            many.push_str(&format!(r##"<line x1="0" y1="0" x2="1" y2="{i}" stroke="#fff"/>"##));
+        assert_eq!(Easing::EaseIn.at(0.5), 0.25);
+        assert_eq!(Easing::EaseOut.at(0.5), 0.75);
+        assert_eq!(Easing::Step.at(0.99), 0.0);
+        // CSS `ease` at 0.25, 0.5 and 0.75.
+        let ease = Easing::CubicBezier([0.25, 0.1, 0.25, 1.0]);
+        for (x, y) in [(0.25, 0.4085), (0.5, 0.8024), (0.75, 0.9604)] {
+            assert!((ease.at(x) - y).abs() < 1e-3, "{x}: {}", ease.at(x));
         }
-        many.push_str("</svg>");
-        assert!(bake(&many, &recipe_draw()).unwrap_err().contains("elements"));
-        let err = bake_with(LINE, &recipe_draw(), BakeLimits { cpu: Duration::from_nanos(1), ..BakeLimits::default() }, 25_000, None)
-            .unwrap_err();
-        assert!(err.contains("CPU"), "{err}");
+        // Steepest legal curve.
+        let y = Easing::CubicBezier([1.0, 0.0, 0.0, 1.0]).at(0.5);
+        assert!((y - 0.5).abs() < 1e-4, "{y}");
     }
 
     #[test]
-    fn cubic_bezier_easing_is_accepted() {
-        let r = parse_recipe(
-            r#"{
-              "format":"lasercube-motion","version":1,"duration_s":1.0,"fps":25,
-              "tracks":[{"target":"*","kind":"draw_on","from_s":0.0,"to_s":1.0,"easing":[0.42,0.0,0.58,1.0]}]
-            }"#,
-        )
-        .unwrap();
-        bake(LINE, &r).unwrap();
-        let y = ease(&Easing::Bezier([0.42, 0.0, 0.58, 1.0]), 0.5);
-        assert!((y - 0.5).abs() < 0.05, "{y}");
-    }
-
-    // ---- T203 SMIL ----
-
-    fn first_lit(frame: &[LaserPoint]) -> (f32, f32) {
-        frame.iter().find(|p| is_lit(p)).map(|p| (p.x, p.y)).unwrap_or((0.0, 0.0))
-    }
-
-    fn bake_smil(svg: &str, dur: f32) -> BakedMotion {
-        let r = MotionRecipe { duration_s: dur, fps: 10.0, tracks: Vec::new(), ..MotionRecipe::default() };
-        bake(svg, &r).unwrap()
+    fn a_held_motion_ends_on_the_whole_drawing() {
+        let mut r = recipe(1.0, serde_json::json!([{ "kind": "draw_on", "from_s": 0, "to_s": 1 }]));
+        assert_eq!(frames(LINE, &r).len(), 10);
+        for mode in [Playback::Hold, Playback::Once, Playback::PingPong] {
+            r.playback = mode;
+            let f = frames(LINE, &r);
+            assert_eq!(f.len(), 11);
+            let (a, b) = lit_x(&f[10]);
+            assert!(close(a, -0.5) && close(b, 0.5), "{mode:?}: {a} {b}");
+        }
+        // A trace or window that runs to the end is still on in the last frame.
+        r.tracks = recipe(1.0, serde_json::json!([{ "kind": "trace", "from_s": 0, "to_s": 1 }, { "kind": "visible", "windows": [[0, 1]] }])).tracks;
+        let (a, b) = lit_x(&frames(LINE, &r)[10]);
+        assert!(close(a, 0.3) && close(b, 0.5), "{a} {b}");
+        // Without a duration the tracks say how long it is.
+        r.duration_s = None;
+        assert_eq!(bake(LINE, &r).unwrap().duration_s, 1.0);
     }
 
     #[test]
-    fn smil_animate_moves_x_linearly() {
-        let svg = r##"<svg viewBox="0 0 100 100">
-            <rect id="box" x="0" y="40" width="10" height="10" stroke="#ffffff">
-              <animate attributeName="x" from="0" to="80" dur="1s" fill="freeze"/>
-            </rect></svg>"##;
-        let b = bake_smil(svg, 1.0);
-        let x0 = first_lit(&b.frames[0]).0;
-        let x1 = first_lit(&b.frames[b.frames.len() / 2]).0;
-        let x2 = first_lit(b.frames.last().unwrap()).0;
-        assert!(x1 > x0 + 0.1, "mid {x1} start {x0}");
-        assert!(x2 > x1 + 0.1, "end {x2} mid {x1}");
-    }
-
-    #[test]
-    fn smil_animate_transform_translate() {
-        let svg = r##"<svg viewBox="0 0 100 100">
-            <rect id="box" x="10" y="40" width="10" height="10" stroke="#ffffff">
-              <animateTransform attributeName="transform" type="translate" from="0 0" to="50 0" dur="1s" fill="freeze"/>
-            </rect></svg>"##;
-        let b = bake_smil(svg, 1.0);
-        assert!(first_lit(b.frames.last().unwrap()).0 > first_lit(&b.frames[0]).0 + 0.1);
-    }
-
-    #[test]
-    fn smil_animate_motion_rotate_auto() {
-        let svg = r##"<svg viewBox="0 0 100 100">
-            <path id="rail" d="M 10 50 L 90 50" stroke="none"/>
-            <rect id="box" x="-5" y="-5" width="10" height="10" stroke="#ffffff">
-              <animateMotion dur="1s" rotate="auto" fill="freeze" path="M 10 50 L 90 50"/>
-            </rect></svg>"##;
-        let b = bake_smil(svg, 1.0);
-        assert!(first_lit(b.frames.last().unwrap()).0 > first_lit(&b.frames[0]).0);
-    }
-
-    #[test]
-    fn smil_set_hides_then_shows() {
-        let svg = r##"<svg viewBox="0 0 100 100">
-            <path id="logo" d="M 10 50 L 90 50" stroke="#ffffff">
-              <set attributeName="visibility" to="hidden" begin="0s" dur="0.4s" fill="remove"/>
-            </path></svg>"##;
-        let b = bake_smil(svg, 1.0);
-        assert_eq!(lit_count(&b.frames[0]), 0);
-        assert!(lit_count(&b.frames[8]) > 0);
-    }
-
-    #[test]
-    fn smil_calc_modes_match_hand_values() {
-        // linear: at 0.5s of 1s, x = 50
-        let linear = r##"<svg viewBox="0 0 100 100"><rect id="b" x="0" y="40" width="8" height="8" stroke="#fff">
-            <animate attributeName="x" values="0;100" dur="1s" calcMode="linear" fill="freeze"/></rect></svg>"##;
-        let discrete = r##"<svg viewBox="0 0 100 100"><rect id="b" x="0" y="40" width="8" height="8" stroke="#fff">
-            <animate attributeName="x" values="0;100" dur="1s" calcMode="discrete" fill="freeze"/></rect></svg>"##;
-        let paced = r##"<svg viewBox="0 0 100 100"><rect id="b" x="0" y="40" width="8" height="8" stroke="#fff">
-            <animate attributeName="x" values="0;50;100" dur="1s" calcMode="paced" fill="freeze"/></rect></svg>"##;
-        let spline = r##"<svg viewBox="0 0 100 100"><rect id="b" x="0" y="40" width="8" height="8" stroke="#fff">
-            <animate attributeName="x" values="0;100" keyTimes="0;1" calcMode="spline" keySplines="0 0 1 1" dur="1s" fill="freeze"/></rect></svg>"##;
-        let lx = first_lit(&bake_smil(linear, 1.0).frames[5]).0;
-        let dx = first_lit(&bake_smil(discrete, 1.0).frames[4]).0;
-        let px = first_lit(&bake_smil(paced, 1.0).frames[5]).0;
-        let sx = first_lit(&bake_smil(spline, 1.0).frames[5]).0;
-        // viewBox 0..100 maps to about -0.5..0.5, so x=50 is near 0.
-        assert!(lx.abs() < 0.15, "linear mid {lx}");
-        assert!(dx < -0.2, "discrete holds first value, got {dx}");
-        assert!(px.abs() < 0.2, "paced mid {px}");
-        assert!(sx.abs() < 0.15, "spline linear keys {sx}");
-    }
-
-    #[test]
-    fn event_begin_imports_with_a_warning() {
-        let svg = r##"<svg viewBox="0 0 100 100"><path id="logo" d="M 10 50 L 90 50" stroke="#fff">
-            <animate attributeName="opacity" from="0" to="1" begin="click" dur="1s"/>
-        </path></svg>"##;
-        let info = inspect(svg).unwrap();
-        assert!(info.warnings.iter().any(|w| w.contains("event") || w.contains("click")), "{:?}", info.warnings);
-        let r = MotionRecipe { duration_s: 0.4, ..MotionRecipe::default() };
-        let baked = bake(svg, &r).unwrap();
-        assert!(!baked.frames.is_empty());
-        assert!(baked.warnings.iter().any(|w| w.contains("event") || w.contains("click")), "{:?}", baked.warnings);
-    }
-
-    #[test]
-    fn tiny_draw_on_head_is_flagged() {
-        let svg = r##"<svg viewBox="0 0 100 100"><path id="logo" d="M 49.6 50 L 50.4 50" stroke="#00ff66"/></svg>"##;
-        let mut r = recipe_draw();
-        r.duration_s = 1.0;
-        r.tracks[0].to_s = 1.0;
-        let baked = bake_with(svg, &r, BakeLimits::default(), 25_000, Some(&SafetyConfig::default())).unwrap();
-        assert!(
-            baked.warnings.iter().any(|w| w.contains("draw-on") || w.contains("dwell") || w.contains("blank")),
-            "{:?}",
-            baked.warnings
-        );
-    }
-
-    #[test]
-    fn over_8000_points_refused() {
-        let mut r = recipe_draw();
-        r.points_per_frame = 8_000;
-        r.duration_s = 0.2;
-        // Force a dense frame by asking for 8000 points on a long path with tiny spacing...
-        // points_per_frame max is 8000; svg_show_frame may still exceed with jumps.
-        // Build many paths so the locked spacing from 8000 still overflows? 
-        // Spec S6: lit points over 8000 refuses. Use a recipe that renders huge.
-        r.points_per_frame = 8_000;
-        r.duration_s = 0.4;
+    fn limits_and_bad_recipes_are_refused_with_the_reason() {
+        let none = || serde_json::json!([]);
+        let mut r = recipe(1.0, none());
+        let refused = |svg: &str, r: &MotionRecipe, want: &str| {
+            let e = bake(svg, r).unwrap_err();
+            assert!(e.contains(want), "{e}");
+        };
+        r.duration_s = Some(60.1);
+        refused(LINE, &r, "limit 60 s");
+        r.duration_s = Some(60.0);
+        r.fps = 30.0;
+        refused(LINE, &r, "1800 frames (limit 1500)");
         r.fps = 25.0;
-        r.tracks = vec![Track {
-            target: "*".into(),
-            kind: "transform".into(),
-            from_s: 0.0,
-            to_s: 0.4,
-            easing: Easing::default(),
-            stagger_s: 0.0,
-            order: "document".into(),
-            window: 0.0,
-            pivot: [0.0, 0.0],
-            keys: vec![
-                Key { t: 0.0, translate: None, scale: Some(1.0), scale_xy: None, rotate_deg: None, skew_deg: None, opacity: None, stroke: None, easing: None },
-                Key { t: 0.4, translate: None, scale: Some(3.0), scale_xy: None, rotate_deg: None, skew_deg: None, opacity: None, stroke: None, easing: None },
-            ],
-        }];
-        let err = bake(LINE, &r).unwrap_err();
-        assert!(err.contains("8000") || err.contains("points"), "{err}");
+        assert_eq!(bake(LINE, &r).unwrap().frames.len(), MAX_MOTION_FRAMES);
+        r.duration_s = Some(1.0);
+        let many = |n: usize| format!("<svg>{}</svg>", r##"<line x2="9" stroke="#fff"/>"##.repeat(n));
+        assert!(bake(&many(1_999), &recipe(0.1, none())).is_ok());
+        refused(&many(2_000), &r, "2001 elements (limit 2000)");
+        let e = bake_within(LINE, &r, Duration::ZERO).unwrap_err();
+        assert!(e.contains("to bake"), "{e}");
+        refused("<svg><text>hi</text></svg>", &r, "No drawable SVG shapes");
+
+        for (track, want) in [
+            (serde_json::json!({ "kind": "spin" }), "unknown variant"),
+            (serde_json::json!({ "kind": "draw_on", "from_s": 2, "to_s": 1 }), "to_s after from_s"),
+            (serde_json::json!({ "kind": "draw_on", "from_s": 0, "to_s": 1, "stagger_s": -1 }), "0 or more"),
+            (serde_json::json!({ "kind": "trace", "from_s": 0, "to_s": 1, "window": 0 }), "window"),
+            (serde_json::json!({ "kind": "fade", "keys": [] }), "at least one key"),
+            (serde_json::json!({ "kind": "fade", "keys": [{ "t": 0, "opacity": 1.5 }] }), "opacity"),
+            (serde_json::json!({ "kind": "fade", "keys": [{ "t": 1, "opacity": 1 }, { "t": 0, "opacity": 1 }] }), "time order"),
+            (serde_json::json!({ "kind": "color", "keys": [{ "t": 0, "stroke": "mauveish" }] }), "'mauveish' is not a colour"),
+            (serde_json::json!({ "kind": "transform", "keys": [{ "t": 0, "scale": 1e39 }] }), ""),
+            (serde_json::json!({ "kind": "transform", "keys": [{ "t": 0, "scale": 1, "scale_xy": [1, 1] }] }), "not both"),
+            (serde_json::json!({ "kind": "draw_on", "from_s": 0, "to_s": 1, "easing": { "cubic_bezier": [2, 0, 1, 1] } }), "cubic_bezier"),
+        ] {
+            let json = serde_json::json!({ "format": RECIPE_FORMAT, "version": 1, "tracks": [track] }).to_string();
+            let e = MotionRecipe::from_json(json.as_bytes()).unwrap_err();
+            assert!(e.contains(want), "{json}: {e}");
+        }
+        assert!(MotionRecipe::from_json(br#"{"format":"lasercube-motion","version":2}"#).unwrap_err().contains("version 2"));
+    }
+
+    #[test]
+    fn warnings_name_what_is_wrong() {
+        let warnings = |tracks: serde_json::Value| bake(LINE, &recipe(1.0, tracks)).unwrap().warnings;
+        let key = serde_json::json!([{ "t": 0, "rotate_deg": 0 }, { "t": 1, "rotate_deg": 90 }]);
+        let w = warnings(serde_json::json!([{ "target": "#lgo", "kind": "transform", "keys": key }]));
+        assert_eq!(w, ["track 1: nothing in the drawing is called '#lgo'"]);
+        let w = warnings(serde_json::json!([{ "kind": "transform", "keys": key }]));
+        assert!(w.len() == 1 && w[0].contains("Rotate or Scale effect layer"), "{w:?}");
+        assert!(warnings(serde_json::json!([{ "target": "logo", "kind": "transform", "keys": key }])).is_empty());
+        assert_eq!(frame_ranges(&[0, 1, 2, 5]), "frames 1 to 3, 6");
+        assert_eq!(frame_ranges(&[3]), "frame 4");
     }
 }

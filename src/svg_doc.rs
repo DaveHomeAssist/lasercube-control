@@ -50,21 +50,37 @@ pub struct SvgImport {
     pub viewbox: Option<(f64, f64, f64, f64)>,
 }
 
-/// Which element a flattened polyline came from, for motion tracks.
-#[derive(Clone, Debug, Default)]
-pub struct PathTag {
-    pub id: Option<String>,
-    pub ancestors: Vec<String>,
+/// One path of a [`TaggedImport`]: a flattened subpath plus where it came
+/// from, so motion (T202) can aim at it and recognise it in every frame.
+#[derive(Clone, Debug)]
+pub struct TaggedPath {
+    /// User space, transformed, at least two points.
+    pub points: Vec<(f32, f32)>,
+    /// Stroke colour with opacity applied, as in [`SvgImport`].
+    pub color: (u16, u16, u16),
+    /// The opacity inside `color`, for tracks that replace the colour.
+    pub alpha: f32,
+    /// Element numbers (document order) from the root down to the shape,
+    /// through any `<use>`, then the subpath number. Ids are optional in SVG,
+    /// so this is what names a path from frame to frame.
+    pub key: Vec<u32>,
+    /// Every element id on the way from the root down to the shape.
+    pub ids: Vec<String>,
+    /// Parts of the path a `stroke-dasharray` leaves drawn, as fractions of
+    /// its length. `None` draws all of it.
+    pub dashes: Option<Vec<(f32, f32)>>,
 }
 
-/// [`SvgImport`] plus a tag per polyline (same order).
+/// [`import_svg`] for the motion bake.
 #[derive(Clone, Debug, Default)]
 pub struct TaggedImport {
-    pub polylines: Vec<Polyline>,
-    pub tags: Vec<PathTag>,
+    pub paths: Vec<TaggedPath>,
     pub warnings: Vec<String>,
     pub viewbox: Option<(f64, f64, f64, f64)>,
 }
+
+/// Most drawn dashes per document; a finer pattern is drawn solid.
+pub const MAX_DASHES: usize = 5_000;
 
 // ---------------------------------------------------------------- geometry
 
@@ -105,6 +121,16 @@ impl Affine {
     }
     fn is_finite(&self) -> bool {
         self.0.iter().all(|v| v.is_finite())
+    }
+    /// `None` when the transform flattens everything onto a line or a point.
+    fn inverse(&self) -> Option<Affine> {
+        let [a, b, c, d, e, f] = self.0;
+        let det = a * d - b * c;
+        if !(det.is_finite() && det.abs() > 1e-12) {
+            return None;
+        }
+        let inv = Affine([d / det, -b / det, -c / det, a / det, (c * f - d * e) / det, (b * e - a * f) / det]);
+        inv.is_finite().then_some(inv)
     }
 }
 
@@ -764,6 +790,9 @@ struct Style {
     fill_opacity: f64,
     color: (u8, u8, u8),
     hidden: bool,
+    /// Index into [`Ctx::dash_arrays`].
+    dash_array: Option<usize>,
+    dash_offset: f64,
 }
 
 impl Default for Style {
@@ -777,6 +806,8 @@ impl Default for Style {
             fill_opacity: 1.0,
             color: (0, 0, 0),
             hidden: false,
+            dash_array: None,
+            dash_offset: 0.0,
         }
     }
 }
@@ -921,18 +952,30 @@ impl Warnings {
 const NOT_RENDERED: &[&str] = &[
     "defs", "symbol", "clipPath", "mask", "marker", "pattern", "linearGradient", "radialGradient",
     "title", "desc", "metadata", "style", "filter", "font", "font-face", "cursor", "view",
-    "animate", "animateTransform", "animateMotion", "animateColor", "set", "mpath",
 ];
 const UNSUPPORTED: &[&str] = &["text", "image", "foreignObject", "video", "audio", "canvas", "iframe", "script", "textPath"];
 const STYLE_PROPS: &[&str] = &[
     "stroke", "fill", "stroke-opacity", "fill-opacity", "opacity", "color", "display", "visibility",
+    "stroke-dasharray", "stroke-dashoffset",
 ];
 
 struct Shape {
     subpaths: Vec<Subpath>,
     rgb: (u16, u16, u16),
-    id: Option<String>,
-    ancestors: Vec<String>,
+    alpha: f64,
+    key: Vec<u32>,
+    ids: Vec<String>,
+    dash: Option<Dash>,
+}
+
+/// A dash pattern in the shape's own units.
+struct Dash {
+    array: usize,
+    offset: f64,
+    /// `pathLength` as written.
+    path_length: Option<f64>,
+    /// User space back to the shape's own space, where dashes are measured.
+    to_local: Affine,
 }
 
 struct Ctx<'a> {
@@ -943,6 +986,18 @@ struct Ctx<'a> {
     use_stack: Vec<String>,
     use_expansions: usize,
     limit_err: Option<String>,
+    /// Elements entered so far on the way to the current one.
+    trail: Vec<&'a XmlElement>,
+    /// Element numbers in document order, only filled for a tagged import.
+    numbers: HashMap<*const XmlElement, u32>,
+    dash_arrays: Vec<Vec<f64>>,
+}
+
+fn number_elements(el: &XmlElement, numbers: &mut HashMap<*const XmlElement, u32>) {
+    numbers.insert(el, numbers.len() as u32);
+    for c in el.elements() {
+        number_elements(c, numbers);
+    }
 }
 
 fn collect_ids<'a>(el: &'a XmlElement, ids: &mut HashMap<&'a str, &'a XmlElement>) {
@@ -1173,10 +1228,32 @@ impl<'a> Ctx<'a> {
                 },
                 "display" => display_none = v == "none",
                 "visibility" => st.hidden = matches!(v.as_str(), "hidden" | "collapse"),
+                "stroke-dasharray" => st.dash_array = self.dash_array(&v),
+                "stroke-dashoffset" => st.dash_offset = length(&v).unwrap_or(0.0),
                 _ => {}
             }
         }
         (st, opacity, display_none)
+    }
+
+    /// Store a dash pattern. `none`, an unreadable one, a negative length and
+    /// an all-zero pattern draw the line solid (SVG 2, 13.5.6).
+    fn dash_array(&mut self, v: &str) -> Option<usize> {
+        let mut a: Vec<f64> = v
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .filter(|s| !s.is_empty())
+            .map(length)
+            .collect::<Result<_, _>>()
+            .ok()?;
+        let sum: f64 = a.iter().sum();
+        if a.iter().any(|d| *d < 0.0) || !sum.is_finite() || sum <= 0.0 {
+            return None;
+        }
+        if a.len() % 2 == 1 {
+            a.extend_from_within(..);
+        }
+        self.dash_arrays.push(a);
+        Some(self.dash_arrays.len() - 1)
     }
 
     fn over_budget(&self) -> bool {
@@ -1219,18 +1296,12 @@ impl<'a> Ctx<'a> {
     }
 
     fn walk(&mut self, el: &'a XmlElement, ctm: Affine, parent: &Style, parent_opacity: f64, root: bool) {
-        self.walk_tagged(el, ctm, parent, parent_opacity, root, &[]);
+        self.trail.push(el);
+        self.walk_element(el, ctm, parent, parent_opacity, root);
+        self.trail.pop();
     }
 
-    fn walk_tagged(
-        &mut self,
-        el: &'a XmlElement,
-        ctm: Affine,
-        parent: &Style,
-        parent_opacity: f64,
-        root: bool,
-        ancestors: &[String],
-    ) {
+    fn walk_element(&mut self, el: &'a XmlElement, ctm: Affine, parent: &Style, parent_opacity: f64, root: bool) {
         if self.over_budget() {
             return;
         }
@@ -1305,19 +1376,15 @@ impl<'a> Ctx<'a> {
                         }
                     }
                 }
-                let mut next = ancestors.to_vec();
-                if let Some(id) = el.attr("id") {
-                    next.push(id.to_string());
-                }
                 if name == "switch" {
                     self.warn.add("<switch> draws only its first child".into());
                     if let Some(c) = el.elements().find(|c| !NOT_RENDERED.contains(&c.local())) {
-                        self.walk_tagged(c, m, &st, opacity, false, &next);
+                        self.walk(c, m, &st, opacity, false);
                     }
                     return;
                 }
                 for c in el.elements() {
-                    self.walk_tagged(c, m, &st, opacity, false, &next);
+                    self.walk(c, m, &st, opacity, false);
                 }
             }
             "use" => {
@@ -1369,20 +1436,14 @@ impl<'a> Ctx<'a> {
                     }
                     let (sst, sop, snone) = self.style(target, &st);
                     if !snone {
-                        let mut next = ancestors.to_vec();
-                        if let Some(id) = el.attr("id") {
-                            next.push(id.to_string());
-                        }
+                        self.trail.push(target);
                         for c in target.elements() {
-                            self.walk_tagged(c, sm, &sst, opacity * sop, false, &next);
+                            self.walk(c, sm, &sst, opacity * sop, false);
                         }
+                        self.trail.pop();
                     }
                 } else {
-                    let mut next = ancestors.to_vec();
-                    if let Some(id) = el.attr("id") {
-                        next.push(id.to_string());
-                    }
-                    self.walk_tagged(target, m, &st, opacity, false, &next);
+                    self.walk(target, m, &st, opacity, false);
                 }
                 self.use_stack.pop();
             }
@@ -1394,7 +1455,7 @@ impl<'a> Ctx<'a> {
                 if st.hidden || subs.is_empty() {
                     return;
                 }
-                let Some(rgb) = self.resolve_paint(&st, opacity) else { return };
+                let Some((rgb, alpha)) = self.resolve_paint(&st, opacity) else { return };
                 let mut subs = subs;
                 for sp in &mut subs {
                     sp.transform(&m);
@@ -1403,19 +1464,27 @@ impl<'a> Ctx<'a> {
                     self.note_limit(format!("SVG expands more than {MAX_EXPANDED_SHAPES} shapes"));
                     return;
                 }
-                self.shapes.push(Shape {
-                    subpaths: subs,
-                    rgb,
-                    id: el.attr("id").map(|s| s.to_string()),
-                    ancestors: ancestors.to_vec(),
+                // A plain import has no use for the rest.
+                let tagged = !self.numbers.is_empty();
+                let dash = st.dash_array.filter(|_| tagged).and_then(|array| {
+                    Some(Dash {
+                        array,
+                        offset: st.dash_offset,
+                        path_length: el.attr("pathLength").and_then(|v| length(v).ok()).filter(|v| *v > 0.0),
+                        to_local: m.inverse()?,
+                    })
                 });
+                let key = if tagged { self.trail.iter().map(|e| self.numbers[&std::ptr::from_ref(*e)]).collect() } else { Vec::new() };
+                let ids = if tagged { self.trail.iter().filter_map(|e| e.attr("id")).map(str::to_string).collect() } else { Vec::new() };
+                self.shapes.push(Shape { subpaths: subs, rgb, alpha, key, ids, dash });
             }
             _ => {} // unknown or editor-specific elements (sodipodi:*, inkscape:*) are ignored
         }
     }
 
-    /// Laser paint rules (plan section 5). `None` = not drawn.
-    fn resolve_paint(&mut self, st: &Style, opacity: f64) -> Option<(u16, u16, u16)> {
+    /// Laser paint rules (plan section 5): the colour with opacity applied,
+    /// and that opacity. `None` = not drawn.
+    fn resolve_paint(&mut self, st: &Style, opacity: f64) -> Option<((u16, u16, u16), f64)> {
         let resolve = |p: Paint| match p {
             Paint::CurrentColor => Paint::Color(st.color.0, st.color.1, st.color.2, 1.0),
             other => other,
@@ -1453,7 +1522,7 @@ impl<'a> Ctx<'a> {
         if rgb == (0, 0, 0) {
             self.warn.add("black shapes will not be visible on a laser".into());
         }
-        Some(rgb)
+        Some((rgb, a))
     }
 
     fn shape_geometry(&mut self, el: &XmlElement, name: &str) -> Option<Vec<Subpath>> {
@@ -1598,32 +1667,56 @@ impl<'a> Ctx<'a> {
 
 /// Read one SVG document into user-space polylines plus warnings.
 pub fn import_svg(src: &str) -> Result<SvgImport, String> {
-    let tagged = import_svg_tagged(src)?;
-    Ok(SvgImport {
-        polylines: tagged.polylines,
-        warnings: tagged.warnings,
-        viewbox: tagged.viewbox,
-    })
-}
-
-/// Like [`import_svg`], from an already parsed tree (motion bake mutates a clone).
-pub fn import_parsed(root: &XmlElement) -> Result<SvgImport, String> {
-    let tagged = import_parsed_tagged(root)?;
-    Ok(SvgImport {
-        polylines: tagged.polylines,
-        warnings: tagged.warnings,
-        viewbox: tagged.viewbox,
-    })
-}
-
-/// [`import_svg`] that also records the element id of every polyline.
-pub fn import_svg_tagged(src: &str) -> Result<TaggedImport, String> {
     let root = parse_xml(src)?;
-    import_parsed_tagged(&root)
+    let (mut ctx, viewbox) = read_shapes(&root, HashMap::new())?;
+    let tol = tolerance(&ctx.shapes)?;
+    let mut polylines = Vec::new();
+    for (sh, _, points) in flatten_shapes(&ctx.shapes, tol)? {
+        polylines.push(Polyline { points, color: sh.rgb });
+    }
+    Ok(SvgImport { polylines, warnings: std::mem::take(&mut ctx.warn).finish(), viewbox })
 }
 
-/// [`import_parsed`] with path tags.
-pub fn import_parsed_tagged(root: &XmlElement) -> Result<TaggedImport, String> {
+/// Read an already parsed document for the motion bake: every path with its
+/// key, ids and dash pattern. `tol` is the chord error in user units; `None`
+/// takes the still-image rule ([`FLATTEN_TOLERANCE`] of the drawing).
+pub fn import_tagged(root: &XmlElement, tol: Option<f64>) -> Result<TaggedImport, String> {
+    let mut numbers = HashMap::new();
+    number_elements(root, &mut numbers);
+    let (mut ctx, viewbox) = read_shapes(root, numbers)?;
+    let tol = match tol {
+        Some(t) => t.max(1e-9),
+        None => tolerance(&ctx.shapes)?,
+    };
+    let mut paths = Vec::new();
+    let mut dash_count = 0usize;
+    let mut too_fine = false;
+    for (sh, sub, points) in flatten_shapes(&ctx.shapes, tol)? {
+        let dashes = sh.dash.as_ref().and_then(|d| {
+            let whole = d.path_length.map(|pl| {
+                let own: f64 = sh.subpaths.iter().map(|sp| local_lengths(&flatten(sp, tol), &d.to_local).last().copied().unwrap_or(0.0)).sum();
+                own / pl
+            });
+            let room = MAX_DASHES - dash_count;
+            let r = dash_windows(&flatten(&sh.subpaths[sub as usize], tol), d, &ctx.dash_arrays[d.array], whole.unwrap_or(1.0), room);
+            too_fine |= r.is_none();
+            r
+        });
+        dash_count += dashes.as_ref().map_or(0, Vec::len);
+        let mut key = sh.key.clone();
+        key.push(sub);
+        paths.push(TaggedPath { points, color: sh.rgb, alpha: sh.alpha as f32, key, ids: sh.ids.clone(), dashes });
+    }
+    if too_fine {
+        ctx.warn.add(format!("dash pattern with more than {MAX_DASHES} dashes drawn solid"));
+    }
+    Ok(TaggedImport { paths, warnings: std::mem::take(&mut ctx.warn).finish(), viewbox })
+}
+
+type Viewbox = (f64, f64, f64, f64);
+
+/// Walk the document: every drawn shape in user space, styles resolved.
+fn read_shapes(root: &XmlElement, numbers: HashMap<*const XmlElement, u32>) -> Result<(Ctx<'_>, Option<Viewbox>), String> {
     if root.local() != "svg" {
         return Err(format!("root element is <{}>, not <svg>", root.local()));
     }
@@ -1653,15 +1746,21 @@ pub fn import_parsed_tagged(root: &XmlElement) -> Result<TaggedImport, String> {
         use_stack: Vec::new(),
         use_expansions: 0,
         limit_err: None,
+        trail: Vec::new(),
+        numbers,
+        dash_arrays: Vec::new(),
     };
     ctx.walk(root, Affine::ID, &Style::default(), 1.0, true);
-    if let Some(e) = ctx.limit_err {
-        return Err(e);
+    match ctx.limit_err.take() {
+        Some(e) => Err(e),
+        None => Ok((ctx, viewbox)),
     }
+}
 
-    // Tolerance from the drawing's extent (control points bound the curves).
+/// Tolerance from the drawing's extent (control points bound the curves).
+fn tolerance(shapes: &[Shape]) -> Result<f64, String> {
     let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
-    for sh in &ctx.shapes {
+    for sh in shapes {
         for sp in &sh.subpaths {
             for p in sp.control_points() {
                 x0 = x0.min(p.0);
@@ -1672,16 +1771,20 @@ pub fn import_parsed_tagged(root: &XmlElement) -> Result<TaggedImport, String> {
         }
     }
     let extent = (x1 - x0).max(y1 - y0);
-    if ctx.shapes.iter().any(|_| !extent.is_finite()) {
+    if !shapes.is_empty() && !extent.is_finite() {
         return Err("SVG coordinates are not finite".to_string());
     }
-    let tol = (extent * FLATTEN_TOLERANCE).max(1e-9);
+    Ok((extent * FLATTEN_TOLERANCE).max(1e-9))
+}
 
-    let mut polylines = Vec::new();
-    let mut tags = Vec::new();
+/// A shape, its subpath number, and that subpath's points.
+type FlatPath<'s> = (&'s Shape, u32, Vec<(f32, f32)>);
+
+fn flatten_shapes(shapes: &[Shape], tol: f64) -> Result<Vec<FlatPath<'_>>, String> {
+    let mut out = Vec::new();
     let mut total = 0usize;
-    for sh in &ctx.shapes {
-        for sp in &sh.subpaths {
+    for sh in shapes {
+        for (i, sp) in sh.subpaths.iter().enumerate() {
             let pts = flatten(sp, tol);
             total += pts.len();
             if total > MAX_DOC_POINTS {
@@ -1692,12 +1795,74 @@ pub fn import_parsed_tagged(root: &XmlElement) -> Result<TaggedImport, String> {
                 return Err("SVG coordinates do not fit the laser's number range".to_string());
             }
             if pts.len() >= 2 {
-                polylines.push(Polyline { points: pts, color: sh.rgb });
-                tags.push(PathTag { id: sh.id.clone(), ancestors: sh.ancestors.clone() });
+                out.push((sh, i as u32, pts));
             }
         }
     }
-    Ok(TaggedImport { polylines, tags, warnings: ctx.warn.finish(), viewbox })
+    Ok(out)
+}
+
+/// Running length at every point, measured after `m`.
+fn local_lengths(pts: &[P], m: &Affine) -> Vec<f64> {
+    let mut sum = 0.0;
+    let mut out = vec![0.0];
+    for w in pts.windows(2) {
+        sum += dist(m.apply(w[0]), m.apply(w[1]));
+        out.push(sum);
+    }
+    out
+}
+
+/// The parts of a path its dash pattern draws, as fractions of its length in
+/// user space. Dashes are measured in the shape's own space, times `unit`
+/// (`pathLength`). `None` = more than `room` dashes.
+fn dash_windows(pts: &[P], dash: &Dash, array: &[f64], unit: f64, room: usize) -> Option<Vec<(f32, f32)>> {
+    let own = local_lengths(pts, &dash.to_local);
+    let drawn = local_lengths(pts, &Affine::ID);
+    let (total, drawn_total) = (own[own.len() - 1], drawn[drawn.len() - 1]);
+    if !(total > 0.0 && drawn_total > 0.0 && unit > 0.0) {
+        return Some(vec![(0.0, 1.0)]);
+    }
+    let period = array.iter().sum::<f64>() * unit;
+    if total / period * (array.len() / 2) as f64 > room as f64 {
+        return None;
+    }
+    // Position along the path to a fraction of the drawn length.
+    let fraction = |s: f64| {
+        let i = own.partition_point(|l| *l < s).clamp(1, own.len() - 1);
+        let span = own[i] - own[i - 1];
+        let t = if span > 0.0 { ((s - own[i - 1]) / span).clamp(0.0, 1.0) } else { 0.0 };
+        ((drawn[i - 1] + (drawn[i] - drawn[i - 1]) * t) / drawn_total) as f32
+    };
+    let mut out: Vec<(f32, f32)> = Vec::new();
+    // Start of the pattern repeat the path begins in.
+    let mut at = -(dash.offset * unit).rem_euclid(period);
+    'path: loop {
+        for pair in array.as_chunks::<2>().0 {
+            let end = at + pair[0] * unit;
+            let (a, b) = (at.max(0.0), end.min(total));
+            // Rounding must not leave a speck of light at either end.
+            if b - a > total * 1e-6 {
+                match out.last_mut() {
+                    Some(last) if fraction(a) <= last.1 => last.1 = fraction(b),
+                    _ => out.push((fraction(a), fraction(b))),
+                }
+            }
+            at = end + pair[1] * unit;
+            if at >= total {
+                break 'path;
+            }
+        }
+    }
+    Some(out)
+}
+
+/// `#rrggbb` or any other CSS colour a stroke may have, without opacity.
+pub fn parse_rgb(v: &str) -> Option<(u16, u16, u16)> {
+    match parse_color(v) {
+        Ok(Paint::Color(r, g, b, _)) => Some((r as u16 * 257, g as u16 * 257, b as u16 * 257)),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
