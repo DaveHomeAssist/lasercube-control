@@ -133,7 +133,16 @@ const star = n => svg(`<polygon points="${Array.from({ length: 10 }, (_, i) => {
     await page.click('.media-row:has-text("Tunnel")');
     check('A pattern shows no file actions', await page.isHidden('#btnMediaDelete') && await page.isHidden('#btnClipPlay') && await page.isHidden('#mediaTiming'));
     await api('POST', '/api/cue', { id: 1 });
-    await page.click('#btnMediaAssign');
+    // A press takes a moment and the page redraws meanwhile. WebKit drops the
+    // click when the label under the pointer is replaced before the release.
+    const at = await page.locator('#btnMediaAssign').boundingBox();
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+    await page.mouse.down();
+    await sleep(500);
+    await page.mouse.up();
+    const slow = await page.isVisible('#assignBar');
+    check('A slow press on Assign counts', slow);
+    if (!slow) await page.click('#btnMediaAssign');
     await page.click('#cue-1');
     await page.waitForFunction(() => /Next fire: Tunnel/.test(document.getElementById('cue-1').textContent), null, { timeout: 4000 }).catch(() => {});
     let s = await state();
