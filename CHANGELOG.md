@@ -93,6 +93,11 @@ On `main` after `v0.9.0-test.3`.
   the next tag's version, now that `v0.9.0-test.3` is cut (T234 rule).
 
 ### Fixed
+- **Video studio frames.** On a slow computer a converted clip could hold a
+  wrong frame, because a player was still blank at its first read. Every player
+  now shows it is awake first. Steady no longer leaves the outlines of earlier
+  frames in moving pictures: it calms camera noise only. Clips converted before
+  this keep the fault, so convert them again. Simulator-verified.
 - The media API test (`media_api_over_http`) reads its replies with the same
   Windows-safe helper as the other server tests, so a connection reset after
   the reply no longer fails it on Windows CI (test only; seen once, in CI

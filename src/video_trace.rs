@@ -17,6 +17,9 @@ use serde::{Deserialize, Serialize};
 type P = (f32, f32);
 /// Points a traced frame may hold.
 pub const MAX_POINTS: usize = 500;
+/// Brightness steps up to the first are camera noise, and from the second on
+/// they are movement.
+const NOISE: (f32, f32) = (16., 40.);
 /// Half width of the output field the longest picture side fills.
 pub const FIT: f32 = 0.5;
 
@@ -434,10 +437,13 @@ impl Trace {
                     *v = 0;
                 }
             }
-            // Camera noise makes edges flicker: lean on the previous frame.
+            // Camera noise makes edges flicker: lean on the previous frame, but
+            // only for differences the size of noise. A bigger one is a shape
+            // that moved, and blending it would leave its old outline behind.
             if !cut && self.signal.len() == n {
                 for (v, &old) in signal.iter_mut().zip(&self.signal) {
-                    *v += ((old - *v) as f32 * r.stability) as i32;
+                    let d = (old - *v) as f32;
+                    *v += (d * r.stability * ((NOISE.1 - d.abs()) / (NOISE.1 - NOISE.0)).clamp(0., 1.)) as i32;
                 }
             }
         }
@@ -861,6 +867,61 @@ mod tests {
         let mut t = Trace::default();
         t.frame(&r, &a, scene);
         assert_eq!(t.frame(&r, &b, scene).points, Trace::default().frame(&r, &b, scene).points);
+    }
+
+    #[test]
+    fn a_shape_that_moves_leaves_no_ghost() {
+        let square = |x| {
+            let mut f = canvas([0; 3]);
+            fill(&mut f, (x, 60, 50, 50), [255; 3]);
+            f
+        };
+        let scene = Some(Scene { content: FULL, background: None });
+        for look in ["Colour Outline", "Stable Colour"] {
+            for stability in [0.25, 0.5] {
+                let mut r = recipe(look);
+                (r.threshold, r.stability) = (16, stability);
+                let mut t = Trace::default();
+                t.frame(&r, &square(40), scene);
+                let pts = lit(&t.frame(&r, &square(220), scene));
+                // x 40 to 90 is left of the middle, 220 to 270 right of it.
+                assert!(!pts.is_empty() && pts.iter().all(|p| p[0] > 0), "{look} at {stability}");
+            }
+        }
+    }
+
+    #[test]
+    fn steady_calms_camera_noise() {
+        // A soft edge with noise on it: the outline must move less than it
+        // does without the setting.
+        let noisy = |seed: u32| {
+            let mut s = seed * 7919 + 1;
+            let mut f = canvas([60; 3]);
+            fill(&mut f, (100, 40, 120, 100), [150; 3]);
+            for c in f.as_chunks_mut::<3>().0 {
+                s = s.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let d = (s >> 24) as i32 % 21 - 10;
+                c.iter_mut().for_each(|v| *v = (i32::from(*v) + d) as u8);
+            }
+            f
+        };
+        let change = |stability: f32| {
+            let mut r = recipe("Colour Outline");
+            r.stability = stability;
+            let mut t = Trace::default();
+            let mut last: Option<Vec<i32>> = None;
+            let mut sum = 0u64;
+            for i in 0..12 {
+                t.frame(&r, &noisy(i), Some(Scene { content: FULL, background: None }));
+                if let Some(l) = &last {
+                    sum += l.iter().zip(&t.signal).map(|(a, b)| u64::from((a - b).unsigned_abs())).sum::<u64>();
+                }
+                last = Some(t.signal.clone());
+            }
+            sum
+        };
+        let (off, on) = (change(0.0), change(0.25));
+        assert!(on * 10 < off * 8, "{on} against {off}");
     }
 
     #[test]

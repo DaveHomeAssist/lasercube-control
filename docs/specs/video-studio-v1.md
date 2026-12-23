@@ -61,5 +61,7 @@ uses the source colours, so dark areas draw dim. A fixed colour is also offered.
 
 `node scripts/video_acceptance.js` drives the studio in a real browser against the
 simulator. Its test movies carry a frame number in the picture, so a skipped,
-repeated or late frame fails the run. CI runs it in Chromium and in WebKit, the
+repeated or late frame fails the run. The number is read twice: from the pictures
+the page sends, and from the laser lines of the tracing, so an old outline left
+behind by Steady fails too. CI runs it in Chromium and in WebKit, the
 engine family behind the Mac app.

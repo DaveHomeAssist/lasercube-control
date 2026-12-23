@@ -60,6 +60,25 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     };
     const codes = () => [...sent.keys()].sort((a, b) => a - b).map(k => code(sent.get(k)));
 
+    // The same number, read back from the laser lines of the last tracing.
+    let traced = [];
+    page.on('response', async r => {
+      const m = /\/api\/video\/bake\?job=\d+&bake=\d+&from=(\d+)/.exec(r.url());
+      if (!m) return;
+      const j = await r.json().catch(() => null);
+      if (!j || !j.frames) return;
+      if (m[1] === '0') traced = [];
+      traced.push(...j.frames);
+    });
+    const drawnCode = f => {
+      let n = 0;
+      for (const [x, y, , , , lit] of f.points) {
+        const px = 160 + x * 160 / 5000, py = 90 - y * 160 / 5000, bit = Math.floor(px / 40);
+        if (lit && py > 122 && py < 178 && px % 40 > 2 && px % 40 < 38) n |= 1 << bit;
+      }
+      return n;
+    };
+
     const api = (method, url, body) => page.evaluate(async ([m, u, b]) => {
       const res = await fetch(u, m === 'GET' ? {} : { method: m, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b || {}) });
       return { status: res.status, json: await res.json().catch(() => null) };
@@ -102,6 +121,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     let got = codes();
     check('Import takes a movie and opens it in the studio', await page.isVisible('#vsWork'));
     check('Every movie frame arrives once, in order', got.length === 100 && got.every((n, k) => n === k), `${got.length} frames, first wrong at ${got.findIndex((n, k) => n !== k)}`);
+    const drawn = traced.map(drawnCode), ghosts = drawn.map((n, k) => (n === k ? '' : `${k} draws ${n}`)).filter(Boolean);
+    check('The laser lines of every frame show that frame and nothing older', drawn.length === 100 && !ghosts.length, `${drawn.length} frames, ${ghosts.length} wrong ${ghosts.slice(0, 4).join(', ')}`);
     check('The clip is named after the movie', await page.inputValue('#vsName') === 'coded');
     check('No page scroll at 1440 x 900', await noScroll());
     const inked = id => page.evaluate(i => {
