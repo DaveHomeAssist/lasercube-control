@@ -11,9 +11,9 @@
 .media-top button { flex: none; }
 .media-filter { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
 .media-chips { display: flex; gap: 4px; }
-.shell .section button.media-chip { height: 32px; min-height: 32px; padding: 0 8px; font-size: 13px; border-radius: 999px; }
+.shell .section button.media-chip { height: 32px; min-height: 32px; padding: 0 6px; font-size: 13px; border-radius: 999px; }
 .shell .section button.media-chip[aria-pressed="true"] { border-color: var(--mode); background: color-mix(in srgb, var(--mode) 20%, transparent); }
-.media-count { margin-left: auto; font-size: 11px; color: var(--av-muted); }
+.media-count { flex: 1 1 60px; min-width: 0; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--av-muted); }
 #mediaNote { margin: 0; overflow-wrap: anywhere; }
 #mediaNote:empty { display: none; }
 #mediaNote[data-bad="1"] { color: var(--av-danger); }
