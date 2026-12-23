@@ -68,6 +68,8 @@ const REPORT_JS: &str = include_str!("ui/report.js");
 const REPORT_CSS: &str = include_str!("ui/report.css");
 const STUDIO_CSS: &str = include_str!("ui/studio.css");
 const STUDIO_JS: &str = include_str!("ui/studio.js");
+const TEXT_CSS: &str = include_str!("ui/text.css");
+const TEXT_JS: &str = include_str!("ui/text.js");
 const FINISH_CSS: &str = include_str!("ui/finish.css");
 const FINISH_JS: &str = include_str!("ui/finish.js");
 // Output filter tabs, position pad and Move tool (T260).
@@ -92,6 +94,8 @@ fn static_asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/av/css/report.css" => Some(("text/css; charset=utf-8", REPORT_CSS.as_bytes())),
         "/av/css/studio.css" => Some(("text/css; charset=utf-8", STUDIO_CSS.as_bytes())),
         "/av/js/studio.js" => Some(("text/javascript; charset=utf-8", STUDIO_JS.as_bytes())),
+        "/av/css/text.css" => Some(("text/css; charset=utf-8", TEXT_CSS.as_bytes())),
+        "/av/js/text.js" => Some(("text/javascript; charset=utf-8", TEXT_JS.as_bytes())),
         "/av/css/finish.css" => Some(("text/css; charset=utf-8", FINISH_CSS.as_bytes())),
         "/av/js/finish.js" => Some(("text/javascript; charset=utf-8", FINISH_JS.as_bytes())),
         "/av/css/controls.css" => Some(("text/css; charset=utf-8", CONTROLS_CSS.as_bytes())),
@@ -311,6 +315,8 @@ pub struct PlayingMedia {
     pub media: MediaRef,
     pub clip: Arc<Clip>,
     pub started_at: Instant,
+    /// The item was changed while it plays: the next fire looks different.
+    pub changed: bool,
 }
 
 /// The frame the output path last sent, for the Live view.
@@ -391,7 +397,7 @@ impl EngineInner {
     fn pad_media(&self, pad: &CuePad) -> Option<PlayingMedia> {
         let media = pad.media.as_ref().filter(|_| pad.pattern.is_media())?;
         let clip = self.media_cache.get(&media.id)?.clone();
-        Some(PlayingMedia { media: media.clone(), clip, started_at: Instant::now() })
+        Some(PlayingMedia { media: media.clone(), clip, started_at: Instant::now(), changed: false })
     }
 
     /// The media the current frame is drawn from.
@@ -428,7 +434,8 @@ impl EngineInner {
         };
         let next = self.pad_media(pad).map(|m| m.media);
         let now = look(self.pattern, self.on_air_media().map(|m| m.media.id.as_str()));
-        if now == look(pad.pattern, next.as_ref().map(|m| m.id.as_str())) {
+        let changed = self.on_air_media().is_some_and(|m| m.changed);
+        if !changed && now == look(pad.pattern, next.as_ref().map(|m| m.id.as_str())) {
             return None;
         }
         Some(PendingMedia {
@@ -1454,6 +1461,40 @@ impl AppState {
     fn save_studio_clip(&self, source: EventSource, req: &SaveRequest) -> Result<MediaItem, String> {
         let file = self.studio.clip_file(req)?;
         self.import_media(source, vec![file], &ImportOptions::default())
+    }
+
+    /// `POST /api/text/save` (T256): a new text clip in the library, or new
+    /// words for the one with `id`. Pads that hold it play the new version from
+    /// their next fire; what is on air stays as it is.
+    fn save_text(&self, source: EventSource, req: TextSave) -> Result<MediaItem, String> {
+        let typed = req.name.as_deref().map(str::trim).filter(|n| !n.is_empty());
+        let name = typed.map_or_else(|| crate::text_clip::default_name(&req.recipe.text), str::to_string);
+        let Some(id) = req.id else {
+            let made = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+            let bytes = crate::text_clip::to_bytes(&req.recipe, &format!("{made:x}"))?;
+            let file = SourceFile { name: crate::text_clip::TEXT_FILE.into(), bytes };
+            return self.import_media(source, vec![file], &ImportOptions { name: Some(name), ..Default::default() });
+        };
+        let library = self.media.lock().unwrap();
+        let (item, clip) = library.change_text(&id, &req.recipe, &name)?;
+        let clip = Arc::new(clip);
+        let mut guard = self.inner.lock().unwrap();
+        let inner = &mut *guard;
+        let staged = inner.blind.iter_mut().flat_map(|b| b.cues.iter_mut());
+        let pads = inner.cues.iter_mut().chain(staged).filter_map(|c| c.media.as_mut());
+        for m in pads.chain(inner.playing.iter_mut().map(|p| &mut p.media)).filter(|m| m.id == id) {
+            m.name = item.name.clone();
+        }
+        let caches = inner.blind.iter_mut().map(|b| &mut b.media).chain([&mut inner.media_cache]);
+        for held in caches.filter_map(|c| c.get_mut(&id)) {
+            *held = clip.clone();
+        }
+        let on_air = inner.playing.as_mut().filter(|p| p.media.id == id).map(|p| p.changed = true).is_some();
+        drop(guard);
+        drop(library);
+        let when = if on_air { " (plays on the next fire)" } else { "" };
+        self.log_event(source, "media", format!("Text changed: {}{when}", item.name));
+        Ok(item)
     }
 
     pub fn media_action(&self, source: EventSource, req: MediaRequest) -> Result<Option<MediaItem>, String> {
@@ -3189,6 +3230,16 @@ pub struct MediaRequest {
     pub framing: Option<Framing>,
 }
 
+/// `POST /api/text/save`. With `id`, that text clip is changed.
+#[derive(Deserialize)]
+struct TextSave {
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    recipe: crate::text_clip::Recipe,
+}
+
 /// `POST /api/cue_media`: `{"cue": 4, "media": "<id>"}`, `null` clears.
 #[derive(Deserialize)]
 struct CueMediaUpdate {
@@ -3795,6 +3846,53 @@ fn handle_video(stream: &mut TcpStream, state: &AppState, method: &str, path: &s
     }
 }
 
+/// Most points of a frame in the text editor's preview.
+const TEXT_PREVIEW_POINTS: usize = 300;
+
+/// The baked frames of a recipe, unsaved. A point is `[x, y, rgb]` in
+/// thousandths of the field, with `-1` for dark: every key press sends all
+/// frames, so they are kept small.
+fn text_preview(recipe: &crate::text_clip::Recipe) -> Result<serde_json::Value, String> {
+    let clip = crate::text_clip::bake(recipe)?;
+    let frames: Vec<Vec<[i32; 3]>> = clip
+        .frames
+        .iter()
+        .map(|f| {
+            crate::media::down_sample(f, TEXT_PREVIEW_POINTS)
+                .iter()
+                .map(|p| {
+                    let rgb = [p.r, p.g, p.b].iter().fold(0, |n, &c| (n << 8) | i32::from(c >> 8));
+                    [(p.x * 1000.0) as i32, (p.y * 1000.0) as i32, if is_lit(p) { rgb } else { -1 }]
+                })
+                .collect()
+        })
+        .collect();
+    let max_points = clip.frames.iter().map(Vec::len).max().unwrap_or(0);
+    Ok(serde_json::json!({ "fps": clip.fps, "max_points": max_points, "warnings": clip.warnings, "frames": frames }))
+}
+
+/// Text clips (T256). Nothing here touches a pad or the output.
+fn handle_text(stream: &mut TcpStream, state: &AppState, method: &str, path: &str, body: &[u8]) -> std::io::Result<()> {
+    fn read<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, String> {
+        serde_json::from_slice(body).map_err(|e| format!("invalid text request: {e}"))
+    }
+    let result = match (method, path.split('?').next().unwrap_or(path)) {
+        ("GET", "/api/text") => {
+            let recipe = state.media.lock().unwrap().text_recipe(query_param(path, "id").unwrap_or(""));
+            recipe.map(|r| serde_json::json!({ "recipe": r }))
+        }
+        ("POST", "/api/text/preview") => read(body).and_then(|r| text_preview(&r)),
+        ("POST", "/api/text/save") => read(body)
+            .and_then(|r| state.save_text(EventSource::Ui, r))
+            .map(|item| serde_json::to_value(item).unwrap_or_default()),
+        _ => return send_error(stream, "404 Not Found", "unknown text request"),
+    };
+    match result {
+        Ok(v) => send_json(stream, &v),
+        Err(e) => send_error(stream, "400 Bad Request", &e),
+    }
+}
+
 /// `pub(crate)` so tests can drive the real HTTP routes over loopback.
 pub(crate) fn handle_connection(
     mut stream: TcpStream,
@@ -3970,6 +4068,9 @@ pub(crate) fn handle_connection(
             send_json(&mut stream, &value)
         }
         (_, p) if p.starts_with("/api/video/") => handle_video(&mut stream, state, method, p, &body),
+        (_, p) if p == "/api/text" || p.starts_with("/api/text?") || p.starts_with("/api/text/") => {
+            handle_text(&mut stream, state, method, p, &body)
+        }
         ("GET", "/api/media") => match state.media_list() {
             Ok(list) => send_json(&mut stream, &list),
             Err(e) => {
@@ -6949,6 +7050,39 @@ mod tests {
         assert_eq!(blues(&state), [20]);
         assert!(messages(&state).iter().any(|(_, _, m)| m.contains("loaded but not saved")), "{:?}", messages(&state));
         let _ = std::fs::remove_file(&blocked);
+    }
+
+    #[test]
+    fn a_text_change_waits_for_the_next_fire_and_never_touches_output() {
+        let state = AppState::new(false, 0);
+        let save = |id: Option<String>, text: &str| {
+            let recipe = serde_json::json!({ "text": text, "color": "#ff0000", "size": 0.8, "secs": 2.0 });
+            state.save_text(EventSource::Ui, TextSave { id, name: None, recipe: serde_json::from_value(recipe).unwrap() }).unwrap()
+        };
+        let item = save(None, "ONE");
+        let id = item.id.clone();
+        assign(&state, 4, &id);
+        state.trigger_cue_by(EventSource::Ui, 4);
+        go_live(&state);
+        let frame = || state.inner.lock().unwrap().on_air_media().unwrap().clip.frame_at(0.0);
+        let (one, before) = (frame(), build_state_response(&state).output_state);
+        assert_eq!(badge(&state), None);
+        assert_eq!(save(Some(id.clone()), "TWO").id, id);
+        assert!(frame() == one, "still on air as it was");
+        assert_eq!(badge(&state), Some((4, "TWO".into())));
+        let after = build_state_response(&state);
+        assert_eq!(after.output_state, before);
+        assert_eq!(after.cues.iter().find(|c| c.id == 4).unwrap().media.as_ref().unwrap().name, "TWO");
+        state.trigger_cue_by(EventSource::Ui, 4);
+        assert!(frame() != one, "the fire brings the new words");
+        assert_eq!(badge(&state), None);
+        // A pad that is not on air, changed in Blind: both looks get it.
+        state.blind_enter_by(EventSource::Ui);
+        assign(&state, 5, &id);
+        save(Some(id.clone()), "SIX");
+        let inner = state.inner.lock().unwrap();
+        let staged = &inner.blind.as_ref().unwrap().media[&id];
+        assert!(Arc::ptr_eq(staged, &inner.media_cache[&id]) && staged.name == "SIX");
     }
 
     #[test]

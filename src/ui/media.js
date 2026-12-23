@@ -21,8 +21,9 @@
     SVG: i => i.kind === 'Svg',
     Seq: i => i.kind === 'IldSeq' || i.kind === 'SvgSeq',
     Video: i => i.kind === 'Video',
+    Text: i => i.kind === 'Text',
   };
-  const KIND_LABEL = { Ild: 'ILD', IldSeq: 'ILD sequence', Svg: 'SVG', SvgSeq: 'SVG sequence', Video: 'Video' };
+  const KIND_LABEL = { Ild: 'ILD', IldSeq: 'ILD sequence', Svg: 'SVG', SvgSeq: 'SVG sequence', Video: 'Video', Text: 'Text' };
   const MODE_LABEL = { loop: 'Loop', once: 'Once', hold: 'Hold', ping_pong: 'Ping-pong' };
 
   let lib = { items: [], used_bytes: 0, limit_bytes: 0 };
@@ -104,6 +105,7 @@
       thumb.className = 'media-thumb';
       thumb.width = thumb.height = 96;
       thumb.dataset.id = i.id;
+      thumb.dataset.key = `${i.id} ${i.rev}`;
       const text = document.createElement('div');
       text.className = 'media-text';
       const name = document.createElement('div');
@@ -184,11 +186,11 @@
   const thumbs = new IntersectionObserver(entries => {
     for (const e of entries.filter(x => x.isIntersecting)) {
       thumbs.unobserve(e.target);
-      const cv = e.target, id = cv.dataset.id;
+      const cv = e.target, { id, key } = cv.dataset;
       thumbChain = thumbChain.then(async () => {
         if (!cv.isConnected) return;
-        if (!thumbPoints.has(id)) thumbPoints.set(id, (await call(previewUrl(id, 0, 1))).frames[0] || []);
-        plot(cv, thumbPoints.get(id));
+        if (!thumbPoints.has(key)) thumbPoints.set(key, (await call(previewUrl(id, item(id).kind === 'Text' ? item(id).frames >> 1 : 0, 1))).frames[0] || []);
+        plot(cv, thumbPoints.get(key));
       }).catch(() => {});
     }
   });
@@ -211,10 +213,11 @@
   }
   async function fetchChunk(id, k) {
     if (reel.waiting) return;
+    const rev = reel.rev;
     reel.waiting = true;
     try {
       const p = await call(previewUrl(id, k * CHUNK, CHUNK));
-      if (reel.id !== id) return;
+      if (reel.id !== id || reel.rev !== rev) return;
       reel.chunks.set(k, p.frames);
       while (reel.chunks.size > 4) reel.chunks.delete(reel.chunks.keys().next().value);
     } catch (e) {
@@ -233,9 +236,9 @@
     if (!w || !h) return;
     if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; reel.last = -2; }
     const mode = `${i.fps} ${i.playback}`;
-    if (reel.id !== i.id || reel.mode !== mode) {
-      if (reel.id !== i.id) reel.chunks.clear();
-      Object.assign(reel, { id: i.id, mode, t0: performance.now(), last: -2 });
+    if (reel.id !== i.id || reel.rev !== i.rev || reel.mode !== mode) {
+      if (reel.id !== i.id || reel.rev !== i.rev) reel.chunks.clear();
+      Object.assign(reel, { id: i.id, rev: i.rev, mode, t0: performance.now(), last: -2 });
     }
     const f = reduceMotion.matches ? 0 : slot(i, (performance.now() - reel.t0) / 1000);
     if (f === reel.last) return;
@@ -272,14 +275,14 @@
       showClips();
       await importFiles(rest);
     }
-    if (movies.length) window.LCStudio.open(movies);
+    if (movies.length) { window.LCText.close(); window.LCStudio.open(movies); }
   }
   function showClips() {
     if (assigning !== null || target !== null) return;
     rackTab = 'clips';
     if (state) render();
   }
-  /// The Video studio saved a clip: show it, ready to go on a pad.
+  /// The Video studio or the text editor saved a clip: show it, ready to go on a pad.
   async function added(id) {
     selected = id;
     kind = 'All'; $('mediaSearch').value = ''; drawChips();
@@ -405,6 +408,7 @@
     const i = item(selected);
     $('mediaSelected').hidden = !i;
     if (!i) return;
+    $('btnMediaEdit').hidden = i.kind !== 'Text';
     $('btnMediaAssign').textContent = target === null ? 'Assign to pad…' : `Assign to pad ${target}`;
     if (dragging !== 'clipFps' && document.activeElement !== $('clipFpsNum')) {
       $('clipFps').value = $('clipFpsNum').value = String(Math.round(i.fps));
@@ -507,7 +511,9 @@
 
   drawChips();
   requestAnimationFrame(tickPreview);
-  $('btnVideo').onclick = () => window.LCStudio.open([]);
+  $('btnVideo').onclick = () => { window.LCText.close(); window.LCStudio.open([]); };
+  $('btnText').onclick = () => window.LCText.open();
+  $('btnMediaEdit').onclick = () => window.LCText.open(item(selected));
 
   // Drop files anywhere. Without this a dropped file would replace the
   // console page, and an armed cube would lose its heartbeat.

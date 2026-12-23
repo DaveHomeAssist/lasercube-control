@@ -33,6 +33,12 @@ On `main` after `v0.9.0-test.3`.
   on the preview (or the **M** key) lets you drag the picture into place and
   scroll to size it. Arming, Blackout, Disarm and the output filter are
   unchanged. Simulator-verified only (T260, L41).
+- **Text clips.** Press **Text** in the Clips tab, type up to 120 characters on
+  up to four lines, pick Plain or Script letters, a colour or rainbow, a size and
+  a motion (Still, Scroll, Words, Type, Write, Wave, Spin or Pulse), then
+  **Put on a pad**. **Edit** changes a text clip later and every pad that holds
+  it follows; one that is on air changes from its next fire. Editing never arms
+  or changes the output. Simulator-verified only (T256).
 - **Video studio.** The video converter is now part of Laser Live. Press
   **Video** or **Import** in the Clips tab, or drop a movie anywhere on the
   console, mark up to 30 seconds, pick a look (Outline, Shape or Moving) and

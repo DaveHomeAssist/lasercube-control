@@ -1,0 +1,29 @@
+/* Text clips (text.js). Uses the Video studio's frame, head, foot and status
+   (studio.css); only what differs is here. */
+.studio .tx-work { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); grid-template-rows: minmax(0, 1fr) auto auto; column-gap: var(--s4); }
+.tx-work > .tx-mon { grid-column: 1; grid-row: 1; }
+.tx-work > .tx-set { grid-column: 2; grid-row: 1; }
+.tx-work > :is(.vs-status, .vs-foot) { grid-column: 1 / -1; }
+.tx-mon > #txOut { width: 100%; height: 100%; display: block; }
+.tx-set { min-height: 0; overflow: auto; padding: 0 5px 5px; display: flex; flex-direction: column; gap: var(--s3); font-size: 13px; color: var(--av-text-2); }
+.tx-words { display: flex; flex-direction: column; gap: 4px; }
+.shell .studio #txText {
+  box-sizing: border-box; width: 100%; min-height: 64px; resize: none; padding: 8px 10px; font: inherit; font-size: 20px; line-height: 1.3;
+  border: 1px solid var(--av-input-border); border-radius: var(--av-radius-control); background: var(--av-control); color: var(--av-text);
+}
+.tx-field { display: flex; flex-direction: column; gap: 6px; }
+.tx-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.shell .studio .tx-chips button { height: 32px; min-height: 32px; padding: 0 11px; font-size: 13px; border-radius: 999px; }
+.shell .studio .tx-chips .vs-swatch { width: 32px; padding: 0; background: var(--c); }
+.shell .studio .tx-chips .tx-rainbow { background: linear-gradient(90deg, red, yellow, lime, cyan, blue, magenta); color: black; font-weight: 700; }
+.shell .studio .tx-chips button[aria-checked="true"] { border-color: var(--mode); box-shadow: 0 0 0 2px var(--av-surface), 0 0 0 4px var(--mode); }
+.shell .studio .tx-chips input[type="color"] { width: 44px; height: 32px; min-height: 32px; padding: 2px; border: 1px solid var(--av-input-border); border-radius: 999px; background: var(--av-control); }
+.tx-chips input[type="color"][data-on="1"] { box-shadow: 0 0 0 2px var(--av-surface), 0 0 0 4px var(--mode); }
+.shell .studio .tx-work .vs-foot button { height: 40px; }
+/* The words come first on a phone; the settings scroll in their own box. */
+@media (max-width: 760px) {
+  .studio .tx-work { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(110px, 2fr) minmax(0, 3fr) auto auto; }
+  .tx-work > .tx-set { grid-column: 1; grid-row: 2; }
+  .tx-work .vs-foot { flex-wrap: wrap; }
+  .tx-work .vs-foot .vs-name { flex: 1 1 100%; }
+}

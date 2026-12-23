@@ -166,6 +166,7 @@ jobs:
           node scripts/show_file_check.js
           node scripts/timeline_acceptance.js
           node scripts/report_acceptance.js
+          node scripts/text_acceptance.js
 
       - name: Run Video studio acceptance (Chromium, then WebKit as in the Mac app)
         env:

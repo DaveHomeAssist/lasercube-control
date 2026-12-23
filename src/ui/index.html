@@ -16,6 +16,7 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
 <link rel="stylesheet" href="/av/css/finish.css" />
 <link rel="stylesheet" href="/av/css/studio.css" />
 <link rel="stylesheet" href="/av/css/controls.css" />
+<link rel="stylesheet" href="/av/css/text.css" />
 </head>
 <body data-state="disarmed" data-op="live" data-blind="off">
   <!-- T231: browsers slow timers in a background tab, so the UI heartbeat can
@@ -342,6 +343,40 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
     </div>
   </section>
 
+  <!-- Text clips (text.js): words in, a clip in the library out. Same place and
+       same rules as the Video studio. -->
+  <section class="studio text-ed" id="textEd" aria-label="Text clip" hidden>
+    <header class="vs-head">
+      <h2 id="txTitle">Text clip</h2>
+      <p class="vs-file mono" id="txInfo"></p>
+      <button id="txNew" type="button">New text</button>
+      <button id="txClose" type="button" title="Close the editor. What you typed stays until you reload.">Close</button>
+    </header>
+    <div class="vs-work tx-work">
+      <figure class="vs-mon tx-mon">
+        <canvas id="txOut" aria-label="Laser lines, before the output filter"></canvas>
+        <canvas id="txLive" class="vs-live" width="240" height="240" aria-label="Live output" hidden></canvas>
+      </figure>
+      <div class="tx-set">
+        <label class="tx-words">Words
+          <textarea id="txText" rows="2" maxlength="120" spellcheck="false" placeholder="Type here. Enter starts a new line."></textarea>
+        </label>
+        <div class="tx-field"><span id="txFontLabel">Letters</span><div class="tx-chips" id="txFonts" role="radiogroup" aria-labelledby="txFontLabel"></div></div>
+        <div class="tx-field"><span id="txMotionLabel">Motion</span><div class="tx-chips" id="txMotions" role="radiogroup" aria-labelledby="txMotionLabel"></div></div>
+        <div class="tx-field"><span id="txColLabel">Colour</span><div class="tx-chips" id="txColours" role="radiogroup" aria-labelledby="txColLabel"></div></div>
+        <div class="vs-row"><label for="txSize">Size</label><input id="txSize" type="range" min="20" max="100" value="80" /><output class="mono" id="txSizeVal"></output></div>
+        <div class="vs-row" id="txSecsRow"><label for="txSecs">One pass</label><input id="txSecs" type="range" min="0.5" max="30" step="0.5" value="3" /><output class="mono" id="txSecsVal"></output></div>
+      </div>
+      <p class="vs-status" id="txStatus" role="status"></p>
+      <div class="vs-foot">
+        <label class="vs-name">Name <input id="txName" type="text" maxlength="40" placeholder="Same as the words" /></label>
+        <button id="txCopy" type="button" hidden>Save as new</button>
+        <button id="txSave" type="button" disabled>Add to Clips</button>
+        <button id="txPad" class="go" type="button" disabled>Put on a pad…</button>
+      </div>
+    </div>
+  </section>
+
   <section class="deck" id="deck" aria-label="Show timeline">
     <div id="deckSizer" class="sizer sizer-h" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="Timeline height" title="Drag to resize. Double-click to reset."></div>
     <div class="deck-head">
@@ -385,6 +420,7 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
           <input id="mediaSearch" type="search" data-space="blackout" placeholder="Search media" aria-label="Search media. Space is Blackout here; spaces in names are ignored." autocomplete="off" spellcheck="false" />
           <button id="btnMediaImport" type="button" title=".ild, .svg, .llvclip or a movie. Numbered files come in as one sequence. You can also drop files anywhere on the console.">Import</button>
           <button id="btnVideo" type="button" title="Turn a movie into laser lines">Video</button>
+          <button id="btnText" type="button" title="Type words and make a clip of them">Text</button>
         </div>
         <div class="media-filter">
           <div id="mediaKinds" class="media-chips" role="group" aria-label="Kind"></div>
@@ -406,6 +442,7 @@ var pop = /^#pop=(side|timeline)$/.exec(location.hash); if (pop) document.docume
           <div id="mediaActions" class="btn-row">
             <button id="btnClipPlay" type="button" title="Put it on the Clip Player pad (10) and fire that pad">Play</button>
             <button id="btnClipStop" type="button" disabled title="Fire the Blank pad">Stop</button>
+            <button id="btnMediaEdit" type="button" title="Change the words, colour or motion" hidden>Edit</button>
             <button id="btnMediaRename" type="button">Rename</button>
             <button id="btnMediaDelete" type="button">Delete</button>
           </div>
@@ -2407,6 +2444,7 @@ setInterval(() => { if (!document.hidden) loadLastSession(); }, 30000);
 <script src="/av/js/timeline.js"></script>
 <script src="/av/js/media.js"></script>
 <script src="/av/js/studio.js"></script>
+<script src="/av/js/text.js"></script>
 <script src="/av/js/panels.js"></script>
 <script src="/av/js/finish.js"></script>
 <script src="/av/js/controls.js"></script>

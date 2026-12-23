@@ -34,6 +34,7 @@ pub mod svg_doc;
 pub mod svg_path;
 pub mod svg_xml;
 pub mod tempo;
+pub mod text_clip;
 pub mod timecode;
 pub mod timeline;
 pub mod usb_output;

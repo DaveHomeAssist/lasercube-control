@@ -283,7 +283,7 @@ fn build_vector_text(text: &str) -> Vec<LaserPoint> {
     pts
 }
 
-fn hue_rgb(h: f32) -> (u16, u16, u16) {
+pub(crate) fn hue_rgb(h: f32) -> (u16, u16, u16) {
     let h6 = (h.rem_euclid(1.0)) * 6.0;
     let c = 1.0;
     let x = 1.0 - (h6 % 2.0 - 1.0).abs();

@@ -77,10 +77,19 @@ Open `http://127.0.0.1:8799`. The console boots **DISARMED** at 10% brightness. 
 
 The studio never arms or changes the output. Arm, Laser on and Blackout stay on screen, and while the laser is on the live output shows in the corner. Details: [Video studio v1](specs/video-studio-v1.md).
 
+### Text clips (words to laser clips)
+
+1. In the **Clips** tab press **Text** and type. Enter starts a new line; up to four lines and 120 characters.
+2. Pick letters, motion, colour and size. The preview is what the pad will play. **One pass** is the time of one run of the motion; it follows the length of the text until you move it.
+3. **Put on a pad…** saves the clip and lets you press the pad for it. **Add to Clips** only saves it.
+4. To change it later, select it in Clips and press **Edit**. **Save** changes that clip on every pad that holds it, and a show file keeps working with it. **Save as new** leaves the first one alone.
+
+If the clip is playing while you save, the output stays as it is until you fire its pad again. Long text flickers when it is all shown at once; the editor says so, and **Scroll** or **Words** solves it. Space types a space in the text field, so use **Esc** or the button for Blackout there.
+
 ### Media library (Clips tab)
 
 - **Import** adds `.ild`, `.svg`, `.llvclip` and `.preview` files to the library; a movie opens the Video studio. Files can also be dropped anywhere on the console. Numbered files come in as one sequence. Importing never changes a pad or the output. The library stays between runs, in a per-user folder or the one given with `--media-dir`.
-- **Find:** type in the search field or press a kind (ILD, SVG, Seq, Video). Space is Blackout in the search field, so search ignores spaces in names.
+- **Find:** type in the search field or press a kind (ILD, SVG, Seq, Video, Text). Space is Blackout in the search field, so search ignores spaces in names.
 - **Assign to pad:** select an item, press **Assign to pad**, then press a pad. Or press an empty **+** pad and choose the item for it. The output does not change. If the pad is the one playing, it reads "Next fire: name" until you fire it.
 - **Assigning replaces the pad's pattern.** To get a built-in pattern back, load a show that has it.
 - **Play** puts the item on pad 10 and fires that pad. **Stop** fires the Blank pad.

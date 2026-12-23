@@ -9,11 +9,13 @@
 //!
 //! An item is one `.ild` or `.svg` file, a numbered sequence, or a converted
 //! video clip. Its id comes from the source bytes, so importing the same files
-//! twice gives the same item. Everything here runs on an HTTP worker, never on
+//! twice gives the same item. A text clip (T256) keeps the id it was made with
+//! when its words change, so pads and show files stay pointed at it. Everything here runs on an HTTP worker, never on
 //! the frame-build path: pads play the decoded [`Clip`] the engine holds.
 
 use crate::clip::{load_files, sanitize_fps, sequence_name, sort_sequence, Clip, ClipOptions, Framing, Playback, SourceFile};
 use crate::sha256::sha256_hex;
+use crate::text_clip::{self, is_text_clip_name};
 use crate::video_clip::{clip_from_bytes, is_video_clip_name};
 use laser_dac::LaserPoint;
 use serde::{Deserialize, Serialize};
@@ -65,7 +67,7 @@ impl MediaRef {
 pub struct MediaItem {
     pub id: String,
     pub name: String,
-    /// `Ild`, `IldSeq`, `Svg`, `SvgSeq` or `Video`. A string, so an index
+    /// `Ild`, `IldSeq`, `Svg`, `SvgSeq`, `Video` or `Text`. A string, so an index
     /// written by a newer build with more kinds still loads here.
     pub kind: String,
     /// Source file names in play order.
@@ -79,6 +81,9 @@ pub struct MediaItem {
     pub warnings: Vec<String>,
     pub created_utc: String,
     pub bytes: u64,
+    /// Goes up each time a text clip is changed: same item, new frames.
+    #[serde(default)]
+    pub rev: u32,
 }
 
 impl MediaItem {
@@ -166,6 +171,10 @@ impl MediaLibrary {
         let baked = bake(files, opts.framing)?;
         let mut items = self.read_index()?;
         if let Some(item) = items.iter().find(|i| i.id == baked.id).cloned() {
+            if item.rev > 0 {
+                // Changed since: the first version must not come back.
+                return self.load(&item.id);
+            }
             // Repairs an item whose files were lost.
             self.write_source(&baked)?;
             let clip = item_clip(&item, baked.clip.frames.clone());
@@ -224,6 +233,44 @@ impl MediaLibrary {
             recent.insert(0, (id.to_string(), frames.clone()));
         }
         let clip = item_clip(&item, frames);
+        Ok((item, clip))
+    }
+
+    /// The recipe of a text clip.
+    pub fn text_recipe(&self, id: &str) -> Result<text_clip::Recipe, String> {
+        let item = self.find(id)?;
+        if item.kind != "Text" {
+            return Err(format!("{} is not a text clip", item.name));
+        }
+        text_clip::recipe_from_bytes(&self.read_source(&item)?[0].bytes)
+    }
+
+    /// Give a text clip new words or a new look. Its id, rate and playback
+    /// mode stay.
+    pub fn change_text(&self, id: &str, recipe: &text_clip::Recipe, name: &str) -> Result<(MediaItem, Clip), String> {
+        let name = clean_name(name)?;
+        let old = self.find(id)?;
+        self.text_recipe(id)?;
+        let clip = text_clip::bake(recipe)?;
+        let bytes = text_clip::to_bytes(recipe, id)?;
+        // No cache first: a crash in between must not leave the old frames
+        // standing for the new words.
+        if let Err(e) = fs::remove_file(self.frames_path(id)) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                return Err(format!("replace {}: {e}", old.name));
+            }
+        }
+        self.recent.borrow_mut().retain(|(i, _)| i != id);
+        atomic_write(&self.dir.join(id).join("source").join(stored_name(0, 1, &old.files[0])), &bytes)?;
+        self.write_frames(id, &clip.frames);
+        let item = self.update(id, |i| {
+            i.name = name;
+            (i.frames, i.max_points) = counts(&clip);
+            i.warnings = clip.warnings.clone();
+            i.bytes = bytes.len() as u64;
+            i.rev += 1;
+        })?;
+        let clip = item_clip(&item, clip.frames);
         Ok((item, clip))
     }
 
@@ -358,7 +405,7 @@ impl Baked {
 
     fn item(&self, opts: &ImportOptions) -> Result<MediaItem, String> {
         let video = is_video_clip_name(&self.files[0].name);
-        let default_name = if video { self.clip.name.clone() } else { sequence_name(&self.files) };
+        let default_name = if video || is_text_clip_name(&self.files[0].name) { self.clip.name.clone() } else { sequence_name(&self.files) };
         let (frames, max_points) = counts(&self.clip);
         Ok(MediaItem {
             id: self.id.clone(),
@@ -374,6 +421,7 @@ impl Baked {
             warnings: self.clip.warnings.clone(),
             created_utc: utc_stamp(),
             bytes: self.bytes(),
+            rev: 0,
         })
     }
 }
@@ -391,6 +439,10 @@ fn decode(files: Vec<SourceFile>, framing: Framing) -> Result<Clip, String> {
     if files.len() == 1 && is_video_clip_name(&files[0].name) {
         // Straight from the reader, which keeps the converter's playback mode.
         return clip_from_bytes(&files[0].name, &files[0].bytes);
+    }
+    if files.iter().any(|f| is_text_clip_name(&f.name)) {
+        let [one] = &files[..] else { return Err("Import one text clip at a time".into()) };
+        return text_clip::clip_from_bytes(&one.bytes).map_err(|e| format!("{}: {e}", one.name));
     }
     // Framing only means something for .svg.
     let framing = if files.iter().any(|f| is_svg(&f.name)) { framing } else { Framing::Content };
@@ -425,6 +477,7 @@ fn kind_of(files: &[SourceFile]) -> &'static str {
     let first = &files[0].name;
     match (files.len(), files.iter().any(|f| is_svg(&f.name))) {
         (1, _) if is_video_clip_name(first) => "Video",
+        (1, _) if is_text_clip_name(first) => "Text",
         (1, true) => "Svg",
         (1, false) => "Ild",
         (_, true) => "SvgSeq",
@@ -832,6 +885,46 @@ mod tests {
             "frames": 2, "max_points": 2, "warnings": [], "created_utc": "1", "bytes": 9 }] });
         fs::write(dir.path().join("index.json"), index.to_string()).unwrap();
         assert_eq!(lib.load(&id).unwrap().1.frames.len(), 2);
+    }
+
+    #[test]
+    fn a_changed_text_clip_keeps_its_id_and_settings() {
+        let (dir, lib) = temp_lib();
+        let recipe = |text: &str| text_clip::Recipe {
+            text: text.into(),
+            font: text_clip::Font::Plain,
+            color: "#ff0000".into(),
+            size: 0.8,
+            motion: text_clip::Motion::Still,
+            secs: 2.0,
+        };
+        let first = file(text_clip::TEXT_FILE, &text_clip::to_bytes(&recipe("ONE"), "a").unwrap());
+        let item = import(&lib, vec![first.clone()]);
+        assert_eq!((item.kind.as_str(), item.name.as_str(), item.rev), ("Text", "ONE", 0));
+        // Same words, made twice: two items.
+        let twin = import(&lib, vec![file(text_clip::TEXT_FILE, &text_clip::to_bytes(&recipe("ONE"), "b").unwrap())]);
+        assert_ne!(twin.id, item.id);
+        lib.set_settings(&item.id, Some(12.0), Some(Playback::Hold)).unwrap();
+        let old = bits(&lib.load(&item.id).unwrap().1.frames);
+        let (now, clip) = lib.change_text(&item.id, &recipe("TWO"), "Two").unwrap();
+        assert_eq!((&now.id, now.name.as_str(), now.rev, now.fps, now.playback), (&item.id, "Two", 1, 12.0, Playback::Hold));
+        assert_ne!(bits(&clip.frames), old);
+        // After a restart, from the cache and from the source.
+        for wipe in [false, true] {
+            if wipe {
+                fs::remove_file(frames_bin(&lib, &item.id)).unwrap();
+            }
+            let again = MediaLibrary::open(dir.path().to_path_buf());
+            assert_eq!(bits(&again.load(&item.id).unwrap().1.frames), bits(&clip.frames));
+            assert_eq!(again.text_recipe(&item.id).unwrap().text, "TWO");
+        }
+        // The first file again does not undo the change.
+        assert_eq!(import(&lib, vec![first]).name, "Two");
+        assert_eq!(lib.text_recipe(&item.id).unwrap().text, "TWO");
+        assert!(lib.change_text(&item.id, &recipe(""), "Two").is_err(), "refused, and nothing is lost");
+        assert_eq!(bits(&lib.load(&item.id).unwrap().1.frames), bits(&clip.frames));
+        let art = import(&lib, vec![svg("a.svg", 1)]);
+        assert!(lib.text_recipe(&art.id).is_err() && lib.change_text(&art.id, &recipe("A"), "A").is_err());
     }
 
     #[test]
