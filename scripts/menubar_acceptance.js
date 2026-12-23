@@ -214,6 +214,13 @@ const MENUS = ['show', 'media', 'view', 'layout', 'output', 'inputs', 'help'];
     await page.keyboard.press('Tab');
     await api('/api/disarm', {});
 
+    // ---------- Silver: a pad stays black under the pointer ----------
+    await page.evaluate(() => applyTheme('light'));
+    await page.hover('#cue-5');
+    await sleep(350);
+    const hov = await page.evaluate(() => { const c = getComputedStyle(document.getElementById('cue-5')).backgroundColor; return { c, dark: c.match(/[\d.]+/g).slice(0, 3).every(v => Number(v) < 80) }; });
+    check('A silver pad stays dark under the pointer', hov.dark, hov.c);
+
     // ---------- Sizes: no page scroll, Blackout visible, phone Menu button ----------
     for (const theme of ['dark', 'light']) for (const [w, h] of [[2560, 720], [1440, 900], [1024, 700], [390, 844]]) {
       await page.setViewportSize({ width: w, height: h });

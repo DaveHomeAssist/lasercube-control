@@ -92,7 +92,7 @@ html .shell .hdr-fault[hidden] { display: none; }
 /* Pads, meters and readouts stay black glass in the silver theme, so lit
    colors read the same in both. */
 html[data-av-theme="light"] .cue:not(.empty) {
-  --av-surface-2: #10131a; --av-line: #2a303c; --av-text: #f3f5f9; --av-muted: #a3abba; --av-warning: #ffb937; --mode: #2fe08c;
+  --av-surface-2: #10131a; --av-surface-3: #1c212b; --av-raised: #1c212b; --av-control: #1c212b; --av-line: #2a303c; --av-line-strong: #465064; --av-text: #f3f5f9; --av-muted: #a3abba; --av-warning: #ffb937; --mode: #2fe08c;
   --fx-hi: rgba(255,255,255,.09); --fx-hi-2: rgba(255,255,255,.04); --fx-low: rgba(40,46,56,.3);
 }
 html[data-av-theme="light"] body[data-op="forge"] .cue:not(.empty) { --mode: #4c9dff; }
