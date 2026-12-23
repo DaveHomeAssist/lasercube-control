@@ -51,5 +51,6 @@ jobs:
 
       - name: Media checks in WebKit
         run: |
+          node scripts/media_acceptance.js | grep -A1 -E 'ROUND|slow' || true
           npx playwright install webkit
           LC_BROWSER=webkit node scripts/media_acceptance.js

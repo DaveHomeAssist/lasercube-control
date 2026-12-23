@@ -135,6 +135,28 @@ const star = n => svg(`<polygon points="${Array.from({ length: 10 }, (_, i) => {
     await api('POST', '/api/cue', { id: 1 });
     // A press takes a moment and the page redraws meanwhile. WebKit drops the
     // click when the label under the pointer is replaced before the release.
+    await page.evaluate(() => {
+      window.__log = [];
+      const n = e => e && e.nodeType === 1 ? e.tagName + '#' + e.id + '.' + String(e.className).slice(0, 20) : String(e && e.nodeName);
+      const t0 = performance.now(), L = m => window.__log.push(Math.round(performance.now() - t0) + ' ' + m);
+      for (const k of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'pointercancel', 'blur', 'focusin'])
+        window.addEventListener(k, e => L(k + ' ' + n(e.target)), true);
+      new MutationObserver(ms => { for (const m of ms) if (document.getElementById('panelClips').contains(m.target)) L('mut ' + m.type + ' ' + (m.attributeName || '') + ' ' + n(m.target)); })
+        .observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+      window.__box = () => { const r = document.getElementById('btnMediaAssign').getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round).join(); };
+    });
+    for (let round = 0; round < 3; round++) {
+      const q = await page.locator('#btnMediaAssign').boundingBox();
+      const b0 = await page.evaluate(() => window.__box());
+      await page.mouse.move(q.x + q.width / 2, q.y + q.height / 2);
+      await page.evaluate(() => { window.__log.length = 0; });
+      await page.mouse.down(); await sleep(500); await page.mouse.up(); await sleep(50);
+      const r = await page.evaluate(() => ({ log: window.__log.slice(), box: window.__box(), bar: !document.getElementById('assignBar').hidden, tab: rackTab }));
+      const seen = {}; for (const l of r.log) { const k = l.replace(/^\d+ /, ''); seen[k] = (seen[k] || 0) + 1; }
+      console.log('ROUND', round, b0, '->', r.box, r.bar, r.tab, JSON.stringify(seen));
+      console.log('ORDER', r.log.filter(l => !/ mut /.test(l)).join(' | '));
+      if (r.bar) await page.click('#assignCancel');
+    }
     const at = await page.locator('#btnMediaAssign').boundingBox();
     await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
     await page.mouse.down();
