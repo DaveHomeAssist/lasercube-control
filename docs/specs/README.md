@@ -87,9 +87,9 @@ Decision L39.
 
 ## Menu system and Inputs panel
 
-Written in the repo. Waits for Dave's approval (N1 to N3 in the file).
+Written in the repo. Approved by Dave 2026-12-23, Inputs first. N2 and N3 in the file are still open.
 Mockup: [prototypes/menu-system-v1](../../prototypes/menu-system-v1/index.html).
 
 | Version | Date | Status | File | Summary |
 |---|---|---|---|---|
-| v1 | 2026-12-23 | proposed, nothing built | [menu-system-v1.md](menu-system-v1.md) | One menu bar, one Setup area, and Inputs pages for OSC, DMX and MIDI. Navigation never changes the output or the mode; Blackout works with any menu or list open. |
+| v1 | 2026-12-23 | approved, not built | [menu-system-v1.md](menu-system-v1.md) | One menu bar, one Setup area, and Inputs pages for OSC, DMX and MIDI. Navigation never changes the output or the mode; Blackout works with any menu or list open. |

@@ -2,13 +2,13 @@
 title: Laser Live menu system and Inputs panel
 version: 1
 date: 2026-12-23
-status: proposed
+status: approved, not built
 source: Dave, project thread 2026-12-23 ("redo the whole menu system", "spec components first", "digital and serious no cartoons")
 ---
 
 # Laser Live menu system v1
 
-Status: proposed. Nothing here is built. Read from `main` at 629a6e0. When it is approved, the parts that ship become `laser-live-ui-spec-v7.md`; until then [UI spec v6](laser-live-ui-spec-v6.md) is current.
+Status: approved by Dave on 2026-12-23, Inputs first (decision card, project thread). Nothing here is built. Read from `main` at 629a6e0. The parts that ship become `laser-live-ui-spec-v7.md`; until then [UI spec v6](laser-live-ui-spec-v6.md) is current.
 
 Clickable mockup: [prototypes/menu-system-v1/index.html](../../prototypes/menu-system-v1/index.html). It runs on sample data and talks to no engine. Where the mockup and this file differ, this file wins.
 
@@ -16,7 +16,7 @@ Clickable mockup: [prototypes/menu-system-v1/index.html](../../prototypes/menu-s
 
 One place for every command, one place for every setting, and nothing in either that changes the light by surprise. An operator who has never used DMX with Laser Live can turn it on, see the desk's signal and know why the output is dark, without a command line.
 
-**Scope read from the request:** every menu, tab and settings panel in the console, plus the Mac, Windows and tray menus. Dave has not confirmed that reading.
+**Scope read from the request:** every menu, tab and settings panel in the console, plus the Mac, Windows and tray menus. Dave saw that reading and approved the design.
 
 **Not in scope:** what cues, clips, the timeline, geometry, zones, color and Forge controls do. They move at most; they do not change.
 
@@ -267,7 +267,7 @@ All of it is tested on the simulator. A real desk, MIDI controller and Stream De
 
 | # | Question | Recommended | If unanswered |
 |---|---|---|---|
-| N1 | Build this structure? | Yes, in the order above | Nothing is built |
+| N1 | Build this structure? | **Decided 2026-12-23: yes, in the order above, Inputs first** | |
 | N2 | May OSC accept commands from other computers? | Yes, off by default. OSC has no password, so any device on that network could fire cues, change the dimmer or black out. It could not arm | E8 waits; the choice is left out |
 | N3 | DMX strobe cap (T105) | Yours to set. Today it runs 1 to 25 Hz with no cap | No cap; the page shows the rate in Hz |
 
