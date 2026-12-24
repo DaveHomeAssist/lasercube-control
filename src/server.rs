@@ -4238,7 +4238,10 @@ pub(crate) fn handle_connection(
     extra_hosts: &[String],
 ) -> std::io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
-    let mut reader = BufReader::new(stream.try_clone()?);
+    // Read through a borrow, never `try_clone` (T272): on Windows a cloned
+    // socket is handed to every program started meanwhile (git, for one), and
+    // the reply is cut off when that program exits.
+    let mut reader = BufReader::new(&stream);
 
     let mut request_line = String::new();
     if reader.read_line(&mut request_line)? == 0 {

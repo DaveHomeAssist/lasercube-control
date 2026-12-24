@@ -172,7 +172,8 @@ fn respond(stream: &mut TcpStream, status: &str, ctype: &str, body: &[u8]) -> st
 
 fn handle(mut stream: TcpStream, sh: &Mutex<Shared>, port: u16, sfx_dir: Option<&std::path::Path>) -> std::io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
-    let mut reader = BufReader::new(stream.try_clone()?);
+    // A borrow, not `try_clone`: see `server::handle_connection` (T272).
+    let mut reader = BufReader::new(&stream);
     let mut line = String::new();
     reader.read_line(&mut line)?;
     let mut parts = line.split_whitespace();
