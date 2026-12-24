@@ -177,6 +177,10 @@ On `main` after `v0.9.0-test.3`.
 - The **not confirmed, press the E-stop** warning stays up until the engine shows
   the stop in an answer to a request sent with or after it. An older answer still
   on its way could take the warning down while the laser was on (T270).
+- **Replies cut off on Windows** (T272): if the engine started another program
+  while it was answering the page (git, for the USB lock check or a problem
+  report), the answer could be lost when that program ended. Requests such as a
+  video import could then look failed although they had gone through.
 - **Blackout works in more places.** The button works while a question is open,
   Space works in number fields, and small windows keep it on screen (T267).
 - The safety zone outline keeps all four edges in small windows (T267).
