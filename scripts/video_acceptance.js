@@ -183,12 +183,12 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     // can still be on their way, in order. Each player is blank at
     // first, and its first real seek hangs for three seconds.
     await page.evaluate(() => {
-      const proto = CanvasRenderingContext2D.prototype, draw = proto.drawImage, players = new WeakMap();
+      const proto = CanvasRenderingContext2D.prototype, draw = proto.drawImage, Frame = window.VideoFrame, players = new WeakMap();
       let seed = 7;
       const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
-      window.unstick = () => { proto.drawImage = draw; };
-      proto.drawImage = function (v, ...rest) {
-        if (v.className !== 'vs-finder') return draw.call(this, v, ...rest);
+      window.unstick = () => { proto.drawImage = draw; if (Frame) window.VideoFrame = Frame; };
+      // What the busy player shows now, or null.
+      const late = v => {
         const now = performance.now();
         let p = players.get(v);
         if (!p) { p = { queue: [], shown: null, t: -1, due: 0, seeks: 0 }; players.set(v, p); }
@@ -201,7 +201,20 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
           p.t = v.currentTime;
         }
         while (p.queue.length && p.queue[0].due <= now) p.shown = p.queue.shift().c;
-        if (p.shown) draw.call(this, p.shown, ...rest);
+        return p.shown;
+      };
+      proto.drawImage = function (v, ...rest) {
+        const seen = v.className === 'vs-finder' ? late(v) : v;
+        if (seen) draw.call(this, seen, ...rest);
+      };
+      if (Frame) window.VideoFrame = function (v, init) {
+        let seen = v.className === 'vs-finder' ? late(v) : v;
+        if (!seen) {
+          seen = document.createElement('canvas');
+          seen.width = v.videoWidth; seen.height = v.videoHeight;
+          seen.getContext('2d').fillRect(0, 0, seen.width, seen.height);
+        }
+        return new Frame(seen, init);
       };
     });
     await open(path.join(FIX, `coded.${ext}`));
@@ -214,6 +227,28 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     if (ext === 'mp4') {
       await open(path.join(FIX, 'turned.mp4'));
       check('A phone video filmed upright stays upright', opened.content.h === 180 && opened.content.w < 110, JSON.stringify(opened.content));
+      // The frame the engine got, beside the same frame as a page shows it. The
+      // studio's own player is running, so this uses another one.
+      const at = 12;
+      const seen = await page.evaluate(async ([b, t]) => {
+        const v = document.createElement('video'), event = type => new Promise(r => v.addEventListener(type, r, { once: true }));
+        v.muted = true;
+        document.body.append(v);
+        const there = event('loadeddata').then(() => { v.currentTime = t; return event('seeked'); });
+        v.src = document.getElementById('vsVideo').src;
+        await there;
+        await new Promise(r => setTimeout(r, 500));
+        const c = document.createElement('canvas');
+        c.width = 320; c.height = 180;
+        const x = c.getContext('2d');
+        x.imageSmoothingQuality = 'high';
+        x.drawImage(v, b.x, b.y, b.w, b.h);
+        v.remove();
+        return [...x.getImageData(0, 0, 320, 180).data].filter((_, i) => i % 4 < 3);
+      }, [opened.content, at / opened.fps + 0.0005]);
+      const mine = sent.get(at);
+      const off = seen.reduce((n, x, i) => n + Math.abs(x - mine[i]), 0) / FRAME, lit = seen.reduce((n, x) => n + x, 0) / FRAME;
+      check('Its picture arrives the way the page shows it', lit > 2 && off < 1, `mean difference ${off.toFixed(2)} of ${lit.toFixed(1)}`);
     }
 
     // ---- Looks ----
@@ -263,6 +298,33 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     check('The movie reaches the simulated output', s.output_state === 'laser_on' && s.preview.some(p => p.lit), `${s.preview.length} points`);
     const inside = s.preview.every(p => !p.lit || (Math.abs(p.x) <= 0.62 && Math.abs(p.y) <= 0.52));
     check('Lit points stay in the default safety zone', inside);
+    // Time every step that takes a picture out of a player or a canvas. In
+    // WebKit each could freeze the page for a second or more (T273).
+    await page.evaluate(() => {
+      const back = [];
+      window.copies = { n: 0, longest: 0 };
+      const timed = f => {
+        const t = performance.now();
+        try { return f(); } finally {
+          window.copies.n++;
+          window.copies.longest = Math.max(window.copies.longest, performance.now() - t);
+        }
+      };
+      const wrap = (proto, name, counts) => {
+        const own = proto[name];
+        back.push(() => { proto[name] = own; });
+        proto[name] = function (...a) { return counts(a[0]) ? timed(() => own.apply(this, a)) : own.apply(this, a); };
+      };
+      wrap(CanvasRenderingContext2D.prototype, 'drawImage', x => x instanceof HTMLVideoElement);
+      wrap(CanvasRenderingContext2D.prototype, 'getImageData', () => true);
+      wrap(Worker.prototype, 'postMessage', () => true);
+      const Frame = window.VideoFrame;
+      if (Frame) {
+        back.push(() => { window.VideoFrame = Frame; });
+        window.VideoFrame = function (...a) { return timed(() => new Frame(...a)); };
+      }
+      window.untime = () => { back.forEach(f => f()); return window.copies; };
+    });
     // Watched from outside the page, for the whole conversion: a page too busy
     // to send its heartbeat would trip the watchdog.
     let dropped = '', converting = true, age = 0;
@@ -279,6 +341,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     converting = false;
     await watch;
     check('Converting a movie keeps the show running', dropped === '', `${dropped || 'on throughout'}, oldest heartbeat ${age} ms`);
+    const copies = await page.evaluate(() => window.untime());
+    check('Copying the pictures never freezes the page', copies.n > 90 && copies.longest < 500, `${copies.n} copies, longest ${Math.round(copies.longest)} ms`);
     check('The live output shows over the studio', await page.isVisible('#vsLive') && await inked('#vsLive') > 20);
     await shot('laser-on');
     await page.focus('#vsSens');
