@@ -187,23 +187,67 @@
   }
 
   // ---------- Reading the movie ----------
-  const pad = document.createElement('canvas');
-  pad.width = W; pad.height = H;
-  const pctx = pad.getContext('2d', { willReadFrequently: true });
   function box() {
     const s = Math.min(W / video.videoWidth, H / video.videoHeight);
     const w = Math.max(16, Math.round(video.videoWidth * s)), h = Math.max(16, Math.round(video.videoHeight * s));
     return { x: (W - w) >> 1, y: (H - h) >> 1, w, h };
   }
-  function grab(b, v = video) {
-    pctx.fillStyle = '#000';
-    pctx.fillRect(0, 0, W, H);
-    pctx.imageSmoothingQuality = 'high';
-    pctx.drawImage(v, b.x, b.y, b.w, b.h);
-    const px = pctx.getImageData(0, 0, W, H).data;
-    const rgb = new Uint8Array(FRAME);
-    for (let i = 0, j = 0; j < FRAME; i += 4) { rgb[j++] = px[i]; rgb[j++] = px[i + 1]; rgb[j++] = px[i + 2]; }
+  /// The picture as W x H RGB, letterboxed in box b. This runs in the worker,
+  /// and in the page only where a web view is too old for that.
+  function pixels(cx, picture, b, w, h) {
+    cx.fillStyle = '#000';
+    cx.fillRect(0, 0, w, h);
+    cx.imageSmoothingQuality = 'high';
+    cx.drawImage(picture, b.x, b.y, b.w, b.h);
+    const px = cx.getImageData(0, 0, w, h).data, rgb = new Uint8Array(w * h * 3);
+    for (let i = 0, j = 0; j < rgb.length; i += 4) { rgb[j++] = px[i]; rgb[j++] = px[i + 1]; rgb[j++] = px[i + 2]; }
     return rgb;
+  }
+  // Reading a canvas waits until the graphics process has caught up. In WebKit
+  // on a busy Mac that took more than a second, and the whole page waited with
+  // it, heartbeat and all (T273). So the page only hands the player's picture
+  // to a worker, which takes about a millisecond, and the worker does the
+  // waiting. Handing over an ImageBitmap instead does not help: the page then
+  // waits while it is packed.
+  const READER = `${pixels}
+    let cx = null;
+    onmessage = ({ data: { id, picture, b } }) => {
+      try {
+        cx = cx || new OffscreenCanvas(${W}, ${H}).getContext('2d', { willReadFrequently: true });
+        const rgb = pixels(cx, picture, b, ${W}, ${H});
+        picture.close();
+        postMessage({ id, rgb }, [rgb.buffer]);
+      } catch (e) { postMessage({ id }); }
+    };`;
+  let reader = null;       // false where the web view can't do this
+  function startReader() {
+    if (!('VideoFrame' in window && 'OffscreenCanvas' in window)) return false;
+    const worker = new Worker(URL.createObjectURL(new Blob([READER], { type: 'text/javascript' })));
+    const waiting = new Map();
+    let last = 0;
+    worker.onmessage = ({ data }) => { waiting.get(data.id)(data.rgb); waiting.delete(data.id); };
+    worker.onerror = () => { for (const done of waiting.values()) done(null); waiting.clear(); };
+    return (b, v) => new Promise(done => {
+      const picture = new VideoFrame(v, { timestamp: 0 }), id = ++last;
+      waiting.set(id, done);
+      worker.postMessage({ id, picture, b }, [picture]);
+    });
+  }
+  let pad = null;
+  /// What player v shows now.
+  async function grab(b, v) {
+    try {
+      if (reader === null) reader = startReader();
+      const rgb = reader && await reader(b, v);
+      if (rgb) return rgb;
+    } catch (e) { /* read it here instead */ }
+    reader = false;
+    if (!pad) {
+      const c = document.createElement('canvas');
+      c.width = W; c.height = H;
+      pad = c.getContext('2d', { willReadFrequently: true });
+    }
+    return pixels(pad, v, b, W, H);
   }
   /// Show the frame at time t in player v. The seek can finish before the
   /// picture is ready to copy, so wait for the picture too where the web view
@@ -222,6 +266,19 @@
       v.cancelVideoFrameCallback(id);
     }
   }
+  /// Wait until a new player has a picture to copy. "loadeddata" comes before
+  /// that in WebKit, the engine of the Mac app, and copying too early freezes
+  /// the whole page there for a second and then copies nothing. The heartbeat
+  /// stops with the page, so one freeze could trip the watchdog (T273). The
+  /// small seek is for web views that report a picture only after one.
+  async function firstPicture(v) {
+    const told = 'requestVideoFrameCallback' in v;
+    const drawn = told ? new Promise(r => v.requestVideoFrameCallback(r)) : null;
+    const done = once(v, 'seeked', 10000);
+    v.currentTime = 0.0005;
+    await done;
+    await (told ? Promise.race([drawn, sleep(5000)]) : sleep(250));
+  }
   /// A player that only seeks, for reading. It has to stay in the page: some
   /// web views do not draw one that is not.
   async function finder(url) {
@@ -235,6 +292,7 @@
       const got = once(v, 'loadeddata', 20000);
       v.src = url;
       await got;
+      await firstPicture(v);
     } catch (e) { drop(); throw e; }
     return { v, drop };
   }
@@ -311,8 +369,8 @@
       // Look until the picture passes, or the time is up.
       const until = async (pass, ms) => {
         const stop = performance.now() + ms;
-        let rgb = grab(b, v);
-        while (!pass(rgb) && performance.now() < stop) { await sleep(20); ok(); rgb = grab(b, v); }
+        let rgb = await grab(b, v);
+        while (!pass(rgb) && performance.now() < stop) { await sleep(20); ok(); rgb = await grab(b, v); }
         return rgb;
       };
       // Known pictures: the start, middle and end of the clip, each left up
@@ -322,11 +380,11 @@
         for (const t of [c.in, mid, end]) {
           await seek(v, t);
           ok();
-          let rgb = grab(b, v), since = performance.now();
+          let rgb = await grab(b, v), since = performance.now();
           while (performance.now() - since < 800) {
             await sleep(40);
             ok();
-            const now = grab(b, v);
+            const now = await grab(b, v);
             if (!same(now, rgb)) { rgb = now; since = performance.now(); }
           }
           list.push({ t, rgb });
@@ -374,7 +432,7 @@
           await turn(n);
           await seek(v, t);
           ok();
-          let rgb = grab(b, v);
+          let rgb = await grab(b, v);
           // A slow computer can report the seek and still show the old picture,
           // so one that equals the last is either late or a real repeat.
           const other = () => marks.find(m => !near(m.rgb, last));
@@ -394,7 +452,7 @@
             }
             await seek(v, t);
             ok();
-            rgb = mark ? await until(x => !near(x, mark.rgb), 2000) : grab(b, v);
+            rgb = mark ? await until(x => !near(x, mark.rgb), 2000) : await grab(b, v);
           }
           last = rgb;
           out.put(k, rgb);
