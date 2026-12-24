@@ -982,11 +982,55 @@ const postConfigInOrder = (body) => queueConfig(body).catch(e => {
 });
 const postBurnConfigInOrder = orderedPoster('/api/burn');
 
+// The master dimmer eases to a level that is far away: a click along the track,
+// or Home, End and Page keys. A drag, small steps and every other source act at
+// once. The slider shows where it is going; the engine gets each step.
+const GLIDE_MS = 500, GLIDE_OVER = 5; // percent
+let glide = null;    // { level, target, end, at, lit, timer }
+let dimSent = null;  // the level last sent or read, in percent
+let dimPress = false; // pressed, not moved yet: the next input is where it landed
+function dimLevel() {
+  return glide ? glide.level : Number(document.getElementById('dimmer').value);
+}
+function dimInput() {
+  const want = Number(document.getElementById('dimmer').value);
+  const landed = dimPress || dragging !== 'dimmer';
+  dimPress = false;
+  if (glide) { glide.target = want; if (landed) glide.end = performance.now() + GLIDE_MS; return; }
+  if (!state || dimSent === null || !landed || Math.abs(want - dimSent) <= GLIDE_OVER) { pushSafety(); return; }
+  const now = performance.now();
+  glide = { level: dimSent, target: want, at: now, end: now + GLIDE_MS, lit: state.output_state === 'laser_on', timer: setInterval(dimStep, 40) };
+}
+function dimStep() {
+  // Something else took the light away: OSC, the watchdog, another window.
+  if (glide.lit && state.output_state !== 'laser_on') { stopGlide(); return; }
+  const now = performance.now(), left = glide.end - glide.at;
+  const part = now >= glide.end ? 1 : (now - glide.at) / left;
+  glide.level += (glide.target - glide.level) * part;
+  glide.at = now;
+  if (part === 1) dropGlide();
+  pushSafety();
+}
+function dropGlide() {
+  if (glide) clearInterval(glide.timer);
+  glide = null;
+}
+// Blackout and Disarm end it. It never goes on up in the dark; a lower level
+// that was asked for is taken at once.
+function stopGlide() {
+  if (!glide) return;
+  const level = Math.min(glide.level, glide.target);
+  dropGlide();
+  document.getElementById('dimmer').value = String(Math.floor(level));
+  pushSafety();
+}
+
 async function pushSafety() {
   if (!state) return;
   const mySeq = ++editSeq;
   settleResets();
-  const dim = Number(document.getElementById('dimmer').value) / 100;
+  dimSent = dimLevel();
+  const dim = dimSent / 100;
   const pps = Number(document.getElementById('pps').value);
   const ymin = Number(document.getElementById('ymin').value) / 100;
   const masks = readMasks();
@@ -1146,7 +1190,7 @@ undoable('btnGeoReset', {
  'geoScaleX', 'geoScaleY', 'geoOffX', 'geoOffY'
 ].forEach(id => {
   document.getElementById(id).addEventListener('change', pushSafety);
-  if (!id.startsWith('cb') && !id.startsWith('geo')) document.getElementById(id).addEventListener('input', pushSafety);
+  if (!id.startsWith('cb') && !id.startsWith('geo')) document.getElementById(id).addEventListener('input', id === 'dimmer' ? dimInput : pushSafety);
 });
 // Colour presets (GET /api/color_presets): picking one fills the nine fields and
 // sends them with the normal config update. It never arms or moves the dimmer.
@@ -1193,7 +1237,7 @@ undoable('btnCbReset', {
 document.getElementById('skipBlackout').onclick = () => document.getElementById('btnBlackout').focus();
 
 document.querySelectorAll('input[type="range"]').forEach(el => {
-  el.addEventListener('pointerdown', () => { dragging = el.id; });
+  el.addEventListener('pointerdown', () => { dragging = el.id; dimPress = el.id === 'dimmer'; });
 });
 ['pointerup', 'pointercancel'].forEach(type => {
   window.addEventListener(type, () => { dragging = null; });
@@ -1214,7 +1258,10 @@ function syncControls(s) {
     if (el.type === 'checkbox') el.checked = value;
     else if (el.value !== String(value)) el.value = String(value);
   };
-  put('dimmer', Math.round(s.safety.brightness_cap * 100));
+  if (!glide) {
+    put('dimmer', Math.round(s.safety.brightness_cap * 100));
+    if (dragging !== 'dimmer') dimSent = Math.round(s.safety.brightness_cap * 100);
+  }
   put('pps', s.pps);
   put('ymin', Math.round(s.safety.y_min * 100));
   put('flipX', s.safety.flip_x);
@@ -1346,7 +1393,9 @@ document.getElementById('btnLaserOn').onclick = async () => { state = await post
 // Disarm is the separate full stop (Arm, then Laser on, to relight).
 // Either one that the engine does not confirm says so on screen (link.js).
 async function stopOutput(name, url) {
-  const next = await LCLink.stop(name, () => post(url));
+  const stopped = LCLink.stop(name, () => post(url)); // first: nothing goes out before it
+  stopGlide();
+  const next = await stopped;
   if (next) { state = next; render(); }
 }
 const blackout = () => stopOutput('Blackout', '/api/blackout');
@@ -2408,6 +2457,7 @@ document.getElementById('showFileInput').onchange = async (ev) => {
   if (!f) return;
   try {
     const show = JSON.parse(await f.text());
+    dropGlide();
     editSeq++; // drop any edit in flight: the controls follow the loaded show
     const res = await fetch('/api/show', {
       method: 'POST',
@@ -2440,6 +2490,7 @@ async function loadLastShow() {
 async function decideLastShow(action) {
   const box = document.getElementById('lastShow');
   try {
+    if (action === 'restore') dropGlide();
     if (action === 'restore') editSeq++; // drop any edit in flight: the controls follow the show
     const res = await fetch('/api/autosave', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }) });
     const body = await res.json();

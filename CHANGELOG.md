@@ -148,6 +148,9 @@ On `main` after `v0.9.0-test.3`.
   are unchanged, and the cause of the exit 70 is still unknown.
 
 ### Changed
+- **The master dimmer eases** (T274): a click far along it, or Home, End and Page
+  keys, takes half a second to reach the new level. Drags, small steps, DMX, MIDI
+  and OSC act at once. Blackout or Disarm on the way up stops it where it is.
 - **Bigger preview.** It zooms to the keep-in zone; **Zones, Preview the whole
   field** goes back. An empty timeline starts collapsed. Forge keeps Framing,
   Start burn, Stop and the job status in view (T267).
@@ -169,6 +172,9 @@ On `main` after `v0.9.0-test.3`.
   the next tag's version, now that `v0.9.0-test.3` is cut (T234 rule).
 
 ### Fixed
+- **The mouse wheel no longer changes a setting** (T274). Over a slider, or a
+  number field that has focus, it scrolls the panel. The Move tool still sizes the
+  picture with the wheel over the preview.
 - **The rest of the UX audit** (T271, findings 10 to 30): the R, G and B meters
   follow the simulated output; four clips show at once instead of two, and Search
   opens to a readable width; SVG framing moved into the Add menu. Low windows and

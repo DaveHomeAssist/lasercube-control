@@ -115,6 +115,21 @@
     size.dispatchEvent(new Event('input', { bubbles: true }));
     paint();
   }, { passive: false });
+  // Scrolling past a control never changes it. A browser may turn the wheel into
+  // a new value (a number field that has focus, a slider in some web views), so
+  // the wheel is taken here and scrolls the panel instead.
+  window.addEventListener('wheel', e => {
+    const el = e.target.closest && e.target.closest('input[type="range"], input[type="number"]');
+    if (!el || e.ctrlKey || (el.type === 'number' && el !== document.activeElement)) return;
+    e.preventDefault();
+    const by = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1);
+    for (let p = el.parentElement; by && p; p = p.parentElement) {
+      if (!/auto|scroll/.test(getComputedStyle(p).overflowY)) continue;
+      const was = p.scrollTop;
+      p.scrollTop += by;
+      if (p.scrollTop !== was) return;
+    }
+  }, { passive: false, capture: true });
   $('btnMoveCenter').addEventListener('click', () => place(0, 0));
   $('btnMoveReset').addEventListener('click', e => { if (e.detail < 2) $('btnGeoReset').click(); paint(); });
 

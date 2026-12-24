@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // UX audit findings 10 to 30 (12-23), checked in a real browser on the
 // simulator: meters, clip list, small windows, touch sizes, wording, taking a
-// reset back, landmarks, tab roles and the skip link.
+// reset back, landmarks, tab roles, the skip link, the dimmer's ease and the wheel.
 //
 // Usage: cargo build && node scripts/audit_rest_acceptance.js [screenshot dir]
 // Starts the engine on spare ports (never --allow-usb).
@@ -127,6 +127,82 @@ function check(name, ok, detail = '') {
     await page.click('#btnCbReset');
     check('Reset color balance can be undone', await safety(s => Math.abs(s.color_balance.r.max - 0.6) < 0.001));
     await page.click('#btnCbReset');
+
+    // ---- 19: the dimmer eases to a far level; the wheel changes no control ----
+    const cap = async () => Math.round((await engine('/api/state')).safety.brightness_cap * 100);
+    const track = async at => { const b = await (await page.$('#dimmer')).boundingBox(); return [b.x + 6 + (b.width - 12) * at, b.y + b.height / 2]; };
+    // Every level the page sends, with its time.
+    await page.evaluate(() => {
+      window.sentDim = [];
+      const real = window.fetch;
+      window.fetch = (u, o) => { if (u === '/api/config') sentDim.push([performance.now(), JSON.parse(o.body).safety.brightness_cap * 100]); return real(u, o); };
+    });
+    const sent = () => page.evaluate(() => sentDim.splice(0));
+    const settled = async want => { const t = Date.now(); while (Date.now() - t < 3000) { if (Math.abs(await cap() - want) <= 3) return true; await sleep(40); } return false; };
+    await engine('/api/arm_step', {});
+    await engine('/api/laser_on', {});
+    await page.waitForFunction(() => document.body.dataset.state === 'laser_on');
+    await page.mouse.click(...await track(0.9));
+    const up = await settled(90);
+    let steps = await sent();
+    const jump = l => Math.max(...l.map((s, i) => Math.abs(s[1] - (i ? l[i - 1][1] : 10))));
+    check('A far click on the dimmer eases up', up && steps.length >= 4 && steps[0][1] < 40 && steps.every((s, i) => !i || s[1] >= steps[i - 1][1] - 0.01) && jump(steps) < 45, steps.map(s => Math.round(s[1])).join(' '));
+    check('It gets there in about half a second', steps[steps.length - 1][0] - steps[0][0] < 1200, `${Math.round(steps[steps.length - 1][0] - steps[0][0])} ms`);
+    await page.mouse.click(...await track(0.2));
+    check('And eases down', await settled(20) && (steps = await sent()).length >= 4, steps.map(s => Math.round(s[1])).join(' '));
+    const from = await cap();
+    await page.mouse.move(...await track(from / 100));
+    await page.mouse.down();
+    await page.mouse.move(...await track((from + 2) / 100));
+    await page.mouse.move(...await track(0.6), { steps: 12 });
+    const held = await settled(60);
+    await page.mouse.up();
+    check('A drag still moves it directly', held && await page.evaluate(() => glide === null), String(await cap()));
+    await sent();
+    await page.mouse.click(...await track(0.1));
+    await settled(10);
+    await page.mouse.click(...await track(0.95));
+    await page.waitForFunction(() => glide && glide.level > 15, null, { polling: 5 });
+    await page.keyboard.press('Space');
+    await page.waitForFunction(() => state.output_state === 'armed' && !glide);
+    await sleep(700);
+    const after = await cap();
+    check('Blackout ends the climb where it is', after < 90 && (await engine('/api/state')).output_state === 'armed', `${after}%`);
+    await engine('/api/disarm', {});
+    await page.waitForFunction(() => document.body.dataset.state === 'disarmed');
+    await page.focus('#dimmer');
+    await page.keyboard.press('Home');
+    await settled(0);
+    await sent();
+    await page.keyboard.press('End');
+    check('End on the keyboard eases too', await settled(100) && (await sent()).length >= 4);
+    await page.waitForFunction(() => glide === null);
+    await page.keyboard.press('ArrowLeft');
+    check('An arrow key steps at once', await settled(99) && await page.evaluate(() => glide === null));
+    await page.mouse.click(...await track(0.1));
+    await settled(10);
+
+    const wheel = async (tab, id, focus, step = -60) => {
+      if (tab) await page.click(`#dockTab${tab}`);
+      if (focus) await page.focus(`#${id}`);
+      const b = await (await page.$(`#${id}`)).boundingBox(), was = await page.inputValue(`#${id}`);
+      await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+      for (let i = 0; i < 4; i++) { await page.mouse.wheel(0, step); await sleep(30); }
+      for (let i = 0; i < 4; i++) { await page.mouse.wheel(0, -step / 2); await sleep(30); }
+      await sleep(150);
+      return await page.inputValue(`#${id}`) === was ? '' : `${id} ${was} to ${await page.inputValue(`#${id}`)}`;
+    };
+    const turned = [];
+    for (const focus of [false, true]) for (const [tab, id] of [['', 'dimmer'], ['Level', 'pps'], ['Geometry', 'geoSize'], ['', 'geoOffX'], ['', 'geoScaleX'], ['Zones', 'ymin'], ['Color', 'cbRMax'], ['', 'tlLen']]) turned.push(await wheel(tab, id, focus));
+    check('The wheel changes no slider or number, focused or not', !turned.some(Boolean), turned.filter(Boolean).join(', '));
+    await page.click('#dockTabGeometry');
+    await page.focus('#geoOffX');
+    const scrolls = await page.evaluate(() => { const p = document.getElementById('pn-geometry'); p.scrollTop = 0; return p.scrollHeight - p.clientHeight; });
+    const g = await (await page.$('#geoSize')).boundingBox();
+    await page.mouse.move(g.x + g.width / 2, g.y + g.height / 2);
+    await page.mouse.wheel(0, 60);
+    await sleep(200);
+    check('Over a slider the wheel scrolls its panel', scrolls > 10 && await page.evaluate(() => document.getElementById('pn-geometry').scrollTop) > 0, `${scrolls} px to scroll`);
 
     // ---- 14: the clip list ----
     await page.click('#tabClips');

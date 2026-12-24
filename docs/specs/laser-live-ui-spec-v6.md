@@ -191,6 +191,7 @@ Every revision bumps the version in the title and adds a row here, newest first.
 
 | Version | Date | Change |
 |---|---|---|
+| v6.2 | Dec 24, 2026 | Dimmer eases over half a second on a far click (Dave agreed); the wheel never changes a slider or number (T274). |
 | v6.1 | Dec 23, 2026 | Audit findings 10 to 30 (T271): meters show simulated output, Undo on resets, 44 px touch targets, two rows of pads in low windows, side by side layout under 900 px wide and 600 px high, neutral question buttons. |
 | v6 | Dec 22, 2026 | Controls in reach: dimmer pinned, settings dock split into Level, Geometry, Zones, Color and Show tabs, position pad, Move tool on the preview (M). Safety rules unchanged from v5. |
 | v5 | Dec 22, 2026 | Finish pass from Dave's audio-mixer screenshots ("Make it look like this"): near-black layered panels, text tabs with glowing underline, chunky keys, cue pads as channel cards with accent bars, glowing faders with metallic caps, master ring knob with RGB LED meters, LED checkboxes, glossy Blackout, alert banner and a bottom status bar. Layout, behavior and safety rules unchanged from v4. |
