@@ -226,11 +226,15 @@ const MENUS = ['show', 'media', 'view', 'layout', 'output', 'inputs', 'help'];
       await page.setViewportSize({ width: w, height: h });
       await page.evaluate(t => applyTheme(t), theme);
       await sleep(150);
-      const m = await page.evaluate(() => {
+      const fit = () => page.evaluate(() => {
         const d = document.documentElement, r = btnBlackout.getBoundingClientRect();
-        return { scroll: d.scrollHeight > innerHeight || d.scrollWidth > innerWidth, on: r.right <= innerWidth && r.bottom <= innerHeight, bar: document.getElementById('menubar').offsetHeight > 0, burger: btnMenu.offsetHeight > 0, theme: d.dataset.avTheme || 'dark' };
+        return { blackout: [r.right, r.bottom, innerWidth, innerHeight].map(Math.round).join(), scroll: d.scrollHeight > innerHeight || d.scrollWidth > innerWidth, on: r.right <= innerWidth && r.bottom <= innerHeight, bar: document.getElementById('menubar').offsetHeight > 0, burger: btnMenu.offsetHeight > 0, theme: d.dataset.avTheme || 'dark' };
       });
-      check(`${theme} fits at ${w}x${h}`, !m.scroll && m.on && m.bar === (w > 899) && m.burger === (w <= 899) && m.theme === theme, m);
+      const fits = m => !m.scroll && m.on && m.bar === (w > 899) && m.burger === (w <= 899) && m.theme === theme;
+      // A loaded runner can still be laying the new size out; it has 2 s to settle.
+      let m = await fit();
+      for (let i = 0; i < 20 && !fits(m); i++) { await sleep(100); m = await fit(); }
+      check(`${theme} fits at ${w}x${h}`, fits(m), m);
     }
     await page.click('#btnMenu');
     check('Phone Menu lists six menus, no Layout', JSON.stringify(await items()) === JSON.stringify(MENUS.filter(m => m !== 'layout').map(m => `menu:${m}`)), await items());
