@@ -71,6 +71,8 @@ const STUDIO_CSS: &str = include_str!("ui/studio.css");
 const STUDIO_JS: &str = include_str!("ui/studio.js");
 const TEXT_CSS: &str = include_str!("ui/text.css");
 const TEXT_JS: &str = include_str!("ui/text.js");
+const MOTION_CSS: &str = include_str!("ui/motion.css");
+const MOTION_JS: &str = include_str!("ui/motion.js");
 const FINISH_CSS: &str = include_str!("ui/finish.css");
 const FINISH_JS: &str = include_str!("ui/finish.js");
 // Output filter tabs, position pad and Move tool (T260).
@@ -119,6 +121,8 @@ fn static_asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/av/js/studio.js" => Some(("text/javascript; charset=utf-8", STUDIO_JS.as_bytes())),
         "/av/css/text.css" => Some(("text/css; charset=utf-8", TEXT_CSS.as_bytes())),
         "/av/js/text.js" => Some(("text/javascript; charset=utf-8", TEXT_JS.as_bytes())),
+        "/av/css/motion.css" => Some(("text/css; charset=utf-8", MOTION_CSS.as_bytes())),
+        "/av/js/motion.js" => Some(("text/javascript; charset=utf-8", MOTION_JS.as_bytes())),
         "/av/css/finish.css" => Some(("text/css; charset=utf-8", FINISH_CSS.as_bytes())),
         "/av/js/finish.js" => Some(("text/javascript; charset=utf-8", FINISH_JS.as_bytes())),
         "/av/css/controls.css" => Some(("text/css; charset=utf-8", CONTROLS_CSS.as_bytes())),
@@ -1625,6 +1629,27 @@ impl AppState {
                     "duration_s": p.duration_s,
                     "fps": p.fps,
                     "hz": pps as f32 / points.len().max(1) as f32,
+                }))
+            }
+            // Frames in a row for the editor's Play, small enough to stream.
+            "play" => {
+                let r = motion::run(svg, &recipe, req.from, req.count.clamp(1, MAX_MOTION_RUN))?;
+                let counts: Vec<usize> = r.frames.iter().map(Vec::len).collect();
+                let frames: Vec<_> = r
+                    .frames
+                    .iter()
+                    .map(|f| if req.filtered { compact_points(&motion::filtered(f, r.fps, &cfg, pps)) } else { compact_points(f) })
+                    .collect();
+                Ok(serde_json::json!({
+                    "source": !req.filtered,
+                    "from": r.from,
+                    "frames": frames,
+                    "counts": counts,
+                    "total": r.total,
+                    "duration_s": r.duration_s,
+                    "fps": r.fps,
+                    "pps": pps,
+                    "warnings": r.warnings,
                 }))
             }
             // "rebake" is a bake of an item that is there. A changed recipe
@@ -3614,7 +3639,7 @@ struct ClipRequest {
 /// `POST /api/motion`. The drawing is `file`, or the one of library item `id`.
 #[derive(Deserialize, Default)]
 struct MotionRequest {
-    /// "inspect", "preview", "bake" or "rebake".
+    /// "inspect", "preview", "play", "bake" or "rebake".
     action: String,
     file: Option<ClipFile>,
     id: Option<String>,
@@ -3622,6 +3647,11 @@ struct MotionRequest {
     recipe: Option<MotionRecipe>,
     name: Option<String>,
     t: Option<f64>,
+    /// First frame and number of frames for "play".
+    #[serde(default)]
+    from: usize,
+    #[serde(default)]
+    count: usize,
     /// Show the frame as the output filter would leave it.
     #[serde(default)]
     filtered: bool,
@@ -4185,25 +4215,26 @@ fn handle_video(stream: &mut TcpStream, state: &AppState, method: &str, path: &s
 
 /// Most points of a frame in the text editor's preview.
 const TEXT_PREVIEW_POINTS: usize = 300;
+/// Most frames in one "play" answer of `/api/motion`.
+const MAX_MOTION_RUN: usize = 25;
 
-/// The baked frames of a recipe, unsaved. A point is `[x, y, rgb]` in
-/// thousandths of the field, with `-1` for dark: every key press sends all
-/// frames, so they are kept small.
+/// A frame for an editor's preview. A point is `[x, y, rgb]` in thousandths of
+/// the field, with `-1` for dark: editors ask for many frames, so they are kept
+/// small.
+fn compact_points(frame: &[LaserPoint]) -> Vec<[i32; 3]> {
+    crate::media::down_sample(frame, TEXT_PREVIEW_POINTS)
+        .iter()
+        .map(|p| {
+            let rgb = [p.r, p.g, p.b].iter().fold(0, |n, &c| (n << 8) | i32::from(c >> 8));
+            [(p.x * 1000.0) as i32, (p.y * 1000.0) as i32, if is_lit(p) { rgb } else { -1 }]
+        })
+        .collect()
+}
+
+/// The baked frames of a recipe, unsaved.
 fn text_preview(recipe: &crate::text_clip::Recipe) -> Result<serde_json::Value, String> {
     let clip = crate::text_clip::bake(recipe)?;
-    let frames: Vec<Vec<[i32; 3]>> = clip
-        .frames
-        .iter()
-        .map(|f| {
-            crate::media::down_sample(f, TEXT_PREVIEW_POINTS)
-                .iter()
-                .map(|p| {
-                    let rgb = [p.r, p.g, p.b].iter().fold(0, |n, &c| (n << 8) | i32::from(c >> 8));
-                    [(p.x * 1000.0) as i32, (p.y * 1000.0) as i32, if is_lit(p) { rgb } else { -1 }]
-                })
-                .collect()
-        })
-        .collect();
+    let frames: Vec<Vec<[i32; 3]>> = clip.frames.iter().map(|f| compact_points(f)).collect();
     let max_points = clip.frames.iter().map(Vec::len).max().unwrap_or(0);
     Ok(serde_json::json!({ "fps": clip.fps, "max_points": max_points, "warnings": clip.warnings, "frames": frames }))
 }
@@ -7601,6 +7632,8 @@ mod tests {
                 serde_json::json!({ "action": "inspect" }),
                 serde_json::json!({ "action": "preview", "recipe": draw_on(1.0), "t": 0.5 }),
                 serde_json::json!({ "action": "preview", "recipe": draw_on(1.0), "t": 0.5, "filtered": true }),
+                serde_json::json!({ "action": "play", "recipe": draw_on(1.0), "from": 3, "count": 5 }),
+                serde_json::json!({ "action": "play", "recipe": draw_on(1.0), "count": 5, "filtered": true }),
                 serde_json::json!({ "action": "rebake", "id": item["id"], "recipe": draw_on(2.0) }),
             ] {
                 run(body).unwrap();
@@ -7649,6 +7682,22 @@ mod tests {
         assert!(source.iter().any(|p| p.0 > 0.4) && source.iter().all(|p| p.1 == 255));
         let out = lit(true);
         assert!(!out.is_empty() && out.iter().all(|p| p.0 <= 0.001 && p.1 <= 26), "{out:?}");
+    }
+
+    #[test]
+    fn motion_play_sends_the_frames_the_bake_makes() {
+        let state = AppState::new(false, 0);
+        let run = |body: serde_json::Value| state.motion_action(EventSource::Ui, motion_req(body)).unwrap();
+        let p = run(serde_json::json!({ "action": "play", "recipe": draw_on(1.0), "from": 20, "count": 500 }));
+        assert_eq!((p["from"].as_u64(), p["total"].as_u64(), p["frames"].as_array().unwrap().len()), (Some(20), Some(25), 5), "stops at the end");
+        let recipe: MotionRecipe = serde_json::from_value(draw_on(1.0)).unwrap();
+        let baked = motion::bake(MOTION_SVG, &recipe, 25_000).unwrap();
+        for (i, f) in p["frames"].as_array().unwrap().iter().enumerate() {
+            assert_eq!(*f, serde_json::to_value(compact_points(&baked.frames[20 + i])).unwrap());
+            assert_eq!(p["counts"][i].as_u64().unwrap() as usize, baked.frames[20 + i].len());
+        }
+        let many = run(serde_json::json!({ "action": "play", "recipe": draw_on(10.0), "count": 5000 }));
+        assert_eq!(many["frames"].as_array().unwrap().len(), MAX_MOTION_RUN, "one answer stays small");
     }
 
     #[test]

@@ -108,7 +108,7 @@
   let max = null;            // the panel that fills the workspace
   let guest = null;          // a covered or popped-out panel, shown for one job
   let drawn = [];            // what place() put up: [{ c, e, parts: [{ s, e }] }]
-  let cover = false;         // Browse, the studio or the text editor is open
+  let cover = false;         // Browse, the studio, the text or the motion editor is open
   const wide = () => !!POP || !stacked.matches;
   function find(id, from = cols) {
     for (const c of from) for (const s of c.stacks) if (s.tabs.includes(id)) return { c, s, ci: from.indexOf(c), si: c.stacks.indexOf(s) };
@@ -774,10 +774,10 @@
     if (burn && (!POP || POP === 'cues')) front('cues');
     else if (first) paintTabs();
   }
-  for (const id of ['mediaBrowser', 'studio', 'textEd']) {
+  for (const id of ['mediaBrowser', 'studio', 'textEd', 'motionEd']) {
     new MutationObserver(() => {
       const was = cover;
-      cover = ['mediaBrowser', 'studio', 'textEd'].some(x => !$(x).hidden);
+      cover = ['mediaBrowser', 'studio', 'textEd', 'motionEd'].some(x => !$(x).hidden);
       if (was && !cover && guest && !out.has(guest)) { guest = null; place(); redraw(); }
     }).observe($(id), { attributes: true, attributeFilter: ['hidden'] });
   }

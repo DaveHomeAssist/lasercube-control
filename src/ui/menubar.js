@@ -63,6 +63,7 @@
       { id: 'folder', icon: 'open', label: 'Import folder…', run: press('btnMediaFolder') },
       { id: 'movie', icon: 'film', label: 'Convert a movie…', run: press('btnVideo') },
       { id: 'text', icon: 'text', label: 'Write text…', run: press('btnText') },
+      { id: 'motion', icon: 'motion', label: 'Animate an SVG…', run: press('btnMotion') },
     ],
     view: () => [
       { id: 'move', label: 'Move tool', note: 'M', checked: $('btnMove').getAttribute('aria-pressed') === 'true', run: () => { LCSetup.close(); $('btnMove').click(); } },

@@ -684,8 +684,8 @@
     if (b) open(b.dataset.page);
   });
   document.querySelectorAll('[data-input-lamp]').forEach(b => { b.onclick = () => open(b.dataset.inputLamp); });
-  // Browse, the Video studio and the text editor use the same space: the last one opened shows.
-  for (const id of ['mediaBrowser', 'studio', 'textEd']) {
+  // Browse, the Video studio and the text and motion editors use the same space: the last one opened shows.
+  for (const id of ['mediaBrowser', 'studio', 'textEd', 'motionEd']) {
     const el = $(id);
     if (el) new MutationObserver(() => { if (!el.hidden) close(); }).observe(el, { attributes: true, attributeFilter: ['hidden'] });
   }

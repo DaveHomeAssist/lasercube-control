@@ -592,6 +592,32 @@ pub fn preview(svg: &str, recipe: &MotionRecipe, t: f64) -> Result<Preview, Stri
     Ok(Preview { points, frame, frames: scene.frames, duration_s: scene.duration_s, fps: scene.fps })
 }
 
+/// A few frames in a row, so the editor can play a motion before it is baked.
+#[derive(Clone, Debug)]
+pub struct Run {
+    /// Frames `from`, `from + 1` and so on, as the bake makes them.
+    pub frames: Vec<Vec<LaserPoint>>,
+    pub from: usize,
+    /// Frames in the whole motion.
+    pub total: usize,
+    pub duration_s: f64,
+    pub fps: f32,
+    pub warnings: Vec<String>,
+}
+
+/// Draw up to `count` frames starting at frame `from`, without baking the rest.
+pub fn run(svg: &str, recipe: &MotionRecipe, from: usize, count: usize) -> Result<Run, String> {
+    let clock = Clock { start: Instant::now(), limit: MAX_BAKE_TIME };
+    let scene = Scene::new(svg, recipe, &clock)?;
+    let from = from.min(scene.frames - 1);
+    let mut frames = Vec::new();
+    for i in from..from.saturating_add(count.max(1)).min(scene.frames) {
+        clock.check()?;
+        frames.push(scene.frame(i)?.0);
+    }
+    Ok(Run { frames, from, total: scene.frames, duration_s: scene.duration_s, fps: scene.fps, warnings: scene.warnings })
+}
+
 /// `frame` as the output filter leaves it once it has been drawn over and over
 /// for as long as a frame stays up. Runs on a filter of its own: the real one,
 /// and the output, never see it.

@@ -23,6 +23,11 @@ numbers (D1 to D6, P1, P2) to [docs/DECISIONS.md](docs/DECISIONS.md).
 On `main` after `v0.9.0-test.3`.
 
 ### Added
+- **SVG motion editor** (T205, from PR #13): Clips > Add > **Animate an SVG**
+  opens a drawing over the preview and makes a moving clip of it. Draw on, draw
+  off, trace, move, turn, scale, fade, color and show or hide, on a timeline with
+  keys to drag. The preview shows the frames the pad will play, also through the
+  output filter. `POST /api/motion` gains `play`, which sends a run of frames.
 - **Undo for resets** (T271): after Reset geometry, Reset keystone or Reset color
   balance, the same button (and its Output menu item) reads Undo until that
   setting changes again.

@@ -372,7 +372,7 @@
       showClips();
       await importFiles(rest, images);
     }
-    if (movies.length) { window.LCText.close(); window.LCStudio.open(movies); }
+    if (movies.length) { window.LCText.close(); window.LCMotion.hide(); window.LCStudio.open(movies); }
   }
   /// Everything usable in a folder. The rest (notes, system files) is left out.
   async function takeFolder(files) {
@@ -461,7 +461,7 @@
     LCPanels.front('clips');
     if (state) render();
   }
-  /// The Video studio or the text editor saved a clip: show it, ready to go on a pad.
+  /// The Video studio, the text or the motion editor saved a clip: show it, ready to go on a pad.
   async function added(id) {
     selected = id;
     showClips();
@@ -607,9 +607,12 @@
     const i = item(selected);
     $('mediaSelected').hidden = !i;
     if (!i) return;
-    $('btnMediaEdit').hidden = i.kind !== 'Text';
+    const edit = { Text: ['Edit', 'Change the words, color or motion'], Motion: ['Edit', 'Change how it moves'], Svg: ['Animate', 'Make a moving clip from this drawing'] }[i.kind];
+    $('btnMediaEdit').hidden = !edit;
     // Only when it changes: WebKit (the Mac app) drops a click if the label is
     // written again between press and release, even with the same words.
+    if (edit && $('btnMediaEdit').textContent !== edit[0]) $('btnMediaEdit').textContent = edit[0];
+    if (edit) $('btnMediaEdit').title = edit[1];
     const label = target === null ? 'Assign to pad…' : `Assign to pad ${target}`;
     if ($('btnMediaAssign').textContent !== label) $('btnMediaAssign').textContent = label;
     if (dragging !== 'clipFps' && document.activeElement !== $('clipFpsNum')) {
@@ -861,9 +864,13 @@
 
   drawChips();
   requestAnimationFrame(tickPreview);
-  $('btnVideo').onclick = () => { window.LCText.close(); window.LCStudio.open([]); };
+  $('btnVideo').onclick = () => { window.LCText.close(); window.LCMotion.hide(); window.LCStudio.open([]); };
   $('btnText').onclick = () => window.LCText.open();
-  $('btnMediaEdit').onclick = () => window.LCText.open(item(selected));
+  $('btnMotion').onclick = () => window.LCMotion.start();
+  $('btnMediaEdit').onclick = () => {
+    const i = item(selected);
+    if (i) (i.kind === 'Text' ? window.LCText : window.LCMotion).open(i);
+  };
 
   // Drop files anywhere. Without this a dropped file would replace the
   // console page, and an armed cube would lose its heartbeat.

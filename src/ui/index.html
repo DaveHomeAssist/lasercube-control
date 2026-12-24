@@ -17,6 +17,7 @@ var pop = /^#pop=(preview|timeline|cues|clips|master|level|geometry|zones|color|
 <link rel="stylesheet" href="/av/css/studio.css" />
 <link rel="stylesheet" href="/av/css/controls.css" />
 <link rel="stylesheet" href="/av/css/text.css" />
+<link rel="stylesheet" href="/av/css/motion.css" />
 <link rel="stylesheet" href="/av/css/pick.css" />
 <link rel="stylesheet" href="/av/css/link.css" />
 <link rel="stylesheet" href="/av/css/setup.css" />
@@ -244,6 +245,74 @@ var pop = /^#pop=(preview|timeline|cues|clips|master|level|geometry|zones|color|
     </div>
   </section>
 
+  <!-- Motion editor (motion.js): an SVG drawing in, a moving clip in the library
+       out. Same place and same rules as the Video studio. -->
+  <section class="studio motion-ed" id="motionEd" aria-label="Motion editor" hidden>
+    <header class="vs-head">
+      <h2>Motion editor</h2>
+      <p class="vs-file mono" id="moFile"></p>
+      <button id="moOpen" type="button">Open SVG…</button>
+      <button id="moClose" type="button">Close</button>
+    </header>
+    <input id="moPick" type="file" accept=".svg,image/svg+xml" aria-label="Choose an SVG drawing" style="display:none" />
+    <div class="vs-work mo-work" id="moWork">
+      <figure class="vs-mon mo-mon">
+        <canvas id="moOut" aria-label="Motion preview"></canvas>
+        <span class="mo-tag" id="moTag">Source, before the output filter</span>
+        <canvas id="moLive" class="vs-live" width="240" height="240" aria-label="Live output" hidden></canvas>
+      </figure>
+      <div class="mo-set">
+        <div class="mo-row2">
+          <label>Length (s) <input id="moLen" type="number" min="0.04" max="60" step="0.1" placeholder="auto" title="Empty: until the last change ends" /></label>
+          <label>Rate (fps) <input id="moFps" type="number" min="1" max="60" step="1" /></label>
+          <label>Points <input id="moPts" type="number" min="50" max="1000" step="10" title="Points in a frame that shows the whole drawing" /></label>
+        </div>
+        <details id="moShapes" open>
+          <summary>Shapes <span class="mono" id="moShapeCount"></span></summary>
+          <div id="moShapeList" class="mo-shapes" role="group" aria-label="Shapes in the drawing"></div>
+        </details>
+        <div class="mo-add">
+          <label for="moKind">New track</label>
+          <select id="moKind">
+            <option value="draw_on">Draw on</option>
+            <option value="draw_off">Draw off</option>
+            <option value="trace">Trace</option>
+            <option value="transform">Move, turn, scale</option>
+            <option value="fade">Fade</option>
+            <option value="color">Color</option>
+            <option value="visible">Show and hide</option>
+          </select>
+          <button id="moAdd" type="button">Add track</button>
+        </div>
+        <div id="moTrack" class="mo-track" role="group" aria-label="Selected track"></div>
+      </div>
+      <div class="mo-time" id="moTime">
+        <div class="mo-bar">
+          <button id="moPlay" type="button" aria-keyshortcuts="P" title="Play or pause the preview (P)">Play</button>
+          <label class="mo-check"><input id="moLoop" type="checkbox" checked /> Loop</label>
+          <label class="mo-view" for="moView">Preview</label>
+          <select id="moView">
+            <option value="source">Source</option>
+            <option value="filtered">Through output filter</option>
+          </select>
+          <span class="mono mo-read" id="moRead"></span>
+        </div>
+        <div class="mo-rows" id="moRows">
+          <div class="mo-ruler"><span>Seconds</span><div class="mo-rail" id="moScrub" role="slider" tabindex="0" aria-label="Playhead" aria-valuemin="0" title="Drag to look at another moment. [ and ] step one frame."></div></div>
+          <div id="moTracks"></div>
+        </div>
+      </div>
+      <p class="vs-status" id="moStatus" role="status"></p>
+      <div class="vs-foot">
+        <label class="vs-name">Name <input id="moName" type="text" maxlength="40" data-space="blackout" title="Space is Blackout here. Rename the clip in Clips to put spaces in." /></label>
+        <label for="moPlayback">Playback</label>
+        <select id="moPlayback"><option value="loop">Loop</option><option value="once">Once, then blank</option><option value="hold">Once, hold last frame</option><option value="ping_pong">Ping-pong</option></select>
+        <button id="moSave" type="button" disabled>Add to Clips</button>
+        <button id="moPad" class="go" type="button" disabled>Put on a pad…</button>
+      </div>
+    </div>
+  </section>
+
   <!-- Setup's other pages. setup.js moves them into Setup. -->
   <div id="setupPages" hidden>
     <div class="su-page su-sys" data-for="usb" hidden>
@@ -413,6 +482,7 @@ var pop = /^#pop=(preview|timeline|cues|clips|master|level|geometry|zones|color|
           <dt><span class="kbd">Enter</span></dt><dd>Press the focused button, or flip the focused toggle.</dd>
           <dt><span class="kbd">Left</span><span class="kbd">Right</span></dt><dd>Adjust the focused slider.</dd>
           <dt><span class="kbd">M</span></dt><dd>Move tool on or off. Drag the preview to place the picture, scroll to size it, double-click to center it, arrow keys to nudge.</dd>
+          <dt><span class="kbd">P</span> <span class="kbd">[</span> <span class="kbd">]</span></dt><dd>In the motion editor: play or pause the preview, step one frame back, step one frame on.</dd>
           <dt><span class="kbd">?</span></dt><dd>Open this page.</dd>
           <dt><span class="kbd">Cmd or Ctrl</span><span class="kbd">O</span></dt><dd>Open a show.</dd>
           <dt><span class="kbd">Cmd or Ctrl</span><span class="kbd">S</span></dt><dd>Save the show.</dd>
@@ -485,6 +555,7 @@ var pop = /^#pop=(preview|timeline|cues|clips|master|level|geometry|zones|color|
               <button id="btnMediaFolder" type="button" title="Every laser file, image and movie in a folder">Import folder…</button>
               <button id="btnVideo" type="button" title="Turn a movie into laser lines">Convert a movie…</button>
               <button id="btnText" type="button" title="Type words and make a clip of them">Write text…</button>
+              <button id="btnMotion" type="button" title="Make a moving clip from an SVG drawing">Animate an SVG…</button>
               <div class="media-frame">
                 <label for="clipFraming">SVG framing, used at import</label>
                 <select id="clipFraming" title="One scale covers a whole sequence, so motion is kept.">
@@ -2644,6 +2715,7 @@ setInterval(() => { if (!document.hidden) loadLastSession(); }, 30000);
 <script src="/av/js/media.js"></script>
 <script src="/av/js/studio.js"></script>
 <script src="/av/js/text.js"></script>
+<script src="/av/js/motion.js"></script>
 <script src="/av/js/menu.js"></script>
 <script src="/av/js/panels.js"></script>
 <script src="/av/js/finish.js"></script>

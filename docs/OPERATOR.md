@@ -86,6 +86,17 @@ The studio never arms or changes the output. Arm, Laser on and Blackout stay on 
 
 If the clip is playing while you save, the output stays as it is until you fire its pad again. Long text flickers when it is all shown at once; the editor says so, and **Scroll** or **Words** solves it. Space types a space in the text field, so use **Esc** or the button for Blackout there.
 
+### SVG motion (drawings that move)
+
+1. In the **Clips** tab press **Add**, then **Animate an SVG**, and choose the file. Or select an SVG in Clips and press **Animate**. If the SVG has animation of its own, that plays; a still drawing starts with **Draw on**.
+2. Pick a **New track** and press **Add track**. A track changes everything, or one shape if that shape has an id in the SVG. Untick a shape to leave it out.
+3. Drag the diamonds on the timeline to change when things happen. Select a key to set its size, turn, position, brightness or color. **Add at playhead** adds a key.
+4. **P** plays and pauses, **[** and **]** step one frame. Space and Esc are Blackout everywhere in the editor, the name field included.
+5. **Preview: Through output filter** shows the frames with your zones, geometry and dimmer applied. **Source** shows the drawing alone. The dashed frame is the edge of the preview.
+6. **Put on a pad…** saves the clip and lets you press the pad for it. **Add to Clips** only saves it. A changed motion is saved as a new clip, so pads keep the one they have.
+
+Nothing in the editor changes the output. More points in a frame means fewer redraws a second and more flicker; the readout above the timeline shows both.
+
 ### Media library (Clips tab)
 
 - **Two tabs.** **Scanner** holds content made for a laser: `.ild`, `.svg`, sequences, text and the built-in patterns. **Images & video** holds content traced from pictures.

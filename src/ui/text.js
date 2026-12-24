@@ -195,12 +195,13 @@
     if (visible === on) return;
     visible = on;
     $('textEd').hidden = !on;
-    document.body.dataset.studio = on || !$('studio').hidden ? 'on' : '';
+    document.body.dataset.studio = on || !$('studio').hidden || !$('motionEd').hidden ? 'on' : '';
     if (on) { t0 = performance.now(); requestAnimationFrame(tick); }
   }
   /// With an item: change that clip. Without: carry on with the last text.
   async function open(it) {
     if (pop) { if (chan) chan.postMessage({ item: it || null }); return; }
+    window.LCMotion.hide();
     show(true);
     const mine = ++opening;
     if (it) {

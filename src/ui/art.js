@@ -19,6 +19,7 @@
     media: 'M3 4h8v7H3zM13 4h8v7h-8zM3 13h8v7H3zM13 13h8v7h-8z',
     film: 'M3 5h18v14H3zM7 5v14M17 5v14M3 10h4M3 14h4M17 10h4M17 14h4',
     text: 'M5 6V4h14v2M12 4v16M9 20h6',
+    motion: 'M4 18c4 0 4-12 9-12M13 6l-3-2M13 6l-2 3M17 14l3 3-3 3-3-3z',
     pads: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
     time: 'M3 7h9v4H3zM9 14h12v4H9zM12 3v18',
     move: 'M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3',

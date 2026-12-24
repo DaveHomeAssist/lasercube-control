@@ -171,6 +171,12 @@ function check(name, ok, detail = '') {
     await each('#vsPlayback');
     await page.evaluate(() => { for (const id of ['studio', 'vsWork']) document.getElementById(id).hidden = true; });
 
+    // ---------- Motion editor: a drawing with its first track ----------
+    await page.setInputFiles('#moPick', { name: 'box.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><rect id="box" x="2" y="2" width="5" height="5" fill="none" stroke="#fff"/></svg>') });
+    await page.waitForSelector('#moTrack select', { state: 'attached' });
+    for (const id of ['moKind', 'moView', 'moPlayback', 'mo-target', 'mo-order', 'mo-ease']) await each(`#${id}`);
+    await page.click('#moClose');
+
     // ---------- Forge ----------
     await page.click('#modeForge');
     await page.waitForFunction(() => document.body.dataset.op === 'forge');

@@ -168,6 +168,7 @@ jobs:
           node scripts/report_acceptance.js
           node scripts/autosave_acceptance.js
           node scripts/text_acceptance.js
+          node scripts/motion_acceptance.js
           node scripts/media_acceptance.js
           node scripts/pick_acceptance.js
           node scripts/audit_fixes_acceptance.js
@@ -185,6 +186,7 @@ jobs:
           npx playwright install webkit
           LC_BROWSER=webkit node scripts/video_acceptance.js
           LC_BROWSER=webkit node scripts/media_acceptance.js
+          LC_BROWSER=webkit node scripts/motion_acceptance.js
           LC_BROWSER=webkit node scripts/pick_acceptance.js
           LC_BROWSER=webkit node scripts/audit_fixes_acceptance.js
           LC_BROWSER=webkit node scripts/audit_rest_acceptance.js
