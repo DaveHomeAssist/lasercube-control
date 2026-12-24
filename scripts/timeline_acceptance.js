@@ -205,6 +205,21 @@ async function noPageScroll(page) {
       `${s.timeline.state} ${s.output_state}`);
 
     // 9. Loop + length settings.
+    // A slow engine: polls keep answering the old value, and WebKit gives a
+    // clicked checkbox no focus. el.click() gives none in Chromium either.
+    await page.route('**/api/timeline', async route => {
+      if (route.request().method() === 'POST') await sleep(700);
+      await route.continue();
+    });
+    await page.evaluate(() => { document.activeElement.blur(); document.getElementById('tlLoop').click(); });
+    const shown = [];
+    for (let i = 0; i < 12; i++) { await sleep(100); shown.push(await page.isChecked('#tlLoop')); }
+    await page.unroute('**/api/timeline');
+    s = await waitFor(page, s => s.timeline.loop_enabled, 2000);
+    check('Loop stays as clicked while the engine takes it', shown.every(Boolean) && s.timeline.loop_enabled, shown.map(Number).join(''));
+    await page.evaluate(() => document.getElementById('tlLoop').click());
+    await waitFor(page, s => !s.timeline.loop_enabled, 2000);
+    await sleep(400);
     await page.check('#tlLoop');
     await page.fill('#tlLen', '2');
     await page.dispatchEvent('#tlLen', 'change');

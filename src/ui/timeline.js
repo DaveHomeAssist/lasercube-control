@@ -46,6 +46,22 @@
     el.dataset.bad = bad ? '1' : '';
   }
 
+  // A setting just changed here. State answers from before the engine took it
+  // would flip the control back (WebKit gives a clicked checkbox no focus).
+  const held = {};
+  async function setting(id, key, value) {
+    const mine = held[id] = { key, value, until: Infinity };
+    await transport('settings', { [key]: value });
+    mine.until = performance.now() + 1000;
+  }
+  function holding(id, t) {
+    const h = held[id];
+    if (!h) return false;
+    if (performance.now() < h.until && t[h.key] !== h.value) return true;
+    delete held[id];
+    return false;
+  }
+
   async function transport(action, extra) {
     // A double press is dropped, but a setting must never be: it waits its turn.
     while (busy && action === 'settings') await new Promise(r => setTimeout(r, 20));
@@ -130,7 +146,7 @@
     $('tlPlay').onclick = () => transport(lastSnap && lastSnap.state === 'playing' ? 'pause' : 'play');
     $('tlStop').onclick = () => transport('stop');
     $('tlGo').onclick = () => transport('go');
-    $('tlLoop').onchange = e => transport('settings', { loop: e.target.checked });
+    $('tlLoop').onchange = e => setting('tlLoop', 'loop', e.target.checked);
     $('tlLen').onchange = e => {
       const v = parseFloat(e.target.value);
       transport('settings', { length_ms: Number.isFinite(v) && v > 0 ? Math.round(v * 1000) : 0 });
@@ -399,7 +415,7 @@
     $('tlBack').disabled = blocked || !t.active_index;
     if (blocked) note(`Timeline off: ${t.blocked}.`, true);
     else if ($('tlNote').textContent.startsWith('Timeline off')) note('');
-    if (document.activeElement !== $('tlLoop')) $('tlLoop').checked = t.loop_enabled;
+    if (document.activeElement !== $('tlLoop') && !holding('tlLoop', { loop: t.loop_enabled })) $('tlLoop').checked = t.loop_enabled;
     if (document.activeElement !== $('tlLen')) $('tlLen').value = t.length_auto ? '' : String(t.length_ms / 1000);
     paintStrip();
   }

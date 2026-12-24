@@ -172,6 +172,8 @@ On `main` after `v0.9.0-test.3`.
   the next tag's version, now that `v0.9.0-test.3` is cut (T234 rule).
 
 ### Fixed
+- **The timeline's Loop box no longer flips back** for a moment after a click while
+  the engine takes the change, as it could in the Mac app (T274).
 - **The mouse wheel no longer changes a setting** (T274). Over a slider, or a
   number field that has focus, it scrolls the panel. The Move tool still sizes the
   picture with the wheel over the preview.
