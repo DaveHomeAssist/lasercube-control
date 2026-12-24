@@ -58,7 +58,10 @@ Next two weeks, phases in order. Take rows in this order within your lane; a row
 | T202 | CLOUD engine | done | claude:cloud-engine | 2026-12-23 05:23 -05:00 | 2026-12-23 07:23 -05:00 | claude/svg-motion-t202 | Spec 5.4/5.5 bake core tests pass | Built on the engine part of PR #13 (`0d93034`, Cursor Agent). The PR stays open: its editor UI is T205 |
 | T203 | CLOUD engine | done | claude:cloud-engine | 2026-12-23 05:55 -05:00 | 2026-12-23 07:55 -05:00 | claude/svg-motion-t203 | SMIL subset fixtures pass | After T202 |
 | T204 | CLOUD engine | done | claude:cloud-engine | 2026-12-23 06:01 -05:00 | 2026-12-23 08:01 -05:00 | claude/svg-motion-t204 | Bake checks + POST /api/motion pass | Before T205, T206 |
-| T205 | CLOUD UI | open | none | none | none | none | Motion editor UI acceptance passes | After T204 |
+| T205 | CLOUD UI | claimed | claude:cloud-motion | 2026-12-23 22:25 -05:00 | 2026-12-24 00:25 -05:00 | claude/project-thread-be4ekc | Motion editor UI acceptance passes | After T204 |
+| T237 | CLOUD | claimed | claude:cloud-motion | 2026-12-23 22:25 -05:00 | 2026-12-24 00:25 -05:00 | claude/project-thread-be4ekc | MIDI and DMX fire GO and BACK, never arm | From PR #12 |
+| T238 | CLOUD UI | claimed | claude:cloud-motion | 2026-12-23 22:25 -05:00 | 2026-12-24 00:25 -05:00 | claude/project-thread-be4ekc | Strip zoom and drag acceptance passes | From PR #12 |
+| T239 | CLOUD | claimed | claude:cloud-motion | 2026-12-23 22:25 -05:00 | 2026-12-24 00:25 -05:00 | claude/project-thread-be4ekc | Timeline and timecode tests pass through the seam | From PR #12 |
 | T248 | CLOUD UI | done | claude:cloud-media | 2026-12-23 05:30 -05:00 | 2026-12-23 07:30 -05:00 | claude/project-thread-7mjc88 | Take off pad control, pad goes Blank | Dave picked Blank (L44) |
 | T206 | CLOUD Gate 3 | open | none | none | none | none | S1 to S8 mock cube tests pass | After T188, T204 |
 | T208 | CLOUD | open | none | none | none | none | Docs steps run as written in simulator |  |
