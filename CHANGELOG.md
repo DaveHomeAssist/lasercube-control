@@ -193,6 +193,10 @@ On `main` after `v0.9.0-test.3`.
   while it was answering the page (git, for the USB lock check or a problem
   report), the answer could be lost when that program ended. Requests such as a
   video import could then look failed although they had gone through.
+- **Converting a movie no longer turns the laser off on Mac** (T273): opening a
+  movie while the laser was on froze the console for a second or more, twice per
+  movie, which could trip the watchdog. The page now keeps running while the
+  movie is read. The watchdog is unchanged.
 - **Blackout works in more places.** The button works while a question is open,
   Space works in number fields, and small windows keep it on screen (T267).
 - The safety zone outline keeps all four edges in small windows (T267).
