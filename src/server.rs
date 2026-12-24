@@ -7512,6 +7512,38 @@ mod tests {
         assert_eq!(before, after);
     }
 
+    /// T272: a program started while a request is being answered (the USB
+    /// lock check runs git) must not get a copy of the connection. On Windows
+    /// it did: the reply then ended with a reset when that program exited, and
+    /// whatever the page had not read yet was lost.
+    #[test]
+    fn a_program_started_mid_request_cannot_cut_the_reply() {
+        use std::io::{Read, Write};
+        use std::process::{Command, Stdio};
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let state = Arc::new(AppState::new(false, 0));
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            handle_connection(stream, &state, port, &[])
+        });
+        let mut c = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        // The server is now inside the request, waiting for the rest of it.
+        c.write_all(format!("GET /api/config HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n").as_bytes()).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        let mut other = if cfg!(windows) { Command::new("ping") } else { Command::new("sleep") };
+        let args: &[&str] = if cfg!(windows) { &["-n", "2", "127.0.0.1"] } else { &["1"] };
+        let mut other = other.args(args).stdout(Stdio::null()).spawn().unwrap();
+        c.write_all(b"\r\n").unwrap();
+        server.join().unwrap().unwrap();
+        // A page that reads late still gets the whole reply, then a clean end.
+        other.wait().unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        let mut raw = vec![];
+        c.read_to_end(&mut raw).expect("the reply ends cleanly");
+        assert!(http_response_complete(&raw), "{} bytes", raw.len());
+    }
+
     #[test]
     fn media_actions_never_touch_output_state_or_safety() {
         let state = AppState::new(false, 0);
