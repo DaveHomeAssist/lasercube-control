@@ -1,6 +1,8 @@
 # TASKS.md
 
-The only work queue for `lasercube-control`. Work is never handed out by relay message: if it isn't a row here, it isn't assigned.
+> **One task list:** `DB | Agent Work Queue` in Dave's Notion is the task list for every agent, and its page holds the full rules. This file is this repo's claim lock and working copy of those rows. Claim here first by push, then set the matching row (Queue Key `lasercube-control/T229`) to agree. Every new task gets a row too. Close both in the same session, with the date, the result and a commit or PR link. If the two disagree, check git and the PR, then correct both. If you cannot write to Notion, update this file and say so in your report.
+
+The only claim file for `lasercube-control`. Work is never handed out by relay message: if it isn't a row here, it isn't assigned.
 
 **How to use it:** read `STATUS.md`, then this file, then your inbox in `comms/` (see `comms/README.md`). Take the oldest `todo` row you own, set it to `doing`, commit, then `git pull --rebase` and push. When it meets its acceptance check, fill in the evidence, set it to `done`, update `STATUS.md` (now / next / blocked), commit, pull with rebase and push. Then take your next row without waiting to be asked. If you can't push, Taildrop a git bundle to Mickey; MICKEY lands it.
 

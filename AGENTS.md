@@ -1,6 +1,6 @@
 # AGENTS.md: LaserCube 1.2W (Gen 1 USB) Control Interface
 
-> **Start here:** Read `STATUS.md`, then `TASKS.md`, the only work queue, then your inbox in `comms/` (`comms/README.md`). Take the oldest `todo` row you own and set it to `doing`. When it passes its acceptance check, fill in the evidence, set it to `done`, update `STATUS.md` (now / next / blocked), then pull with rebase and push. Then take your next row without waiting to be asked.
+> **Start here:** Read `STATUS.md`, then `TASKS.md`, the only claim file (its rows are also in `DB | Agent Work Queue` in Dave's Notion, the one task list for every agent, so set the row to match), then your inbox in `comms/` (`comms/README.md`). Take the oldest `todo` row you own and set it to `doing`. When it passes its acceptance check, fill in the evidence, set it to `done`, update `STATUS.md` (now / next / blocked), then pull with rebase and push. Then take your next row without waiting to be asked.
 
 Last updated: 2026-12-20
 Status: Gates 1 and 2 passed; first light with our software 2026-12-17 14:10 UTC (`docs/verification/gate2b-12-17/NOTES.md`); packaged-app live test passed 2026-12-18 on illixir (`docs/verification/illixir-12-18/NOTES.md`); hardware locked (`PAUSE.json`); new work is simulator-first
