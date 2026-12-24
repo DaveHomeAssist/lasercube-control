@@ -251,6 +251,24 @@ html .shell .cue.active {
 }
 html .shell .cue.active::before { background: var(--mode); box-shadow: 0 0 12px var(--mode); }
 .cue-name { font-weight: 650; }
+/* View > Cue keys: each pad shows the key that fires it. */
+html .shell .cues.keyed .cue:not(.empty)::after {
+  content: attr(data-key);
+  position: absolute;
+  top: 7px;
+  right: 6px;
+  box-sizing: border-box;
+  min-width: 22px;
+  padding: 2px 4px;
+  border: 1px solid var(--av-line-strong);
+  border-radius: 5px;
+  background: var(--av-surface-1, var(--av-bg));
+  color: var(--av-text);
+  font: 650 12px/1.2 var(--av-font-ui);
+  text-align: center;
+}
+html .shell .cues.keyed .cue .hw-g { right: 34px; }
+.cues.keyed .cue-num { max-width: calc(100% - 26px); }
 
 /* ---------- Faders ---------- */
 .shell input[type="range"] { --fill: 0%; --fill-c: var(--mode); height: 26px; }

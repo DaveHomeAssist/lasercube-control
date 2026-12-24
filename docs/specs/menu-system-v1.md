@@ -69,13 +69,13 @@ The header readouts move to the status bar, which is always visible. A readout i
 |---|---|
 | Show | Open show…, Save show…, Session log, Export log… |
 | Media | Browse media, Import files…, Import folder…, Convert a movie…, Write text… |
-| View | Move tool, Blanked jumps, Light theme |
+| View | Move tool, Cue keys, Blanked jumps, Light theme |
 | Layout | Show, Program, Big preview, Inputs watch, your saved layouts, Save this layout, Undo layout change, Lock panels, then every panel with a check when it is showing |
 | Output | Source (text), Connect cube, Disconnect cube, Cube and USB, Level, Geometry, Zones, Color, Reset geometry, Reset keystone |
 | Inputs | OSC, DMX, MIDI (each with its state), Map MIDI controls…, Stream Deck buttons…, Save fixture files… |
 | Help | Keyboard shortcuts, Diagnostics, Report a problem…, About Laser Live |
 
-Shortcuts: Cmd or Ctrl with O, S and B for Open show, Save show and Browse media; M for the Move tool; ? for the keyboard page. No key fires a cue, arms, turns the laser on or disarms.
+Shortcuts: Cmd or Ctrl with O, S and B for Open show, Save show and Browse media; M for the Move tool; ? for the keyboard page. In an editor, S saves the clip. With View › Cue keys on, 1 2 3 4, Q W E R and A S D F fire pads 1 to 12 and G is timeline GO; it starts off (T275, L46). No shortcut arms, turns the laser on or disarms.
 
 ### Panels
 

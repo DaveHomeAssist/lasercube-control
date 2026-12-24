@@ -787,6 +787,6 @@
   stacked.addEventListener('change', () => { max = guest = null; place(); redraw(); });
   window.addEventListener('resize', fit);
   new ResizeObserver(() => { if (wide() && !POP) region(); }).observe(side.querySelector('.dock'));
-  window.LCPanels = { front, visible, setOut, sawEntries, mode, paint: paintTabs, layouts: menu, say };
+  window.LCPanels = { front, visible, setOut, sawEntries, mode, paint: paintTabs, layouts: menu, say, get covered() { return cover; } };
   place();
 })();

@@ -86,7 +86,9 @@ function check(name, ok, detail = '') {
     check('Blackout button works while a question is open', await until('armed') === 'armed');
     await light();
     await page.keyboard.press('Escape');
-    check('Esc works while a question is open, and the question stays', await until('armed') === 'armed' && await page.isVisible('#askDlg'));
+    check('Esc works while a question is open, and answers Stay', await until('armed') === 'armed' && !(await page.isVisible('#askDlg')));
+    await light();
+    await page.click('#modeForge');
     await page.click('#btnDisarm', { timeout: 2000 }).catch(() => {});
     check('Disarm button works while a question is open', await until('disarmed') === 'disarmed');
     await page.click('#askDlg [data-v="stay"]');

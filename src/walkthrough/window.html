@@ -464,9 +464,16 @@ $('btnYes').onclick = yes;
 $('btnNo').onclick = blackout;
 $('btnMute').onclick = () => { muted = !muted; $('btnMute').textContent = muted ? 'SOUND OFF' : 'SOUND ON'; $('btnMute').setAttribute('aria-pressed', String(muted)); };
 document.addEventListener('keydown', e => {
-  if (e.repeat) return;
+  // A held key counts once, and must not press the focused button again.
+  if (e.repeat) { if (e.key === ' ' || e.key === 'Enter') e.preventDefault(); return; }
   if (e.key === ' ' || e.key === 'Escape' || e.key === 'n' || e.key === 'N') { e.preventDefault(); blackout(); }
-  else if (e.key === 'Enter') { e.preventDefault(); yes(); }
+  else if (e.key === 'Enter') {
+    // Enter presses the focused button, so it is never Yes on No. After a
+    // blackout only the closing OK is left to answer, and No has nothing to do.
+    const at = document.activeElement;
+    if (at === $('btnMute') || (at === $('btnNo') && !halted)) return;
+    e.preventDefault(); yes();
+  }
   else if (e.key === 'm' || e.key === 'M') $('btnMute').click();
 });
 setInterval(tick, 250);

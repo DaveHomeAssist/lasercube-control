@@ -61,16 +61,17 @@
   const scope = $('scope');
   let moving = false;
   let grab = null;
-  function setMove(on) {
+  function setMove(on, focus) {
     moving = on;
     grab = null;
     $('btnMove').setAttribute('aria-pressed', String(on));
     $('moveHud').hidden = !on;
     frame.classList.toggle('moving', on);
     if (on) scope.tabIndex = 0; else scope.removeAttribute('tabindex');
+    if (on && focus) scope.focus({ preventScroll: true }); // so the arrow keys nudge at once
     paint();
   }
-  $('btnMove').addEventListener('click', () => setMove(!moving));
+  $('btnMove').addEventListener('click', e => setMove(!moving, e.detail > 0));
   scope.addEventListener('pointerdown', e => {
     // A keystone corner under the pointer wins (its handler ran first).
     if (!moving || e.button !== 0 || !state || ksDrag) return;
@@ -136,11 +137,13 @@
   window.addEventListener('keydown', e => {
     if ((e.key !== 'm' && e.key !== 'M') || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
     const pop = document.documentElement.dataset.pop;
-    if ((pop && pop !== 'preview') || document.body.dataset.studio === 'on' || document.querySelector('dialog[open]')) return;
+    if ((pop && pop !== 'preview') || document.querySelector('dialog[open]')) return;
+    // Out of sight, a drag later would move the live picture by surprise.
+    if (LCSetup.page || LCPanels.covered || !LCPanels.visible('preview')) return;
     const at = document.activeElement;
     if (isTextEntry(at)) return;
     e.preventDefault();
-    setMove(!moving);
+    setMove(!moving, true);
   });
 
   // ---------- Readouts ----------

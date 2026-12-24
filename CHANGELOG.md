@@ -23,6 +23,18 @@ numbers (D1 to D6, P1, P2) to [docs/DECISIONS.md](docs/DECISIONS.md).
 On `main` after `v0.9.0-test.3`.
 
 ### Added
+- **Cue keys** (T275, L46): View > **Cue keys** puts pads 1 to 12 on `1 2 3 4`,
+  `Q W E R` and `A S D F`, and timeline GO on `G`. Each pad shows its key. The
+  switch is off every time the app starts, and no key arms, turns the laser on or
+  disarms. The keys do nothing while typing, in Forge, or with Setup, Browse or an
+  editor open.
+- **Keyboard fixes** (T275). Enter on **No** in the walkthrough window is No; it
+  used to answer Yes. A held Enter presses a button once, so GO no longer runs down
+  the timeline. Arrow keys nudge right after `M`, and `M` does nothing while Setup,
+  Browse or an editor hides the preview. Esc also closes a question, as Stay or
+  Cancel, and still blacks out. Opening a show with the laser on asks first. Cmd or
+  Ctrl `S` in an editor saves the clip, `B` also closes Browse, and the menu
+  shortcuts work from a popped-out window. Arrows move between cue pads.
 - **Timeline GO and BACK from MIDI and DMX** (T237, from PR #12): two new tiles on
   Setup's MIDI page, and DMX channel 16 (10 to 19 GO, 20 to 29 BACK). They never
   arm. A GO already up when the desk connects does not fire. The fixture files

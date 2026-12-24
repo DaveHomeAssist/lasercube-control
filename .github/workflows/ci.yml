@@ -176,6 +176,7 @@ jobs:
           node scripts/setup_acceptance.js
           node scripts/panels_acceptance.js
           node scripts/menubar_acceptance.js
+          node scripts/keys_acceptance.js
 
       - name: Run Video studio acceptance (Chromium, then WebKit as in the Mac app)
         env:
@@ -194,6 +195,7 @@ jobs:
           LC_BROWSER=webkit node scripts/setup_acceptance.js
           LC_BROWSER=webkit node scripts/panels_acceptance.js
           LC_BROWSER=webkit node scripts/menubar_acceptance.js
+          LC_BROWSER=webkit node scripts/keys_acceptance.js
 
   powershell-lint:
     name: PowerShell 5.1 lint (tools/**/*.ps1)

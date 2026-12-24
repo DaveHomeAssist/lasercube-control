@@ -1,7 +1,8 @@
 // The menu bar, its shortcuts, the fault line in the header and each pad's menu
 // (menu system spec, sections 4 and 8). Every item runs a control that is
 // already in the page or opens a place. Nothing here arms, turns the laser on,
-// disarms or changes the mode. Only a pad's own menu can fire a cue.
+// disarms or changes the mode. Only a pad's own menu, and the cue keys once they
+// are turned on, can fire a cue.
 (function () {
   'use strict';
   const $ = id => document.getElementById(id);
@@ -38,19 +39,82 @@
   grid.addEventListener('pointermove', e => { if (Math.hypot(e.movementX, e.movementY) > 6) clearTimeout(hold); });
   grid.addEventListener('click', e => { if (held) { held = false; e.stopPropagation(); e.preventDefault(); } }, true); // letting go fires nothing
 
-  if (document.documentElement.dataset.pop) return;
+  // One Tab stop for the pads. Arrows move between them and fire nothing.
+  function padFocus(b) {
+    padStop = Number(b.dataset.pad);
+    for (const x of grid.children) x.tabIndex = x === b ? 0 : -1;
+  }
+  grid.addEventListener('focusin', e => { const b = e.target.closest('[data-pad]'); if (b) padFocus(b); });
+  grid.addEventListener('keydown', e => {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    const all = [...grid.children], at = all.indexOf(document.activeElement);
+    const wide = getComputedStyle(grid).gridTemplateColumns.split(' ').length;
+    const to = { ArrowRight: at + 1, ArrowLeft: at - 1, ArrowDown: at + wide, ArrowUp: at - wide, Home: 0, End: all.length - 1 }[e.key];
+    if (at < 0 || to === undefined) return;
+    e.preventDefault();
+    if (all[to]) all[to].focus();
+  });
+
+  // ---------- Cue keys: off until the operator turns them on ----------
+  // Kept for this session only, so the app always starts with them off. Every
+  // window follows the same switch.
+  const POP = document.documentElement.dataset.pop;
   const S = () => (typeof state === 'undefined' ? null : state);
+  const chan = 'BroadcastChannel' in window ? new BroadcastChannel('lc-keys') : null;
+  const tell = m => { if (chan) chan.postMessage(m); };
+  let cueKeys = false;
+  function setCueKeys(on) {
+    cueKeys = on;
+    grid.classList.toggle('keyed', on);
+    if (POP) return;
+    try { sessionStorage.setItem('lc-cue-keys', on ? 'on' : 'off'); } catch (_) {}
+    tell({ cueKeys: on });
+  }
+  function cueKey(e) {
+    if (!cueKeys || e.repeat || e.shiftKey || isTextEntry(document.activeElement)) return false;
+    // Not while a pad is being chosen, or while an editor or Setup has the screen.
+    const s = S();
+    if (!s || s.op_mode === 'burn' || LCSetup.page || LCPanels.covered || grid.classList.contains('assigning')) return false;
+    const k = e.key.toLowerCase(), n = k.length === 1 ? CUE_KEYS.indexOf(k) + 1 : 0;
+    const b = k === 'g' ? $('tlGo') : n ? $(`cue-${n}`) : null;
+    if (!b) return false;
+    b.click();
+    return true;
+  }
+
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+  if (POP) {
+    if (chan) chan.onmessage = ({ data: m }) => { if (m && 'cueKeys' in m) setCueKeys(m.cueKeys); };
+    tell({ ask: true });
+    // The menus and editors are in the main window, so their shortcuts go there.
+    window.addEventListener('keydown', e => {
+      if (document.body.dataset.asking || e.altKey || e.shiftKey && e.key !== '?') return;
+      if (e.metaKey || e.ctrlKey) {
+        const k = e.key.toLowerCase();
+        if (!'osb'.includes(k)) return;
+        e.preventDefault();
+        if (e.repeat) return;
+        tell({ key: k });
+      } else if (e.key === '?' && !isTextEntry(document.activeElement)) {
+        e.preventDefault();
+        if (e.repeat) return;
+        tell({ key: '?' });
+      } else { if (cueKey(e)) e.preventDefault(); return; }
+      if (window.opener) window.opener.focus();
+    });
+    return;
+  }
   const press = id => () => $(id).click();
   const setup = (page, then) => () => { LCSetup.open(page); if (then) then(); };
   // A panel is no use under Setup, so Setup closes first.
   const panel = id => () => { LCSetup.close(); LCPanels.front(id); };
-  const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl ';
+  const mod = mac ? '⌘' : 'Ctrl ';
   const light = () => document.documentElement.dataset.avTheme === 'light';
   const phone = matchMedia('(max-width: 899px), (orientation: portrait) and (max-width: 1100px)');
 
   const MENUS = {
     show: () => [
-      { id: 'open', icon: 'open', label: 'Open show…', note: `${mod}O`, run: openShow },
+      { id: 'open', icon: 'open', label: 'Open show…', note: `${mod}O`, run: () => openShow() },
       { id: 'save', icon: 'save', label: 'Save show…', note: `${mod}S`, run: saveShow },
       0,
       { id: 'log', icon: 'log', label: 'Session log', run: setup('log') },
@@ -67,6 +131,7 @@
     ],
     view: () => [
       { id: 'move', label: 'Move tool', note: 'M', checked: $('btnMove').getAttribute('aria-pressed') === 'true', run: () => { LCSetup.close(); $('btnMove').click(); } },
+      { id: 'cuekeys', label: 'Cue keys', note: '1 to F, G', checked: cueKeys, run: () => setCueKeys(!cueKeys) },
       { id: 'jumps', label: 'Blanked jumps', checked: $('showBlank').checked, run: press('showBlank') },
       { id: 'theme', label: 'Light theme', checked: light(), run: () => applyTheme(light() ? 'dark' : 'light') },
     ],
@@ -139,16 +204,39 @@
   phone.addEventListener('change', () => LCMenu.close());
 
   // ---------- Shortcuts ----------
+  // In an editor, Save means the clip on screen, not the show behind it.
+  function saveHere() {
+    const ed = !LCSetup.page && [['motionEd', 'moSave'], ['textEd', 'txSave'], ['studio', 'vsAdd']].find(([id]) => !$(id).hidden);
+    if (!ed) { saveShow(); return; }
+    const b = $(ed[1]);
+    if (b.getClientRects().length) b.click(); // greyed out while there is nothing to save
+  }
+  const browse = () => $($('mediaBrowser').hidden ? 'btnMediaBrowse' : 'mbClose').click();
+  const keysPage = () => { if (LCSetup.page === 'keys') LCSetup.close(); else LCSetup.open('keys'); };
+  function shortcut(k, away) {
+    const run = { o: () => openShow(away), s: saveHere, b: browse, '?': keysPage }[k];
+    if (!run) return false;
+    if (k !== '?') LCMenu.close();
+    run();
+    return true;
+  }
   window.addEventListener('keydown', e => {
     if (document.body.dataset.asking || e.altKey || e.shiftKey && e.key !== '?') return;
-    if ((e.metaKey || e.ctrlKey) && !e.repeat) {
-      const run = { o: openShow, s: saveShow, b: press('btnMediaBrowse') }[e.key.toLowerCase()];
-      if (run) { e.preventDefault(); LCMenu.close(); run(); }
+    if (e.metaKey || e.ctrlKey) {
+      if (!e.repeat && e.key !== '?' && shortcut(e.key.toLowerCase())) e.preventDefault();
     } else if (e.key === '?' && !isTextEntry(document.activeElement)) {
       e.preventDefault();
-      if (LCSetup.page === 'keys') LCSetup.close(); else LCSetup.open('keys');
-    }
+      if (!e.repeat) shortcut('?');
+    } else if (cueKey(e)) e.preventDefault();
   });
+  if (chan) chan.onmessage = ({ data: m }) => {
+    if (!m) return;
+    if (m.ask) tell({ cueKeys });
+    if (m.key && !document.body.dataset.asking) shortcut(m.key, true);
+  };
+  let kept = null;
+  try { kept = sessionStorage.getItem('lc-cue-keys'); } catch (_) {}
+  setCueKeys(kept === 'on');
 
   // ---------- The first fault, in words, with a way to its page ----------
   const has = (id, cls) => $(id).classList.contains(cls);

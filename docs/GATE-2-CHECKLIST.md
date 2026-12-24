@@ -26,7 +26,7 @@ Host with attached hardware: `DESKTOP-OAURU90` (Windows, libusbK, Nick's house)
 4. **Two-step arm → Test Grid → Disarm (`0x81 == 0`):**
    - Complete the two-step unlock (`ARM` -> `LASER ON`) while brightness cap is `<= 10%` and pattern is `Test Grid`.
    - Confirm UI transitions to live output without errors.
-   - Click **DISARM / BLACKOUT** (or press `Space`/`Esc`).
+   - Click **DISARM**. It has no key: `Space`/`Esc` are **BLACKOUT**, which stays ARMED.
    - Confirm state returns immediately to **DISARMED** and no `0x81` read-back mismatch error occurs.
 5. **USB unplug auto-disarm:**
    - Re-arm to `Test Grid`.
@@ -56,7 +56,7 @@ Host with attached hardware: `DESKTOP-OAURU90` (Windows, libusbK, Nick's house)
 2. Two-step arm (`ARM` -> `LASER ON`) at **`<= 10%` brightness** with a moving test pattern (`Test Grid` or `Circle`).
 3. **Verify every kill path blanks light immediately:**
    - Press physical **E-stop** -> light cuts instantly. Disarm in UI, release E-stop, confirm light stays off. The E-stop re-latches the cube: repeat the key cycle, E-stop OUT and GREEN from step 1 before re-arming.
-   - Re-arm -> press `Space`/`Esc` (**BLACKOUT / DISARM**) -> light blanks instantly.
+   - Re-arm -> press `Space`/`Esc` (**BLACKOUT**) -> light blanks instantly and the state stays **ARMED**. Then click **DISARM**.
    - Re-arm -> unplug Micro-USB -> light blanks instantly and stays disarmed on replug.
    - Re-arm -> close browser tab -> watchdog blanks light within `~1.5 s`.
 4. **Verify safety masking:** Confirm the configured scan zone bounds and horizon floor clip/blank the beam where expected on the wall.

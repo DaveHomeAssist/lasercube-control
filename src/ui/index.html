@@ -474,19 +474,22 @@ var pop = /^#pop=(preview|timeline|cues|clips|master|level|geometry|zones|color|
       </div>
     </div>
     <div class="su-page su-sys" data-for="keys" hidden>
-      <div class="su-head"><div><h2 tabindex="-1">Keyboard</h2><small>No key fires a cue, arms, turns the laser on or disarms</small></div><span class="sp"></span><button type="button" class="su-close">Close setup</button></div>
+      <div class="su-head"><div><h2 tabindex="-1">Keyboard</h2><small>No shortcut arms, turns the laser on or disarms. Cue keys are off until you turn them on</small></div><span class="sp"></span><button type="button" class="su-close">Close setup</button></div>
       <div class="su-body" id="keysHelp">
         <dl>
-          <dt><span class="kbd">Space</span><span class="kbd">Esc</span></dt><dd>Blackout. Laser off at once, the console stays armed: Laser on relights it. Esc works everywhere. Space types normally inside a text field. To disarm, click Disarm (no shortcut).</dd>
+          <dt><span class="kbd">Space</span><span class="kbd">Esc</span></dt><dd>Blackout. Laser off at once, the console stays armed: Laser on relights it. Esc works everywhere. Space types normally inside a text field. Esc also closes an open menu, list or question. To disarm, click Disarm (no shortcut).</dd>
           <dt><span class="kbd">Tab</span><span class="kbd">Shift Tab</span></dt><dd>Move between controls. The focused control has a ring.</dd>
-          <dt><span class="kbd">Enter</span></dt><dd>Press the focused button, or flip the focused toggle.</dd>
-          <dt><span class="kbd">Left</span><span class="kbd">Right</span></dt><dd>Adjust the focused slider.</dd>
+          <dt><span class="kbd">Enter</span></dt><dd>Press the focused button, or flip the focused toggle. That includes Arm, Laser on and a cue pad. Holding it presses once.</dd>
+          <dt><span class="kbd">Arrows</span></dt><dd>Adjust the focused slider by one, or move between cue pads. On a slider, Page Up and Page Down take bigger steps, Home and End go to the ends.</dd>
+          <dt><span class="kbd">1 2 3 4</span> <span class="kbd">Q W E R</span> <span class="kbd">A S D F</span></dt><dd>Fire cue pads 1 to 12, with View, Cue keys on. Each pad shows its key. Off every time the app starts.</dd>
+          <dt><span class="kbd">G</span></dt><dd>Timeline GO, with Cue keys on.</dd>
+          <dt><span class="kbd">Shift F10</span></dt><dd>Open the focused cue pad's menu. The menu key does the same.</dd>
           <dt><span class="kbd">M</span></dt><dd>Move tool on or off. Drag the preview to place the picture, scroll to size it, double-click to center it, arrow keys to nudge.</dd>
           <dt><span class="kbd">P</span> <span class="kbd">[</span> <span class="kbd">]</span></dt><dd>In the motion editor: play or pause the preview, step one frame back, step one frame on.</dd>
           <dt><span class="kbd">?</span></dt><dd>Open this page.</dd>
           <dt><span class="kbd">Cmd or Ctrl</span><span class="kbd">O</span></dt><dd>Open a show.</dd>
-          <dt><span class="kbd">Cmd or Ctrl</span><span class="kbd">S</span></dt><dd>Save the show.</dd>
-          <dt><span class="kbd">Cmd or Ctrl</span><span class="kbd">B</span></dt><dd>Browse media.</dd>
+          <dt><span class="kbd">Cmd or Ctrl</span><span class="kbd">S</span></dt><dd>Save the show. In the text, motion or video editor, save the clip.</dd>
+          <dt><span class="kbd">Cmd or Ctrl</span><span class="kbd">B</span></dt><dd>Browse media, and again to close it.</dd>
         </dl>
       </div>
     </div>
@@ -1427,6 +1430,12 @@ window.addEventListener('keydown', e => {
   const typing = isTextEntry(at) && at.type !== 'number' && at.dataset.space !== 'blackout';
   if (isEsc || (isSpace && !typing)) {
     e.preventDefault(); e.stopPropagation(); blackout();
+    // Esc also puts an open question away, as its Stay or Cancel answer.
+    const dlg = isEsc && !e.repeat && document.querySelector('dialog[open]');
+    if (dlg) LCLink.closeDialog(dlg);
+  } else if (e.key === 'Enter' && e.repeat && at && at.matches('button, summary, a[href], input:not([type="text"], [type="search"], [type="number"])')) {
+    // One press, one action: a held Enter must not run GO down the timeline.
+    e.preventDefault(); e.stopPropagation();
   }
 }, true);
 
@@ -2170,6 +2179,11 @@ function renderModes(s) {
   }
 }
 
+// The pads are one Tab stop; arrows move inside (menubar.js). A key for each
+// pad, in pad order, for when View > Cue keys is on.
+const CUE_KEYS = '1234qwerasdf';
+let padStop = 1;
+
 function render() {
   if (!state) return;
   const s = state;
@@ -2188,6 +2202,8 @@ function render() {
       const b = document.createElement('button');
       b.type = 'button';
       b.dataset.pad = id;
+      b.dataset.key = CUE_KEYS[id - 1].toUpperCase();
+      b.tabIndex = id === padStop ? 0 : -1;
       if (!c || (c.pattern === 'clip' && !c.media)) {
         b.className = 'cue empty';
         b.textContent = '+';
@@ -2450,7 +2466,19 @@ showSaveForm.onsubmit = async (ev) => {
     showNote('Save failed: ' + e.message);
   }
 };
-const openShow = () => document.getElementById('showFileInput').click();
+// Loading a show disarms, so ask first while lit, as the Forge switch does.
+// From a popped-out window (`asked`) the click on the question is also what
+// lets the browser open the file window here.
+async function openShow(asked) {
+  const lit = !!state && state.output_state === 'laser_on';
+  if (document.querySelector('dialog[open]')) return;
+  if (lit || asked === true) {
+    const go = await ask('Open a show?', lit ? 'The laser is on. Opening a show turns it off and disarms it.' : 'Choose a show file. Opening it leaves the laser disarmed.',
+      [{ value: 'stay', label: 'Cancel', focus: true }, { value: 'go', label: 'Choose file…', cls: 'go' }]);
+    if (go !== 'go') return;
+  }
+  document.getElementById('showFileInput').click();
+}
 document.getElementById('showFileInput').onchange = async (ev) => {
   const f = ev.target.files[0];
   ev.target.value = '';
