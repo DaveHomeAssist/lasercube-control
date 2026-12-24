@@ -123,7 +123,7 @@ const osc = a => Buffer.concat([pad(Buffer.from(a)), pad(Buffer.from(','))]);
     await page.click('#su_dmx_apply');
     await until('Apply saves the network', async () => (await api('/api/inputs')).settings.dmx.network === '127.0.0.1');
     await page.click('#suFold');
-    check('channels 5 to 16 open and say they do nothing', await page.locator('.strip.idle:visible').count() === 12 && /not applied yet/.test(await page.getAttribute('.strip.idle', 'title')));
+    check('channels 5 to 16 open and say what they do', await page.locator('.strip.idle:visible').count() === 12 && /not applied yet/.test(await page.getAttribute('.strip.idle', 'title')) && /GO/.test(await page.getAttribute('.strip[data-ch="15"]', 'title')));
     await page.click('#suFold');
 
     // ---- DMX with the laser on.

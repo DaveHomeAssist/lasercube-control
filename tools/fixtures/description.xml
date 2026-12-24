@@ -184,9 +184,20 @@
               <ChannelFunction Attribute="NoFeature" CustomName="Reserved 1" DMXFrom="0/1" Default="0/1" Max="1.000000" Min="0.000000" Name="Reserved1" OriginalAttribute="" PhysicalFrom="0.000000" PhysicalTo="0.000000" RealAcceleration="0.000000" RealFade="0.000000"/>
             </LogicalChannel>
           </DMXChannel>
-          <DMXChannel DMXBreak="1" Geometry="Body" Highlight="None" InitialFunction="Body_NoFeature.NoFeature.Reserved2" Offset="16">
-            <LogicalChannel Attribute="NoFeature" DMXChangeTimeLimit="0.000000" Master="None" MibFade="0.000000" Snap="Yes">
-              <ChannelFunction Attribute="NoFeature" CustomName="Reserved 2" DMXFrom="0/1" Default="0/1" Max="1.000000" Min="0.000000" Name="Reserved2" OriginalAttribute="" PhysicalFrom="0.000000" PhysicalTo="0.000000" RealAcceleration="0.000000" RealFade="0.000000"/>
+          <DMXChannel DMXBreak="1" Geometry="Body" Highlight="None" InitialFunction="Body_Control1.Control1.Idle" Offset="16">
+            <LogicalChannel Attribute="Control1" DMXChangeTimeLimit="0.000000" Master="None" MibFade="0.000000" Snap="Yes">
+              <ChannelFunction Attribute="Control1" CustomName="Timeline Idle" DMXFrom="0/1" Default="0/1" Max="1.000000" Min="0.000000" Name="Idle" OriginalAttribute="" PhysicalFrom="0.000000" PhysicalTo="0.000000" RealAcceleration="0.000000" RealFade="0.000000">
+                <ChannelSet DMXFrom="0/1" Name="Idle 0-9" WheelSlotIndex="0"/>
+              </ChannelFunction>
+              <ChannelFunction Attribute="Control1" CustomName="Timeline GO" DMXFrom="10/1" Default="10/1" Max="1.000000" Min="0.000000" Name="Go" OriginalAttribute="" PhysicalFrom="0.000000" PhysicalTo="0.000000" RealAcceleration="0.000000" RealFade="0.000000">
+                <ChannelSet DMXFrom="10/1" Name="GO 10-19" WheelSlotIndex="0"/>
+              </ChannelFunction>
+              <ChannelFunction Attribute="Control1" CustomName="Timeline BACK" DMXFrom="20/1" Default="20/1" Max="1.000000" Min="0.000000" Name="Back" OriginalAttribute="" PhysicalFrom="0.000000" PhysicalTo="0.000000" RealAcceleration="0.000000" RealFade="0.000000">
+                <ChannelSet DMXFrom="20/1" Name="BACK 20-29" WheelSlotIndex="0"/>
+              </ChannelFunction>
+              <ChannelFunction Attribute="Control1" CustomName="Timeline Idle High" DMXFrom="30/1" Default="30/1" Max="1.000000" Min="0.000000" Name="IdleHigh" OriginalAttribute="" PhysicalFrom="0.000000" PhysicalTo="0.000000" RealAcceleration="0.000000" RealFade="0.000000">
+                <ChannelSet DMXFrom="30/1" Name="Idle 30-255" WheelSlotIndex="0"/>
+              </ChannelFunction>
             </LogicalChannel>
           </DMXChannel>
         </DMXChannels>
@@ -196,6 +207,7 @@
     </DMXModes>
     <Revisions>
       <Revision Date="2026-12-17T16:00:00" ModifiedBy="lasercube-control" Text="Initial v1.5 16-channel LaserCube Control GDTF profile (T111)" UserID="0"/>
+      <Revision Date="2026-12-22T00:00:00" ModifiedBy="lasercube-control" Text="Channel 16 maps show timeline GO and BACK (T237). Never arms." UserID="0"/>
     </Revisions>
     <FTPresets/>
     <Protocols/>

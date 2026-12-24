@@ -620,6 +620,8 @@ pub fn describe_target(t: MidiTarget) -> String {
         MidiTarget::Disarm => "Disarm".into(),
         MidiTarget::Gain => "Level".into(),
         MidiTarget::TapTempo => "Tap tempo".into(),
+        MidiTarget::TimelineGo => "Timeline GO".into(),
+        MidiTarget::TimelineBack => "Timeline BACK".into(),
     }
 }
 

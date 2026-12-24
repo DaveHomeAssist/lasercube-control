@@ -47,6 +47,8 @@
     none: 'M6 12h12',
     off: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M6 6l12 12',
     tap: 'M12 4v8M8 8l4 4 4-4M5 17h14',
+    go: 'M6 5l9 7-9 7zM18 5v14',
+    back: 'M18 5l-9 7 9 7zM6 5v14',
   };
   const icon = (name, color) => `<svg class="hw-i${color ? ' lit' : ''}" ${color ? `style="--c:${color}"` : ''} viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name] || ICONS.none}"/></svg>`;
 

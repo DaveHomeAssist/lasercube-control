@@ -97,6 +97,15 @@ If the clip is playing while you save, the output stays as it is until you fire 
 
 Nothing in the editor changes the output. More points in a frame means fewer redraws a second and more flicker; the readout above the timeline shows both.
 
+### Show timeline: zoom, drag, GO and BACK
+
+- **+** and **−** zoom the strip around the playhead, **Fit** shows all of it. Turn the wheel over a zoomed strip to move along.
+- Drag an entry to change its start. It is written at once, unless the table has edits you did not save: then press **Save entries** for all of them. Not in Blind.
+- **MIDI:** Setup > MIDI has tiles for Timeline GO and Timeline BACK. Press Learn, then the button on your controller.
+- **DMX:** channel 16. Send 15 for GO and 25 for BACK from a button, and 0 between presses. A fader passes through GO on its way to BACK.
+
+GO and BACK never arm and never turn the laser on. If the laser is on, they change what it draws.
+
 ### Media library (Clips tab)
 
 - **Two tabs.** **Scanner** holds content made for a laser: `.ild`, `.svg`, sequences, text and the built-in patterns. **Images & video** holds content traced from pictures.

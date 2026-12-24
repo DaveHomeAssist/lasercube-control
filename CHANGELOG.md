@@ -23,6 +23,13 @@ numbers (D1 to D6, P1, P2) to [docs/DECISIONS.md](docs/DECISIONS.md).
 On `main` after `v0.9.0-test.3`.
 
 ### Added
+- **Timeline GO and BACK from MIDI and DMX** (T237, from PR #12): two new tiles on
+  Setup's MIDI page, and DMX channel 16 (10 to 19 GO, 20 to 29 BACK). They never
+  arm. A GO already up when the desk connects does not fire. The fixture files
+  carry the channel.
+- **Timeline zoom and drag** (T238): zoom in up to 32 times, turn the wheel to
+  move along, and drag an entry to change its start. Refused in Blind.
+- The timeline's clock sits behind the same `TimecodeSource` as MTC and OSC (T239).
 - **SVG motion editor** (T205, from PR #13): Clips > Add > **Animate an SVG**
   opens a drawing over the preview and makes a moving clip of it. Draw on, draw
   off, trace, move, turn, scale, fade, color and show or hide, on a timeline with

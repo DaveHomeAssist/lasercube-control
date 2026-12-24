@@ -7,6 +7,8 @@
 //!   with per-cue start times and crossfade durations.
 //! - Lost timecode holds the current cue and logs the loss once.
 //! - **Never arms, never turns LASER ON, never writes `SafetyConfig`.**
+//! - T239: MTC, OSC and the internal show-timeline clock all sit behind
+//!   [`TimecodeSource`]. External and internal sources stay mutually exclusive.
 
 use crate::events::EventSource;
 use crate::server::AppState;
@@ -371,20 +373,30 @@ impl TimecodeEngine {
         if !self.enabled {
             return Vec::new();
         }
-        if let Some(tc) = self.mtc.push_bytes(bytes) {
-            return self.on_timecode(tc, now_ms);
+        // Decode through the MTC source so every clock uses the same seam.
+        // Fire timing stays on `on_timecode`, matching the T121 tests.
+        let mut src = MtcClockSource { decoder: self.mtc.clone(), pending: None, last_rx_ms: self.last_rx_ms, lost: self.lost_logged };
+        src.ingest(bytes);
+        self.mtc = src.decoder.clone();
+        match src.pending.take() {
+            Some(tc) => self.on_timecode(tc, now_ms),
+            None => Vec::new(),
         }
-        Vec::new()
     }
 
     pub fn handle_osc(&mut self, buf: &[u8], default_fps: TimecodeFps, now_ms: u64) -> Vec<TimecodeAction> {
         if !self.enabled {
             return Vec::new();
         }
-        if let Some(tc) = parse_osc_timecode(buf, default_fps) {
-            return self.on_timecode(tc, now_ms);
+        let mut src = OscClockSource::new(default_fps);
+        src.last = self.last_tc;
+        src.last_rx_ms = self.last_rx_ms;
+        src.lost = self.lost_logged;
+        src.ingest(buf);
+        match src.pending.take() {
+            Some(tc) => self.on_timecode(tc, now_ms),
+            None => Vec::new(),
         }
-        Vec::new()
     }
 
     pub fn on_timecode(&mut self, tc: Timecode, now_ms: u64) -> Vec<TimecodeAction> {
@@ -435,6 +447,241 @@ impl TimecodeEngine {
             }
         }
         Vec::new()
+    }
+}
+
+/// Lock / freewheel / lost, shared by every [`TimecodeSource`].
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TimecodeLockState {
+    Unlocked,
+    Locked,
+    Freewheel,
+    Lost,
+}
+
+/// Events a [`TimecodeSource`] emits. The engine turns `Frame` / `Lock` /
+/// `Jump` / `Locate` into cue-stack work; `Lost` holds the current cue.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TimecodeEvent {
+    Lock(Timecode),
+    Frame { tc: Timecode, at_ms: u64 },
+    Jump(Timecode),
+    Locate(Timecode),
+    Lost,
+}
+
+/// Which clock is allowed to drive the shared cue list.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TimecodeSourceKind {
+    Internal,
+    Mtc,
+    Osc,
+}
+
+impl TimecodeSourceKind {
+    pub fn is_external(self) -> bool {
+        !matches!(self, Self::Internal)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Internal => "internal",
+            Self::Mtc => "mtc",
+            Self::Osc => "osc",
+        }
+    }
+}
+
+/// T152 / T239 seam: one clock for the shared cue list. Implementations never
+/// arm, never turn LASER ON, and never write `SafetyConfig`.
+pub trait TimecodeSource: Send {
+    fn name(&self) -> &'static str;
+    fn kind(&self) -> TimecodeSourceKind;
+    fn lock_state(&self) -> TimecodeLockState;
+    fn detected_fps(&self) -> Option<TimecodeFps>;
+    fn poll(&mut self, now_ms: u64) -> Vec<TimecodeEvent>;
+    fn predicted_ms(&self, now_ms: u64) -> Option<u64>;
+    fn is_external(&self) -> bool {
+        self.kind().is_external()
+    }
+}
+
+/// Pick the one clock that may drive the list. External wins whenever
+/// `--timecode` is on; the internal show clock is the default otherwise.
+pub fn select_clock_kind(external_enabled: bool, mtc: bool) -> TimecodeSourceKind {
+    if !external_enabled {
+        TimecodeSourceKind::Internal
+    } else if mtc {
+        TimecodeSourceKind::Mtc
+    } else {
+        TimecodeSourceKind::Osc
+    }
+}
+
+/// External and internal clocks never run together.
+pub fn clocks_exclusive(kind: TimecodeSourceKind, internal_running: bool) -> bool {
+    !(kind.is_external() && internal_running)
+}
+
+/// Internal show-timeline clock as one more [`TimecodeSource`] (T239).
+/// Reports the playhead; cue firing stays on the timeline transport.
+#[derive(Clone, Debug)]
+pub struct InternalClockSource {
+    position_ms: u64,
+    running: bool,
+}
+
+impl InternalClockSource {
+    pub fn new(position_ms: u64, running: bool) -> Self {
+        Self { position_ms, running }
+    }
+}
+
+impl TimecodeSource for InternalClockSource {
+    fn name(&self) -> &'static str {
+        "internal"
+    }
+    fn kind(&self) -> TimecodeSourceKind {
+        TimecodeSourceKind::Internal
+    }
+    fn lock_state(&self) -> TimecodeLockState {
+        if self.running {
+            TimecodeLockState::Locked
+        } else {
+            TimecodeLockState::Unlocked
+        }
+    }
+    fn detected_fps(&self) -> Option<TimecodeFps> {
+        None
+    }
+    fn poll(&mut self, _now_ms: u64) -> Vec<TimecodeEvent> {
+        Vec::new()
+    }
+    fn predicted_ms(&self, _now_ms: u64) -> Option<u64> {
+        Some(self.position_ms)
+    }
+}
+
+/// MTC bytes behind the seam. Decode stays in [`MtcDecoder`] so T121 tests
+/// keep the same fire times.
+#[derive(Clone, Debug, Default)]
+pub struct MtcClockSource {
+    decoder: MtcDecoder,
+    pending: Option<Timecode>,
+    last_rx_ms: Option<u64>,
+    lost: bool,
+}
+
+impl MtcClockSource {
+    pub fn ingest(&mut self, bytes: &[u8]) {
+        if let Some(tc) = self.decoder.push_bytes(bytes) {
+            self.pending = Some(tc);
+        }
+    }
+
+    pub fn decoder(&self) -> &MtcDecoder {
+        &self.decoder
+    }
+}
+
+impl TimecodeSource for MtcClockSource {
+    fn name(&self) -> &'static str {
+        "mtc"
+    }
+    fn kind(&self) -> TimecodeSourceKind {
+        TimecodeSourceKind::Mtc
+    }
+    fn lock_state(&self) -> TimecodeLockState {
+        if self.lost {
+            TimecodeLockState::Lost
+        } else if self.decoder.current().is_some() {
+            TimecodeLockState::Locked
+        } else {
+            TimecodeLockState::Unlocked
+        }
+    }
+    fn detected_fps(&self) -> Option<TimecodeFps> {
+        self.decoder.current().map(|t| t.fps)
+    }
+    fn poll(&mut self, now_ms: u64) -> Vec<TimecodeEvent> {
+        if let Some(tc) = self.pending.take() {
+            self.last_rx_ms = Some(now_ms);
+            self.lost = false;
+            return vec![TimecodeEvent::Frame { tc, at_ms: now_ms }];
+        }
+        if let Some(last) = self.last_rx_ms {
+            if now_ms.saturating_sub(last) >= TIMECODE_LOSS_MS && !self.lost {
+                self.lost = true;
+                return vec![TimecodeEvent::Lost];
+            }
+        }
+        Vec::new()
+    }
+    fn predicted_ms(&self, _now_ms: u64) -> Option<u64> {
+        self.decoder.current().map(|t| t.to_ms())
+    }
+}
+
+/// OSC `/lasercube/timecode` behind the seam.
+#[derive(Clone, Debug, Default)]
+pub struct OscClockSource {
+    pending: Option<Timecode>,
+    last: Option<Timecode>,
+    last_rx_ms: Option<u64>,
+    lost: bool,
+    default_fps: TimecodeFps,
+}
+
+impl OscClockSource {
+    pub fn new(default_fps: TimecodeFps) -> Self {
+        Self { default_fps, ..Self::default() }
+    }
+
+    pub fn ingest(&mut self, buf: &[u8]) {
+        if let Some(tc) = parse_osc_timecode(buf, self.default_fps) {
+            self.pending = Some(tc);
+        }
+    }
+}
+
+impl TimecodeSource for OscClockSource {
+    fn name(&self) -> &'static str {
+        "osc"
+    }
+    fn kind(&self) -> TimecodeSourceKind {
+        TimecodeSourceKind::Osc
+    }
+    fn lock_state(&self) -> TimecodeLockState {
+        if self.lost {
+            TimecodeLockState::Lost
+        } else if self.last.is_some() {
+            TimecodeLockState::Locked
+        } else {
+            TimecodeLockState::Unlocked
+        }
+    }
+    fn detected_fps(&self) -> Option<TimecodeFps> {
+        self.last.map(|t| t.fps).or(Some(self.default_fps))
+    }
+    fn poll(&mut self, now_ms: u64) -> Vec<TimecodeEvent> {
+        if let Some(tc) = self.pending.take() {
+            self.last = Some(tc);
+            self.last_rx_ms = Some(now_ms);
+            self.lost = false;
+            return vec![TimecodeEvent::Frame { tc, at_ms: now_ms }];
+        }
+        if let Some(last) = self.last_rx_ms {
+            if now_ms.saturating_sub(last) >= TIMECODE_LOSS_MS && !self.lost {
+                self.lost = true;
+                return vec![TimecodeEvent::Lost];
+            }
+        }
+        Vec::new()
+    }
+    fn predicted_ms(&self, _now_ms: u64) -> Option<u64> {
+        self.last.map(|t| t.to_ms())
     }
 }
 

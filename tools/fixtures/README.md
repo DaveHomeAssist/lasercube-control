@@ -3,7 +3,7 @@
 These fixture profiles match the 16-channel DMX decoder in `src/dmx.rs` (Art-Net 4 and sACN E1.31-2018).
 `tests/dmx_fixtures.rs` validates `LaserCube_Control_16ch.gdtf`, `description.xml`, and `LaserCube_Control_16ch_MA2.xml` against `src/dmx.rs` in CI so the files cannot drift from the engine.
 
-Turn DMX on in the console: click **DMX** in the status bar, pick the protocol, universe, address and network, then **Apply**. Channels 5 to 16 are read but not applied yet. The same page downloads these fixture files.
+Turn DMX on in the console: click **DMX** in the status bar, pick the protocol, universe, address and network, then **Apply**. Channels 5 to 14 are read but not applied yet, and 15 is not used. Channel 16 is the show timeline's GO and BACK: park it at 0 and send 15 or 25 from a button, because a fader passes through GO on its way to BACK. The same page downloads these fixture files.
 
 ## Safety rules
 
@@ -30,7 +30,7 @@ Turn DMX on in the console: click **DMX** in the status bar, pick the protocol, 
 | 13 | Speed | 128 | `0` Freeze; `1-255` Pattern rate (`128` = 1.0x, `255` = 4.0x) |
 | 14 | Audio Mode | 0 | `0-9` Off; `10-49` Audio gain; `50-89` Beat-step cues; `90-255` Reserved |
 | 15 | Reserved 1 | 0 | Ignored |
-| 16 | Reserved 2 | 0 | Ignored |
+| 16 | Timeline GO / BACK | 0 | `0-9` Idle; `10-19` GO; `20-29` BACK; `30-255` Idle. Edge-triggered. Never arms. GO shares the cue rate limit |
 
 ## Console Import Notes
 

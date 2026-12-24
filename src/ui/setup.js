@@ -111,11 +111,11 @@
   const CH = [
     ['Enable', 'power', '#2fe08c'], ['Intensity', 'level', '#c3e84e'], ['Cue', 'pads', '#35d3ea'], ['Shutter', 'shut', '#a77bff'],
     ['Color mode', 'color'], ['Red', 'drop'], ['Green', 'drop'], ['Blue', 'drop'], ['Size', 'size'], ['Position X', 'px'], ['Position Y', 'py'],
-    ['Rotation', 'rot'], ['Speed', 'speed'], ['Audio', 'audio'], ['Not used', 'none'], ['Not used', 'none'],
+    ['Rotation', 'rot'], ['Speed', 'speed'], ['Audio', 'audio'], ['Not used', 'none'], ['Timeline', 'go'],
   ];
   const strips = CH.map(([name, ic, c], i) => i < 4
     ? `<div class="strip" style="--c:${c}" data-ch="${i}"><div class="cap">${A.icon(ic, c)}<b>${name}</b><small>Ch ${i + 1} · <span class="ad"></span></small></div><div class="mid"><div class="scale" aria-hidden="true"><span>255</span><span>192</span><span>128</span><span>64</span><span>0</span></div>${A.ladder()}</div><div class="rd"><span class="val">--</span><small></small></div></div>`
-    : `<div class="strip idle" data-ch="${i}" title="Channel ${i + 1}, ${name}${i < 14 ? ': read, but not applied yet' : ''}" hidden><div class="cap">${A.icon(ic)}<small>${i + 1}</small></div><div class="mid">${A.ladder()}</div><div class="rd"><span class="val">--</span></div></div>`).join('');
+    : `<div class="strip idle" data-ch="${i}" title="Channel ${i + 1}, ${name}${i < 14 ? ': read, but not applied yet' : i === 15 ? ': 10 to 19 is GO, 20 to 29 is BACK' : ''}" hidden><div class="cap">${A.icon(ic)}<small>${i + 1}</small></div><div class="mid">${A.ladder()}</div><div class="rd"><span class="val">--</span></div></div>`).join('');
 
   // The suggested Stream Deck XL page, tools/osc-templates/README.md. [address, label, what it shows]
   const cueKey = n => ({ cue: n, a: `/lasercube/cue/${n}` });
@@ -158,7 +158,7 @@
         <div class="grow net"><label for="suDmxNet">Network</label><select id="suDmxNet"></select></div></div>
         <div class="su-row wrap">${apply('dmx')}<span class="sp"></span><span class="hint">Desk fixture files</span><button type="button" data-fixture="gdtf">GDTF</button><button type="button" data-fixture="ma2">MA2</button></div></div></div>
       <div class="su-box sig"><div id="suDmxRing" style="--c:#c3e84e"></div><div><canvas class="trace" id="suDmxTrace" aria-hidden="true"></canvas><dl><dt>Desk</dt><dd id="suDmxDesk">--</dd><dt>Last packet</dt><dd id="suDmxAge">--</dd></dl><span class="hint">If it stops: dark after 2.5 s, disarm after 10 s</span></div></div></div>
-      <div class="su-box"><div class="bank" id="suBank">${strips}<button type="button" class="fold" id="suFold" aria-expanded="false"><span>Show 5 to 16</span><small>Read, but not applied yet</small></button></div></div>
+      <div class="su-box"><div class="bank" id="suBank">${strips}<button type="button" class="fold" id="suFold" aria-expanded="false"><span>Show 5 to 16</span><small>5 to 14 not applied yet. 16 is timeline GO, BACK</small></button></div></div>
     </div></div>
   <div class="su-page" data-for="midi" hidden>${head('midi', 'Pads, keys and faders')}
     <div class="su-body midi">
@@ -463,7 +463,7 @@
   // ---------- MIDI page ----------
   const keyOf = t => t.kind + (t.id || '');
   const control = m => `${m.kind === 'note' ? 'Note' : 'CC'} ${m.number}, ch ${m.channel + 1}`;
-  const nameOf = (t, s) => ({ blackout: 'Blackout', disarm: 'Disarm', gain: 'Level', tap_tempo: 'Tap tempo' }[t.kind] || `Cue ${t.id}${(c => (c ? ` ${c.label}` : ''))(s.cues.find(x => x.id === t.id))}`);
+  const nameOf = (t, s) => ({ blackout: 'Blackout', disarm: 'Disarm', gain: 'Level', tap_tempo: 'Tap tempo', timeline_go: 'Timeline GO', timeline_back: 'Timeline BACK' }[t.kind] || `Cue ${t.id}${(c => (c ? ` ${c.label}` : ''))(s.cues.find(x => x.id === t.id))}`);
   let tiles = '', learning = null, tilesOf = {};
   function tile(t, title, c, art, s) {
     const m = s.inputs.midi.mappings.find(x => keyOf(x.target) === keyOf(t)), L = s.inputs.midi.learn, k = keyOf(t);
@@ -492,7 +492,9 @@
       $('suSide').innerHTML = tile({ kind: 'gain' }, 'Level', '#ff4fd8', `<div class="lv">${A.ladder()}${A.ladder()}</div>`, s)
         + tile({ kind: 'blackout' }, 'Blackout', '#ff5a48', A.icon('off', '#ff5a48'), s)
         + tile({ kind: 'disarm' }, 'Disarm', '#ffb937', A.icon('power', '#ffb937'), s)
-        + tile({ kind: 'tap_tempo' }, 'Tap tempo', '#35d3ea', A.icon('tap', '#35d3ea'), s);
+        + tile({ kind: 'tap_tempo' }, 'Tap tempo', '#35d3ea', A.icon('tap', '#35d3ea'), s)
+        + tile({ kind: 'timeline_go' }, 'Timeline GO', '#2fe08c', A.icon('go', '#2fe08c'), s)
+        + tile({ kind: 'timeline_back' }, 'Timeline BACK', '#a77bff', A.icon('back', '#a77bff'), s);
       if (had) { const box = root.querySelector(`[data-tile="${had[0]}"]`), b = box && (box.querySelector(`[data-act="${had[1]}"]`) || box.querySelector('.acts button')); if (b) b.focus(); }
     }
     const can = i.connected && L.state === 'idle';

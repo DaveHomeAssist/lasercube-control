@@ -120,7 +120,8 @@ pub struct TimelineSnapshot {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub entries: Vec<TimecodeCueEntry>,
     /// `internal` when this clock may drive the list; `external` while
-    /// `--timecode` owns it (transport commands are refused).
+    /// `--timecode` owns it (transport commands are refused). Both sit
+    /// behind the `TimecodeSource` seam and never run together.
     pub clock: &'static str,
     /// Why Play/GO/BACK/Seek are refused right now, if they are.
     pub blocked: Option<String>,

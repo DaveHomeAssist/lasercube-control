@@ -13,7 +13,7 @@ const dgram = require('dgram');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const { chromium } = require('playwright');
+const playwright = require('playwright');
 // Input settings saved on this computer must not change the run.
 process.env.LASERCUBE_INPUTS_FILE = require('path').join(require('os').tmpdir(), `lc-inputs-${process.pid}.json`);
 
@@ -84,7 +84,7 @@ async function noPageScroll(page) {
     if (exited) throw new Error(`server did not start on ${PORT}`);
   }
 
-  const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
+  const browser = await playwright[process.env.LC_BROWSER || 'chromium'].launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
   try {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const page = await context.newPage();
@@ -224,13 +224,99 @@ async function noPageScroll(page) {
     await sleep(300);
     check('Revert restores the saved entries', (await rows.count()) === 3);
 
+    // 10b. T238: zoom, drag-to-move, save, reload, Blind refuses drag.
+    check('Zoom controls are on the timeline bar', await page.isVisible('#tlZoomIn') && await page.isVisible('#tlZoomOut') && await page.isVisible('#tlZoomFit'));
+    await page.click('#tlZoomIn');
+    check('Zoom in raises the strip scale', (await page.textContent('#tlZoomLbl')).includes('2'), await page.textContent('#tlZoomLbl'));
+    await page.click('#tlZoomFit');
+    check('Fit restores the whole strip', (await page.textContent('#tlZoomLbl')).includes('1'));
+    await page.click('#tlZoomIn');
+    const beforeDrag = await timeline(page);
+    const startBefore = beforeDrag.entries[1].start_ms;
+    const strip = await page.locator('#tlStrip').boundingBox();
+    const lenNow = (await state(page)).timeline.length_ms;
+    const vis = lenNow / 2;
+    const view0 = Math.max(0, Math.min((await state(page)).timeline.position_ms - vis / 2, lenNow - vis));
+    const xOf = ms => strip.x + strip.width * ((ms - view0) / vis);
+    const yMid = strip.y + strip.height / 2;
+    await page.mouse.move(xOf(startBefore + 20), yMid);
+    await page.mouse.down();
+    await page.mouse.move(xOf(startBefore + 180), yMid, { steps: 8 });
+    await page.mouse.up();
+    await sleep(400);
+    const afterDrag = await timeline(page);
+    check('Dragging an entry writes a new start through /api/timeline/entries',
+      afterDrag.entries[1].start_ms !== startBefore,
+      `${startBefore} -> ${afterDrag.entries[1] && afterDrag.entries[1].start_ms}`);
+    // A drag beside unsaved edits must not save them.
+    const label = page.locator('#tlRows tr').nth(0).locator('input[type="text"]');
+    const oldLabel = await label.inputValue();
+    await label.fill('Not saved');
+    const s1 = afterDrag.entries[1].start_ms;
+    await page.mouse.move(xOf(s1 + 20), yMid);
+    await page.mouse.down();
+    await page.mouse.move(xOf(s1 + 80), yMid, { steps: 4 });
+    await page.mouse.up();
+    await sleep(300);
+    const kept = await timeline(page);
+    check('A drag beside unsaved edits saves nothing by itself', kept.entries[1].start_ms === s1 && kept.entries[0].label !== 'Not saved' && await page.isEnabled('#tlSave'));
+    await page.click('#tlRevert');
+    await sleep(300);
+    check('Revert puts the dragged entry back', (await label.inputValue()) === oldLabel && await page.isDisabled('#tlSave'));
+    // Turning the wheel moves the zoomed view and changes nothing else.
+    const strip64 = () => page.evaluate(() => document.getElementById('tlStrip').toDataURL());
+    await page.mouse.move(xOf(s1 + 20), yMid);
+    const v1 = await strip64();
+    await page.mouse.wheel(0, 200);
+    await sleep(100);
+    const v2 = await strip64();
+    await page.mouse.wheel(0, -400);
+    await sleep(100);
+    check('The wheel moves the zoomed strip', (v1 !== v2 || v2 !== await strip64()) && (await timeline(page)).entries[1].start_ms === s1);
+    const savedStart = (await timeline(page)).entries.find(e => e.label === 'Build' || e.cue_id === 4);
+    await page.reload();
+    await page.waitForFunction(() => document.getElementById('statePill').textContent.length > 0);
+    await page.waitForSelector('#tlRows tr');
+    const reloaded = await timeline(page);
+    const reloadedEntry = reloaded.entries.find(e => (savedStart && e.cue_id === savedStart.cue_id && e.label === savedStart.label) || e.cue_id === 4);
+    check('Reload shows the dragged start time', reloadedEntry && savedStart && reloadedEntry.start_ms === savedStart.start_ms,
+      JSON.stringify({ saved: savedStart, reloaded: reloadedEntry }));
+    check('No page scroll after zoom and drag (dark)', await noPageScroll(page));
+    if (SHOTS) {
+      fs.mkdirSync(SHOTS, { recursive: true });
+      await page.screenshot({ path: path.join(SHOTS, 'timeline-zoom-drag-dark.png') });
+    }
+
+    await api(page, 'POST', '/api/blind', { action: 'enter' });
+    await page.waitForFunction(() => document.body.dataset.blind === 'on');
+    const beforeBlind = await timeline(page);
+    const stripB = await page.locator('#tlStrip').boundingBox();
+    await page.mouse.move(stripB.x + stripB.width * 0.3, stripB.y + stripB.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(stripB.x + stripB.width * 0.5, stripB.y + stripB.height / 2, { steps: 6 });
+    await page.mouse.up();
+    await sleep(300);
+    const afterBlind = await timeline(page);
+    const refused = await api(page, 'POST', '/api/timeline/entries', { entries: beforeBlind.entries.map(e => Object.assign({}, e, { start_ms: e.start_ms + 50 })) });
+    check('Blind refuses drag edits and /api/timeline/entries',
+      JSON.stringify(afterBlind.entries.map(e => e.start_ms)) === JSON.stringify(beforeBlind.entries.map(e => e.start_ms))
+        && refused.status === 400 && /Blind/.test(refused.json.error || ''),
+      `${refused.status} ${refused.json && refused.json.error}`);
+    await api(page, 'POST', '/api/blind', { action: 'discard' });
+    await page.waitForFunction(() => document.body.dataset.blind === 'off');
+
     // 11. Light theme, no page scroll, screenshot.
     await page.evaluate(() => { localStorage.setItem('lc-theme', 'light'); });
     await page.reload();
     await page.waitForFunction(() => document.getElementById('statePill').textContent.length > 0);
     await page.waitForSelector('#tlRows tr');
     check('No page scroll with the timeline deck open (light)', await noPageScroll(page));
-    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'timeline-desktop-light.png') });
+    await page.click('#tlZoomIn');
+    check('No page scroll with the zoomed strip (light)', await noPageScroll(page));
+    if (SHOTS) {
+      await page.screenshot({ path: path.join(SHOTS, 'timeline-desktop-light.png') });
+      await page.screenshot({ path: path.join(SHOTS, 'timeline-zoom-drag-light.png') });
+    }
 
     // 12. Burn mode blocks the transport; the show file carries the entries.
     const show = await api(page, 'GET', '/api/show?name=tl');
