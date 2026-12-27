@@ -93,3 +93,12 @@ Mockup: [prototypes/menu-system-v1](../../prototypes/menu-system-v1/index.html).
 | Version | Date | Status | File | Summary |
 |---|---|---|---|---|
 | v1 | 2026-12-23 | approved, not built | [menu-system-v1.md](menu-system-v1.md) | One menu bar, one Setup area, and Inputs pages for OSC, DMX and MIDI. Navigation never changes the output or the mode; Blackout works with any menu or list open. |
+
+## Watch remote
+
+Written in the repo. W1 to W3 in the file are open.
+Drawing: [prototypes/watch-remote-v1](../../prototypes/watch-remote-v1/index.html).
+
+| Version | Date | Status | File | Summary |
+|---|---|---|---|---|
+| v1 | 2026-12-27 | proposed, nothing built | [watch-remote-v1.md](watch-remote-v1.md) | Apple Watch first, then Wear OS, through the phone to a separate paired listener. Blackout, Disarm, cues, GO, level and status. Cannot arm or turn the laser on. |

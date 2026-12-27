@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Laser Live watch remote, screens v1</title>
+<style>
+*{box-sizing:border-box;margin:0}
+html,body{height:100dvh;overflow:hidden}
+body{font-family:"DM Sans",system-ui,sans-serif;display:flex;flex-direction:column;background:var(--bg);color:var(--ink)}
+html[data-theme=dark]{--bg:#0b0d10;--ink:#eef1f5;--mut:#9aa3af;--line:#2a2f37}
+html[data-theme=light]{--bg:#d9dce1;--ink:#14171c;--mut:#434a55;--line:#a9aeb7}
+header{display:flex;justify-content:space-between;align-items:center;padding:18px 28px;border-bottom:1px solid var(--line);font-weight:650}
+header button{min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--line);background:none;color:inherit;font:inherit}
+main{flex:1;min-height:0;display:flex;gap:26px;align-items:center;justify-content:safe center;overflow-x:auto;padding:0 28px}
+figure{flex:none;width:236px;text-align:center}
+figcaption{margin-top:14px;font-size:15px;font-weight:650}figcaption small{display:block;margin-top:3px;font-size:13px;font-weight:400;color:var(--mut);line-height:1.35;min-height:36px}
+.case{position:relative;padding:12px;border-radius:58px;background:linear-gradient(145deg,#4b5058,#1b1e23 45%,#30343b);box-shadow:0 20px 40px -18px #000}
+.case:after{content:"";position:absolute;right:-7px;top:74px;width:8px;height:42px;border-radius:0 5px 5px 0;background:repeating-linear-gradient(#5a6069 0 2px,#23262b 2px 4px)}
+.s{height:258px;border-radius:46px;background:#000;color:#f2f4f7;padding:17px 12px 12px;display:flex;flex-direction:column;gap:7px;overflow:hidden}
+.top{display:flex;justify-content:space-between;padding:0 12px;font-size:13px;font-weight:650;font-variant-numeric:tabular-nums}
+.on{color:#ff7be3}.arm{color:#ffb84d}.mut{color:#a8b0bb}
+.cue{padding:0 12px;text-align:left;font-size:17px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cue small{display:block;font-size:12.5px;font-weight:450;color:#a8b0bb}
+.k{border-radius:14px;border:1px solid #333942;background:linear-gradient(#23272e,#121519);box-shadow:inset 0 1px 0 #ffffff1c;display:grid;place-items:center;font-size:14px;font-weight:650;min-height:44px}
+.bo{flex:1;border-radius:22px;background:linear-gradient(#d9352d,#a51b15);border:1px solid #f0665f;box-shadow:inset 0 1px 0 #ffffff55;display:grid;place-items:center;font-weight:750;font-size:21px;color:#fff}
+.bo.bar{flex:none;height:46px;font-size:16px;border-radius:14px 14px 30px 30px}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.last{border-radius:14px 14px 14px 30px}.last+.k{border-radius:14px 14px 30px 14px}
+.grid{flex:1;min-height:0;overflow:hidden;display:grid;grid-template-columns:1fr 1fr;grid-auto-rows:52px;gap:6px}
+.p{border-radius:12px;border:1px solid #333942;background:linear-gradient(#1d2026,#0f1114);padding:7px 8px;text-align:left;font-size:13px;font-weight:650;border-left:3px solid var(--c)}.p small{display:block;color:#a8b0bb;font-weight:500;font-size:11.5px}
+.p.a{border-color:#ff4fd8;box-shadow:0 0 12px -3px #ff4fd8}
+.dial{flex:1;display:grid;place-items:center;position:relative}.dial svg{height:132px}.dial b{position:absolute;font-size:33px;font-variant-numeric:tabular-nums}.dial i{position:absolute;margin-top:52px;font-style:normal;font-size:12px;color:#a8b0bb}
+.alarm{background:#b01d16;justify-content:center;text-align:center;gap:10px;padding:20px 14px}.alarm h2{font-size:26px;line-height:1.08}.alarm p{font-size:14px;line-height:1.3}.alarm .k{background:#fff;color:#8d130d;border-color:#fff;font-size:15px}
+</style></head><body>
+<header><span>Laser Live watch remote, screens v1. Drawing only, nothing is connected</span><button id="t">Light or dark</button></header>
+<main>
+<figure><div class="case"><div class="s"><div class="top"><span class="on">LASER ON</span><span>10:09</span></div><div class="cue">Tunnel<small>Cue 3, level 40%</small></div><div class="bo">Blackout</div><div class="row"><div class="k last">Disarm</div><div class="k">GO</div></div></div></div><figcaption>Main<small>Double tap fires Blackout. GO shows only when the show has a timeline</small></figcaption></figure>
+<figure><div class="case"><div class="s"><div class="top"><span class="on">LASER ON</span><span>10:09</span></div><div class="grid"><div class="p" style="--c:#35cfe6"><small>1</small>Beam fan</div><div class="p" style="--c:#2fd68a"><small>2</small>Sheet</div><div class="p a" style="--c:#ff4fd8"><small>3</small>Tunnel</div><div class="p" style="--c:#e3b341"><small>4</small>Text</div><div class="p" style="--c:#6d8cff"><small>5</small>Circle</div><div class="p" style="--c:#8b93a0"><small>6</small>Blank</div></div><div class="bo bar">Blackout</div></div></div><figcaption>Cues<small>The show's own pads. The crown scrolls. The lit one is outlined</small></figcaption></figure>
+<figure><div class="case"><div class="s"><div class="top"><span class="on">LASER ON</span><span>10:09</span></div><div class="dial"><svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="50" fill="none" stroke="#23272e" stroke-width="9" stroke-dasharray="236 400" stroke-linecap="round" transform="rotate(135 60 60)"/><circle cx="60" cy="60" r="50" fill="none" stroke="#ff4fd8" stroke-width="9" stroke-dasharray="94 400" stroke-linecap="round" transform="rotate(135 60 60)"/></svg><b>40%</b><i>Crown on</i></div><div class="bo bar">Blackout</div></div></div><figcaption>Level<small>Tap the ring, then turn the crown. It sleeps after 5 s</small></figcaption></figure>
+<figure><div class="case"><div class="s"><div class="top"><span class="arm">ARMED, DARK</span><span>10:09</span></div><div class="cue">Laser is off<small>The cube reports output off</small></div><div class="bo">Blackout</div><div class="row"><div class="k last">Disarm</div><div class="k">GO</div></div></div></div><figcaption>After Blackout<small>Laser on is pressed at the console</small></figcaption></figure>
+<figure><div class="case"><div class="s alarm"><h2>Press the E&#8209;stop</h2><p>Blackout was not confirmed. The laser may still be on.</p><div class="k">Send again</div></div></div><figcaption>Not confirmed<small>Shown 1 s after a stop that got no answer</small></figcaption></figure>
+</main><script>document.getElementById('t').onclick=()=>{const d=document.documentElement;d.dataset.theme=d.dataset.theme==='dark'?'light':'dark'}</script></body></html>
