@@ -45,7 +45,8 @@ struct RootView: View {
             let a = CommandLine.arguments
             if let i = a.firstIndex(of: "-page"), i + 1 < a.count { page = Int(a[i + 1]) ?? 0 }
             if a.contains("-press") {
-                try? await Task.sleep(for: .seconds(6))
+                for _ in 0..<40 where model.status == nil { try? await Task.sleep(for: .milliseconds(500)) }
+                try? await Task.sleep(for: .seconds(1))
                 model.press(.blackout)
             }
         }

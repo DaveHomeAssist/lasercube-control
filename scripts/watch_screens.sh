@@ -25,10 +25,10 @@ PY
   watch=$(xcrun simctl create LaserWatch "$wt" "$wr"); phone=$(xcrun simctl create LaserPhone "$pt" "$pr")
   xcrun simctl pair "$watch" "$phone"
 fi
-xcrun simctl boot "$phone" || true; xcrun simctl boot "$watch" || true
-xcrun simctl bootstatus "$phone"; xcrun simctl bootstatus "$watch"
+xcrun simctl shutdown "$watch" 2>/dev/null || true; xcrun simctl shutdown "$phone" 2>/dev/null || true
+xcrun simctl bootstatus "$phone" -b >/dev/null; xcrun simctl bootstatus "$watch" -b >/dev/null
 # Two simulators booted together can need a while to find each other.
-for i in $(seq 1 60); do
+for i in $(seq 1 30); do
   link=$(xcrun simctl list pairs | grep -B0 "active" | head -1); [[ $link == *"active, connected"* ]] && break; sleep 2
 done
 echo "pair: $link"
@@ -55,19 +55,22 @@ LC_QR=$(post /api/remote '{"action":"pair"}' | python3 -c 'import json,sys; prin
 xcrun simctl launch "$phone" $P -pair "$LC_QR"; sleep 12; shot "$phone" phone
 for page in 1 2 0; do watch -page $page; sleep 20; light; sleep 4; shot "$watch" "watch-$page"; done
 
-light; echo "engine: $(state)"
+# Nothing relights the laser after the press, so it has to be dark at the end.
+events() { curl -fsS "$LC_BASE/api/events" | python3 -c '
+import json,sys
+for e in json.load(sys.stdin)["events"][-14:]: print("  %.1fs %s %s x%d" % (e["t_secs"], e["source"], e["message"][:90], e["count"]))'; }
 for try in 1 2 3; do # the link between two simulators can take a while to form
-  watch -press blackout; sleep 4; light; sleep 9; shot "$watch" watch-dark
-  [ "$(from_watch)" -ge 1 ] && break
+  light; echo "engine before: $(state)"
+  watch -press blackout
+  for i in $(seq 1 40); do [ "$(from_watch)" -ge 1 ] && break 2; sleep 1; done
 done
-echo "engine after Blackout on the watch: $(state), $(from_watch) from the watch"
-[ "$(from_watch)" -ge 1 ] || {
-  xcrun simctl list pairs
-  xcrun simctl spawn "$watch" log show --last 4m --info --predicate 'subsystem == "com.systembydave.laserlive"' | tail -40
-  echo "Blackout did not reach the engine"; exit 1
-}
+sleep 3; shot "$watch" watch-dark
+echo "engine after Blackout on the watch: $(state)"; events
+xcrun simctl list pairs
+xcrun simctl spawn "$watch" log show --last 5m --info --predicate 'subsystem == "com.systembydave.laserlive"' | cut -c1-200 | tail -25
+[ "$(from_watch)" -ge 1 ] && [ "$(state)" = armed ] || { echo "Blackout from the watch did not leave the engine armed and dark"; exit 1; }
 
 # With nobody listening, the same press must end on the E-stop screen.
 post /api/inputs '{"input":"watch","enabled":false}' >/dev/null
-watch -press blackout; sleep 12; shot "$watch" watch-alarm
+watch -press blackout; sleep 28; shot "$watch" watch-alarm
 xcrun simctl ui "$phone" appearance dark; sleep 2; shot "$phone" phone-dark
