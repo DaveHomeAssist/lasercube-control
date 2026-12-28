@@ -55,7 +55,6 @@ xcrun simctl launch "$phone" $P
 light
 LC_QR=$(post /api/remote '{"action":"pair"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["qr"])')
 xcrun simctl launch --terminate-running-process "$phone" $P -pair "$LC_QR"; sleep 12; shot "$phone" phone
-for page in 1 2 0; do watch -page $page; sleep 20; light; sleep 4; shot "$watch" "watch-$page"; done
 
 # Nothing relights the laser after the press, so it has to be dark at the end.
 events() { curl -fsS "$LC_BASE/api/events" | python3 -c '
@@ -71,8 +70,10 @@ done
 sleep 3; shot "$watch" watch-dark
 echo "engine after Blackout on the watch: $(state)"; events
 xcrun simctl list pairs
-xcrun simctl spawn "$watch" log show --last 5m --info --predicate 'subsystem == "com.systembydave.laserlive"' | cut -c1-200 | tail -25
+xcrun simctl spawn "$watch" log show --last 5m --info --predicate 'subsystem == "com.systembydave.laserlive"' | cut -c1-300 | tail -25
 [ "$(from_watch)" -ge 1 ] && [ "$(state)" != laser_on ] || { echo "No Blackout from the watch cut the light and kept it off"; exit 1; }
+
+for page in 1 2 0; do watch -page $page; sleep 20; light; sleep 4; shot "$watch" "watch-$page"; done
 
 # With nobody listening, the same press must end on the E-stop screen.
 post /api/inputs '{"input":"watch","enabled":false}' >/dev/null

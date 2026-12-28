@@ -62,9 +62,3 @@ jobs:
           name: watch-screens
           path: /tmp/screens
           if-no-files-found: ignore
-      - name: temporary print
-        if: ${{ !cancelled() }}
-        run: |
-          (cd remotes/apple && tar czf /tmp/proj.tgz LaserLiveRemote.xcodeproj */Info.plist)
-          cd /tmp/screens; for f in *.png; do sips -Z 900 -s format jpeg -s formatOptions 70 $f --out ${f%.png}.jpg >/dev/null; done
-          for f in *.jpg /tmp/proj.tgz; do echo "@@FILE $(basename $f)"; base64 -i $f | fold -w 2000; echo; done; echo "@@END"
