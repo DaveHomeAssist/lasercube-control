@@ -1,0 +1,49 @@
+name: Watch remote apps
+
+# Builds the iPhone and Apple Watch apps for the simulators (unsigned), and runs
+# their shared code against a real engine in simulator mode.
+
+on:
+  push:
+    paths:
+      - 'remotes/**'
+      - 'src/remote.rs'
+      - 'scripts/with_remote.js'
+      - '.github/workflows/watch-remote.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: watch-remote-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  apps:
+    name: iPhone and Apple Watch
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build
+      - name: Shared code, against a running engine
+        run: node scripts/with_remote.js target/debug/lasercube-control swift test --package-path remotes/apple/RemoteKit
+      - name: The Xcode project matches project.yml
+        run: |
+          brew install xcodegen
+          cd remotes/apple && xcodegen && git status --short .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xcode-project
+          path: |
+            remotes/apple/LaserLiveRemote.xcodeproj
+            remotes/apple/*/Info.plist
+      - name: Build both apps
+        run: |
+          set -o pipefail
+          cd remotes/apple
+          xcodebuild -version
+          xcodebuild -project LaserLiveRemote.xcodeproj -scheme LaserLiveRemote -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath /tmp/dd CODE_SIGNING_ALLOWED=NO build | grep -E 'error:|warning:|BUILD|^\*\*' 
