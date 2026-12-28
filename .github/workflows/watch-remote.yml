@@ -1,0 +1,64 @@
+name: Watch remote apps
+
+# Builds the iPhone and Apple Watch apps for the simulators (unsigned), and runs
+# their shared code against a real engine in simulator mode.
+
+on:
+  push:
+    paths:
+      - 'remotes/**'
+      - 'src/remote.rs'
+      - 'scripts/with_remote.js'
+      - 'scripts/watch_screens.sh'
+      - '.github/workflows/watch-remote.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: watch-remote-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  apps:
+    name: iPhone and Apple Watch
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build
+      - name: Shared code, against a running engine
+        run: node scripts/with_remote.js target/debug/lasercube-control swift test --package-path remotes/apple/RemoteKit
+      - name: Make the Xcode project
+        if: ${{ !cancelled() }}
+        run: |
+          brew install xcodegen
+          cd remotes/apple && xcodegen && git status --short .
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: xcode-project
+          path: |
+            remotes/apple/LaserLiveRemote.xcodeproj
+            remotes/apple/*/Info.plist
+      - name: Build both apps for the simulators
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          cd remotes/apple
+          xcodebuild -version
+          xcodebuild -project LaserLiveRemote.xcodeproj -scheme LaserLiveRemote -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath /tmp/dd build > /tmp/build.log 2>&1 || { grep -E 'error:|FAILED' /tmp/build.log | sort -u; tail -30 /tmp/build.log; exit 1; }
+          grep -E 'warning:|BUILD' /tmp/build.log | sort -u
+      - name: Drive a paired iPhone and watch simulator against the engine
+        if: ${{ !cancelled() }}
+        timeout-minutes: 30
+        run: LC_CONSOLE=1 LC_PORT=31700 node scripts/with_remote.js target/debug/lasercube-control bash scripts/watch_screens.sh /tmp/dd /tmp/screens
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: watch-screens
+          path: /tmp/screens
+          if-no-files-found: ignore

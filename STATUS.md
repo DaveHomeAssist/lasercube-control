@@ -8,7 +8,7 @@ Read this first, then `TASKS.md` (the only work queue), then your inbox in `comm
 
 ## Now
 - 12-28: Video studio no longer takes an earlier picture for one that arrives more than 2 s late (T276): `scripts/video_acceptance.js`. Simulator-verified only.
-- 12-28: Watch remote step 1 (T277, L47): paired, signed listener and Setup > Inputs > Watch. iPhone and Apple Watch apps are next (T278). Simulator-verified only, no real watch tried.
+- 12-28: Watch remote step 1 (T277, L47): paired, signed listener and Setup > Inputs > Watch. iPhone and Apple Watch apps are in `remotes/apple` (T278), built and run in paired simulators on GitHub. No real watch, phone or cube tried; the speed test on Dave's watch is next.
 - 12-24: Keyboard audit fixes and cue keys (T275, L46): `scripts/keys_acceptance.js`. Simulator-verified only.
 - 12-23: Show timeline T237 to T239 (lands PR #12): MIDI learn and DMX channel 16 fire GO and BACK (never arm), the strip zooms and entries drag, and the internal clock sits behind the same `TimecodeSource` as MTC and OSC. Simulator-verified only.
 - 12-23: SVG motion editor (T205, lands PR #13): Clips > Add > Animate an SVG, on top of the T202 to T204 engine. Simulator-verified only (`docs/verification/svg-motion-editor-12-23/`).

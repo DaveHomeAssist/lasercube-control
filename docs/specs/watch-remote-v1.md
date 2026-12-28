@@ -2,7 +2,7 @@
 title: Watch remote for Laser Live
 version: 1
 date: 2026-12-27
-status: approved by Dave 2026-12-28 ("build it now"); step 1 built (T277), steps 2 and 3 in progress (T278)
+status: approved by Dave 2026-12-28 ("build it now"); step 1 built (T277); apps for steps 2 and 3 built, not tried on a real watch yet (T278)
 source: written in the repo (Dave, project chat 2026-12-27, "create the spec")
 ---
 
@@ -258,6 +258,11 @@ This spec covers paired watches only. OSC from other computers
 ([N2](menu-system-v1.md#10-open-for-dave)) stays open.
 
 ## 11. Not known yet
+
+As of 2026-12-28 the iPhone and watch apps exist (`remotes/apple`, all of steps 2 and
+3 in code). GitHub runs them in a paired iPhone and watch simulator, where a Blackout
+from the watch app reaches the engine and an unanswered one ends on the E-stop screen.
+The "done when" of steps 2 and 3 needs a real watch and is still open.
 
 - Real tap to engine time with a locked iPhone. Step 2 measures it.
 - Whether a watch can reach the engine without the phone. Tested in step 2 as a side
