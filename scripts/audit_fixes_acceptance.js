@@ -55,6 +55,12 @@ function check(name, ok, detail = '') {
     const seen = (want, id = 'linkWarn', ms = 4000) => page.waitForFunction(([id, want]) => { const e = document.getElementById(id); return !e.hidden && new RegExp(want).test(e.textContent); }, [id, want], { timeout: ms }).then(() => true, () => false);
     const gone = (ms = 3000) => page.waitForFunction(() => document.getElementById('linkWarn').hidden, null, { timeout: ms }).then(() => true, () => false);
 
+    // What happens to the page's Blackout. The hook stays in place from the
+    // start: one added just before the key press can come too late, and then
+    // the Blackout reaches the engine and there is nothing to warn about.
+    const pass = r => r.continue(), refuse = r => r.fulfill({ status: 500, body: 'no' });
+    let onBlackout = pass;
+    await page.route('**/api/blackout', r => onBlackout(r));
     await page.goto(BASE);
     await page.waitForSelector('#cue-1');
 
@@ -165,10 +171,10 @@ function check(name, ok, detail = '') {
 
     // ---- Blackout that is not confirmed ----
     await light();
-    await page.route('**/api/blackout', r => r.fulfill({ status: 500, body: 'no' }));
+    onBlackout = refuse;
     await page.keyboard.press('Escape');
     check('A refused Blackout says so', await seen('Blackout not confirmed\\. Press the E-stop'), await text('linkWarn'));
-    await page.unroute('**/api/blackout');
+    onBlackout = pass;
     await page.keyboard.press('Escape');
     check('The next Blackout that lands clears it', await until('armed') === 'armed' && await gone());
     // T270: a state answer from before the light went on, held back until the
@@ -178,7 +184,7 @@ function check(name, ok, detail = '') {
     await page.route('**/api/state', async r => caught({ r, old: await engine('/api/state') }), { times: 1 });
     const { r: held, old } = await poll;
     await light();
-    await page.route('**/api/blackout', r => r.fulfill({ status: 500, body: 'no' }));
+    onBlackout = refuse;
     await page.keyboard.press('Escape');
     const warned = await seen('Blackout not confirmed');
     const arrives = page.waitForEvent('requestfinished', { predicate: q => q === held.request(), timeout: 2000 }).then(() => true, () => false);
@@ -187,18 +193,18 @@ function check(name, ok, detail = '') {
     const fresh = await page.waitForFunction(() => document.body.dataset.state === 'laser_on', null, { timeout: 2000 }).then(() => true, () => false);
     const kept = await seen('Blackout not confirmed', 'linkWarn', 200);
     check('An older answer does not take the warning down while the laser is on', old.output_state === 'armed' && warned && arrived && fresh && kept, JSON.stringify({ old: old.output_state, warned, arrived, fresh, kept }));
-    await page.unroute('**/api/blackout');
+    onBlackout = pass;
     await page.click('#btnDisarm');
     check('A Disarm that lands clears a refused Blackout', await until('disarmed') === 'disarmed' && await gone());
     await light();
     let release;
     const heldBack = new Promise(r => { release = r; });
-    await page.route('**/api/blackout', async r => { await heldBack; await r.continue(); });
+    onBlackout = async r => { await heldBack; await r.continue(); };
     await page.click('#btnBlackout');
     check('A Blackout with no answer after 1 s says so', await seen('Blackout not confirmed'));
     release();
     check('It still lands when the engine answers, and the warning clears', await until('armed') === 'armed' && await gone());
-    await page.unroute('**/api/blackout');
+    onBlackout = pass;
 
     // ---- A hung engine ----
     await light();
