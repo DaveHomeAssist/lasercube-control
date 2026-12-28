@@ -39,7 +39,7 @@ watch() { xcrun simctl launch --terminate-running-process "$watch" $W "$@"; }
 # A console holds the simulated laser on; the watch can't do that.
 ( while sleep 0.3; do post /api/heartbeat '{}' >/dev/null || true; done ) & beat=$!
 trap 'kill $beat' EXIT
-post /api/arm_step '{}' >/dev/null; post /api/cue '{"cue_id":3}' >/dev/null; post /api/laser_on '{}' >/dev/null
+post /api/arm_step '{}' >/dev/null; post /api/cue '{"id":3}' >/dev/null; post /api/laser_on '{}' >/dev/null
 echo "engine: $(state)"
 
 xcrun simctl launch "$phone" $P -pair "$LC_QR"; sleep 12; shot "$phone" phone
