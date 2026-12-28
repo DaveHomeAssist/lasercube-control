@@ -55,10 +55,16 @@ jobs:
       - name: Drive a paired iPhone and watch simulator against the engine
         if: ${{ !cancelled() }}
         timeout-minutes: 15
-        run: LC_PORT=31700 node scripts/with_remote.js target/debug/lasercube-control bash scripts/watch_screens.sh /tmp/dd /tmp/screens
+        run: LC_CONSOLE=1 LC_PORT=31700 node scripts/with_remote.js target/debug/lasercube-control bash scripts/watch_screens.sh /tmp/dd /tmp/screens
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
           name: watch-screens
           path: /tmp/screens
           if-no-files-found: ignore
+      - name: temporary print
+        if: ${{ !cancelled() }}
+        run: |
+          (cd remotes/apple && tar czf /tmp/proj.tgz LaserLiveRemote.xcodeproj */Info.plist)
+          cd /tmp/screens; for f in *.png; do sips -Z 900 -s format jpeg -s formatOptions 70 $f --out ${f%.png}.jpg >/dev/null; done
+          for f in *.jpg /tmp/proj.tgz; do echo "@@FILE $(basename $f)"; base64 -i $f | fold -w 2000; echo; done; echo "@@END"
