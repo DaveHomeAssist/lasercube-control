@@ -125,7 +125,7 @@ struct MainPage: View {
 
 extension View {
     /// Room for the round corners of the display.
-    func edges() -> some View { padding(.horizontal, 7).padding(.bottom, 9) }
+    func edges() -> some View { padding(.horizontal, 7).padding(.bottom, 9).ignoresSafeArea(edges: .bottom) }
 }
 
 struct CuesPage: View {

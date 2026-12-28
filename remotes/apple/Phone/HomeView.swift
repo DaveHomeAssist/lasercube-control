@@ -67,9 +67,10 @@ struct HomeView: View {
     private func computer(_ p: Pairing) -> some View {
         card {
             HStack {
-                Text(p.computer).font(.headline)
+                Text(p.computer).font(.headline).lineLimit(1).truncationMode(.middle)
                 Spacer()
                 Label(hub.status != nil ? "Connected" : hub.problem == nil ? "Connecting" : "No link", systemImage: hub.status != nil ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    .fixedSize()
                     .foregroundStyle(hub.status != nil ? .green : .orange).font(.subheadline.weight(.semibold))
             }
             Text(state).font(.title3.weight(.semibold)).accessibilityIdentifier("state")

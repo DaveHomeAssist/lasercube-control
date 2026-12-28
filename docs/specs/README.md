@@ -101,4 +101,4 @@ Drawing: [prototypes/watch-remote-v1](../../prototypes/watch-remote-v1/index.htm
 
 | Version | Date | Status | File | Summary |
 |---|---|---|---|---|
-| v1 | 2026-12-27 | approved 12-28, step 1 built (T277) | [watch-remote-v1.md](watch-remote-v1.md) | Apple Watch first, then Wear OS, through the phone to a separate paired listener. Blackout, Disarm, cues, GO, level and status. Cannot arm or turn the laser on. |
+| v1 | 2026-12-27 | approved 12-28, engine and Apple apps built (T277, T278), no real watch tried yet | [watch-remote-v1.md](watch-remote-v1.md) | Apple Watch first, then Wear OS, through the phone to a separate paired listener. Blackout, Disarm, cues, GO, level and status. Cannot arm or turn the laser on. |

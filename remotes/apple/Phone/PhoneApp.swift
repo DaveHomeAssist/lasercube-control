@@ -100,6 +100,7 @@ final class Hub: NSObject, ObservableObject {
     }
 
     fileprivate func answer(_ data: Data) async -> Data {
+        watchReady = true
         // Keep iOS from pausing the app between the watch's tap and the engine's answer.
         let hold = UIApplication.shared.beginBackgroundTask(withName: "watch")
         defer { UIApplication.shared.endBackgroundTask(hold) }

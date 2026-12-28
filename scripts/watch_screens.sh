@@ -48,7 +48,7 @@ light
 # A code lasts two minutes and starting the simulators can take longer.
 LC_QR=$(post /api/remote '{"action":"pair"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["qr"])')
 xcrun simctl launch "$phone" $P -pair "$LC_QR"; sleep 12; shot "$phone" phone
-for page in 1 2 0; do watch -page $page; sleep 9; light; sleep 4; shot "$watch" "watch-$page"; done
+for page in 1 2 0; do watch -page $page; sleep 20; light; sleep 4; shot "$watch" "watch-$page"; done
 
 light; echo "engine: $(state)"
 for try in 1 2 3; do # the link between two simulators can take a while to form

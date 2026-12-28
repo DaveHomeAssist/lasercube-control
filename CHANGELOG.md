@@ -23,6 +23,11 @@ numbers (D1 to D6, P1, P2) to [docs/DECISIONS.md](docs/DECISIONS.md).
 On `main` after `v0.9.0-test.3`.
 
 ### Added
+- **Watch remote, iPhone and Apple Watch apps** (T278): `remotes/apple`. Blackout on
+  every page, Disarm, cues, GO, level on the crown and live status. "Laser is off"
+  shows only once the engine confirms it; after 1 s without that the watch says to
+  press the E-stop. Built from source in Xcode, see `remotes/apple/README.md`. Run in
+  simulators only, no real watch tried yet.
 - **Watch remote, engine side** (T277, L47): Setup > Inputs > **Watch** pairs a phone
   with a QR code, so a watch can send Blackout, Disarm, cues, GO and level. Off until
   you turn it on. Every message is signed, and a phone that is not paired can do
