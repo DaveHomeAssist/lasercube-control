@@ -41,7 +41,15 @@ struct RootView: View {
         }
         .onChange(of: phase, initial: true) { _, now in if now == .active { model.wake() } else { model.rest() } }
         #if DEBUG
-        .task { if let i = CommandLine.arguments.firstIndex(of: "-page"), i + 1 < CommandLine.arguments.count { page = Int(CommandLine.arguments[i + 1]) ?? 0 } }
+        // For screenshots in the simulator: `-page 1`, `-press blackout`.
+        .task {
+            let a = CommandLine.arguments
+            if let i = a.firstIndex(of: "-page"), i + 1 < a.count { page = Int(a[i + 1]) ?? 0 }
+            if a.contains("-press") {
+                try? await Task.sleep(for: .seconds(6))
+                model.press(.blackout)
+            }
+        }
         #endif
     }
 

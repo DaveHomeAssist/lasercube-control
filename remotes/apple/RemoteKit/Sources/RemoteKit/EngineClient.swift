@@ -88,7 +88,7 @@ public actor EngineClient {
     private func stop(_ cmd: RemoteCommand, tries: Int = 8) async throws -> Data {
         seq += 1
         let e = Envelope(device: pairing.device, run: run ?? "", seq: seq, at: 0, cmd: cmd)
-        return try await withTaskGroup(of: Result<Data, Error>.self) { group in
+        return try await withThrowingTaskGroup(of: Result<Data, Error>.self) { group in
             for i in 0..<tries {
                 group.addTask {
                     do {
@@ -98,7 +98,7 @@ public actor EngineClient {
                 }
             }
             var last: Error = Problem.noAnswer
-            for await r in group {
+            for try await r in group {
                 switch r {
                 case .success(let d):
                     group.cancelAll()
