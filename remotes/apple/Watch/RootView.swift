@@ -106,9 +106,9 @@ struct MainPage: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(model.headline).font(.headline).lineLimit(1).minimumScaleFactor(0.8)
                 Text(model.note?.text ?? model.detail).font(.caption2).foregroundStyle(model.note == nil ? Tone.quiet : Tone.armed)
-                    .lineLimit(2).minimumScaleFactor(0.8).fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10).layoutPriority(1)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10).padding(.top, 4).layoutPriority(1)
             .accessibilityElement(children: .combine)
             BlackoutButton(model: model, tall: true, shown: shown)
             HStack(spacing: 6) {

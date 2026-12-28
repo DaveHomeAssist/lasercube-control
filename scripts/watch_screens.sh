@@ -27,6 +27,11 @@ PY
 fi
 xcrun simctl boot "$phone" || true; xcrun simctl boot "$watch" || true
 xcrun simctl bootstatus "$phone"; xcrun simctl bootstatus "$watch"
+# Two simulators booted together can need a while to find each other.
+for i in $(seq 1 60); do
+  link=$(xcrun simctl list pairs | grep -B0 "active" | head -1); [[ $link == *"active, connected"* ]] && break; sleep 2
+done
+echo "pair: $link"
 xcrun simctl install "$phone" "$phone_app"; xcrun simctl install "$watch" "$watch_app"
 
 P=com.systembydave.laserlive W=com.systembydave.laserlive.watch
@@ -56,7 +61,11 @@ for try in 1 2 3; do # the link between two simulators can take a while to form
   [ "$(from_watch)" -ge 1 ] && break
 done
 echo "engine after Blackout on the watch: $(state), $(from_watch) from the watch"
-[ "$(from_watch)" -ge 1 ] || { echo "Blackout did not reach the engine"; exit 1; }
+[ "$(from_watch)" -ge 1 ] || {
+  xcrun simctl list pairs
+  xcrun simctl spawn "$watch" log show --last 4m --info --predicate 'subsystem == "com.systembydave.laserlive"' | tail -40
+  echo "Blackout did not reach the engine"; exit 1
+}
 
 # With nobody listening, the same press must end on the E-stop screen.
 post /api/inputs '{"input":"watch","enabled":false}' >/dev/null
