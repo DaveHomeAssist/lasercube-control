@@ -1,0 +1,623 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		19647CDFCB79818EBA863692 /* LaserLiveWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = F6CDC38DEA0D501435837690 /* LaserLiveWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		1AD788430B776E526445B5B7 /* Face.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16FED001ABCE3B061AC85052 /* Face.swift */; };
+		1D495ED38A5F1ABB9D0B0CF0 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 620BB26C40280201E0CEE420 /* HomeView.swift */; };
+		3AC1243AD5024B96293768A4 /* RemoteKit in Frameworks */ = {isa = PBXBuildFile; productRef = FD5DA7A162C33D545E28B3EE /* RemoteKit */; };
+		48E860F5D4DB34795882BACA /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9898F4E3A98A03EB5E17B41 /* RootView.swift */; };
+		4A861EEB888B48E592AD255A /* ScanView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5439D2F70E0E43FA8EDCBDB /* ScanView.swift */; };
+		521D94E9C99C5BA28E7E9A75 /* WatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE811B58165EF1DBE29ACA75 /* WatchApp.swift */; };
+		8958CC8D2C8FD8A4F8E10FA8 /* LaserLiveFace.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 63CD6515833703D18D2EB736 /* LaserLiveFace.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		C828AEE6A1F2F7B1F7059E0E /* PhoneApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB69E5E326751B7DE7D98E87 /* PhoneApp.swift */; };
+		D3C8FD02A36196EE7A46E7E5 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 401E4BBB4233ECC5FDD3139E /* Assets.xcassets */; };
+		D3CCFA71CAF95651EC6FB737 /* RemoteKit in Frameworks */ = {isa = PBXBuildFile; productRef = C0655200FE7795DE790A7123 /* RemoteKit */; };
+		DA6F72AB8F7CFADFEDE9F701 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 37A64D65014B6FC56F8FB32B /* Assets.xcassets */; };
+		F25B27A6A0E0292AE34F1BAA /* PairingStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 979E84D56F22C964F5E2B8B9 /* PairingStore.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		07BE10224FEE51CAB9209127 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 4B314481C9E40A581F1B708C /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = C8928CD39DB38CE6905FD80C;
+			remoteInfo = LaserLiveFace;
+		};
+		AFB228F67BE10B2AA77BFAE4 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 4B314481C9E40A581F1B708C /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F71E06D34E3751F237D9B664;
+			remoteInfo = LaserLiveWatch;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		12E29967D0531F14AD205DD7 /* Embed Watch Content */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/Watch";
+			dstSubfolderSpec = 16;
+			files = (
+				19647CDFCB79818EBA863692 /* LaserLiveWatch.app in Embed Watch Content */,
+			);
+			name = "Embed Watch Content";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		46AB8E9B811597748ACC36CD /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				8958CC8D2C8FD8A4F8E10FA8 /* LaserLiveFace.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		16FED001ABCE3B061AC85052 /* Face.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Face.swift; sourceTree = "<group>"; };
+		248C896E9805C740B745FCEB /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		37A64D65014B6FC56F8FB32B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		401E4BBB4233ECC5FDD3139E /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		499AEC6039BF97DDD6C61BF8 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		4EEC1C92C4018FB678CEE593 /* RemoteKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = RemoteKit; path = RemoteKit; sourceTree = SOURCE_ROOT; };
+		620BB26C40280201E0CEE420 /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
+		62D5E4E7813E4F3EE7A2BE8B /* LaserLiveRemote.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = LaserLiveRemote.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		63CD6515833703D18D2EB736 /* LaserLiveFace.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = LaserLiveFace.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		979E84D56F22C964F5E2B8B9 /* PairingStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingStore.swift; sourceTree = "<group>"; };
+		A5439D2F70E0E43FA8EDCBDB /* ScanView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanView.swift; sourceTree = "<group>"; };
+		D9898F4E3A98A03EB5E17B41 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
+		DB69E5E326751B7DE7D98E87 /* PhoneApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneApp.swift; sourceTree = "<group>"; };
+		DE10796EBD5B4D539EC7F811 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		EE811B58165EF1DBE29ACA75 /* WatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchApp.swift; sourceTree = "<group>"; };
+		F6CDC38DEA0D501435837690 /* LaserLiveWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LaserLiveWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		83F2F79996980A74B23EC7E5 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D3CCFA71CAF95651EC6FB737 /* RemoteKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E2B49181B167BF0C7032F536 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				3AC1243AD5024B96293768A4 /* RemoteKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		467CEDAE64AF45F063FEE634 = {
+			isa = PBXGroup;
+			children = (
+				49532BC9CC6D3A7884905C3B /* Packages */,
+				70115042BE9158BD8F10D4C9 /* Phone */,
+				CAE396A9173ACF6A890A4502 /* Watch */,
+				894B867213C08D269EA6BE8F /* WatchFace */,
+				E90FCE13DF2971A40FCA9CEA /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		49532BC9CC6D3A7884905C3B /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				4EEC1C92C4018FB678CEE593 /* RemoteKit */,
+			);
+			name = Packages;
+			sourceTree = "<group>";
+		};
+		70115042BE9158BD8F10D4C9 /* Phone */ = {
+			isa = PBXGroup;
+			children = (
+				37A64D65014B6FC56F8FB32B /* Assets.xcassets */,
+				620BB26C40280201E0CEE420 /* HomeView.swift */,
+				DE10796EBD5B4D539EC7F811 /* Info.plist */,
+				979E84D56F22C964F5E2B8B9 /* PairingStore.swift */,
+				DB69E5E326751B7DE7D98E87 /* PhoneApp.swift */,
+				A5439D2F70E0E43FA8EDCBDB /* ScanView.swift */,
+			);
+			path = Phone;
+			sourceTree = "<group>";
+		};
+		894B867213C08D269EA6BE8F /* WatchFace */ = {
+			isa = PBXGroup;
+			children = (
+				16FED001ABCE3B061AC85052 /* Face.swift */,
+				499AEC6039BF97DDD6C61BF8 /* Info.plist */,
+			);
+			path = WatchFace;
+			sourceTree = "<group>";
+		};
+		CAE396A9173ACF6A890A4502 /* Watch */ = {
+			isa = PBXGroup;
+			children = (
+				401E4BBB4233ECC5FDD3139E /* Assets.xcassets */,
+				248C896E9805C740B745FCEB /* Info.plist */,
+				D9898F4E3A98A03EB5E17B41 /* RootView.swift */,
+				EE811B58165EF1DBE29ACA75 /* WatchApp.swift */,
+			);
+			path = Watch;
+			sourceTree = "<group>";
+		};
+		E90FCE13DF2971A40FCA9CEA /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				63CD6515833703D18D2EB736 /* LaserLiveFace.appex */,
+				62D5E4E7813E4F3EE7A2BE8B /* LaserLiveRemote.app */,
+				F6CDC38DEA0D501435837690 /* LaserLiveWatch.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		89ECC1B41154AECD699ED6A2 /* LaserLiveRemote */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 6AECDF5ABBFFBFB4C1672559 /* Build configuration list for PBXNativeTarget "LaserLiveRemote" */;
+			buildPhases = (
+				E03FCE8DF312FF011776490B /* Sources */,
+				27928EDE8C65CDD7CD636BB0 /* Resources */,
+				E2B49181B167BF0C7032F536 /* Frameworks */,
+				12E29967D0531F14AD205DD7 /* Embed Watch Content */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				1DDE6D06263B90BC3160C3AE /* PBXTargetDependency */,
+			);
+			name = LaserLiveRemote;
+			packageProductDependencies = (
+				FD5DA7A162C33D545E28B3EE /* RemoteKit */,
+			);
+			productName = LaserLiveRemote;
+			productReference = 62D5E4E7813E4F3EE7A2BE8B /* LaserLiveRemote.app */;
+			productType = "com.apple.product-type.application";
+		};
+		C8928CD39DB38CE6905FD80C /* LaserLiveFace */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = DB5BA1818B5F0C6C71BB3785 /* Build configuration list for PBXNativeTarget "LaserLiveFace" */;
+			buildPhases = (
+				D7A44F4AF890D4360D1D28A9 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = LaserLiveFace;
+			packageProductDependencies = (
+			);
+			productName = LaserLiveFace;
+			productReference = 63CD6515833703D18D2EB736 /* LaserLiveFace.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		F71E06D34E3751F237D9B664 /* LaserLiveWatch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 47236C0BF02BF6FF96D6485B /* Build configuration list for PBXNativeTarget "LaserLiveWatch" */;
+			buildPhases = (
+				7800C824590D35F7639821EB /* Sources */,
+				55FB7637771A8E224599225D /* Resources */,
+				83F2F79996980A74B23EC7E5 /* Frameworks */,
+				46AB8E9B811597748ACC36CD /* Embed Foundation Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				A522661BF7626AF56DAEA5B7 /* PBXTargetDependency */,
+			);
+			name = LaserLiveWatch;
+			packageProductDependencies = (
+				C0655200FE7795DE790A7123 /* RemoteKit */,
+			);
+			productName = LaserLiveWatch;
+			productReference = F6CDC38DEA0D501435837690 /* LaserLiveWatch.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		4B314481C9E40A581F1B708C /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					89ECC1B41154AECD699ED6A2 = {
+						ProvisioningStyle = Automatic;
+					};
+					C8928CD39DB38CE6905FD80C = {
+						ProvisioningStyle = Automatic;
+					};
+					F71E06D34E3751F237D9B664 = {
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = E7650D3A9A3B21B362DA028D /* Build configuration list for PBXProject "LaserLiveRemote" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 467CEDAE64AF45F063FEE634;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				8803A343DAB35434180F1EDA /* XCLocalSwiftPackageReference "RemoteKit" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = E90FCE13DF2971A40FCA9CEA /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				89ECC1B41154AECD699ED6A2 /* LaserLiveRemote */,
+				F71E06D34E3751F237D9B664 /* LaserLiveWatch */,
+				C8928CD39DB38CE6905FD80C /* LaserLiveFace */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		27928EDE8C65CDD7CD636BB0 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				DA6F72AB8F7CFADFEDE9F701 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		55FB7637771A8E224599225D /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D3C8FD02A36196EE7A46E7E5 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		7800C824590D35F7639821EB /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				48E860F5D4DB34795882BACA /* RootView.swift in Sources */,
+				521D94E9C99C5BA28E7E9A75 /* WatchApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D7A44F4AF890D4360D1D28A9 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1AD788430B776E526445B5B7 /* Face.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E03FCE8DF312FF011776490B /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1D495ED38A5F1ABB9D0B0CF0 /* HomeView.swift in Sources */,
+				F25B27A6A0E0292AE34F1BAA /* PairingStore.swift in Sources */,
+				C828AEE6A1F2F7B1F7059E0E /* PhoneApp.swift in Sources */,
+				4A861EEB888B48E592AD255A /* ScanView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		1DDE6D06263B90BC3160C3AE /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = F71E06D34E3751F237D9B664 /* LaserLiveWatch */;
+			targetProxy = AFB228F67BE10B2AA77BFAE4 /* PBXContainerItemProxy */;
+		};
+		A522661BF7626AF56DAEA5B7 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = C8928CD39DB38CE6905FD80C /* LaserLiveFace */;
+			targetProxy = 07BE10224FEE51CAB9209127 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		0279B41B8D6EBB913D185B55 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 0.9.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				WATCHOS_DEPLOYMENT_TARGET = 11.0;
+			};
+			name = Debug;
+		};
+		0F87E866060E740DE3289A92 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 0.9.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				WATCHOS_DEPLOYMENT_TARGET = 11.0;
+			};
+			name = Release;
+		};
+		37F0F9DFE6FDBE2BCEE3500E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = Phone/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.systembydave.laserlive;
+				PRODUCT_NAME = "Laser Live";
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		7997CB518B84DA7BA4A69846 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = Phone/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.systembydave.laserlive;
+				PRODUCT_NAME = "Laser Live";
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		A4ED902B0C47E7DE3EBC492D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = "";
+				INFOPLIST_FILE = WatchFace/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.systembydave.laserlive.watch.face;
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = 4;
+			};
+			name = Release;
+		};
+		B5F14EA9D1292793AD084853 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				INFOPLIST_FILE = Watch/Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = com.systembydave.laserlive.watch;
+				PRODUCT_NAME = "Laser Live Watch";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = 4;
+			};
+			name = Release;
+		};
+		B680944BF934C32AFF90070E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				INFOPLIST_FILE = Watch/Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = com.systembydave.laserlive.watch;
+				PRODUCT_NAME = "Laser Live Watch";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = 4;
+			};
+			name = Debug;
+		};
+		CC4F2B1E56BD39BDEBF34344 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = "";
+				INFOPLIST_FILE = WatchFace/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.systembydave.laserlive.watch.face;
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = 4;
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		47236C0BF02BF6FF96D6485B /* Build configuration list for PBXNativeTarget "LaserLiveWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B680944BF934C32AFF90070E /* Debug */,
+				B5F14EA9D1292793AD084853 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		6AECDF5ABBFFBFB4C1672559 /* Build configuration list for PBXNativeTarget "LaserLiveRemote" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				37F0F9DFE6FDBE2BCEE3500E /* Debug */,
+				7997CB518B84DA7BA4A69846 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		DB5BA1818B5F0C6C71BB3785 /* Build configuration list for PBXNativeTarget "LaserLiveFace" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				CC4F2B1E56BD39BDEBF34344 /* Debug */,
+				A4ED902B0C47E7DE3EBC492D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		E7650D3A9A3B21B362DA028D /* Build configuration list for PBXProject "LaserLiveRemote" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0279B41B8D6EBB913D185B55 /* Debug */,
+				0F87E866060E740DE3289A92 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		8803A343DAB35434180F1EDA /* XCLocalSwiftPackageReference "RemoteKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = RemoteKit;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		C0655200FE7795DE790A7123 /* RemoteKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RemoteKit;
+		};
+		FD5DA7A162C33D545E28B3EE /* RemoteKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RemoteKit;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 4B314481C9E40A581F1B708C /* Project object */;
+}
