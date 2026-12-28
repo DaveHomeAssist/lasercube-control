@@ -158,7 +158,9 @@ function check(name, ok, detail = '') {
     await each('#suDmxNet');
     await page.click('.setup nav [data-page="midi"]');
     await each('#suMidiDev');
-    await page.click('[data-for="midi"] .su-close');
+    await page.evaluate(() => LCSetup.open('watch'));
+    await each('#suWatchNet');
+    await page.click('[data-for="watch"] .su-close');
 
     // ---------- Problem report ----------
     await page.evaluate(() => LCSetup.open('reports'));

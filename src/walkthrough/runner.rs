@@ -754,14 +754,23 @@ impl Runner {
         }
         self.log(&format!("ok: watchdog disarmed after {ms} ms (runner poll)"));
         let Some(spec) = spec_ms else { return Ok(()) };
-        let ev = self
-            .api
-            .get(&format!("/api/events?since={rev0}"))
-            .ok()
-            .and_then(|e| e.get("events").and_then(Value::as_array).cloned())
-            .unwrap_or_default()
-            .into_iter()
-            .find(|e| e.get("message").and_then(Value::as_str).is_some_and(|m| m.contains("Watchdog timeout")));
+        // The engine cuts the light first and logs it after, so the event can come
+        // a moment later than the state. It carries its own time.
+        let logged_by = Instant::now() + Duration::from_secs(1);
+        let ev = loop {
+            let found = self
+                .api
+                .get(&format!("/api/events?since={rev0}"))
+                .ok()
+                .and_then(|e| e.get("events").and_then(Value::as_array).cloned())
+                .unwrap_or_default()
+                .into_iter()
+                .find(|e| e.get("message").and_then(Value::as_str).is_some_and(|m| m.contains("Watchdog timeout")));
+            if found.is_some() || Instant::now() >= logged_by {
+                break found;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
         let Some(at_ms) = ev.as_ref().and_then(|e| e.get("unix_ms")).and_then(Value::as_u64) else {
             self.log("UNEXPECTED: disarmed, but no 'Watchdog timeout' event in the engine log");
             return Err("watchdog disarm was not logged as a watchdog timeout".into());
