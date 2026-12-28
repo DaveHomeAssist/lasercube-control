@@ -50,10 +50,11 @@ light() {
 # Blackouts from the watch that cut a lit laser.
 from_watch() { curl -fsS "$LC_BASE/api/events" | python3 -c 'import json,sys; print(sum(e["count"] for e in json.load(sys.stdin)["events"] if e["source"]=="remote" and "laser off" in e["message"]))'; }
 
+# A code lasts two minutes and a first start here can take longer.
+xcrun simctl launch "$phone" $P
 light
-# A code lasts two minutes and starting the simulators can take longer.
 LC_QR=$(post /api/remote '{"action":"pair"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["qr"])')
-xcrun simctl launch "$phone" $P -pair "$LC_QR"; sleep 12; shot "$phone" phone
+xcrun simctl launch --terminate-running-process "$phone" $P -pair "$LC_QR"; sleep 12; shot "$phone" phone
 for page in 1 2 0; do watch -page $page; sleep 20; light; sleep 4; shot "$watch" "watch-$page"; done
 
 # Nothing relights the laser after the press, so it has to be dark at the end.

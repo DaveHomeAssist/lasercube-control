@@ -24,7 +24,7 @@ jobs:
   apps:
     name: iPhone and Apple Watch
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -54,7 +54,7 @@ jobs:
           grep -E 'warning:|BUILD' /tmp/build.log | sort -u
       - name: Drive a paired iPhone and watch simulator against the engine
         if: ${{ !cancelled() }}
-        timeout-minutes: 15
+        timeout-minutes: 30
         run: LC_CONSOLE=1 LC_PORT=31700 node scripts/with_remote.js target/debug/lasercube-control bash scripts/watch_screens.sh /tmp/dd /tmp/screens
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
