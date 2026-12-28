@@ -235,6 +235,11 @@ On `main` after `v0.9.0-test.3`.
 - **Lost clicks in the Mac app.** **Assign to pad** in Clips and **Play** in the
   Timeline could ignore a press, because the console rewrote their labels many
   times a second and the Mac web view then drops the click (T248).
+- **Video studio, late pictures.** On a slow computer a converted clip could
+  still hold a wrong frame, often the first one, when a picture took more than
+  two seconds to arrive. The reader now checks again instead of keeping the
+  picture it had, and says the movie can't be read if it never arrives. Clips
+  converted before this can hold the fault, so check them (T276).
 - **Video studio frames.** On a slow computer a converted clip could hold a
   wrong frame, because a player was still blank at its first read. Every player
   now shows it is awake first. Steady no longer leaves the outlines of earlier
