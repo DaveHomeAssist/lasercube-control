@@ -1,3 +1,4 @@
+import os
 import RemoteKit
 import SwiftUI
 import UIKit
@@ -35,6 +36,7 @@ enum Look: String, CaseIterable, Identifiable {
 @MainActor
 final class Hub: NSObject, ObservableObject {
     static let shared = Hub()
+    private let log = Logger(subsystem: "com.systembydave.laserlive", category: "link")
 
     @Published private(set) var pairing: Pairing?
     @Published private(set) var status: Status?
@@ -110,6 +112,7 @@ final class Hub: NSObject, ObservableObject {
         } else {
             reply = WatchReply(problem: .noAnswer)
         }
+        log.info("answered the watch: \(reply.problem?.rawValue ?? "ok", privacy: .public)")
         return (try? JSONEncoder().encode(reply)) ?? Data()
     }
 }

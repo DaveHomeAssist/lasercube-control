@@ -174,7 +174,18 @@ final class RemoteModelTests: XCTestCase {
         XCTAssertGreaterThan(sent.count, 3)
     }
 
-    func testALateAnswerDoesNotShowAsCurrent() async {
+    /// Seen between two simulators: messages held for 20 s, then all at once.
+    func testAHeldUpAnswerDoesNotShowAsCurrent() async {
+        await desk.set(output: "armed", flag: false, delay: .seconds(3))
+        model.wake()
+        try? await Task.sleep(for: .milliseconds(3600))
+        XCTAssertNil(model.status)
+        model.press(.blackout)
+        await until("a held up answer still proves the stop", 5) { model.stop == nil }
+        XCTAssertNil(model.status)
+    }
+
+    func testNoAnswerMeansUnknown() async {
         model.wake()
         await until("state") { model.status != nil }
         await desk.set(delay: .seconds(30))

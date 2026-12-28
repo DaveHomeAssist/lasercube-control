@@ -73,7 +73,11 @@ xcrun simctl list pairs
 xcrun simctl spawn "$watch" log show --last 5m --info --predicate 'subsystem == "com.systembydave.laserlive"' | cut -c1-300 | tail -25
 [ "$(from_watch)" -ge 1 ] && [ "$(state)" != laser_on ] || { echo "No Blackout from the watch cut the light and kept it off"; exit 1; }
 
-for page in 1 2 0; do watch -page $page; sleep 20; light; sleep 4; shot "$watch" "watch-$page"; done
+# The pages with live data. One start, a picture every few seconds.
+watch -tour
+for i in $(seq 10 24); do light; shot "$watch" "watch-tour-$i"; sleep 4; done
+xcrun simctl spawn "$phone" log show --last 6m --info --predicate 'subsystem == "com.systembydave.laserlive"' | cut -c1-34,110-300 | tail -90
+xcrun simctl spawn "$watch" log show --last 2m --info --predicate 'subsystem == "com.systembydave.laserlive"' | cut -c1-34,110-300 | tail -30
 
 # With nobody listening, the same press must end on the E-stop screen.
 post /api/inputs '{"input":"watch","enabled":false}' >/dev/null

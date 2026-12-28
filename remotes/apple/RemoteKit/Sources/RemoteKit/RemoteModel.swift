@@ -131,6 +131,7 @@ public final class RemoteModel: ObservableObject {
 
     @discardableResult
     private func take(_ what: WatchAsk, _ mine: Int) async -> Answer? {
+        let asked = clock.now
         let reply = (try? await ask(what)) ?? WatchReply(problem: .noPhone)
         guard let body = reply.body, let a = try? Answer.read(body), let s = a.status else {
             if mine > shown {
@@ -140,8 +141,9 @@ public final class RemoteModel: ObservableObject {
             return nil
         }
         if let p = a.pads { pads = p; padsRev = s.padsRev }
-        // An older answer that comes late says nothing about now.
-        if mine > shown {
+        // An answer that was held up on the way, or overtaken by a newer one, says
+        // nothing about now. It can still prove a stop below.
+        if mine > shown, clock.now - asked < Self.fresh {
             shown = mine
             if s.run != run { padsRev = a.pads == nil ? "" : padsRev }
             run = s.run
