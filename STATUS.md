@@ -7,6 +7,7 @@ Read this first, then `TASKS.md` (the only work queue), then your inbox in `comm
 **Lock rule (T195):** the hardware lock is `PAUSE.json`, managed only with `lasercube-control pause set|clear|status`. With `--allow-usb` the engine refuses ARM / LASER ON while it is locked (missing or unreadable counts as locked), and blacks out within 500 ms if a lock appears while lit. A lock pushed to main reaches a running engine on its own within about 20 to 35 s. NICK-PC: when `pause status` says HARDWARE LOCKED, stop every run and pop-up and start nothing on the cube. The old `PAUSED` first line and `PAUSED` file no longer do anything.
 
 ## Now
+- 12-28: Video studio no longer takes an earlier picture for one that arrives more than 2 s late (T276): `scripts/video_acceptance.js`. Simulator-verified only.
 - 12-28: Watch remote step 1 (T277, L47): paired, signed listener and Setup > Inputs > Watch. iPhone and Apple Watch apps are next (T278). Simulator-verified only, no real watch tried.
 - 12-24: Keyboard audit fixes and cue keys (T275, L46): `scripts/keys_acceptance.js`. Simulator-verified only.
 - 12-23: Show timeline T237 to T239 (lands PR #12): MIDI learn and DMX channel 16 fire GO and BACK (never arm), the strip zooms and entries drag, and the internal clock sits behind the same `TimecodeSource` as MTC and OSC. Simulator-verified only.
