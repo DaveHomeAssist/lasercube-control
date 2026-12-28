@@ -43,6 +43,9 @@ const refused = p => p.then(() => 'answered', e => e.code || 'closed');
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
+    // After the restart below the console may offer the last session, over the
+    // switch this test needs.
+    await page.addLocatorHandler(page.locator('#lastShow'), () => page.click('#lastShowDismiss'));
     await page.goto(BASE);
     await page.waitForFunction(() => window.LCSetup && window.LCQr);
     const state = () => api('/api/state');
