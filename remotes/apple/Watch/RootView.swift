@@ -40,10 +40,17 @@ struct RootView: View {
         }
         .onChange(of: phase, initial: true) { _, now in if now == .active { model.wake() } else { model.rest() } }
         #if DEBUG
-        // For screenshots in the simulator: `-page 1`, `-press blackout`.
+        // For screenshots in the simulator: `-tour` pages through once there is a link,
+        // `-press blackout` presses it.
         .task {
             let a = CommandLine.arguments
-            if let i = a.firstIndex(of: "-page"), i + 1 < a.count { page = Int(a[i + 1]) ?? 0 }
+            if a.contains("-tour") {
+                while model.status == nil { try? await Task.sleep(for: .milliseconds(500)) }
+                for p in [1, 2, 0] {
+                    page = p
+                    try? await Task.sleep(for: .seconds(14))
+                }
+            }
             if a.contains("-press") {
                 for _ in 0..<40 where model.status == nil { try? await Task.sleep(for: .milliseconds(500)) }
                 try? await Task.sleep(for: .seconds(1))
