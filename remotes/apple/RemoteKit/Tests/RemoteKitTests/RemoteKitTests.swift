@@ -161,14 +161,16 @@ final class RemoteModelTests: XCTestCase {
     func testLevelIsPacedAndEndsOnTheLastValue() async {
         model.wake()
         await until("state") { model.status != nil }
+        let began = ContinuousClock.now
         for i in 0...60 {
             model.turn(to: Double(i) / 100)
             try? await Task.sleep(for: .milliseconds(10))
         }
+        let tenths = Int((ContinuousClock.now - began) / .milliseconds(100))
         try? await Task.sleep(for: .milliseconds(300))
         let sent = await desk.got.compactMap { a -> Double? in if case .level(let v)? = a.command { v } else { nil } }
         XCTAssertEqual(sent.last, 0.6)
-        XCTAssertLessThan(sent.count, 14)
+        XCTAssertLessThanOrEqual(sent.count, tenths + 2)
         XCTAssertGreaterThan(sent.count, 3)
     }
 

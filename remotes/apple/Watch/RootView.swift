@@ -188,7 +188,10 @@ struct LevelPage: View {
                 .overlay(alignment: .bottom) { NoteBar(model: model) }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Level").accessibilityValue(model.percent(level))
-                .accessibilityAdjustableAction { d in model.turn(to: level + (d == .increment ? 0.05 : -0.05)) }
+                .accessibilityAdjustableAction { d in
+                    model.turn(to: level + (d == .increment ? 0.05 : -0.05))
+                    stayAwake()
+                }
         } else {
             Unavailable(model: model)
         }

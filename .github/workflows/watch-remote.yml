@@ -53,6 +53,8 @@ jobs:
           xcodebuild -project LaserLiveRemote.xcodeproj -scheme LaserLiveRemote -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath /tmp/dd build > /tmp/build.log 2>&1 || { grep -E 'error:|FAILED' /tmp/build.log | sort -u; tail -30 /tmp/build.log; exit 1; }
           grep -E 'warning:|BUILD' /tmp/build.log | sort -u
       - name: Drive a paired iPhone and watch simulator against the engine
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
         run: LC_PORT=31700 node scripts/with_remote.js target/debug/lasercube-control bash scripts/watch_screens.sh /tmp/dd /tmp/screens
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
