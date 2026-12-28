@@ -45,11 +45,16 @@ light() {
 from_watch() { curl -fsS "$LC_BASE/api/events" | python3 -c 'import json,sys; print(sum(e["count"] for e in json.load(sys.stdin)["events"] if e["source"]=="remote" and e["kind"]=="blackout"))'; }
 
 light
+# A code lasts two minutes and starting the simulators can take longer.
+LC_QR=$(post /api/remote '{"action":"pair"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["qr"])')
 xcrun simctl launch "$phone" $P -pair "$LC_QR"; sleep 12; shot "$phone" phone
-for page in 1 2 0; do watch -page $page; sleep 7; light; sleep 3; shot "$watch" "watch-$page"; done
+for page in 1 2 0; do watch -page $page; sleep 9; light; sleep 4; shot "$watch" "watch-$page"; done
 
 light; echo "engine: $(state)"
-watch -press blackout; sleep 4; light; sleep 9; shot "$watch" watch-dark
+for try in 1 2 3; do # the link between two simulators can take a while to form
+  watch -press blackout; sleep 4; light; sleep 9; shot "$watch" watch-dark
+  [ "$(from_watch)" -ge 1 ] && break
+done
 echo "engine after Blackout on the watch: $(state), $(from_watch) from the watch"
 [ "$(from_watch)" -ge 1 ] || { echo "Blackout did not reach the engine"; exit 1; }
 

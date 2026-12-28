@@ -23,20 +23,19 @@ struct RootView: View {
                 // Nothing is asked while the wrist is down, so nothing is claimed.
                 Text("Raise your wrist to see the laser state").multilineTextAlignment(.center).foregroundStyle(Tone.quiet)
             } else {
-                VStack(spacing: 5) {
-                    top
-                    TabView(selection: $page) {
-                        MainPage(model: model).tag(0)
-                        CuesPage(model: model).tag(1)
-                        LevelPage(model: model, shown: page == 2).tag(2)
+                GeometryReader { g in
+                    VStack(spacing: 2) {
+                        // Beside the clock, which the system draws at the right.
+                        top.frame(height: g.safeAreaInsets.top)
+                        TabView(selection: $page) {
+                            MainPage(model: model, shown: page == 0).tag(0)
+                            CuesPage(model: model, shown: page == 1).tag(1)
+                            LevelPage(model: model, shown: page == 2).tag(2)
+                        }
+                        .tabViewStyle(.page(indexDisplayMode: .never))
                     }
-                    .tabViewStyle(.page(indexDisplayMode: .never))
-                    BlackoutButton(model: model, tall: page == 0)
-                    if page == 0 { MainKeys(model: model) }
+                    .ignoresSafeArea()
                 }
-                .padding(.horizontal, 4)
-                .ignoresSafeArea(edges: .bottom)
-                .padding(.bottom, 6)
             }
         }
         .onChange(of: phase, initial: true) { _, now in if now == .active { model.wake() } else { model.rest() } }
@@ -54,14 +53,13 @@ struct RootView: View {
     }
 
     private var top: some View {
-        // The system draws the clock at the right of this line.
         HStack {
             Text(model.stop != nil ? "SENDING" : model.stateWord)
                 .foregroundStyle(model.status?.laserOn == true ? Tone.on : model.status == nil || model.status?.dark == false || model.status?.output == "armed" ? Tone.armed : .white)
-                .font(.footnote.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                .font(.footnote.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.6)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 8)
+        .padding(.leading, 20).padding(.trailing, 66)
         .accessibilityLabel("State: \(model.stateWord)")
     }
 }
@@ -69,7 +67,8 @@ struct RootView: View {
 /// On every page, and what a double tap does on watches that have it.
 struct BlackoutButton: View {
     @ObservedObject var model: RemoteModel
-    let tall: Bool
+    var tall = false
+    let shown: Bool
 
     var body: some View {
         Button { model.press(.blackout) } label: {
@@ -79,7 +78,7 @@ struct BlackoutButton: View {
                 .overlay(RoundedRectangle(cornerRadius: 20).stroke(.white.opacity(0.3)))
         }
         .buttonStyle(.plain)
-        .handGestureShortcut(.primaryAction)
+        .handGestureShortcut(.primaryAction, isEnabled: shown)
         .accessibilityLabel("Blackout")
         .accessibilityHint("Turns the laser off. It stays armed")
     }
@@ -100,33 +99,48 @@ struct Key: View {
 
 struct MainPage: View {
     @ObservedObject var model: RemoteModel
+    let shown: Bool
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(model.headline).font(.headline).lineLimit(1).minimumScaleFactor(0.8)
-            Text(model.note?.text ?? model.detail).font(.caption2).foregroundStyle(model.note == nil ? Tone.quiet : Tone.armed).lineLimit(2)
-            Spacer(minLength: 0)
+        VStack(spacing: 5) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(model.headline).font(.headline).lineLimit(1).minimumScaleFactor(0.8)
+                Text(model.note?.text ?? model.detail).font(.caption2).foregroundStyle(model.note == nil ? Tone.quiet : Tone.armed)
+                    .lineLimit(2).minimumScaleFactor(0.8).fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10).layoutPriority(1)
+            .accessibilityElement(children: .combine)
+            BlackoutButton(model: model, tall: true, shown: shown)
+            HStack(spacing: 6) {
+                Key(title: "Disarm") { model.press(.disarm) }.accessibilityHint("Full stop. The console must arm again")
+                if let t = model.status?.timeline {
+                    Key(title: "GO") { model.press(.go) }.disabled(!model.canRun || t.blocked != nil)
+                        .accessibilityLabel(t.next.map { "GO, next \($0)" } ?? "GO")
+                }
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 8)
-        .accessibilityElement(children: .combine)
+        .edges()
     }
 }
 
-struct MainKeys: View {
-    @ObservedObject var model: RemoteModel
-    var body: some View {
-        HStack(spacing: 6) {
-            Key(title: "Disarm") { model.press(.disarm) }.accessibilityHint("Full stop. The console must arm again")
-            if let t = model.status?.timeline {
-                Key(title: "GO") { model.press(.go) }.disabled(!model.canRun || t.blocked != nil)
-                    .accessibilityLabel(t.next.map { "GO, next \($0)" } ?? "GO")
-            }
-        }
-    }
+extension View {
+    /// Room for the round corners of the display.
+    func edges() -> some View { padding(.horizontal, 7).padding(.bottom, 9) }
 }
 
 struct CuesPage: View {
     @ObservedObject var model: RemoteModel
+    let shown: Bool
+
     var body: some View {
+        VStack(spacing: 5) {
+            grid
+            BlackoutButton(model: model, shown: shown)
+        }
+        .edges()
+    }
+
+    @ViewBuilder private var grid: some View {
         if model.canRun {
             ScrollView {
                 LazyVGrid(columns: [GridItem(spacing: 6), GridItem()], spacing: 6) { ForEach(model.pads) { pad($0) } }.padding(2)
@@ -164,6 +178,14 @@ struct LevelPage: View {
     @FocusState private var focus: Bool
 
     var body: some View {
+        VStack(spacing: 5) {
+            dial
+            BlackoutButton(model: model, shown: shown)
+        }
+        .edges()
+    }
+
+    @ViewBuilder private var dial: some View {
         if model.canRun, let s = model.status {
             let level = model.wanted ?? s.dimmer
             ring(level)
@@ -242,6 +264,7 @@ struct Unavailable: View {
     @ObservedObject var model: RemoteModel
     var body: some View {
         Text(model.status == nil ? model.detail : "Not in Forge").font(.footnote).multilineTextAlignment(.center).foregroundStyle(Tone.quiet)
+            .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 6)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
@@ -253,6 +276,7 @@ struct AlarmView: View {
         VStack(spacing: 7) {
             Text("Press the E\u{2011}stop").font(.title3.bold()).multilineTextAlignment(.center)
             Text("\(model.stop?.command == .disarm ? "Disarm" : "Blackout") was not confirmed. The laser may still be on.").font(.footnote).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
             Button { model.press(model.stop?.command ?? .blackout) } label: {
                 Text("Send again").font(.body.bold()).foregroundStyle(Color(red: 0.55, green: 0.07, blue: 0.05)).frame(maxWidth: .infinity, minHeight: 44)
                     .background(.white, in: RoundedRectangle(cornerRadius: 14))
@@ -262,7 +286,8 @@ struct AlarmView: View {
                 Button("Stop tapping my wrist") { model.hush() }.buttonStyle(.plain).font(.caption2).frame(minHeight: 44)
             }
         }
-        .padding(8).frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.horizontal, 8).frame(maxWidth: .infinity, maxHeight: .infinity)
+        .ignoresSafeArea(edges: .bottom)
         .background(Color(red: 0.69, green: 0.11, blue: 0.09).ignoresSafeArea())
     }
 }

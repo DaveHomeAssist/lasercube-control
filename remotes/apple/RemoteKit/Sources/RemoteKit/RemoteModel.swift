@@ -45,7 +45,7 @@ public final class RemoteModel: ObservableObject {
     private var run = ""
     private var padsRev = ""
     private var polling: Task<Void, Never>?
-    private var openPolls = 0
+    private var openPolls: [Int: ContinuousClock.Instant] = [:]
     private var levels: Task<Void, Never>?
     private var notes = 0
 
@@ -59,7 +59,7 @@ public final class RemoteModel: ObservableObject {
     public var stateWord: String {
         guard let s = status else { return problem == nil ? "CONNECTING" : "NO LINK" }
         if s.laserOn { return "LASER ON" }
-        if !s.dark { return "NOT CONFIRMED OFF" }
+        if !s.dark { return "NOT DARK" }
         return s.output == "armed" ? "ARMED, DARK" : "DISARMED"
     }
 
@@ -89,6 +89,7 @@ public final class RemoteModel: ObservableObject {
     /// Once a second while the screen is on, and never otherwise.
     public func wake() {
         guard polling == nil else { return }
+        heard = clock.now // the first answer gets as long as any other
         polling = Task { [weak self] in
             while !Task.isCancelled {
                 self?.poll()
@@ -110,15 +111,16 @@ public final class RemoteModel: ObservableObject {
     }
 
     private func poll() {
-        if let h = heard, clock.now - h > Self.fresh { status = nil; problem = problem ?? .noAnswer }
-        // An unanswered question must not pile up others behind it.
-        guard openPolls < 2 else { return }
-        openPolls += 1
+        if let h = heard, clock.now - h > Self.fresh { status = nil; problem = problem ?? .noPhone }
+        // Unanswered questions must not pile up, but a lost one is given up on.
+        openPolls = openPolls.filter { clock.now - $0.value < .seconds(5) }
+        guard openPolls.count < 2 else { return }
         let mine = next()
+        openPolls[mine] = clock.now
         let what = WatchAsk(pads.isEmpty || run.isEmpty || padsRev != status?.padsRev ? .hello : .status)
         Task {
             await take(what, mine)
-            openPolls -= 1
+            openPolls[mine] = nil
         }
     }
 

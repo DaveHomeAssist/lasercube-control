@@ -23,7 +23,7 @@ struct HomeView: View {
             if let p = hub.pairing { computer(p) } else { welcome }
             watch
             Spacer(minLength: 0)
-            Text("A remote, not an emergency stop. Keep the keys and the E-stop within reach.")
+            Text("A remote, not an emergency stop. Keep the keys and the E\u{2011}stop within reach.")
                 .font(.footnote).foregroundStyle(.secondary)
         }
         .padding(20)
