@@ -365,7 +365,7 @@
     const part = async n => {
       await turn(n);
       const { v, drop } = await finder(movie.url);
-      let last = null, marks = null;
+      let last = null, lastAt = 0, marks = null;
       // Look until the picture passes, or the time is up.
       const until = async (pass, ms) => {
         const stop = performance.now() + ms;
@@ -417,7 +417,7 @@
           if (good) break;
           if (tries === 2) throw new Error('timeout');
         }
-        last = marks[0].rgb;
+        last = marks[0].rgb; lastAt = marks[0].t;
       };
       try {
         await wake();
@@ -442,19 +442,32 @@
             // is up. Then nothing older is still on its way, and the next
             // change is this sample. With no different picture the clip is
             // still, and a late picture does no harm.
+            // No change in time proves nothing: the sample can be that known
+            // picture, or be later still (T276). So then clear with the last
+            // sample instead, and take turns until a change does come.
+            const before = { t: lastAt, rgb: last };
             let mark = other();
             for (let tries = 0; mark; tries++) {
-              if (await show(mark)) break;
-              // The known picture was itself a late one.
-              if (tries === 2) throw new Error('timeout');
-              marks = await learn();
-              mark = other();
+              if (tries === 6) throw new Error('timeout');
+              if (!await show(mark)) {
+                // The known picture was itself a late one.
+                marks = await learn();
+                mark = other();
+                continue;
+              }
+              await seek(v, t);
+              ok();
+              rgb = await until(x => !near(x, mark.rgb), 2000);
+              if (!near(rgb, mark.rgb)) break;
+              mark = mark === before ? other() : before;
             }
-            await seek(v, t);
-            ok();
-            rgb = mark ? await until(x => !near(x, mark.rgb), 2000) : await grab(b, v);
+            if (!mark) {
+              await seek(v, t);
+              ok();
+              rgb = await grab(b, v);
+            }
           }
-          last = rgb;
+          last = rgb; lastAt = t;
           out.put(k, rgb);
           count++;
           progress(count / c.total);
