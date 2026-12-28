@@ -96,9 +96,9 @@ Mockup: [prototypes/menu-system-v1](../../prototypes/menu-system-v1/index.html).
 
 ## Watch remote
 
-Written in the repo. W1 to W3 in the file are open.
+Written in the repo. W1 is decided (L47); W2 and W3 are open.
 Drawing: [prototypes/watch-remote-v1](../../prototypes/watch-remote-v1/index.html).
 
 | Version | Date | Status | File | Summary |
 |---|---|---|---|---|
-| v1 | 2026-12-27 | proposed, nothing built | [watch-remote-v1.md](watch-remote-v1.md) | Apple Watch first, then Wear OS, through the phone to a separate paired listener. Blackout, Disarm, cues, GO, level and status. Cannot arm or turn the laser on. |
+| v1 | 2026-12-27 | approved 12-28, step 1 built (T277) | [watch-remote-v1.md](watch-remote-v1.md) | Apple Watch first, then Wear OS, through the phone to a separate paired listener. Blackout, Disarm, cues, GO, level and status. Cannot arm or turn the laser on. |

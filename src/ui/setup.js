@@ -1,4 +1,4 @@
-// Setup: the Inputs pages OSC, DMX and MIDI, and the shell around the Output and
+// Setup: the Inputs pages OSC, DMX, MIDI and Watch, and the shell around the Output and
 // System pages, whose markup is in index.html (menu system spec, sections 4, 6
 // and 7). Also the input lamps in the status bar and the Level chain.
 //
@@ -16,15 +16,16 @@
   const text = (el, v) => { if (el.textContent !== v) el.textContent = v; };
   const show = (el, on) => { if (el.hidden === !!on) el.hidden = !on; };
   const still = matchMedia('(prefers-reduced-motion: reduce)');
-  const COLOR = { osc: '#35d3ea', dmx: '#c3e84e', midi: '#a77bff' };
-  const NAME = { osc: 'OSC', dmx: 'DMX', midi: 'MIDI' };
+  const COLOR = { osc: '#35d3ea', dmx: '#c3e84e', midi: '#a77bff', watch: '#ff8f5a' };
+  const NAME = { osc: 'OSC', dmx: 'DMX', midi: 'MIDI', watch: 'Watch' };
+  const TRACED = ['osc', 'dmx', 'midi']; // the Inputs panel and the status bar
 
   let page = null;      // open page, or null
   let info = null;      // GET /api/inputs
   let addresses = null; // GET /api/osc/addresses
-  const draft = { osc: null, dmx: null };
-  const failed = { osc: '', dmx: '', midi: '' };
-  const busy = { osc: false, dmx: false, midi: false };
+  const draft = { osc: null, dmx: null, watch: null };
+  const failed = { osc: '', dmx: '', midi: '', watch: '' };
+  const busy = { osc: false, dmx: false, midi: false, watch: false };
 
   // ---------- Lamps (C1, C2) ----------
   function lamp(n) {
@@ -36,6 +37,7 @@
       osc: { off: ['off', 'Off'], listening: ['wait', 'Listening'], receiving: ['ok', 'Receiving'], error: ['err', inUse ? 'Port in use' : 'Cannot start'] },
       dmx: { off: ['off', 'Off'], waiting: ['wait', 'Waiting for signal'], receiving: ['ok', 'Receiving'], two_senders: ['warn', 'Two senders'], lost: ['warn', 'Signal lost'], error: ['err', inUse ? 'Port in use' : 'Cannot start'] },
       midi: { off: ['off', 'Off'], waiting: ['wait', 'Waiting for device'], idle: ['wait', 'Connected, idle'], receiving: ['ok', 'Receiving'], unplugged: ['warn', 'Device unplugged'], error: ['err', 'Cannot open device'] },
+      watch: { off: ['off', 'Off'], listening: ['wait', i.phones && i.phones.length ? 'Ready' : 'No watch added'], receiving: ['ok', 'Connected'], error: ['err', inUse ? 'Port in use' : 'Cannot start'] },
     })[n][i.status] || ['off', '--'];
   }
   function paintLamp(el, n, words) {
@@ -130,7 +132,7 @@
 
   const root = $('setup');
   root.innerHTML = `
-  <nav aria-label="Setup pages"><p>Inputs</p>${['osc', 'dmx', 'midi'].map(n => `<button type="button" data-page="${n}" style="--c:${COLOR[n]}">${A.icon(n)}<span>${NAME[n]}</span><span class="hw-lamp" data-lamp="${n}" aria-hidden="true"></span></button>`).join('')}
+  <nav aria-label="Setup pages"><p>Inputs</p>${Object.keys(NAME).map(n => `<button type="button" data-page="${n}" style="--c:${COLOR[n]}">${A.icon(n)}<span>${NAME[n]}</span><span class="hw-lamp" data-lamp="${n}" aria-hidden="true"></span></button>`).join('')}
     ${[['Output', [['usb', 'cube', 'Cube and USB']]], ['System', [['diag', 'diag', 'Diagnostics'], ['log', 'log', 'Session log'], ['reports', 'report', 'Problem reports'], ['keys', 'keys', 'Keyboard'], ['about', 'about', 'About']]]].map(([g, l]) => `<p>${g}</p>${l.map(([n, i, t]) => `<button type="button" data-page="${n}">${A.icon(i)}<span>${t}</span></button>`).join('')}`).join('')}
     <canvas id="suLive" width="320" height="240" aria-label="Live output" hidden></canvas></nav>
   <div class="su-page" data-for="osc" hidden>${head('osc', 'Stream Deck, QLab, Millumin')}
@@ -168,6 +170,21 @@
         <div class="grow"><span class="l">Activity</span><canvas class="trace boxed" id="suMidiTrace" aria-hidden="true"></canvas></div></div></div></div>
       <div class="su-box map"><div class="bh"><h3>Control map</h3><span class="hint">Saved in the show file. Opening a show replaces it.</span><span class="sp"></span><span class="hint">MIDI cannot arm or turn the laser on.</span></div>
         <div class="surf"><div class="tiles" id="suCues"></div><div class="side" id="suSide"></div></div></div>
+    </div></div>
+  <div class="su-page" data-for="watch" hidden>${head('watch', 'Apple Watch, through your iPhone')}
+    <div class="su-body watch">
+      <div class="su-box"><div class="bb"><div class="su-f">
+        <div style="width:260px"><label for="suWatchNet">Network</label><select id="suWatchNet"></select></div>
+        <div style="width:110px"><label for="su_watch_port">Port</label><input id="su_watch_port" type="text" inputmode="numeric" autocomplete="off" aria-describedby="su_watch_hint"></div>
+        <div style="width:210px"><span class="l">Listening at</span><b class="rd one" id="suWatchAt">--</b></div>
+        <div class="grow"><span class="l">&nbsp;</span><span class="hint" id="su_watch_hint"></span></div>
+        <div><span class="l">&nbsp;</span>${apply('watch')}</div></div></div></div>
+      <div class="su-box list"><div class="bh">${A.icon('watch', COLOR.watch)}<h3>Paired phones</h3><span class="hint">The watch can stop the laser and run the show. It cannot arm or turn the laser on.</span><span class="sp"></span><button type="button" class="su-go" id="suWatchAdd">Add a watch</button></div>
+        <div class="pairing" id="suPair" hidden><div class="qr" id="suQr" role="img" aria-label="Pairing code"></div><div><h3>Scan this with the Laser Live app on your iPhone</h3>
+          <p>1. Put the iPhone on the same network as this computer.</p><p>2. Open Laser Live on the iPhone and tap Pair.</p><p>3. Allow local network access when the iPhone asks.</p>
+          <p class="hint">If nothing happens, allow Laser Live through the firewall on this computer.</p>
+          <div class="su-row"><button type="button" id="suPairStop">Cancel</button><b class="m" id="suPairLeft"></b></div></div></div>
+        <div class="scroll"><p class="empty" id="suPhonesEmpty">No phone is paired yet.</p><table><tbody id="suPhones"></tbody></table></div></div>
     </div></div>`;
 
   // The Output and System pages.
@@ -260,8 +277,10 @@
     if (LCLink.lost()) { say('The engine is not answering. Nothing was sent.'); return; }
     if (n === 'midi' && on && !info.settings.midi.device) { failed.midi = 'Choose a MIDI device first.'; paint(); return; }
     if (n === 'dmx' && on && !await mayDarken('Turn DMX on?')) return;
-    if (n !== 'osc' && !on && !await mayRaise(n, `Turn ${NAME[n]} off?`, NAME[n])) return;
-    if (await save(n, { enabled: on })) say(`${NAME[n]} ${on ? 'on' : 'off'}.`);
+    if (n !== 'osc' && n !== 'watch' && !on && !await mayRaise(n, `Turn ${NAME[n]} off?`, NAME[n])) return;
+    const more = n === 'watch' && on ? { network: watchNow().network || undefined, port: num(watchNow().port) || undefined } : {};
+    if (await save(n, { enabled: on, ...more })) { if (n === 'watch') { draft.watch = null; paint(); } } else return;
+    say(`${NAME[n]} ${on ? 'on' : 'off'}.`);
   }
 
   // ---------- OSC page ----------
@@ -539,6 +558,69 @@
   $('suCues').addEventListener('click', onTile);
   $('suSide').addEventListener('click', onTile);
 
+  // ---------- Watch page ----------
+  // The first real network is the likely one until the operator picks another.
+  const watchNow = () => draft.watch || {
+    network: info.settings.watch.network || (info.networks.find(n => !/^127\./.test(n.address)) || { address: '' }).address,
+    port: info.settings.watch.port,
+  };
+  let codeSeen = false;
+  const editWatch = (k, v) => { draft.watch = { ...watchNow(), [k]: v }; paint(); };
+  function paintWatch(s) {
+    const i = s.inputs.watch, w = watchNow(), set = info.settings.watch, p = num(w.port), ok = p >= 1024 && p <= 65535;
+    const nets = info.networks.map(n => [n.address, `${/^127\./.test(n.address) ? 'This computer only' : n.name} ${n.address}`]);
+    if (w.network && !nets.some(n => n[0] === w.network)) nets.push([w.network, `${w.network}, not connected`]);
+    if (!w.network) nets.unshift(['', 'No network']);
+    options($('suWatchNet'), nets, w.network);
+    field($('su_watch_port'), w.port);
+    $('su_watch_port').classList.toggle('bad', !ok);
+    $('su_watch_port').setAttribute('aria-invalid', String(!ok));
+    text($('su_watch_hint'), ok ? 'Only phones paired here can send commands.' : 'Use a port from 1024 to 65535.');
+    $('su_watch_hint').classList.toggle('bad-t', !ok);
+    text($('suWatchAt'), i.address || '--');
+    paintForm('watch', !!draft.watch && (w.network !== set.network || String(w.port) !== String(set.port)), ok && !!w.network);
+    $('suWatchAdd').disabled = !i.address || i.pairing_ms != null;
+    $('suWatchAdd').title = i.address ? '' : 'Turn the watch remote on first.';
+    // The engine's next answer after "Add a watch" can predate the code.
+    if (i.pairing_ms != null) { codeSeen = true; text($('suPairLeft'), `${Math.ceil(i.pairing_ms / 1000)} s left`); } else if (codeSeen) $('suQr').replaceChildren();
+    show($('suPair'), !!$('suQr').firstChild);
+    show($('suPhonesEmpty'), !i.phones.length);
+    const html = i.phones.map(d => `<tr><td>${esc(d.name)}</td><td>Paired ${esc(new Date(d.paired_at_ms).toLocaleDateString())}</td><td>${d.seen_age_ms == null ? 'Not heard from since Laser Live started' : `Last heard ${age(d.seen_age_ms - d.seen_age_ms % 1000)}`}</td><td class="r"><button type="button" data-phone="${esc(d.id)}" aria-label="Remove ${esc(d.name)}">Remove</button></td></tr>`).join('');
+    if ($('suPhones').dataset.h !== html) {
+      const f = document.activeElement, id = f && f.dataset && f.dataset.phone;
+      $('suPhones').dataset.h = html;
+      $('suPhones').innerHTML = html;
+      const b = id && $('suPhones').querySelector(`[data-phone="${id}"]`);
+      if (b) b.focus();
+    }
+  }
+  $('suWatchNet').addEventListener('change', e => editWatch('network', e.target.value));
+  $('su_watch_port').addEventListener('input', e => editWatch('port', e.target.value));
+  $('su_watch_revert').onclick = () => { draft.watch = null; failed.watch = ''; $('su_watch_port').value = info.settings.watch.port; paint(); };
+  $('su_watch_apply').onclick = async () => {
+    const w = watchNow();
+    if (await save('watch', { network: w.network, port: num(w.port) })) { draft.watch = null; paint(); say('Watch settings applied.'); }
+  };
+  $('suWatchAdd').onclick = async () => {
+    try {
+      const { qr } = await call('/api/remote', { action: 'pair' });
+      codeSeen = false;
+      text($('suPairLeft'), '');
+      $('suQr').innerHTML = LCQr.svg(qr);
+      failed.watch = '';
+    } catch (e) { failed.watch = e.message; }
+    paint();
+  };
+  const stopPairing = () => { $('suQr').replaceChildren(); return call('/api/remote', { action: 'cancel' }).catch(() => {}); };
+  $('suPairStop').onclick = stopPairing;
+  $('suPhones').addEventListener('click', async e => {
+    const b = e.target.closest('[data-phone]');
+    if (!b) return;
+    const phone = S().inputs.watch.phones.find(p => p.id === b.dataset.phone);
+    if (!phone || await ask(`Remove ${phone.name}?`, 'Its watch stops working at once. To use it again, add it again.', [{ label: 'Remove', value: 'go', cls: 'go' }, { label: 'Cancel', value: 'no', focus: true }]) !== 'go') return;
+    try { await call('/api/remote', { action: 'remove', id: phone.id }); say(`${phone.name} removed.`); } catch (err) { failed.watch = err.message; paint(); }
+  });
+
   // ---------- Notices (C13) ----------
   function notice(n, s) {
     const i = s.inputs[n];
@@ -554,6 +636,7 @@
       if (i.status === 'unplugged') return ['warn', `${i.source} is unplugged. It reconnects by itself when you plug it back in.`];
       if (i.status === 'off' && info.midi_devices_error) return ['info', info.midi_devices_error];
     }
+    if (n === 'watch' && i.address && !info.networks.some(x => i.address.startsWith(`${x.address}:`))) return ['warn', 'This computer has a new network address. Turn Watch off and on, then change the address in the phone app.'];
     if (info.from_flags.includes(n)) return ['info', 'Set on the command line for this session. A change here is saved and replaces it.'];
     return null;
   }
@@ -572,9 +655,9 @@
     const n = notice(page, s), box = $(`su_${page}_note`);
     show(box, !!n);
     if (n) { box.dataset.k = n[0]; text(box.firstElementChild, n[1]); show(box.lastElementChild, !!n[2]); }
-    ({ osc: paintOsc, dmx: paintDmx, midi: paintMidi })[page](s);
+    ({ osc: paintOsc, dmx: paintDmx, midi: paintMidi, watch: paintWatch })[page](s);
   }
-  for (const n of ['osc', 'dmx', 'midi']) {
+  for (const n of Object.keys(NAME)) {
     $(`su_${n}_on`).onclick = () => { if (info) turn(n, !info.settings[n].enabled); };
     $(`su_${n}_note`).lastElementChild.onclick = () => save(n, { enabled: true });
   }
@@ -653,7 +736,7 @@
     if (POP) { LCPanels.say({ t: 'setup', page: n }); return; } // Setup is in the main window
     const from = document.activeElement;
     if (!page && from && !root.contains(from)) open.back = from;
-    if (n !== page) { draft.osc = draft.dmx = null; failed.osc = failed.dmx = failed.midi = ''; stopLearn(); }
+    if (n !== page) { draft.osc = draft.dmx = draft.watch = null; failed.osc = failed.dmx = failed.midi = failed.watch = ''; leave(); }
     page = n;
     root.hidden = false;
     floor();
@@ -667,12 +750,17 @@
   }
   function close() {
     if (!page) return;
-    stopLearn();
+    leave();
     page = null;
-    draft.osc = draft.dmx = null;
+    draft.osc = draft.dmx = draft.watch = null;
     root.hidden = true;
     if (open.back && open.back.isConnected) open.back.focus({ preventScroll: true });
     open.back = null;
+  }
+  // A pairing code or a MIDI learn ends with its page.
+  function leave() {
+    stopLearn();
+    if (page === 'watch' && $('suQr').firstChild) stopPairing();
   }
   function stopLearn() {
     const s = S();
@@ -695,7 +783,7 @@
 
   // ---------- The Inputs panel: the same lamps and traces, small ----------
   const small = $('panelInputs');
-  small.innerHTML = Object.keys(NAME).map(n => `<button type="button" data-in="${n}" title="Open ${NAME[n]} setup"><b>${NAME[n]}</b><canvas aria-hidden="true"></canvas><span class="hw-lamp" data-l="off"></span></button>`).join('');
+  small.innerHTML = TRACED.map(n => `<button type="button" data-in="${n}" title="Open ${NAME[n]} setup"><b>${NAME[n]}</b><canvas aria-hidden="true"></canvas><span class="hw-lamp" data-l="off"></span></button>`).join('');
   small.addEventListener('click', e => { const b = e.target.closest('button'); if (b) open(b.dataset.in); });
   function watch(lost) {
     if (!LCPanels.visible('inputs')) return;

@@ -28,6 +28,7 @@ pub mod patterns;
 pub mod pause;
 pub mod probe;
 pub mod reconnect;
+pub mod remote;
 pub mod safety;
 pub mod server;
 pub mod sha256;

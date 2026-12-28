@@ -1,0 +1,50 @@
+{
+  "secret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "device": "d3f1a90b11c2e4f5",
+  "nonce": "00112233445566ff",
+  "salt": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+  "device_key": "18c539a7d692878b6fd3e01107574312e83a3974ceee30c8ea35aacdbf8465c3",
+  "qr": "laserlive://pair?h=192.168.1.20&p=8790&s=000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f&n=Show%20Mac",
+  "messages": [
+    {
+      "name": "hello",
+      "path": "/remote/v1/hello",
+      "request": "{\"v\":1,\"device\":\"d3f1a90b11c2e4f5\",\"nonce\":\"8f1e2d3c4b5a6978\"}",
+      "request_signature": "e770b8a01f810606e8a91c7d4b53f7a44135da7e07f62b90bad7e4ebcb41dedc",
+      "answer": "{\"v\":1,\"run\":\"5a21c0de5a21c0de\",\"seq\":117,\"computer\":\"Show Mac\",\"pads\":[{\"id\":1,\"label\":\"Größe ✦\",\"color\":\"#35d3ea\"}],\"status\":{\"now\":904260,\"run\":\"5a21c0de5a21c0de\",\"output\":\"armed\",\"dark\":true,\"simulator\":true,\"cube_connected\":false,\"cube_output\":null,\"locked\":false,\"mode\":\"show\",\"blind\":false,\"dimmer\":0.5,\"effective\":0.25,\"cue\":3,\"timeline\":{\"state\":\"holding\",\"position_ms\":62000,\"length_ms\":180000,\"next\":\"Drop\",\"blocked\":null},\"fault\":null,\"notice\":null,\"pads_rev\":\"1f2e3d4c\"}}",
+      "answer_signature": "ead425bb93214a3da7ef9e73888dab068bdb9ed46349a4da978deda9388e9e72"
+    },
+    {
+      "name": "status",
+      "path": "/remote/v1/status",
+      "request": "{\"v\":1,\"device\":\"d3f1a90b11c2e4f5\",\"nonce\":\"8f1e2d3c4b5a6978\"}",
+      "request_signature": "950db300f45cca0689b430c320ccdc81b313e8cf61188b3f5d6a6fecf02bccb4",
+      "answer": "{\"v\":1,\"status\":{\"now\":904260,\"run\":\"5a21c0de5a21c0de\",\"output\":\"laser_on\",\"dark\":false,\"simulator\":false,\"cube_connected\":true,\"cube_output\":true,\"locked\":false,\"mode\":\"burn\",\"blind\":false,\"dimmer\":0.5,\"effective\":0.25,\"cue\":null,\"timeline\":null,\"fault\":null,\"notice\":null,\"pads_rev\":\"1f2e3d4c\"}}",
+      "answer_signature": "3164ebe9e19183de6863b9055e57e7b8f2c3765b824cf9e5b9b856963c346e6f"
+    },
+    {
+      "name": "blackout",
+      "path": "/remote/v1/command",
+      "request": "{\"v\":1,\"device\":\"d3f1a90b11c2e4f5\",\"nonce\":\"8f1e2d3c4b5a6978\",\"run\":\"5a21c0de5a21c0de\",\"seq\":118,\"at\":904211,\"cmd\":{\"type\":\"blackout\"}}",
+      "request_signature": "6fcc195a8206ab180a62ba4ed4067b9db0290a23fcb2607fa5724457d74ead8b",
+      "answer": "{\"v\":1,\"ok\":true,\"code\":\"ok\",\"text\":\"Blackout\",\"status\":{\"now\":904260,\"run\":\"5a21c0de5a21c0de\",\"output\":\"armed\",\"dark\":true,\"simulator\":true,\"cube_connected\":false,\"cube_output\":null,\"locked\":false,\"mode\":\"show\",\"blind\":false,\"dimmer\":0.5,\"effective\":0.25,\"cue\":3,\"timeline\":{\"state\":\"holding\",\"position_ms\":62000,\"length_ms\":180000,\"next\":\"Drop\",\"blocked\":null},\"fault\":null,\"notice\":null,\"pads_rev\":\"1f2e3d4c\"}}",
+      "answer_signature": "f7d34ef8a4bcc4c608d6e8ff1d3f7d18440c9b81dc3a0769585de266712fcf12"
+    },
+    {
+      "name": "cue",
+      "path": "/remote/v1/command",
+      "request": "{\"v\":1,\"device\":\"d3f1a90b11c2e4f5\",\"nonce\":\"8f1e2d3c4b5a6978\",\"run\":\"5a21c0de5a21c0de\",\"seq\":118,\"at\":904211,\"cmd\":{\"type\":\"cue\",\"id\":3}}",
+      "request_signature": "8146eff5405336c6c0a5a4f9745a93b8f9001e6613cf1f08f39b566ad4e1eee3",
+      "answer": "{\"v\":1,\"ok\":false,\"code\":\"stale\",\"text\":\"Arrived too late, so it was not run\",\"status\":{\"now\":904260,\"run\":\"5a21c0de5a21c0de\",\"output\":\"armed\",\"dark\":true,\"simulator\":true,\"cube_connected\":false,\"cube_output\":null,\"locked\":false,\"mode\":\"show\",\"blind\":false,\"dimmer\":0.5,\"effective\":0.25,\"cue\":3,\"timeline\":{\"state\":\"holding\",\"position_ms\":62000,\"length_ms\":180000,\"next\":\"Drop\",\"blocked\":null},\"fault\":null,\"notice\":null,\"pads_rev\":\"1f2e3d4c\"}}",
+      "answer_signature": "5aa5a4853cf853552888ed0ab5023ff3f8a0de280694db08886a8bb020b89f06"
+    },
+    {
+      "name": "level",
+      "path": "/remote/v1/command",
+      "request": "{\"v\":1,\"device\":\"d3f1a90b11c2e4f5\",\"nonce\":\"8f1e2d3c4b5a6978\",\"run\":\"5a21c0de5a21c0de\",\"seq\":118,\"at\":904211,\"cmd\":{\"type\":\"level\",\"value\":0.5}}",
+      "request_signature": "3bb8f0d1685c2544f71118d5258d9d22dd52fee20d636981900a11a5546c03a4",
+      "answer": "{\"v\":1,\"ok\":true,\"code\":\"ok\",\"text\":\"50%\",\"status\":{\"now\":904260,\"run\":\"5a21c0de5a21c0de\",\"output\":\"armed\",\"dark\":true,\"simulator\":true,\"cube_connected\":false,\"cube_output\":null,\"locked\":false,\"mode\":\"show\",\"blind\":false,\"dimmer\":0.5,\"effective\":0.25,\"cue\":3,\"timeline\":{\"state\":\"holding\",\"position_ms\":62000,\"length_ms\":180000,\"next\":\"Drop\",\"blocked\":null},\"fault\":null,\"notice\":null,\"pads_rev\":\"1f2e3d4c\"}}",
+      "answer_signature": "8ce19457aaa7e6483a2cc0017ec38de7c9de0352d67e2b9166d12d0617ec4547"
+    }
+  ]
+}

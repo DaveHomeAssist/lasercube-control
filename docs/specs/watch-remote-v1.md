@@ -2,7 +2,7 @@
 title: Watch remote for Laser Live
 version: 1
 date: 2026-12-27
-status: proposed, nothing built
+status: approved by Dave 2026-12-28 ("build it now"); step 1 built (T277), steps 2 and 3 in progress (T278)
 source: written in the repo (Dave, project chat 2026-12-27, "create the spec")
 ---
 
@@ -13,7 +13,7 @@ level and live status. Apple Watch comes first. Wear OS follows on the same
 protocol. The watch talks to your phone, and the phone talks to Laser Live.
 
 The watch can always make the laser darker or stop it. In this version it
-cannot arm it or turn it on (decision W1).
+cannot arm it or turn it on (decision W1, L47).
 
 It is a remote, not an emergency stop. It depends on a watch, a phone, Wi-Fi
 and a computer all working. The keys and the E-stop stay within reach.
@@ -169,16 +169,21 @@ address only. It serves nothing else: no console, files or existing `/api` route
 
 ```json
 { "v": 1, "device": "d3f1", "run": "5a21c0", "seq": 118, "at": 904211,
-  "cmd": { "type": "cue", "id": 3 } }
+  "nonce": "8f1e2d3c4b5a6978", "cmd": { "type": "cue", "id": 3 } }
 ```
 
+- The signature goes in the `X-Laser-Signature` header. It covers the path and the
+  body; an answer's covers the request's signature too, so an old "laser is off"
+  cannot be played back. `nonce` makes every request different.
+  [Signed examples](../../remotes/protocol/samples.json).
 - `cmd.type` is `blackout`, `disarm`, `cue`, `go` or `level` (0 to 1). Anything else
   is refused.
 - `at` is when the watch was tapped, on the engine's clock. The watch works it out
   from the last answer it got.
 - `seq` only goes up. A repeat is refused, except for stops, which always run.
 - `run` changes when the engine restarts. A cue for the old run is refused; a stop
-  still works.
+  still works. A stop also moves `seq` on, so a cue held up behind it cannot fire
+  after it.
 
 **Status** carries: output state, simulator or cube, cube connected, cube output
 flag, hardware locked, mode, Blind on, dimmer, effective dimmer, active cue,
@@ -194,7 +199,7 @@ and level use the same rates as OSC (20 and 60 a second). The watch sends at mos
 
 | Part | Place | Made with |
 |---|---|---|
-| Listener, pairing, commands, status | `src/remote.rs`, new event source `Remote` | Rust. HMAC on top of the existing `src/sha256.rs`; no new crate |
+| Listener, pairing, commands, status | `src/remote.rs`, new event source `Remote` | Rust. HMAC on top of the existing `src/sha256.rs`; `getrandom`, already in the build, makes the keys |
 | Setup › Inputs › Watch page and QR code | `src/ui` | Existing console style; small QR encoder kept in the repo |
 | Test client | `scripts/remote_client.js` | Runs every command without a watch, also in CI |
 | Shared message examples | `remotes/protocol` | One set of signed samples all three code bases must pass |
@@ -239,7 +244,7 @@ address changed.
 
 | # | Question | Recommended | If unanswered |
 |---|---|---|---|
-| W1 | May the watch turn the laser on? | **No in v1.** Arm and Laser on stay at the console, as with OSC, MIDI and DMX today | Built without it |
+| W1 | May the watch turn the laser on? | **Decided 2026-12-28: no.** Arm and Laser on stay at the console, as with OSC, MIDI and DMX today | Closed |
 | W2 | Pay for the Apple Developer Program (99 USD a year)? | Yes, before step 3. A free account works, but [the app stops after 7 days](https://developer.apple.com/support/compare-memberships/) until it is rebuilt | Steps 1 and 2 use the free account |
 | W3 | Which watch and iPhone do you have? | Needed before step 2. Anything on watchOS 11 or later works | Step 1 goes ahead |
 

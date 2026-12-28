@@ -23,6 +23,11 @@ numbers (D1 to D6, P1, P2) to [docs/DECISIONS.md](docs/DECISIONS.md).
 On `main` after `v0.9.0-test.3`.
 
 ### Added
+- **Watch remote, engine side** (T277, L47): Setup > Inputs > **Watch** pairs a phone
+  with a QR code, so a watch can send Blackout, Disarm, cues, GO and level. Off until
+  you turn it on. Every message is signed, and a phone that is not paired can do
+  nothing. The watch cannot arm or turn the laser on, and never keeps the watchdog
+  fed. `scripts/remote_client.js` is a remote without a watch.
 - **Cue keys** (T275, L46): View > **Cue keys** puts pads 1 to 12 on `1 2 3 4`,
   `Q W E R` and `A S D F`, and timeline GO on `G`. Each pad shows its key. The
   switch is off every time the app starts, and no key arms, turns the laser on or

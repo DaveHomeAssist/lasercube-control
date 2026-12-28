@@ -154,7 +154,7 @@
       ];
     },
     inputs: () => [
-      ...[['osc', 'OSC'], ['dmx', 'DMX'], ['midi', 'MIDI']].map(([id, label]) => ({ id, icon: id, label, note: LCSetup.lamp(id)[1], run: setup(id) })),
+      ...[['osc', 'OSC'], ['dmx', 'DMX'], ['midi', 'MIDI'], ['watch', 'Watch']].map(([id, label]) => ({ id, icon: id, label, note: LCSetup.lamp(id)[1], run: setup(id) })),
       0,
       { id: 'map', icon: 'pads', label: 'Map MIDI controls…', run: setup('midi') },
       { id: 'deck', icon: 'deck', label: 'Stream Deck buttons…', run: setup('osc') },

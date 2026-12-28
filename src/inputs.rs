@@ -12,6 +12,7 @@ use crate::dmx::{DmxConfig, DmxProtocol, DmxReceiver};
 use crate::events::EventSource;
 use crate::midi::{MidiLearnState, MidiListener, MidiTarget};
 use crate::osc::{decode_osc_packet, describe_osc_packet, OscCommand, OscLimiter};
+use crate::remote::WatchSettings;
 use crate::server::{AppState, OperatorMode};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -76,6 +77,7 @@ pub struct InputSettings {
     pub osc: OscSettings,
     pub dmx: DmxSettings,
     pub midi: MidiSettings,
+    pub watch: WatchSettings,
 }
 
 /// Flags given on the command line. They win for this session and are not saved.
@@ -94,6 +96,7 @@ pub enum InputUpdate {
     Osc { enabled: Option<bool>, port: Option<u32>, feedback: Option<Vec<String>> },
     Dmx { enabled: Option<bool>, protocol: Option<DmxProtocol>, universe: Option<u32>, start_address: Option<u32>, network: Option<Ipv4Addr> },
     Midi { enabled: Option<bool>, device: Option<String> },
+    Watch { enabled: Option<bool>, port: Option<u32>, network: Option<Ipv4Addr> },
 }
 
 /// `POST /api/midi/learn`.
@@ -189,6 +192,7 @@ pub struct InputsControl {
     feedback: Option<Worker>,
     dmx: Option<DmxReceiver>,
     midi: Option<MidiListener>,
+    watch: Option<Worker>,
 }
 
 /// A thread that ends when dropped.
@@ -329,6 +333,16 @@ impl InputsControl {
         if s.midi.enabled {
             let _ = self.apply_midi(state, s.midi);
         }
+        if let Some(w) = state.remote.load(self.file.as_ref().map(|f| f.with_file_name("remote.json"))) {
+            log::warn!("{w}");
+            state.log_event(EventSource::Remote, "remote", w);
+        }
+        if s.watch.enabled {
+            if let Err(e) = self.apply_watch(state, s.watch) {
+                state.log_event(EventSource::Remote, "remote", e.message.clone());
+                state.remote.set_listening(None, Some(e.message));
+            }
+        }
     }
 
     /// Check, apply and save one input's settings. On `Err` nothing changed.
@@ -370,6 +384,20 @@ impl InputsControl {
                 self.apply_midi(state, s)?;
                 self.saved.midi = self.live.midi.clone();
                 "midi"
+            }
+            InputUpdate::Watch { enabled, port, network } => {
+                let mut s = self.live.watch.clone();
+                s.enabled = enabled.unwrap_or(s.enabled);
+                if let Some(p) = port {
+                    s.port = u16::try_from(p).ok().filter(|p| *p >= 1024).ok_or_else(|| format!("Port {p} is out of range. Use 1024 to 65535"))?;
+                }
+                if network.is_some() && network != s.network {
+                    s.network = network;
+                    s.adapter.clear();
+                }
+                self.apply_watch(state, s)?;
+                self.saved.watch = self.live.watch.clone();
+                "watch"
             }
         };
         self.flags.retain(|f| *f != input);
@@ -534,6 +562,42 @@ impl InputsControl {
         Ok(())
     }
 
+    fn apply_watch(&mut self, state: &Arc<AppState>, mut s: WatchSettings) -> Result<(), Refused> {
+        let here = networks();
+        if let Some(a) = s.network {
+            if a.is_unspecified() || a.is_multicast() || a.is_broadcast() {
+                return Err("Choose one network for the watch remote".to_string().into());
+            }
+            if let Some(n) = here.iter().find(|n| n.address == a) {
+                s.adapter = n.name.clone();
+            } else if let Some(n) = here.iter().find(|n| !s.adapter.is_empty() && n.name == s.adapter) {
+                // Same adapter, new address (a router hands them out).
+                s.network = Some(n.address);
+            }
+        }
+        if !s.enabled {
+            if self.watch.take().is_some() {
+                state.log_event(EventSource::Remote, "remote", "Watch remote off");
+            }
+            state.remote.set_listening(None, None);
+            self.live.watch = s;
+            return Ok(());
+        }
+        let Some(address) = s.network else { return Err("Choose a network for the watch remote first".to_string().into()) };
+        if self.watch.is_some() && self.live.watch == s {
+            return Ok(());
+        }
+        let bound = crate::remote::bind(address, s.port).map_err(|message| Refused { conflict: true, message })?;
+        let port = bound.local_addr().map_or(s.port, |a| a.port());
+        self.watch = None;
+        let st = state.clone();
+        self.watch = Some(Worker::spawn(move |stop| crate::remote::listen(&st, &bound, stop)));
+        state.remote.set_listening(Some((address, port)), None);
+        state.log_event(EventSource::Remote, "remote", format!("Watch remote on at {address}:{port}"));
+        self.live.watch = s;
+        Ok(())
+    }
+
     pub fn page(&self) -> InputsPage {
         let (midi_devices, midi_devices_error) = match crate::midi::device_names() {
             Ok(d) => (d, None),
@@ -555,6 +619,7 @@ impl InputsControl {
         self.feedback = None;
         self.dmx = None;
         self.midi = None;
+        self.watch = None;
     }
 }
 

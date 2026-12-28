@@ -138,7 +138,7 @@ pub struct OscLimiter {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct Bucket {
+pub(crate) struct Bucket {
     tokens: f64,
     burst: f64,
     per_sec: f64,
@@ -146,11 +146,11 @@ struct Bucket {
 }
 
 impl Bucket {
-    const fn new(per_sec: f64, burst: f64) -> Self {
+    pub(crate) const fn new(per_sec: f64, burst: f64) -> Self {
         Self { tokens: burst, burst, per_sec, last_ms: None }
     }
 
-    fn take(&mut self, now_ms: u64) -> bool {
+    pub(crate) fn take(&mut self, now_ms: u64) -> bool {
         if let Some(last) = self.last_ms {
             let dt = now_ms.saturating_sub(last) as f64 / 1000.0;
             self.tokens = (self.tokens + dt * self.per_sec).min(self.burst);

@@ -87,6 +87,7 @@ const PANELS_CSS: &str = include_str!("ui/panels.css");
 // Menu bar, status bar readouts and the silver theme.
 const MENUBAR_JS: &str = include_str!("ui/menubar.js");
 const MENUBAR_CSS: &str = include_str!("ui/menubar.css");
+const QR_JS: &str = include_str!("ui/qr.js");
 const SETUP_JS: &str = include_str!("ui/setup.js");
 const PICK_CSS: &str = include_str!("ui/pick.css");
 const PICK_JS: &str = include_str!("ui/pick.js");
@@ -130,6 +131,7 @@ fn static_asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/av/css/setup.css" => Some(("text/css; charset=utf-8", SETUP_CSS.as_bytes())),
         "/av/js/menu.js" => Some(("text/javascript; charset=utf-8", MENU_JS.as_bytes())),
         "/av/css/panels.css" => Some(("text/css; charset=utf-8", PANELS_CSS.as_bytes())),
+        "/av/js/qr.js" => Some(("text/javascript; charset=utf-8", QR_JS.as_bytes())),
         "/av/js/setup.js" => Some(("text/javascript; charset=utf-8", SETUP_JS.as_bytes())),
         "/av/css/pick.css" => Some(("text/css; charset=utf-8", PICK_CSS.as_bytes())),
         "/av/js/pick.js" => Some(("text/javascript; charset=utf-8", PICK_JS.as_bytes())),
@@ -152,7 +154,7 @@ pub const HEARTBEAT_INTERVAL: Duration = Duration::from_millis(250);
 /// that even then, plus one watchdog poll and a little margin, the blackout
 /// lands inside the spec: 1500 - 250 - 10 - 10 = 1230 ms after the last
 /// heartbeat received (4 heartbeats can still be lost).
-const WATCHDOG_TIMEOUT: Duration = Duration::from_millis(
+pub(crate) const WATCHDOG_TIMEOUT: Duration = Duration::from_millis(
     WATCHDOG_SPEC.as_millis() as u64
         - HEARTBEAT_INTERVAL.as_millis() as u64
         - WATCHDOG_POLL.as_millis() as u64
@@ -211,6 +213,8 @@ pub struct AppState {
     pub osc_log: Mutex<crate::inputs::OscTracker>,
     /// OSC, DMX and MIDI: what runs and how it is set up. See its lock order.
     pub input_control: Mutex<crate::inputs::InputsControl>,
+    /// Paired phones and the watch listener's state.
+    pub remote: crate::remote::Remote,
     pub usb: Arc<Mutex<UsbOutputManager>>,
     /// Live monitor telemetry, readable without the `usb` lock.
     pub live: SharedLive,
@@ -551,6 +555,7 @@ impl AppState {
             osc_timecode: AtomicBool::new(false),
             osc_log: Mutex::default(),
             input_control: Mutex::default(),
+            remote: Default::default(),
             usb: Arc::new(Mutex::new(usb)),
             live,
             camera,
@@ -2190,6 +2195,7 @@ impl AppState {
         };
         let age = |ts: Option<u64>| ts.map(|t| now.saturating_sub(t));
         InputsSnapshot {
+            watch: self.remote.snapshot(),
             osc,
             dmx: DmxInputSnapshot {
                 enabled: tracker.dmx_enabled,
@@ -3400,6 +3406,7 @@ pub struct TimecodeInputSnapshot {
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct InputsSnapshot {
+    pub watch: crate::remote::WatchSnapshot,
     pub osc: OscInputSnapshot,
     pub dmx: DmxInputSnapshot,
     pub midi: MidiInputSnapshot,
@@ -4417,6 +4424,14 @@ pub(crate) fn handle_connection(
                     let status = if e.conflict { "409 Conflict" } else { "400 Bad Request" };
                     send_json_status(&mut stream, status, &serde_json::json!({ "error": e.message }))
                 }
+            }
+        }
+        // The watch remote's phones. The phones themselves can't reach this.
+        ("POST", "/api/remote") => {
+            let done = serde_json::from_slice(&body).map_err(|e| format!("invalid watch remote request: {e}")).and_then(|r| state.remote.manage(state, r));
+            match done {
+                Ok(v) => send_json(&mut stream, &v),
+                Err(e) => send_json_status(&mut stream, "400 Bad Request", &serde_json::json!({ "error": e })),
             }
         }
         ("POST", "/api/midi/learn") | ("POST", "/api/midi/unmap") => {

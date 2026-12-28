@@ -259,3 +259,15 @@ html .shell .setup button.pick.pick { min-height: 36px; padding: 0 12px; border:
 
 /* The engine is not answering: old readouts step back, like the console's. */
 .setup.lost .su-body { opacity: .4; filter: grayscale(1); }
+
+/* ---------- Watch page ---------- */
+.su-body.watch { grid-template-rows: auto minmax(300px, 1fr); }
+.su-body.watch .list { display: flex; flex-direction: column; }
+.su-body.watch .scroll { flex: 1; overflow: auto; }
+.su-body.watch select { width: 100%; }
+.pairing { display: flex; flex-wrap: wrap; gap: 20px; padding: 16px; border-bottom: 1px solid var(--line); }
+.pairing > div:last-child { flex: 1 1 260px; display: grid; gap: 7px; align-content: start; }
+.pairing .su-row { margin-top: 6px; gap: 14px; }
+/* A code reads best dark on white, in both themes. */
+.pairing .qr { flex: none; width: 232px; height: 232px; padding: 12px; border-radius: 9px; background: #fff; }
+.pairing .qr svg { display: block; width: 100%; height: 100%; }

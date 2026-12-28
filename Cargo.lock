@@ -650,6 +650,7 @@ dependencies = [
  "cpal",
  "ctrlc",
  "env_logger",
+ "getrandom",
  "if-addrs",
  "jpeg-decoder",
  "laser-dac",
