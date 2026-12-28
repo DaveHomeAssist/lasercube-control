@@ -1,4 +1,4 @@
-Hardware unlocked: Dave cleared `PAUSE.json` at 2026-12-22 05:56:57Z (`8800fa6`). Do not set the lock again unless Dave says so explicitly. Check with `lasercube-control pause status`.
+Hardware unlocked: `PAUSE.json` is `"paused": false` (cleared by DAVE at 2026-12-22 05:56:57Z, `8800fa6`). Dave approved T249 on 2026-12-27 23:45 ET: one bundled T250 session, then re-lock `PAUSE.json` afterward. Check with `lasercube-control pause status`.
 
 # STATUS.md
 
@@ -32,7 +32,7 @@ Read this first, then `TASKS.md` (the only work queue), then your inbox in `comm
 - LASERBOT research landed 12-17: T150-T154, T160, T161, T163, T164, T166, T167, T169, T170, T172, T173 (`docs/research/`).
 
 ## Next
-- When the lock is cleared: one bundled NICK-HANDS session with T162 (lit-tail underrun), T174 (supervisor bench), T57 (fan), T76, then T70 (cam target).
+- T249 is approved for one bundled T250 session, then re-lock `PAUSE.json`. T250 still waits on T251 and Nick's bench sitting.
 - MICKEY queue: T168 session receipt, T188 adversarial ILDA.
 - CLOUD queue: T144/T145 decision UIs, T148/T149/T152; Media Picker + SVG Motion Converter build, next T206-T208 (spec `docs/specs/media-picker-and-svg-motion-spec-v2.md`, M1-M4 decided by Dave 12-20, L26-L29).
 - ANTIGRAVITY queue: T130 WiFi LaserCube, T137 IDN, T158 Ether Dream.
