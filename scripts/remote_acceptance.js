@@ -96,8 +96,10 @@ const refused = p => p.then(() => 'answered', e => e.code || 'closed');
     check('cue', r.ok && (await state()).active_cue === 3, r);
     r = await remote.send({ type: 'level', value: 0.35 });
     check('level', r.ok && Math.abs((await state()).safety.brightness_cap - 0.35) < 1e-4, r);
+    // Time 0 is only late once the engine is over 2 s old.
+    while (remote.now() < 2100) await new Promise(ok => setTimeout(ok, 50));
     r = await remote.send({ type: 'cue', id: 4 }, 0);
-    check('a late cue is dropped', (await state()).active_cue === 3 && (r.code === 'stale' || remote.now() < 2000), r);
+    check('a late cue is dropped', (await state()).active_cue === 3 && r.code === 'stale', r);
     for (const type of ['arm', 'laser_on']) check(`${type} is refused`, (await remote.send({ type })).code === 'unknown');
     r = await remote.send({ type: 'blackout' }, 0);
     check('Blackout', r.ok && r.status.dark && r.status.output === 'armed' && (await state()).output_state === 'armed', r);

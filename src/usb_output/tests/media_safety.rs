@@ -130,15 +130,18 @@ impl Rig {
     fn sent(&self, ms: usize) -> Vec<LaserCubeUsbSample> {
         self.cube.lock().unwrap().samples.clear();
         let want = ms * PPS as usize / 1000;
-        assert!(tick_until(&self.state, WAIT, || self.cube.lock().unwrap().samples.len() >= want), "the cube got too little");
+        assert!(tick_until(&self.state, WAIT * 3, || self.cube.lock().unwrap().samples.len() >= want), "the cube got too little");
         self.cube.lock().unwrap().samples.clone()
     }
 
     /// The same for output that must be dark. A cube with no LASER ON gets few
     /// samples or none, so this runs for the time instead of the count.
     fn lit_during(&self, ms: u64) -> usize {
-        // A write that was under way at the cut still lands in the record.
-        feed_for(&self.state, Duration::from_millis(40));
+        // A write that was under way at the cut still lands in the record. The
+        // session thread writes and switches the output off in turn, so once
+        // the output reads off, that write is in. A fixed wait is not enough on
+        // a slow machine (one write took over 40 ms on the macOS runner).
+        assert!(tick_until(&self.state, WAIT, || !self.cube.lock().unwrap().output_enabled), "the cube's output is off");
         self.cube.lock().unwrap().samples.clear();
         feed_for(&self.state, Duration::from_millis(ms));
         lit_samples(&self.cube)
@@ -264,7 +267,12 @@ fn t188_nothing_in_an_ild_lights_a_keep_out_zone() {
 #[test]
 fn t188_nothing_in_an_ild_lights_outside_the_keep_in_zone() {
     let cfg = SafetyConfig { brightness_cap: 1.0, x_min: -0.5, x_max: 0.5, y_min: -0.1, y_max: 0.5, ..Default::default() };
-    let sent = Rig::new(cfg).play_ild(&[circle(1.0, 200), circle(0.3, 200)], 300);
+    let rig = Rig::new(cfg);
+    rig.play_ild(&[circle(1.0, 200), circle(0.3, 200)], 300);
+    // The big circle is dark all the way round, so on a slow machine the first
+    // samples can miss the small one.
+    tick_until(&rig.state, WAIT, || lit_samples(&rig.cube) > 0);
+    let sent = rig.cube.lock().unwrap().samples.clone();
     let lit = lit_places(&sent);
     assert!(!lit.is_empty());
     for (x, y) in lit {
@@ -481,7 +489,12 @@ fn s5_hostile_motion_goes_dark() {
     ] {
         let rig = Rig::full();
         let id = rig.bake(&svg(art), &r);
-        assert_lit_up_to(&rig.play(&id, 900), DWELL * 6 / 5, what);
+        let start = Instant::now();
+        let sent = rig.play(&id, 900);
+        // The steps come by the clock, so a cube that drains slowly gets more
+        // of them in the same number of samples: 50 samples per 0.9 s.
+        let steps = (start.elapsed().as_secs_f64() / 0.9).max(1.0);
+        assert_lit_up_to(&sent, DWELL + (DWELL as f64 / 5.0 * steps) as usize, what);
     }
 }
 
@@ -492,12 +505,18 @@ fn s5_a_dot_that_steps_along_gets_10_ms_a_step() {
     let keys = json!([{ "t": 0, "translate": [-0.4, 0] }, { "t": 1.0, "translate": [0.4, 0] }]);
     let id = rig.bake(&svg(r#"<path d="M50,50 h0.4"/>"#), &recipe(1.0, "loop", json!([{ "kind": "transform", "keys": keys }])));
     let sent = rig.play(&id, 900);
-    let mut stops: std::collections::BTreeMap<i32, usize> = Default::default();
+    // Per visit, not per place: a slow cube is still taking samples when the
+    // motion comes round again.
+    let mut stops: Vec<(i32, usize)> = Vec::new();
     for (x, _) in lit_places(&sent) {
-        *stops.entry(((x + 0.4) / 0.032).round() as i32).or_default() += 1;
+        let stop = ((x + 0.4) / 0.032).round() as i32;
+        match stops.last_mut() {
+            Some((s, n)) if *s == stop => *n += 1,
+            _ => stops.push((stop, 1)),
+        }
     }
     assert!(stops.len() > 10, "the dot moved: {stops:?}");
-    assert!(stops.values().all(|&n| n <= DWELL), "{stops:?}");
+    assert!(stops.iter().all(|&(_, n)| n <= DWELL), "{stops:?}");
 }
 
 #[test]
