@@ -246,6 +246,13 @@ async function noPageScroll(page) {
     await page.click('#tlZoomFit');
     check('Fit restores the whole strip', (await page.textContent('#tlZoomLbl')).includes('1'));
     await page.click('#tlZoomIn');
+    // WebKit on CI once lost this click (run 52535417447). At 1x the drag and the
+    // wheel below test nothing, so click again, and say so.
+    if (!await page.waitForFunction(() => document.getElementById('tlZoomLbl').textContent.includes('2'), null, { timeout: 1000 }).catch(() => false)) {
+      console.log('NOTE  A click on Zoom in was lost, clicking again');
+      await page.click('#tlZoomIn');
+    }
+    check('The strip is zoomed for the drag', (await page.textContent('#tlZoomLbl')).includes('2'), await page.textContent('#tlZoomLbl'));
     const beforeDrag = await timeline(page);
     const startBefore = beforeDrag.entries[1].start_ms;
     const strip = await page.locator('#tlStrip').boundingBox();

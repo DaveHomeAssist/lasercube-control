@@ -261,7 +261,7 @@ const osc = a => Buffer.concat([pad(Buffer.from(a)), pad(Buffer.from(','))]);
       for (const n of ['osc', 'dmx', 'midi']) {
         await page.evaluate(n => window.LCSetup.open(n), n);
         await sleep(130);
-        const bad = await page.evaluate(n => {
+        const faults = () => page.evaluate(n => {
           const out = [], d = document.scrollingElement, p = document.querySelector(`[data-for="${n}"]`), b = p.querySelector('.su-body');
           if (d.scrollHeight > innerHeight || d.scrollWidth > innerWidth) out.push('window scrolls');
           if (b.scrollWidth > b.clientWidth + 1) out.push(`page body scrolls sideways ${b.scrollWidth}>${b.clientWidth}`);
@@ -270,6 +270,10 @@ const osc = a => Buffer.concat([pad(Buffer.from(a)), pad(Buffer.from(','))]);
           if (innerWidth > 1300 && innerHeight >= 900 && b.scrollHeight > b.clientHeight + 1) out.push(`page body scrolls ${b.scrollHeight}>${b.clientHeight}`);
           return out;
         }, n);
+        // The panels move after a resize, slowly on a busy CI machine. A page that
+        // does not fit once they have settled still fails.
+        let bad = await faults();
+        for (let i = 0; i < 20 && bad.length; i++) { await sleep(100); bad = await faults(); }
         check(`${n} fits ${w}x${h} ${theme}`, bad.length === 0, bad);
         if (process.env.LC_SHOTS) await page.screenshot({ path: path.join(process.env.LC_SHOTS, `setup-${n}-${w}-${theme}.png`) });
       }
