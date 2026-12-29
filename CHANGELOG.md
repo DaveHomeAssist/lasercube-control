@@ -204,6 +204,11 @@ On `main` after `v0.9.0-test.3`.
   the next tag's version, now that `v0.9.0-test.3` is cut (T234 rule).
 
 ### Fixed
+- **LASER ON after a blackout no longer flashes the old picture** (T285). The cube
+  first got the rest of the frame that was on air at the blackout, even when another
+  cue had been fired since: up to 20 ms for a normal cue, a third of a second for the
+  largest `.ild` frame. Now the first light is the cue that is up. Found by new tests
+  that play hostile `.ild` files and motion clips at the mock cube (T188, T206).
 - **The timeline's Loop box no longer flips back** for a moment after a click while
   the engine takes the change, as it could in the Mac app (T274).
 - **The mouse wheel no longer changes a setting** (T274). Over a slider, or a

@@ -1619,6 +1619,9 @@ mod control_only_tests {
 mod tests {
     use super::*;
 
+    /// T188 and T206: hostile clips and motion on the mock cube.
+    mod media_safety;
+
     #[derive(Clone, Debug, PartialEq, Eq)]
     enum MockOp {
         SetOutput(u8),

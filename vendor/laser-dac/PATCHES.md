@@ -42,6 +42,17 @@ last ring clear) lives in our code, `usb_output::data_write_timeout` and
 `DataWriteBound`, from LASERBOT's T160 note
 (`docs/research/gen1-host-stop-midstream-and-write-timeout.md`).
 
+## First frame after an arm (T188)
+
+`SlicePipeline::arm_startup_blank` (`src/presentation/slice_pipeline.rs`) now
+drops what the engine holds and starts on the newest submitted frame. Stock
+0.14.2 keeps the frame that was on air when the session was disarmed and, on the
+next arm, sends the rest of it before it takes the pending one: after a
+blackout and a cue change, LASER ON lit up to one whole frame of the old cue
+(20 ms at 500 points, 320 ms at 8,000). Test:
+`usb_output::tests::media_safety::laser_on_after_a_blackout_never_shows_the_old_picture`.
+Upstream still has this; re-vendoring drops the change and that test fails.
+
 ## Helios GET_STATUS
 
 `HeliosBackend::is_ready_for_frame` still returns `false` for both NotReady and

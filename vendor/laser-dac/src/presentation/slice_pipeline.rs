@@ -126,6 +126,13 @@ impl SlicePipeline {
 
     pub fn arm_startup_blank(&mut self, points: usize) {
         self.startup_blank_remaining = points;
+        // Local patch (T188): start on the newest frame. The engine only takes a
+        // pending frame once the current one is through, so an arm used to send
+        // the rest of the frame that was cut off by the last disarm first.
+        self.engine.reset();
+        if let Some(frame) = self.last_pending_frame.clone() {
+            self.engine.set_pending(frame);
+        }
     }
 
     /// Ensure the working buffer can hold at least `n` points without realloc.

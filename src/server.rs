@@ -1602,7 +1602,7 @@ impl AppState {
     /// `POST /api/motion` (T204). Reads the safety settings and the scan rate
     /// and changes neither; no action arms, fires a pad or reaches the output
     /// (S2). Bakes run without a lock held, so the show does not wait for them.
-    fn motion_action(&self, source: EventSource, req: MotionRequest) -> Result<serde_json::Value, String> {
+    pub(crate) fn motion_action(&self, source: EventSource, req: MotionRequest) -> Result<serde_json::Value, String> {
         let stored = match &req.id {
             Some(id) => Some(self.media.lock().unwrap().motion_source(id)?),
             None => None,
@@ -3663,7 +3663,7 @@ struct ClipRequest {
 
 /// `POST /api/motion`. The drawing is `file`, or the one of library item `id`.
 #[derive(Deserialize, Default)]
-struct MotionRequest {
+pub(crate) struct MotionRequest {
     /// "inspect", "preview", "play", "bake" or "rebake".
     action: String,
     file: Option<ClipFile>,
