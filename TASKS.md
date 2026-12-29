@@ -55,7 +55,7 @@ Next two weeks, phases in order. Take rows in this order within your lane; a row
 | T246 | DAVE | blocked | none | none | none | none | One /report saved with a real screenshot | Needs Dave at the packaged app |
 | T247 | MICKEY | open | none | none | none | none | Both tkinter tests pass on Mickey with a display | Needs Mickey display session |
 | T14, T15 | MICKEY | open | none | none | none | none | Confirmed done or closed with reason |  |
-| T188 | MICKEY | open | none | none | none | none | Adversarial ILDA tests in safety path pass | Before T206 |
+| T188 | MICKEY | claimed | claude:cloud-plan | 2026-12-29 06:54 -05:00 | 2026-12-29 10:54 -05:00 | claude/project-thread-dagbdu | Adversarial ILDA tests in safety path pass | Taken from MICKEY in the 12-29 plan catch-up; before T206 |
 | T168 | MICKEY | open | none | none | none | none | Receipt written every server session | After T188 |
 | T202 | CLOUD engine | done | claude:cloud-engine | 2026-12-23 05:23 -05:00 | 2026-12-23 07:23 -05:00 | claude/svg-motion-t202 | Spec 5.4/5.5 bake core tests pass | Built on the engine part of PR #13 (`0d93034`, Cursor Agent). The PR stays open: its editor UI is T205 |
 | T203 | CLOUD engine | done | claude:cloud-engine | 2026-12-23 05:55 -05:00 | 2026-12-23 07:55 -05:00 | claude/svg-motion-t203 | SMIL subset fixtures pass | After T202 |
@@ -65,11 +65,11 @@ Next two weeks, phases in order. Take rows in this order within your lane; a row
 | T238 | CLOUD UI | done | claude:cloud-motion | 2026-12-23 22:25 -05:00 | 2026-12-24 00:25 -05:00 | claude/project-thread-be4ekc | Strip zoom and drag acceptance passes | From PR #12 |
 | T239 | CLOUD | done | claude:cloud-motion | 2026-12-23 22:25 -05:00 | 2026-12-24 00:25 -05:00 | claude/project-thread-be4ekc | Timeline and timecode tests pass through the seam | From PR #12 |
 | T248 | CLOUD UI | done | claude:cloud-media | 2026-12-23 05:30 -05:00 | 2026-12-23 07:30 -05:00 | claude/project-thread-7mjc88 | Take off pad control, pad goes Blank | Dave picked Blank (L44) |
-| T206 | CLOUD Gate 3 | open | none | none | none | none | S1 to S8 mock cube tests pass | After T188, T204 |
-| T208 | CLOUD | open | none | none | none | none | Docs steps run as written in simulator |  |
+| T206 | CLOUD Gate 3 | claimed | claude:cloud-plan | 2026-12-29 06:54 -05:00 | 2026-12-29 10:54 -05:00 | claude/project-thread-dagbdu | S1 to S8 mock cube tests pass | After T188, T204 |
+| T208 | CLOUD | claimed | claude:cloud-plan | 2026-12-29 06:54 -05:00 | 2026-12-29 10:54 -05:00 | claude/project-thread-dagbdu | Docs steps run as written in simulator |  |
 | T207 | CLOUD Gate 3 | open | none | none | none | none | Gate 3 rerun green on latest main, 0 warnings | Last in phase 2 |
 | T232 | MICKEY | blocked | none | none | none | none | Camera reads DARK after Blank and Blackout | Needs aimed camera and lit cube |
-| T251 | CLOUD runner | open | none | none | none | none | walkthrough validate + simulator dry run pass | Proposed row |
+| T251 | CLOUD runner | claimed | claude:cloud-plan | 2026-12-29 06:54 -05:00 | 2026-12-29 10:54 -05:00 | claude/project-thread-dagbdu | walkthrough validate + simulator dry run pass | Proposed row |
 | T249 | DAVE | done | none | none | none | none | PAUSE clear pushed, or "not yet" written | Dave approved 2026-12-27 23:45 ET: one bundled T250 session, then re-lock PAUSE.json. PAUSE.json already cleared at 8800fa6 |
 | T250 | NICK-HANDS | blocked | none | none | none | none | Camera evidence with UTC times filed | T249 approved; still needs T251 bundled step file and Nick's bench sitting |
 | T145 | CLOUD | blocked | none | none | none | none | Row acceptance met | Waits on D6 in DECISIONS.md |
