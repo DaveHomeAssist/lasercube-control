@@ -1,0 +1,52 @@
+      chromium, test movies as .mp4
+PASS  Video opens the studio with one clear thing to do
+PASS  Arm and Blackout stay on screen beside the studio
+PASS  Close brings the preview back
+PASS  Import takes a movie and opens it in the studio
+PASS  Every movie frame arrives once, in order  (100 frames, first wrong at -1)
+PASS  The laser lines of every frame show that frame and nothing older  (100 frames, 0 wrong )
+PASS  The clip is named after the movie
+PASS  No page scroll at 1440 x 900
+PASS  The laser monitor and all three look cards show lines
+PASS  Opening and tracing leaves the output alone  (disarmed, cue 1)
+PASS  A trimmed part starts and ends on the right frames  (50 frames from 30 to 79)
+PASS  A slower rate picks evenly spaced frames  (25 27 30 32 35 37 40 42 45 47 50 52 55 57 60 62 65 67 70 72)
+PASS  A faster rate repeats frames where the movie has none  (0 0 1 2 3 4 5 5 6 7 8 9 10 10 11 12 13 14 15 15 16 17 18 19 20 20 21 22 23 24)
+PASS  Dragging the marked part moves it  (start 1)
+PASS  Arrow keys move a trim handle  (1.1)
+PASS  Uneven frame times keep the movie in time  (wrong: none)
+PASS  A player that starts blank puts no blank frame in the clip  (blank: 0)
+PASS  Pictures that trail the seeks put no wrong frame in the clip  (wrong: none; 6 held back)
+PASS  Samples were held back after a clearing picture  (6)
+PASS  A phone video filmed upright stays upright  ({"x":109,"y":0,"w":101,"h":180})
+PASS  Its picture arrives the way the page shows it  (mean difference 0.00 of 5.2)
+PASS  A look card changes the tracing
+PASS  A colour applies
+PASS  Sensitivity applies  (level 82)
+PASS  Auto finds the levels again and keeps the colour  (level 110)
+PASS  Add to Clips saves the clip  (100 frames)
+PASS  The new clip is selected in the library
+PASS  Saving does not play or arm anything
+PASS  Put on a pad closes the studio and shows the pads
+PASS  The pad plays the movie and says so  (My first movie)
+PASS  The movie reaches the simulated output  (499 points)
+PASS  Lit points stay in the default safety zone
+PASS  Converting a movie keeps the show running  (on throughout, oldest heartbeat 282 ms)
+PASS  Copying the pictures never freezes the page  (452 copies, longest 2 ms)
+PASS  The live output shows over the studio
+PASS  Space blacks out from the studio sliders  (armed)
+PASS  Esc blacks out from the name field  (armed)
+PASS  Dropping a mix sorts itself: art to Clips, movies to the studio
+PASS  The page is still the console after a drop
+PASS  Next movie opens the waiting one
+PASS  A broken movie gets a plain message and a way on  (broken.mp4 can't be read here. Save it as an MP4 (H.264) and try again.)
+PASS  The next movie opens after a broken one
+PASS  Opening another movie halfway leaves no mix of the two  (100 frames)
+PASS  Fits 1280 x 720 with Add to Clips and Blackout in reach
+PASS  Fits 1024 x 768 with Add to Clips and Blackout in reach
+PASS  Fits 375 x 812 with Add to Clips and Blackout in reach
+PASS  Fits 3840 x 1080 with Add to Clips and Blackout in reach
+PASS  Closing the studio frees the engine for the next one  (HTTP 200)
+PASS  No page errors and no blocking dialogs
+
+49/49 passed

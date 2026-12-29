@@ -1,0 +1,46 @@
+PASS  Timeline has its own panel, below the preview
+PASS  Cues stay visible beside the timeline
+PASS  No page scroll with the timeline deck open (dark)
+PASS  /api/state carries a compact timeline block  (["state","position_ms","length_ms","length_auto","loop_enabled","active_index","active_cue_id","next_index","hold_index","entry_count","entries_rev","clock","blocked"])
+PASS  Empty timeline loads without a map error  (note="" entries=[])
+PASS  Empty timeline strip still shows the add hint
+PASS  Add at playhead adds draft rows
+PASS  Unsaved edits are flagged
+PASS  Save writes the shared cue list  ([{"crossfade_ms":0,"cue_id":3,"label":"Open","start_ms":0},{"crossfade_ms":300,"cue_id":4,"label":"Build","start_ms":400},{"crossfade_ms":0,"cue_id":6,"label":"Drop","start_ms":800,"wait_for_go":true}])
+PASS  Play fires the entry at 0  (3)
+PASS  Entry 2 fires on time  (4)
+PASS  Hold entry parks the playhead  (holding 800 cue 4)
+PASS  Status shows Holding for GO
+PASS  Space is BLACKOUT, not GO  (holding cue 4 disarmed)
+PASS  GO fires the held entry  (6 playing)
+PASS  Timeline never arms  (disarmed)
+PASS  OSC /lasercube/timeline/back cuts back and pauses  (4 paused)
+PASS  OSC /lasercube/timeline/go fires the next entry
+PASS  OSC stop rewinds and fires Blank (pad 9)  (0 cue 9)
+PASS  Clicking the strip seeks and cuts to that entry  (4 @ 500)
+PASS  Blackout keeps the timeline running and the console ARMED  (playing armed)
+PASS  Disarm pauses the timeline  (paused disarmed)
+PASS  Loop stays as clicked while the engine takes it  (111111111111)
+PASS  Loop and length settings apply
+PASS  A start past 24 h is refused and shown  (entry 4: start 999999000 ms is past 24 h)
+PASS  Revert restores the saved entries
+PASS  Zoom controls are on the timeline bar
+PASS  Zoom in raises the strip scale  (2×)
+PASS  Fit restores the whole strip
+PASS  Dragging an entry writes a new start through /api/timeline/entries  (400 -> 560)
+PASS  A drag beside unsaved edits saves nothing by itself
+PASS  Revert puts the dragged entry back
+PASS  The wheel moves the zoomed strip
+PASS  Reload shows the dragged start time  ({"saved":{"crossfade_ms":300,"cue_id":4,"label":"Build","start_ms":560},"reloaded":{"crossfade_ms":300,"cue_id":4,"label":"Build","start_ms":560}})
+PASS  No page scroll after zoom and drag (dark)
+PASS  Blind refuses drag edits and /api/timeline/entries  (400 leave Blind before editing the timeline)
+PASS  No page scroll with the timeline deck open (light)
+PASS  No page scroll with the zoomed strip (light)
+PASS  GET /api/show includes labels and holds
+PASS  GET /api/show saves loop and length  ({"loop":true,"length_ms":2000})
+PASS  Play is refused in Burn mode  (409 Timeline Play refused: the timeline plays in Show mode only)
+PASS  Narrow window: the timeline is a rack tab
+PASS  No page scroll at 375 x 812
+
+43/43 timeline checks passed
+[2026-12-29T12:29:24Z WARN  lasercube_control::server] Ctrl+C received — blackout & shutdown

@@ -1,0 +1,12 @@
+PASS  save uses the inline name field, no blocking dialog  (dialogs=0)
+PASS  save downloads Club-night.lcc  (Club-night.lcc)
+PASS  file holds format, version and settings
+PASS  load restores dimmer, flip and mask  ([{"label":"door","x_min":0.1,"x_max":0.3,"y_min":-0.1,"y_max":0.2}])
+PASS  load restores the active cue  (3)
+PASS  load leaves the engine DISARMED  (disarmed)
+PASS  relabelled pad shows in the grid
+PASS  dimmer control follows the loaded show
+PASS  bad file is refused with a reason
+PASS  bad file changes nothing
+PASS  no page scroll  (900 vs 900)
+11/11 passed

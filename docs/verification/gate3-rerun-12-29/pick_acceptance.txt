@@ -1,0 +1,158 @@
+PASS  cbPreset: Space with the list open is Blackout on the first press  (laser_on, open true, then armed)
+PASS  cbPreset: Space keeps working, press after press
+PASS  cbPreset: the list leaves the output bar clear
+PASS  cbPreset: Escape with the list open is Blackout on the first press  (laser_on, open true, then armed)
+PASS  cbPreset: the list leaves the output bar clear
+PASS  cbPreset: Esc closes the list
+PASS  cbPreset: neither key changed the choice
+PASS  No browser list can open: the select takes no focus and no click
+PASS  Enter opens, arrows move, Enter picks  (default to white_power)
+PASS  The button shows the choice after the engine answers  (White balance (diode power))
+PASS  A click picks
+PASS  A click elsewhere closes the list and keeps the choice
+PASS  Tab closes the list and moves on
+PASS  A letter finds an option and does not reach the Move shortcut
+PASS  clipFraming: Space with the list open is Blackout on the first press  (laser_on, open true, then armed)
+PASS  clipFraming: Space keeps working, press after press
+PASS  clipFraming: the list leaves the output bar clear
+PASS  clipFraming: Escape with the list open is Blackout on the first press  (laser_on, open true, then armed)
+PASS  clipFraming: the list leaves the output bar clear
+PASS  clipFraming: Esc closes the list
+PASS  clipFraming: neither key changed the choice
+PASS  clipPlayback: Space with the list open is Blackout on the first press  (laser_on, open true, then armed)
+PASS  clipPlayback: Space keeps working, press after press
+PASS  clipPlayback: the list leaves the output bar clear
+PASS  clipPlayback: Escape with the list open is Blackout on the first press  (laser_on, open true, then armed)
+PASS  clipPlayback: the list leaves the output bar clear
+PASS  clipPlayback: Esc closes the list
+PASS  clipPlayback: neither key changed the choice
+PASS  mediaSort: Space with the list open is Blackout on the first press  (laser_on, open true, then armed)
+PASS  mediaSort: Space keeps working, press after press
+PASS  mediaSort: the list leaves the output bar clear
+PASS  mediaSort: Escape with the list open is Blackout on the first press  (laser_on, open true, then armed)
+PASS  mediaSort: the list leaves the output bar clear
+PASS  mediaSort: Esc closes the list
+PASS  mediaSort: neither key changed the choice
+PASS  timeline row: Space with the list open is Blackout on the first press  (laser_on, open true, then armed)
+PASS  timeline row: Space keeps working, press after press
+PASS  timeline row: the list leaves the output bar clear
+PASS  timeline row: Escape with the list open is Blackout on the first press  (laser_on, open true, then armed)
+PASS  timeline row: the list leaves the output bar clear
+PASS  timeline row: Esc closes the list
+PASS  timeline row: neither key changed the choice
+PASS  suDmxNet: Space with the list open is Blackout on the first press  (laser_on, open true, then armed)
+PASS  suDmxNet: Space keeps working, press after press
+PASS  suDmxNet: the list leaves the output bar clear
+PASS  suDmxNet: Escape with the list open is Blackout on the first press  (laser_on, open true, then armed)
+PASS  suDmxNet: the list leaves the output bar clear
+PASS  suDmxNet: Esc closes the list
+PASS  suDmxNet: neither key changed the choice
+PASS  suMidiDev: Space with the list open is Blackout on the first press  (laser_on, open true, then armed)
+PASS  suMidiDev: Space keeps working, press after press
+PASS  suMidiDev: the list leaves the output bar clear
+PASS  suMidiDev: Escape with the list open is Blackout on the first press  (laser_on, open true, then armed)
+PASS  suMidiDev: the list leaves the output bar clear
+PASS  suMidiDev: Esc closes the list
+PASS  suMidiDev: neither key changed the choice
+PASS  suWatchNet: Space with the list open is Blackout on the first press  (laser_on, open true, then armed)
+PASS  suWatchNet: Space keeps working, press after press
+PASS  suWatchNet: the list leaves the output bar clear
+PASS  suWatchNet: Escape with the list open is Blackout on the first press  (laser_on, open true, then armed)
+PASS  suWatchNet: the list leaves the output bar clear
+PASS  suWatchNet: Esc closes the list
+PASS  suWatchNet: neither key changed the choice
+PASS  reportFrequency: Space with the list open is Blackout on the first press  (laser_on, open true, then armed)
+PASS  reportFrequency: Space keeps working, press after press
+PASS  reportFrequency: the list leaves the output bar clear
+PASS  reportFrequency: Escape with the list open is Blackout on the first press  (laser_on, open true, then armed)
+PASS  reportFrequency: the list leaves the output bar clear
+PASS  reportFrequency: Esc closes the list
+PASS  reportFrequency: neither key changed the choice
+PASS  reportImpact: Space with the list open is Blackout on the first press  (laser_on, open true, then armed)
+PASS  reportImpact: Space keeps working, press after press
+PASS  reportImpact: the list leaves the output bar clear
+PASS  reportImpact: Escape with the list open is Blackout on the first press  (laser_on, open true, then armed)
+PASS  reportImpact: the list leaves the output bar clear
+PASS  reportImpact: Esc closes the list
+PASS  reportImpact: neither key changed the choice
+PASS  physObs: Space with the list open is Blackout on the first press  (laser_on, open true, then armed)
+PASS  physObs: Space keeps working, press after press
+PASS  physObs: the list leaves the output bar clear
+PASS  physObs: Escape with the list open is Blackout on the first press  (laser_on, open true, then armed)
+PASS  physObs: the list leaves the output bar clear
+PASS  physObs: Esc closes the list
+PASS  physObs: neither key changed the choice
+PASS  vsFps: Space with the list open is Blackout on the first press  (laser_on, open true, then armed)
+PASS  vsFps: Space keeps working, press after press
+PASS  vsFps: the list leaves the output bar clear
+PASS  vsFps: Escape with the list open is Blackout on the first press  (laser_on, open true, then armed)
+PASS  vsFps: the list leaves the output bar clear
+PASS  vsFps: Esc closes the list
+PASS  vsFps: neither key changed the choice
+PASS  vsPlayback: Space with the list open is Blackout on the first press  (laser_on, open true, then armed)
+PASS  vsPlayback: Space keeps working, press after press
+PASS  vsPlayback: the list leaves the output bar clear
+PASS  vsPlayback: Escape with the list open is Blackout on the first press  (laser_on, open true, then armed)
+PASS  vsPlayback: the list leaves the output bar clear
+PASS  vsPlayback: Esc closes the list
+PASS  vsPlayback: neither key changed the choice
+PASS  moKind: Space with the list open is Blackout on the first press  (laser_on, open true, then armed)
+PASS  moKind: Space keeps working, press after press
+PASS  moKind: the list leaves the output bar clear
+PASS  moKind: Escape with the list open is Blackout on the first press  (laser_on, open true, then armed)
+PASS  moKind: the list leaves the output bar clear
+PASS  moKind: Esc closes the list
+PASS  moKind: neither key changed the choice
+PASS  moView: Space with the list open is Blackout on the first press  (laser_on, open true, then armed)
+PASS  moView: Space keeps working, press after press
+PASS  moView: the list leaves the output bar clear
+PASS  moView: Escape with the list open is Blackout on the first press  (laser_on, open true, then armed)
+PASS  moView: the list leaves the output bar clear
+PASS  moView: Esc closes the list
+PASS  moView: neither key changed the choice
+PASS  moPlayback: Space with the list open is Blackout on the first press  (laser_on, open true, then armed)
+PASS  moPlayback: Space keeps working, press after press
+PASS  moPlayback: the list leaves the output bar clear
+PASS  moPlayback: Escape with the list open is Blackout on the first press  (laser_on, open true, then armed)
+PASS  moPlayback: the list leaves the output bar clear
+PASS  moPlayback: Esc closes the list
+PASS  moPlayback: neither key changed the choice
+PASS  mo-target: Space with the list open is Blackout on the first press  (laser_on, open true, then armed)
+PASS  mo-target: Space keeps working, press after press
+PASS  mo-target: the list leaves the output bar clear
+PASS  mo-target: Escape with the list open is Blackout on the first press  (laser_on, open true, then armed)
+PASS  mo-target: the list leaves the output bar clear
+PASS  mo-target: Esc closes the list
+PASS  mo-target: neither key changed the choice
+PASS  mo-order: Space with the list open is Blackout on the first press  (laser_on, open true, then armed)
+PASS  mo-order: Space keeps working, press after press
+PASS  mo-order: the list leaves the output bar clear
+PASS  mo-order: Escape with the list open is Blackout on the first press  (laser_on, open true, then armed)
+PASS  mo-order: the list leaves the output bar clear
+PASS  mo-order: Esc closes the list
+PASS  mo-order: neither key changed the choice
+PASS  mo-ease: Space with the list open is Blackout on the first press  (laser_on, open true, then armed)
+PASS  mo-ease: Space keeps working, press after press
+PASS  mo-ease: the list leaves the output bar clear
+PASS  mo-ease: Escape with the list open is Blackout on the first press  (laser_on, open true, then armed)
+PASS  mo-ease: the list leaves the output bar clear
+PASS  mo-ease: Esc closes the list
+PASS  mo-ease: neither key changed the choice
+PASS  burnSpec: Space with the list open is Blackout on the first press  (laser_on, open true, then armed)
+PASS  burnSpec: Space keeps working, press after press
+PASS  burnSpec: the list leaves the output bar clear
+PASS  burnSpec: Escape with the list open is Blackout on the first press  (laser_on, open true, then armed)
+PASS  burnSpec: the list leaves the output bar clear
+PASS  burnSpec: Esc closes the list
+PASS  burnSpec: neither key changed the choice
+PASS  gcodeDialect: Space with the list open is Blackout on the first press  (laser_on, open true, then armed)
+PASS  gcodeDialect: Space keeps working, press after press
+PASS  gcodeDialect: the list leaves the output bar clear
+PASS  gcodeDialect: Escape with the list open is Blackout on the first press  (laser_on, open true, then armed)
+PASS  gcodeDialect: the list leaves the output bar clear
+PASS  gcodeDialect: Esc closes the list
+PASS  gcodeDialect: neither key changed the choice
+PASS  Every list in the console was tested  (21 lists)
+PASS  No page errors
+
+156 passed, 0 failed

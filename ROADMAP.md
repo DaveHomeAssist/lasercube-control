@@ -78,7 +78,7 @@ Pre-fire rule: every checklist runs keys ON → E-stop OUT → white light flash
 - [🔵] E-stop test passes with the beam lit on the cube
 - [🔵] Brightness sweep down to 10% passes on camera
 - [🔵] Checklist A re-run passes on latest `main`
-- [🔵] Gate 3 re-run passes on latest `main` with 0 warnings
+- [✅] Gate 3 re-run passes on latest `main` with 0 warnings: 2026-12-29 on `5233676`, with media and motion and a 30 minute soak. [Evidence](docs/verification/gate3-rerun-12-29/SUMMARY.md)
 
 ---
 

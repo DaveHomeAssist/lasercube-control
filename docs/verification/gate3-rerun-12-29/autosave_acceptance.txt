@@ -1,0 +1,12 @@
+PASS  A first start offers nothing
+PASS  An open console offers the lost show after a crash  (Restore your last session from Dec 29, 2026, 12:29 PM? 11 pads, 1 keep-out mask, dimmer 35%. Restoring turns the laser off and disarms.)
+PASS  The session log starts over with the new engine
+PASS  Nothing is restored by itself
+PASS  The offer covers no safety control
+PASS  Restore brings the mask and dimmer back
+PASS  Restore leaves the console disarmed  (disarmed)
+PASS  Not now keeps the fresh show
+PASS  Not now is remembered
+PASS  A refused setting says so  (Settings not changed: missing field `flip_x` at line 1 column 33)
+
+10/10 autosave checks passed

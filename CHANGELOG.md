@@ -23,6 +23,9 @@ numbers (D1 to D6, P1, P2) to [docs/DECISIONS.md](docs/DECISIONS.md).
 On `main` after `v0.9.0-test.3`.
 
 ### Added
+- **Soak test with media** (T207). `scripts/soak.js` now also fires pads that hold
+  drawings, a sequence and a baked motion, checks each one is on air with light,
+  and imports and deletes library items as it runs. Simulator only.
 - **Bench session** (T251). One walkthrough for the whole hands-on session at the
   cube, `tools/walkthrough/bench-session.json`, with a sheet for the person at the
   PC, `docs/BENCH-SESSION.md`. New runner steps `import_clips`, `play_clips` and

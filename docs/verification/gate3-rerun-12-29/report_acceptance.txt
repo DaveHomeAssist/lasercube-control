@@ -1,0 +1,36 @@
+PASS  Problem reports page has the report form
+PASS  Console stays viewport-locked with Problem reports open
+PASS  Recent Incidents list is present
+PASS  Expected, frequency and impact fields are present
+PASS  Storage usage indicator is present
+PASS  Copy for Support preview is present
+PASS  Show payload include option is gone
+PASS  Opening Report Bug freezes a snapshot token  ({"frozen_at_unix_ms":1798547365458,"snapshot":{"engine":{"allow_usb":false,"app_version":"0.9.0-dev","build_sha":"6d88b82","events":[{"kind":"engine","message":"Engine started · simulator only · UI [url] · OSC [url] · DISARMED","source":"Engine","unix_ms":1798547364826}],"frame_build_us":{"last":12,"max":23},"live":{"color_balance":{"b":{"gamma":1.0,"max":1.0,"min":0.0},"g":{"gamma":1.0,"max":1.0,"min":0.0},"r":{"gamma":1.0,"max":1.0,"min":0.0}},"cube_output_enabled":null,"dac_max":null,"dac_min":null,"dac_rate":null,"data_age_ms":null,"fault":false,"firmware":null,"frames_sent":0,"idle_ms_before_fault":null,"keepalive_last_ms_ago":null,"keepalive_reads":0,"last_frame_lit":0,"last_frame_samples":0,"last_usb_error":null,"last_usb_error_age_ms":null,"last_usb_error_at_ms":null,"last_write_at_ms":null,"latched":false,"lit_fraction":0.0,"peak_b":0,"peak_g":0,"peak_r":0,"ring_capacity":null,"ring_draining":null,"ring_free":null,"samples_per_sec":0.0,"samples_sent":0,"thermal":{"continuous_emission_secs":0,"duty_load_secs":0.0,"level":"normal","unexpected_output_drop":false},"updated_at_ms":null,"usb_allowed":false,"usb_connected":false,"usb_drops":0,"verdict":"Simulator only (USB output not enabled)"},"note":"Physical safety is never inferred from software or USB state.","output_state":"Disarmed","physical":{"age_ms":null,"observation":"not_recorded","source":"none","stale":true,"timestamp_unix_ms":null},"platform":"Linux x86_64"},"events":[{"kind":"engine","message":"Engine started · simulator only · UI [url] · OSC [url] · DISARMED","source":"engine","unix_ms":1798547364826}],"frontend_coalesced":0,"frontend_dropped":0,"frozen_at_unix_ms":1798547365458,"id":"snap-3","physical":{"age_ms":null,"observation":"not_recorded","source":"none","stale":true,"timestamp_unix_ms":null},"reason":"acceptance freeze","samples":[],"trigger":"operator"},"token":"draft-4"})
+PASS  Physical observation records source, observation and age  (operator · no_beam · no beam seen · age 0 ms)
+PASS  Capture failure stops MediaStream tracks  (2)
+PASS  Screenshot capture resets the approval checkbox
+PASS  Approving a screenshot checks consent
+PASS  Replacing a screenshot resets consent
+PASS  Removing a screenshot resets consent
+PASS  Saving a report from Setup succeeds  (Saved LL-BUG-20261229-BOOTH-001)
+PASS  Saving a report resets screenshot consent
+PASS  Saved report appears in history
+PASS  Report ID uses LL-BUG-YYYYMMDD-HOST-NNN  (LL-BUG-20261229-BOOTH-001)
+PASS  Saved snapshot is the freeze from composer open, not later events
+PASS  Saved report includes expected, impact, build and platform
+PASS  Default export omits show payloads option
+PASS  Pin toggles on the saved report
+PASS  Copy for Support returns the scannable layout
+PASS  History search keeps the matching report
+PASS  Clipboard fallback shows the support summary when the API is restricted
+PASS  Saved reports survive an engine restart
+PASS  Main console can be broken for the recovery check
+PASS  /report loads independently of the console
+PASS  /report has no Blackout button
+PASS  /report Escape and Space do not POST operational commands
+PASS  /report can save a report after the console fails  (Saved LL-BUG-20261229-BOOTH-002)
+PASS  All-pinned storage rejects save and keeps the composer draft  (report history is full of pinned reports; export this draft as JSON so it is not lost Draft kept. Use Export JSON so the report is not lost.)
+PASS  All-pinned storage does not persist the incoming report
+PASS  Frame build stays inside the 4 ms budget during simulator playback  (38)
+
+34/34 passed

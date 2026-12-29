@@ -1,0 +1,44 @@
+     Running unittests src/lib.rs (target/debug/build/lasercube-control/211792e92d8d95ab/out/lasercube_control-211792e92d8d95ab)
+test result: ok. 587 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 37.46s
+     Running unittests src/main.rs (target/debug/build/lasercube-control/cadd470785dfcd66/out/lasercube_control-cadd470785dfcd66)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/audio_scene_mod.rs (target/debug/build/lasercube-control/0eabbd0d43da94b0/out/audio_scene_mod-0eabbd0d43da94b0)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
+     Running tests/burn_stall_guard.rs (target/debug/build/lasercube-control/12a5c48f410438ae/out/burn_stall_guard-12a5c48f410438ae)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+     Running tests/crossfade.rs (target/debug/build/lasercube-control/644fdac689e5c84a/out/crossfade-644fdac689e5c84a)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/dac_router.rs (target/debug/build/lasercube-control/fc32497347bc7db3/out/dac_router-fc32497347bc7db3)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.31s
+     Running tests/dmx_fixtures.rs (target/debug/build/lasercube-control/f3fddd83f0024d3e/out/dmx_fixtures-f3fddd83f0024d3e)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/effect_layers.rs (target/debug/build/lasercube-control/63d918e07549a061/out/effect_layers-63d918e07549a061)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.84s
+     Running tests/flight_recorder.rs (target/debug/build/lasercube-control/33d07f81486e8946/out/flight_recorder-33d07f81486e8946)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+     Running tests/hardware_lock.rs (target/debug/build/lasercube-control/27e757d31ea09f3f/out/hardware_lock-27e757d31ea09f3f)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.07s
+     Running tests/helios_dac.rs (target/debug/build/lasercube-control/db813ce0bf64e6f0/out/helios_dac-db813ce0bf64e6f0)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+     Running tests/hotspot_guard.rs (target/debug/build/lasercube-control/783cfc48046160e7/out/hotspot_guard-783cfc48046160e7)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.38s
+     Running tests/inputs_telemetry.rs (target/debug/build/lasercube-control/2bc12e8fe2ccc00d/out/inputs_telemetry-2bc12e8fe2ccc00d)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+     Running tests/keepout_segment.rs (target/debug/build/lasercube-control/41426902352825f4/out/keepout_segment-41426902352825f4)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/multi_dac_fault_isolation.rs (target/debug/build/lasercube-control/a045920428d54bca/out/multi_dac_fault_isolation-a045920428d54bca)
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.23s
+     Running tests/supervisor.rs (target/debug/build/lasercube-control/59d86da46d6464a1/out/supervisor-59d86da46d6464a1)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.13s
+     Running tests/svg_import.rs (target/debug/build/lasercube-control/e46f92fc6829a072/out/svg_import-e46f92fc6829a072)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/timecode.rs (target/debug/build/lasercube-control/cf1eab1381ea6424/out/timecode-cf1eab1381ea6424)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/timeline.rs (target/debug/build/lasercube-control/a7eb8ce19a741394/out/timeline-a7eb8ce19a741394)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.58s
+     Running tests/usb_recovery.rs (target/debug/build/lasercube-control/2af1e2919d832fba/out/usb_recovery-2af1e2919d832fba)
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.19s
+     Running tests/walkthrough.rs (target/debug/build/lasercube-control/1f4b34b2f398c267/out/walkthrough-1f4b34b2f398c267)
+test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 77.22s
+   Doc-tests lasercube_control
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

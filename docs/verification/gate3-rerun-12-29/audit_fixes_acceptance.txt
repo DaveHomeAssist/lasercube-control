@@ -1,0 +1,40 @@
+PASS  Space in a number field blacks out
+PASS  Space in a name field still types a space
+PASS  During a question only it, Blackout and Disarm take clicks  ({"blackout":true,"disarm":true,"laserOn":false,"arm":false,"cue":false,"focus":"stay"})
+PASS  Blackout button works while a question is open
+PASS  Esc works while a question is open, and answers Stay
+PASS  Disarm button works while a question is open
+PASS  Answering gives the page back
+PASS  Cues work again after the question
+PASS  The next cue is drawn while Disarmed, and nothing is sent  (149 148 148 149 148 148 149 148 148 149 148 148)
+PASS  It says it is not sent  (Output blanked · Next cue, not sent)
+PASS  The zone fills most of the preview  (0.89)
+PASS  Preview the whole field shows all of it
+PASS  Zone lines are at least 1.2 screen pixels at 960x640  (1.25)
+PASS  Zone lines are at least 1.2 screen pixels at 720x450  (1.25)
+PASS  An empty timeline starts collapsed
+PASS  so the preview gets the space  (679 px)
+PASS  It opens when there are entries
+PASS  The operator's own choice wins and is remembered
+PASS  Forge buttons, job status and the whole output bar stay in view at 1440x900
+PASS  Forge buttons, job status and the whole output bar stay in view at 1280x720
+PASS  Forge buttons, job status and the whole output bar stay in view at 900x640
+PASS  Forge buttons, job status and the whole output bar stay in view at 375x812
+PASS  Forge buttons, job status and the whole output bar stay in view at 720x450
+PASS  Forge buttons, job status and the whole output bar stay in view at 320x568
+PASS  A refused Blackout says so  (Blackout not confirmed. Press the E-stop.The engine has not confirmed it.)
+PASS  The next Blackout that lands clears it
+PASS  An older answer does not take the warning down while the laser is on  ({"old":"armed","warned":true,"arrived":true,"fresh":true,"kept":true})
+PASS  A Disarm that lands clears a refused Blackout
+PASS  A Blackout with no answer after 1 s says so
+PASS  It still lands when the engine answers, and the warning clears
+PASS  A hung engine is reported
+PASS  It clears when the engine answers again  (Disarmed)
+PASS  A stopped engine is reported  (1039 ms)
+PASS  Nothing still reads Laser on, Engine running or OK  ({"pill":"No answer","bar":"Engine not answering","wd":"Unknown","scroll":false,"blackout":false})
+PASS  Blackout with no engine says to press the E-stop
+PASS  A restarted engine clears every warning
+PASS  and comes back Disarmed  (Disarmed, Engine running)
+PASS  No page errors
+
+38/38 audit fix checks passed

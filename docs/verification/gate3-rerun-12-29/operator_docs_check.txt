@@ -1,0 +1,38 @@
+PASS  press Images & video
+PASS  press Scanner
+PASS  press Add
+PASS  the manual names every choice under Add  (Import files, Import folder, Convert a movie, Write text, Animate an SVG)
+PASS  press Import files
+PASS  importing changes no pad and no output
+PASS  press Assign to pad
+PASS  the pad holds the clip
+PASS  press Play
+PASS  Play fires pad 10 and leaves the laser off  (pad 10)
+PASS  press Stop
+PASS  Stop fires the Blank pad  (blank)
+PASS  Delete is refused while a pad uses the item
+PASS  Take off pad carries the pad number
+PASS  the pad is empty again
+PASS  press Browse
+PASS  Browse opens the library large, with Blackout in reach
+PASS  press Add
+PASS  press Animate an SVG
+PASS  a still drawing starts with Draw on
+PASS  New track is on screen
+PASS  the manual names every kind of track  (Draw on, Draw off, Trace, Move, turn, scale, Fade, Color, Show and hide)
+PASS  press Add track
+PASS  Add track adds one  (1 to 2)
+PASS  press Add at playhead
+PASS  Add at playhead adds a key
+PASS  P plays and pauses  (Play to Pause)
+PASS  Preview offers Source and Through output filter  (Source, Through output filter)
+PASS  nothing was saved yet
+PASS  press Put on a pad…
+PASS  the pad holds the motion
+PASS  the editor changed nothing on the output  (disarmed, blank)
+PASS  the pad plays in the simulator  (29 lit points)
+PASS  Esc is Blackout and stays armed  (armed)
+PASS  Disarm ends it
+PASS  no page errors
+
+36 passed, 0 failed

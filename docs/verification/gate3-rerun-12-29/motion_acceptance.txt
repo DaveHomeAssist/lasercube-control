@@ -1,0 +1,57 @@
+PASS  an SVG opens with its three shapes  (logo.svg)
+PASS  the preview plays by itself  (frame 7, then 17)
+PASS  the readout has points, redraws and time  (frame 17 of 75 · 0.64 / 3.00 s · 340 points · 74 redraws/s)
+PASS  Draw on draws the lines over time  (1260 px, then 3155 px)
+PASS  opening saves nothing
+PASS  [ and ] step one frame  (61 62 60)
+PASS  P plays
+PASS  P pauses
+PASS  the name field keeps its letters
+PASS  Remove track empties the timeline
+PASS  a Move track moves the drawing  (0.47 to 0.73)
+PASS  dragging a key changes its time  (1 s)
+PASS  a key cannot pass the one before it  (1 and 1)
+PASS  Add at playhead adds a key
+PASS  an unticked shape is not drawn  (green 242 to 0)
+PASS  a shape with no id cannot be unticked
+PASS  draw_off is accepted
+PASS  trace is accepted
+PASS  fade is accepted
+PASS  color is accepted
+PASS  visible is accepted
+PASS  Through output filter asks the engine for filtered frames
+PASS  a new output size shows in the filtered preview  (3155 px, then 1615 px)
+PASS  and leaves the source as it was
+PASS  too many frames is refused in words and cannot be saved  (motion has 3600 frames (limit 1500); use a shorter time or a lower rate)
+PASS  saved in the library as a Motion item  (["Motion","Logo-in",75])
+PASS  nothing changed on air or on a pad
+PASS  Put on a pad closes the editor and saves no second clip
+PASS  the pad holds the clip  (pad 4)
+PASS  the simulator plays it  (482 lit)
+PASS  Clips offers Edit for a motion
+PASS  Edit brings the tracks back
+PASS  the live output stays in view
+PASS  saving without a change makes no second clip  (“Logo-in” is in Clips.)
+PASS  editing leaves the output alone
+PASS  Space in #moName is Blackout  (armed)
+PASS  Escape in #moName is Blackout  (armed)
+PASS  Space in #moPlay is Blackout  (armed)
+PASS  Space in #moScrub is Blackout  (armed)
+PASS  Escape in #moLen is Blackout  (armed)
+PASS  Space in #moShapeList input is Blackout  (armed)
+PASS  Close asks first, and Keep editing keeps it
+PASS  a changed motion is a new clip
+PASS  a saved motion closes without a question
+PASS  an SVG that moves by itself keeps its own motion  (spinner.svg · 1 of its own animation)
+PASS  a broken file is refused and the open one stays  (XML error at line 1, column 1: no root element)
+PASS  no page scroll, controls in view at 1440x900
+PASS  no page scroll, controls in view at 1920x1080
+PASS  no page scroll, controls in view at 2560x720
+PASS  no page scroll, controls in view at 1180x820
+PASS  no page scroll, controls in view at 390x844
+PASS  another editor takes the place
+PASS  and the unfinished motion comes back
+PASS  Drop changes brings the console back
+PASS  no page errors
+
+55 passed, 0 failed

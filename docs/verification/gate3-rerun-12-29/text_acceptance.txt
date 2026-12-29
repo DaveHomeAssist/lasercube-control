@@ -1,0 +1,39 @@
+PASS  the editor opens with LASER, drawn  (8036 px)
+PASS  Space types a space
+PASS  the clip is not in the library yet
+PASS  the preview moves
+PASS  saved in the library as a Text item  (["Text","HAPPY NEW YEAR",63,457])
+PASS  one frame stays inside 600 points
+PASS  nothing changed on air or on a pad
+PASS  Put on a pad closes the editor and saves no second clip
+PASS  the pad holds the clip  (pad 4)
+PASS  the simulator plays it  (laser_on, 240 lit)
+PASS  in more than one colour
+PASS  the editor waits for the clip
+PASS  Edit brings the words and the look back
+PASS  the live output stays in view
+PASS  Save changes the same item
+PASS  on air stays as it was, and says what is next  ({"cue":4,"next":"GOODBYE","id":"6e62ad91f01c"})
+PASS  the next fire shows the new words
+PASS  Esc in the text field is Blackout, and stays ARMED  (armed)
+PASS  still draws  (9654 px)
+PASS  scroll draws  (7417 px)
+PASS  words draws  (9654 px)
+PASS  type draws  (9654 px)
+PASS  write draws  (2549 px)
+PASS  wave draws  (9698 px)
+PASS  spin draws  (8121 px)
+PASS  pulse draws  (6578 px)
+PASS  empty text cannot be saved
+PASS  a letter the font lacks is named
+PASS  Save as new keeps the first clip
+PASS  New text starts empty
+PASS  no page scroll, controls in view at 1440x900
+PASS  no page scroll, controls in view at 1920x1080
+PASS  no page scroll, controls in view at 2560x720
+PASS  no page scroll, controls in view at 1180x820
+PASS  no page scroll, controls in view at 390x844
+PASS  Close brings the console back
+PASS  no page errors
+
+37 passed, 0 failed

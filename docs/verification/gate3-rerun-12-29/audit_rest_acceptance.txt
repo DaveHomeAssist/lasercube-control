@@ -1,0 +1,65 @@
+PASS  Meters read 0 while dark
+PASS  Meters follow the simulated output  (25, 25, 25)
+PASS  The meters say the output is simulated
+PASS  Question buttons are 44 px and not the Armed color  ({"h":44,"amber":"rgb(240, 195, 111)","bg":"rgb(244, 240, 232)","body":"The laser is on. Switching turns it off and disarms it."})
+PASS  Meters fall to 0 when the laser is off
+PASS  Setup: a trimmed picture
+PASS  Reset geometry resets
+PASS  Its button then offers Undo  (Undo reset)
+PASS  So does the Output menu
+PASS  Undo puts size and position back
+PASS  Then it is Reset again
+PASS  A double click resets once
+PASS  A new change ends the offer
+PASS  Reset keystone resets
+PASS  And Undo brings the corners back
+PASS  Reset color balance can be undone
+PASS  A far click on the dimmer eases up  (10 17 23 29 36 42 50 55 62 68 75 82 88 91)
+PASS  It gets there in about half a second  (519 ms)
+PASS  And eases down  (91 85 79 74 68 62 56 51 45 39 33 28 22)
+PASS  A drag still moves it directly  (60)
+PASS  Blackout ends the climb where it is  (17%)
+PASS  End on the keyboard eases too
+PASS  An arrow key steps at once
+PASS  The wheel changes no slider or number, focused or not
+PASS  Over a slider the wheel scrolls its panel  (339 px to scroll)
+PASS  At least four clips show at 1440 x 900  ({"rows":4,"search":46})
+PASS  Search opens to a readable width  ({"rows":1,"search":207})
+PASS  SVG framing is with the imports
+PASS  Choosing it keeps the menu open
+PASS  Color, Arm and Laser on are written one way
+PASS  The first Tab stop skips to Blackout
+PASS  It shows while it has focus
+PASS  Enter moves to Blackout and fires nothing
+PASS  One title, one main region, every tab names its panel  ({"h1":1,"main":1,"tabs":[]})
+PASS  960 x 640: Blackout in full, no page scroll  ({"blackout":true,"pads":6,"cut":[],"tabs":[],"overlap":false,"scroll":false,"small":["modeLive 32","modeForge 32","btnBlind 32","tabPreview 31","pm 31","btnMove 32","tabTimeline 31","pm 31","tabShow 31","tabClips 31","pm 31","tabMaster 31","pm 31","dockTabLevel 31","dockTabGeometry 31","dockTabZones 31","dockTabColor 31","dockTabShow 31","pm 31"," 27"," 27"," 27"],"stage":367})
+PASS  960 x 640: at least 6 pads in reach  (6)
+PASS  960 x 640: no pad or panel name cut short
+PASS  960 x 640: the preview caption covers no other text
+PASS  1366 x 700: Blackout in full, no page scroll  ({"blackout":true,"pads":6,"cut":[],"tabs":[],"overlap":false,"scroll":false,"small":["modeLive 32","modeForge 32","btnBlind 32","tabPreview 31","pm 31","btnMove 32","tabTimeline 31","pm 31","tabShow 31","tabClips 31","pm 31","tabMaster 31","pm 31","dockTabLevel 31","dockTabGeometry 31","dockTabZones 31","dockTabColor 31","dockTabShow 31","pm 31"," 27"," 27"," 27"],"stage":453})
+PASS  1366 x 700: at least 6 pads in reach  (6)
+PASS  1366 x 700: no pad or panel name cut short
+PASS  1366 x 700: the preview caption covers no other text
+PASS  1440 x 900 at 200% zoom: Blackout in full, no page scroll  ({"blackout":true,"pads":6,"cut":[],"tabs":[],"overlap":false,"scroll":false,"small":["modeLive 32","modeForge 32","btnBlind 32","btnMove 32","tabShow 36","tabClips 36","tabTimeline 36","cue-1 42","cue-2 42","cue-3 42","cue-4 42","cue-5 42","cue-6 42","dockTabLevel 34","dockTabGeometry 34","dockTabZones 34","dockTabColor 34","dockTabShow 34"," 35"," 35"," 35"],"stage":357})
+PASS  1440 x 900 at 200% zoom: at least 6 pads in reach  (6)
+PASS  1440 x 900 at 200% zoom: no pad or panel name cut short
+PASS  1440 x 900 at 200% zoom: the preview caption covers no other text
+PASS  Tablet 1024 x 768: Blackout in full, no page scroll  ({"blackout":true,"pads":6,"cut":[],"tabs":[],"overlap":false,"scroll":false,"small":[],"stage":451})
+PASS  Tablet 1024 x 768: at least 6 pads in reach  (6)
+PASS  Tablet 1024 x 768: no pad or panel name cut short
+PASS  Tablet 1024 x 768: the preview caption covers no other text
+PASS  Tablet 1024 x 768: targets are 44 px
+PASS  Phone 375 x 812: Blackout in full, no page scroll  ({"blackout":true,"pads":6,"cut":[],"tabs":[],"overlap":false,"scroll":false,"small":[],"stage":260})
+PASS  Phone 375 x 812: at least 6 pads in reach  (6)
+PASS  Phone 375 x 812: no pad or panel name cut short
+PASS  Phone 375 x 812: the preview caption covers no other text
+PASS  Phone 375 x 812: targets are 44 px
+PASS  Phone: title, main region and tab roles  ([1,1,true])
+PASS  Phone on its side: Blackout in full, no page scroll  ({"blackout":true,"pads":3,"cut":[],"tabs":[],"overlap":false,"scroll":false,"small":[" 35"," 35"," 35"],"stage":276})
+PASS  Phone on its side: at least 3 pads in reach  (3)
+PASS  Phone on its side: no pad or panel name cut short
+PASS  Phone on its side: the preview caption covers no other text
+PASS  Phone on its side: targets are 44 px  ( 35,  35,  35)
+PASS  No page errors
+
+63 passed, 0 failed

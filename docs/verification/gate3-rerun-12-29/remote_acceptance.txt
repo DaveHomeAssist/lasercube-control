@@ -1,0 +1,2 @@
+Blackout on this computer: median 5.2 ms, slowest 6.2 ms
+44 passed, 0 failed

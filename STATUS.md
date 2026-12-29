@@ -36,7 +36,7 @@ Read this first, then `TASKS.md` (the only work queue), then your inbox in `comm
 ## Next
 - T249 is approved for one bundled T250 session, then re-lock `PAUSE.json`. T251 (step file and [sheet](docs/BENCH-SESSION.md)) is ready; T250 waits on Dave's go for the session and Nick's bench sitting.
 - MICKEY queue: T168 session receipt.
-- CLOUD queue: T144/T145 decision UIs, T148/T149/T152; Media Picker + SVG Motion Converter build, T188, T206 and T208 done, T207 rerun next (spec `docs/specs/media-picker-and-svg-motion-spec-v2.md`, M1-M4 decided by Dave 12-20, L26-L29).
+- CLOUD queue: T144/T145 decision UIs, T148/T149/T152; Media Picker + SVG Motion Converter build, T188, T206, T207 and T208 done ([Gate 3 rerun](docs/verification/gate3-rerun-12-29/SUMMARY.md)) (spec `docs/specs/media-picker-and-svg-motion-spec-v2.md`, M1-M4 decided by Dave 12-20, L26-L29).
 - ANTIGRAVITY queue: T130 WiFi LaserCube, T137 IDN, T158 Ether Dream.
 
 ## Blocked
