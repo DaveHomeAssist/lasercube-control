@@ -63,7 +63,7 @@ const osc = a => Buffer.concat([pad(Buffer.from(a)), pad(Buffer.from(','))]);
     const state = () => api('/api/state');
     const until = async (name, f) => { let v; for (let i = 0; i < 100; i++) { v = await f(); if (v) break; await sleep(60); } check(name, !!v); };
     const txt = sel => page.locator(sel).innerText();
-    const live = async () => { await page.click('#btnArm'); await until('armed', async () => (await state()).output_state === 'armed'); await page.click('#btnLaserOn'); await until('laser on', async () => (await state()).output_state === 'laser_on'); };
+    const live = async () => { await page.click('#btnArm'); await until('armed', async () => (await state()).output_state === 'armed'); await page.click('#btnLaserOn'); await until('laser on', async () => (await state()).output_state === 'laser_on'); await page.waitForFunction(() => document.body.dataset.state === 'laser_on'); }; // the page asks by what it knows, which can lag the engine
     const asks = async (name, words) => { await page.waitForSelector('#askDlg[open]', { timeout: 3000 }).then(() => check(name, true), () => check(name, false)); check(`${name}: words`, words.test(await txt('#askDlg')), await txt('#askDlg')); };
 
     // ---- Open from the status bar: no mode or output change.
