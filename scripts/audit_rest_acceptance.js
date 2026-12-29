@@ -150,6 +150,10 @@ function check(name, ok, detail = '') {
     check('It gets there in about half a second', steps[steps.length - 1][0] - steps[0][0] < 1200, `${Math.round(steps[steps.length - 1][0] - steps[0][0])} ms`);
     await page.mouse.click(...await track(0.2));
     check('And eases down', await settled(20) && (steps = await sent()).length >= 4, steps.map(s => Math.round(s[1])).join(' '));
+    // settled() is true from 3 away, with the ease still running. A drag that
+    // starts then goes on easing, so let it finish.
+    await page.waitForFunction(() => glide === null);
+    await sleep(100);
     const from = await cap();
     await page.mouse.move(...await track(from / 100));
     await page.mouse.down();
