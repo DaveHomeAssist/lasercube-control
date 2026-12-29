@@ -7,6 +7,7 @@ Read this first, then `TASKS.md` (the only work queue), then your inbox in `comm
 **Lock rule (T195):** the hardware lock is `PAUSE.json`, managed only with `lasercube-control pause set|clear|status`. With `--allow-usb` the engine refuses ARM / LASER ON while it is locked (missing or unreadable counts as locked), and blacks out within 500 ms if a lock appears while lit. A lock pushed to main reaches a running engine on its own within about 20 to 35 s. NICK-PC: when `pause status` says HARDWARE LOCKED, stop every run and pop-up and start nothing on the cube. The old `PAUSED` first line and `PAUSED` file no longer do anything.
 
 ## Now
+- 12-29: Effect rack (T282): knobs for the five cue effects, in a new Effects panel. `scripts/effects_acceptance.js`. Simulator-verified only.
 - 12-29: Armed reminder (T280) and Rotate (T281): a timer and a note while the laser is armed but off, and a set angle for the live picture. `scripts/armed_rotate_acceptance.js`. Simulator-verified only.
 - 12-28: macOS timeline flake check done (T245): six green CI runs in a row on main, and no `tests/timeline.rs` failure on macOS since the fix. Read from existing runs; no code changed.
 - 12-28: Video studio no longer takes an earlier picture for one that arrives more than 2 s late (T276): `scripts/video_acceptance.js`. Simulator-verified only.

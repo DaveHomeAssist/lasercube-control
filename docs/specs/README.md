@@ -113,6 +113,6 @@ Drawing: [prototypes/show-tools-v1](../../prototypes/show-tools-v1/index.html).
 
 | Version | Date | Status | File | Summary |
 |---|---|---|---|---|
-| v1 | 2026-12-29 | proposed, nothing built | [effect-rack-v1.md](effect-rack-v1.md) | A panel of knobs for the five effects the engine already has, stacked per cue. Speed changes stop jumping. |
+| v1 | 2026-12-29 | current, built (T282) | [effect-rack-v1.md](effect-rack-v1.md) | A panel of knobs for the five effects the engine already has, stacked per cue. Speed changes stop jumping. |
 | v1 | 2026-12-29 | proposed, nothing built | [preview-recorder-v1.md](preview-recorder-v1.md) | Record the look or the exact output and save it as MP4 or GIF, no laser needed. |
 | v1 | 2026-12-29 | proposed, nothing built | [point-budget-helper-v1.md](point-budget-helper-v1.md) | Marks clips that will flicker before they are fired, and simplifies the ones it can. The original is kept. |

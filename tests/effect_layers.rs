@@ -500,7 +500,7 @@ fn old_lcc_without_layers_loads_and_plays_unchanged() {
     let file = serde_json::to_vec_pretty(&a.export_show("fx", "t")).unwrap();
     let b = engine();
     b.load_show(EventSource::Ui, ShowFile::parse(&file).unwrap()).unwrap();
-    assert_eq!(b.inner.lock().unwrap().cues[0].effects, stack);
+    assert_eq!(b.inner.lock().unwrap().cues[0].effects.iter().map(|u| u.layer).collect::<Vec<_>>(), stack);
     assert_eq!(a.current_raw_frame().0, b.current_raw_frame().0);
     assert_ne!(b.current_raw_frame().0, generate_pattern(PatternKind::TestGrid, 0.0));
 

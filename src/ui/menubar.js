@@ -14,6 +14,7 @@
     LCMenu.open(b, [
       { id: 'fire', icon: 'bolt', label: `Fire cue ${id}`, disabled: b.classList.contains('empty'), run: () => $(`cue-${id}`).click() },
       { id: 'put', icon: 'media', label: 'Put media on this pad…', run: () => LCMedia.pickFor(id) },
+      { id: 'effects', icon: 'fx', label: 'Edit effects…', disabled: b.classList.contains('empty'), run: () => LCEffects.edit(id) },
       0,
       { id: 'learn', icon: 'midi', label: 'Learn MIDI control…', run: () => LCSetup.learn({ kind: 'cue', id }) },
       { id: 'osc', icon: 'osc', label: 'Copy OSC address', run: () => LCSetup.copy(address) },

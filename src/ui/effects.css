@@ -1,0 +1,58 @@
+/* Effect rack (T282, effects.js). The whole panel scrolls, so a low one still
+   shows a unit; the cue's name stays at the top. */
+#panelEffects { flex-direction: column; gap: 6px; min-height: 100%; box-sizing: border-box; }
+.pn[data-panel="effects"] { padding-top: 0; }
+.fx-top, .fx-tools { flex: none; display: flex; align-items: center; gap: 6px; min-width: 0; }
+.fx-top { position: sticky; top: 0; z-index: 2; padding: 4px 0; background: var(--av-surface); }
+.fx-top b { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+html .shell #panelEffects button { height: auto; min-height: 32px; padding: 0 10px; font-size: 13px; white-space: nowrap; }
+html .shell #panelEffects #fxFollow[aria-pressed="true"], html .shell #panelEffects [data-a="on"][aria-pressed="true"] { color: var(--av-success); border-color: var(--av-success); }
+#fxRead { flex: none; margin: 0; padding: 6px 10px; border: 1px solid #2a2f38; border-radius: 6px; background: #050608; color: #f3f5f9; font-size: 12.5px; line-height: 1.35; }
+#fxRead.warn { color: #ffb937; }
+#fxCount { margin-left: auto; color: var(--av-muted); font-size: 12.5px; }
+#fxEmpty { margin: 0; color: var(--av-muted); font-size: 13px; }
+#fxEmpty[hidden] { display: none; }
+#fxUnits { flex: none; margin: 0; padding: 0 0 8px; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+#panelEffects.off #fxUnits { opacity: .5; }
+.fx-unit { flex: none; position: relative; padding: 3px 6px 6px; border: 1px solid var(--av-line-strong); border-left: 4px solid var(--c); border-radius: 8px; background: var(--av-surface-2); }
+.fx-unit.held { outline: 2px solid var(--av-focus); }
+.fx-unit:is(.drop-over, .drop-under)::after { content: ""; position: absolute; left: 0; right: 0; height: 3px; border-radius: 2px; background: var(--av-focus); }
+.fx-unit.drop-over::after { top: -7px; }
+.fx-unit.drop-under::after { bottom: -7px; }
+.fx-head { display: flex; align-items: center; gap: 4px; }
+.fx-head b { flex: 1 1 0; min-width: 0; font-size: 14px; }
+.fx-grip { flex: none; display: grid; place-items: center; width: 24px; height: 32px; cursor: grab; touch-action: none; color: var(--av-muted); }
+.fx-unit.held .fx-grip { cursor: grabbing; }
+.fx-grip svg { width: 10px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; }
+html .shell #panelEffects .fx-head button { min-width: 32px; padding: 0 8px; }
+html .shell #panelEffects .fx-head [data-a="on"] { min-width: 44px; }
+.fx-head button svg { display: block; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.fx-knobs { display: flex; flex-wrap: wrap; gap: 6px 10px; padding: 4px 0 0 4px; }
+.fx-knob { display: grid; grid-template-columns: 44px 58px; gap: 0 5px; align-items: center; }
+.fx-dial { grid-row: 1 / 3; width: 44px; height: 44px; border-radius: 50%; cursor: ns-resize; touch-action: none; }
+.fx-dial:focus-visible { outline: 2px solid var(--av-focus); outline-offset: 2px; }
+.fx-dial svg { display: block; width: 100%; height: 100%; }
+.fx-dial path { fill: none; stroke-linecap: round; }
+.fx-dial .well { stroke: #1a1e26; stroke-width: 4; }
+.fx-dial .val { stroke: var(--c); stroke-width: 4; }
+.fx-dial .rim { fill: #7f858e; stroke: #15171a; }
+.fx-dial .cap { fill: #c9cdd3; }
+.fx-dial .mark { stroke: #15171a; stroke-width: 3; }
+.fx-unit.bypassed .fx-dial .val { stroke: #7d8798; }
+.fx-unit.bypassed :is(.fx-head b, .fx-lab) { color: var(--av-muted); }
+.fx-lab { align-self: end; padding-left: 3px; font-size: 12px; line-height: 1.1; color: var(--av-text-2); }
+html .shell #panelEffects .fx-num, html .shell #panelEffects .fx-type { box-sizing: border-box; width: 58px; min-height: 24px; height: 24px; padding: 0 2px; font-size: 13px; text-align: left; }
+html .shell #panelEffects .fx-num { border-color: transparent; background: none; box-shadow: none; cursor: text; }
+html .shell #panelEffects .fx-num:hover { border-color: var(--av-line-strong); }
+.fx-axis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 4px 0 0 4px; }
+html .shell #panelEffects .fx-axis button { padding: 2px 4px; font-size: 12.5px; white-space: normal; line-height: 1.15; }
+html .shell #panelEffects .fx-axis button[aria-pressed="true"] { background: #a77bff; border-color: #a77bff; color: #12071f; }
+.fx-left { margin: 6px 0 0 4px; color: var(--av-warning); font-size: 12.5px; font-weight: 600; }
+.fx-left[hidden] { display: none; }
+#fxSay { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@media (pointer: coarse) {
+  html .shell #panelEffects button { min-height: 44px; }
+  html .shell #panelEffects .fx-head button { min-width: 44px; }
+  html .shell #panelEffects :is(.fx-num, .fx-type) { min-height: 30px; height: 30px; }
+  .fx-grip { width: 32px; height: 44px; }
+}

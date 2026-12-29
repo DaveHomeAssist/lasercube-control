@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Panels (T269, menu system spec "Panels", S7 to S10), on the simulator: every
-// row of the Today and New table, every row of Moving a panel, and the eleven
+// row of the Today and New table, every row of Moving a panel, and the twelve
 // rules. It replaces the panel checks (T240 to T242) that were at the end of
 // timeline_acceptance.js: each has a namesake here.
 //
@@ -52,7 +52,7 @@ function check(name, ok, got) {
     const map = (p = page) => p.evaluate(() => [...document.querySelectorAll('#ws > :is(.col, .rack)')].map(c =>
       [...c.querySelectorAll('.stk')].map(k => [...k.querySelectorAll('.strip [data-tab]')].map(t => t.dataset.tab + (t.getAttribute('aria-selected') === 'true' ? '*' : '')).join('+')).join(' / ') + (c.matches('.rack') ? ' | out' : '')));
     const is = async (name, want) => { const got = await map(); check(name, JSON.stringify(got) === JSON.stringify(want), got); };
-    const SHOW = ['preview* / timeline*', 'cues*+clips / master* / level*+geometry+zones+color+log | out'];
+    const SHOW = ['preview* / timeline*', 'cues*+clips+effects / master* / level*+geometry+zones+color+log | out'];
     const pick = async item => { await page.click('#btnLayout'); await page.click(`.lc-menu [data-item="${item}"]`); };
     const own = async (id, item) => { await page.click(`.pm[data-pm="${id}"]`); await page.click(`.lc-menu [data-item="${item}"]`); };
     const reset = async () => { await pick('use:Show'); await page.click('[data-tab="cues"]'); await page.click('[data-tab="level"]'); };
@@ -90,10 +90,10 @@ function check(name, ok, got) {
     await reset();
     await shot('show');
 
-    // ---- Eleven panels, each reachable.
+    // ---- Twelve panels, each reachable.
     await page.click('#btnLayout');
-    check('The Layout menu lists the eleven panels', await page.locator('.lc-menu [data-item^="show:"]').count() === 11);
-    check('A check marks the ones in the layout', await page.locator('.lc-menu [data-item^="show:"][aria-checked="true"]').count() === 10);
+    check('The Layout menu lists the twelve panels', await page.locator('.lc-menu [data-item^="show:"]').count() === 12);
+    check('A check marks the ones in the layout', await page.locator('.lc-menu [data-item^="show:"][aria-checked="true"]').count() === 11);
     await shot('menu');
     await page.keyboard.press('Tab');
     check('Tab closes a menu', await page.locator('.lc-menu').count() === 0);
@@ -137,27 +137,27 @@ function check(name, ok, got) {
 
     // ---- Moving a panel: every drop place, with its words.
     let said = await drag('clips', ...await at('preview', 0.5, 0.5));
-    await is('Middle of a panel: joins it as a tab', ['preview+clips* / timeline*', 'cues* / master* / level*+geometry+zones+color+log | out']);
+    await is('Middle of a panel: joins it as a tab', ['preview+clips* / timeline*', 'cues*+effects / master* / level*+geometry+zones+color+log | out']);
     check('It says so first', said === 'Add as a tab', said);
     await pick('undo');
     await is('Undo puts it back', SHOW);
     await drag('clips', ...await at('timeline', 0.5, -1));
-    await is('A tab strip: joins it as a tab', ['preview* / timeline+clips*', 'cues* / master* / level*+geometry+zones+color+log | out']);
+    await is('A tab strip: joins it as a tab', ['preview* / timeline+clips*', 'cues*+effects / master* / level*+geometry+zones+color+log | out']);
     await reset();
     said = await drag('geometry', ...await at('preview', 0.5, 0.2));
-    await is('Top third: its own panel above', ['geometry* / preview* / timeline*', 'cues*+clips / master* / level*+zones+color+log | out']);
+    await is('Top third: its own panel above', ['geometry* / preview* / timeline*', 'cues*+clips+effects / master* / level*+zones+color+log | out']);
     check('It says so first', said === 'Place above', said);
     await reset();
     said = await drag('geometry', ...await at('preview', 0.5, 0.85));
-    await is('Bottom third: its own panel below', ['preview* / geometry* / timeline*', 'cues*+clips / master* / level*+zones+color+log | out']);
+    await is('Bottom third: its own panel below', ['preview* / geometry* / timeline*', 'cues*+clips+effects / master* / level*+zones+color+log | out']);
     check('It says so first', said === 'Place below', said);
     await reset();
     said = await drag('clips', ...await at('preview', 0.05, 0.5));
-    await is('Left edge: a new column', ['clips*', 'preview* / timeline*', 'cues* / master* / level*+geometry+zones+color+log | out']);
+    await is('Left edge: a new column', ['clips*', 'preview* / timeline*', 'cues*+effects / master* / level*+geometry+zones+color+log | out']);
     check('It says so first', said === 'New column', said);
     await isSafe('Three columns');
     await drag('zones', ...await at('cues', 0.97, 0.5));
-    await is('Right edge of the output column: the bar can sit in the middle', ['clips*', 'preview* / timeline*', 'cues* / master* / level*+geometry+color+log | out', 'zones*']);
+    await is('Right edge of the output column: the bar can sit in the middle', ['clips*', 'preview* / timeline*', 'cues*+effects / master* / level*+geometry+color+log | out', 'zones*']);
     await isSafe('Output bar in the middle');
     await shot('four-columns');
     await reset();
@@ -165,20 +165,20 @@ function check(name, ok, got) {
     await drag('clips', bar.x + 50, bar.y + 30);
     await is('On the output bar: nothing happens', SHOW);
     await page.click('[data-tab="clips"]');
-    await is('A click on a tab brings it to the front', [SHOW[0], SHOW[1].replace('cues*+clips', 'cues+clips*')]);
+    await is('A click on a tab brings it to the front', [SHOW[0], SHOW[1].replace('cues*+clips+effects', 'cues+clips*+effects')]);
     await page.focus('[data-tab="clips"]');
     await page.keyboard.press('ArrowLeft');
     await is('Arrow keys move between tabs', SHOW);
 
     // ---- The panel menu: the same without a drag.
     await own('cues', 'down');
-    await is('Move down', [SHOW[0], 'clips* / cues* / master* / level*+geometry+zones+color+log | out']);
+    await is('Move down', [SHOW[0], 'clips*+effects / cues* / master* / level*+geometry+zones+color+log | out']);
     await own('cues', 'up');
-    await is('Move up', [SHOW[0], 'cues* / clips* / master* / level*+geometry+zones+color+log | out']);
+    await is('Move up', [SHOW[0], 'cues* / clips*+effects / master* / level*+geometry+zones+color+log | out']);
     await own('cues', 'left');
-    await is('Move left', ['preview* / timeline* / cues*', 'clips* / master* / level*+geometry+zones+color+log | out']);
+    await is('Move left', ['preview* / timeline* / cues*', 'clips*+effects / master* / level*+geometry+zones+color+log | out']);
     await own('cues', 'right');
-    await is('Move right', [SHOW[0], 'clips* / master* / level*+geometry+zones+color+log / cues* | out']);
+    await is('Move right', [SHOW[0], 'clips*+effects / master* / level*+geometry+zones+color+log / cues* | out']);
     await reset();
     await own('preview', 'fill');
     await is('Fill the workspace', ['preview*', SHOW[1]]);
@@ -188,7 +188,7 @@ function check(name, ok, got) {
     await own('timeline', 'hide');
     await is('Hide', ['preview*', SHOW[1]]);
     await pick('show:timeline');
-    await is('The Layout menu brings it back', ['preview*', 'cues*+clips / master* / level+geometry+zones+color+log+timeline* | out']);
+    await is('The Layout menu brings it back', ['preview*', 'cues*+clips+effects / master* / level+geometry+zones+color+log+timeline* | out']);
 
     // ---- Layouts: four built in, any number saved.
     for (const n of ['Program', 'Big preview', 'Inputs watch', 'Show']) {
@@ -201,7 +201,7 @@ function check(name, ok, got) {
     await pick('use:Program');
     await pick('save');
     await pick('use:My layout 1');
-    await is('A saved layout comes back', ['preview*', 'cues*+clips+timeline / master* | out']);
+    await is('A saved layout comes back', ['preview*', 'cues*+clips+effects+timeline / master* | out']);
     await page.reload();
     await page.waitForSelector('#cue-1');
     await page.click('#btnLayout');

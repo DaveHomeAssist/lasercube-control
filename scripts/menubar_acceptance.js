@@ -177,7 +177,7 @@ const MENUS = ['show', 'media', 'view', 'layout', 'output', 'inputs', 'help'];
     check('Pad art stays clear of the name', await page.evaluate(() => [...document.querySelectorAll('.cues .cue:not(.empty)')].every(b => b.querySelector('.hw-g').getBoundingClientRect().bottom <= b.querySelector('.cue-name').getBoundingClientRect().top + 3)));
     posts.length = 0;
     await page.click('#cue-6', { button: 'right' });
-    check('Right-click opens the pad menu', JSON.stringify(await items()) === JSON.stringify(['fire', 'put', 'learn', 'osc']), await items());
+    check('Right-click opens the pad menu', JSON.stringify(await items()) === JSON.stringify(['fire', 'put', 'effects', 'learn', 'osc']), await items());
     check('Opening the pad menu fires nothing', !posts.some(p => /cue/.test(p)), posts);
     await page.click('[data-item="fire"]');
     await page.waitForFunction(() => document.querySelector('#cue-6').classList.contains('active'), null, { timeout: 2000 }).catch(() => {});

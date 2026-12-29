@@ -150,11 +150,12 @@ pub enum PanelAsk {
 /// A panel that can have its own window: id, window title, and first size.
 /// The same list as PANELS in src/ui/panels.js. The output bar is not a panel.
 pub type Panel = (&'static str, &'static str, (f64, f64));
-pub const PANELS: [Panel; 11] = [
+pub const PANELS: [Panel; 12] = [
     ("preview", "Preview", (720.0, 760.0)),
     ("timeline", "Timeline", (1200.0, 460.0)),
     ("cues", "Cues", (460.0, 620.0)),
     ("clips", "Clips", (460.0, 760.0)),
+    ("effects", "Effects", (460.0, 760.0)),
     ("master", "Master", (460.0, 260.0)),
     ("level", "Level", (420.0, 220.0)),
     ("geometry", "Geometry", (420.0, 460.0)),

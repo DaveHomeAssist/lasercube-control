@@ -83,7 +83,7 @@ Dave, 2026-12-23: "make sure the panels stay reconfigurable though, if anything 
 
 | Today | New |
 |---|---|
-| 2 panels: side panel and timeline | 11 panels: Preview, Timeline, Cues, Clips, Master, Level, Geometry, Zones, Color, Inputs, Session log |
+| 2 panels: side panel and timeline | 12 panels: Preview, Timeline, Cues, Clips, Effects, Master, Level, Geometry, Zones, Color, Inputs, Session log |
 | Resize each on one edge | Resize every column and every panel in it |
 | Collapse the timeline | Hide or show any panel, or let one fill the workspace |
 | Pop out 2 | Pop out any panel |

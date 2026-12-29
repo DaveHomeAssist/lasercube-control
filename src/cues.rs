@@ -1,6 +1,6 @@
 //! Show Mode Cue Pad Grid (addressable by UI click or OSC `/lasercube/cue/<n>`).
 
-use crate::effects::EffectLayer;
+use crate::effects::EffectUnit;
 use crate::media::MediaRef;
 use crate::patterns::PatternKind;
 use serde::{Deserialize, Serialize};
@@ -15,7 +15,7 @@ pub struct CuePad {
     /// the crossfade blend and the SafetyFilter. Empty (and left out of the
     /// JSON) by default, so shows saved before T131 load unchanged.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub effects: Vec<EffectLayer>,
+    pub effects: Vec<EffectUnit>,
     /// T199: the media library item this pad plays. Left out of the JSON when
     /// there is none, so shows saved before T199 load unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -33,6 +33,14 @@ impl CuePad {
             effects: Vec::new(),
             media: None,
         }
+    }
+
+    /// The pad as a show file keeps it, without the effect rack's own keys.
+    pub fn for_file(mut self) -> Self {
+        for u in &mut self.effects {
+            u.key = None;
+        }
+        self
     }
 }
 

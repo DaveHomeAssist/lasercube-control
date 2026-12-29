@@ -4,7 +4,7 @@ use crate::blind::{BlindSnapshot, BlindStage};
 use crate::burn::{BeamSpectrum, BurnConfig, BurnController, BurnSnapshot, BurnStatus};
 use crate::clip::{decode_files, Clip, ClipFile, ClipSnapshot, Framing, Playback, SourceFile};
 use crate::cues::{default_cue_pads, CuePad};
-use crate::effects::{apply_effects, EffectLayer};
+use crate::effects::{apply_effects, apply_effects_noting, carry_phases, EffectUnit};
 use crate::video_studio::{still_image, SaveRequest, Studio};
 use crate::media::{ImportOptions, MediaItem, MediaLibrary, MediaRef};
 use crate::motion::{self, MotionRecipe};
@@ -78,6 +78,9 @@ const FINISH_JS: &str = include_str!("ui/finish.js");
 // Output filter tabs, position pad and Move tool (T260).
 const CONTROLS_CSS: &str = include_str!("ui/controls.css");
 const CONTROLS_JS: &str = include_str!("ui/controls.js");
+// Effect rack (T282).
+const EFFECTS_CSS: &str = include_str!("ui/effects.css");
+const EFFECTS_JS: &str = include_str!("ui/effects.js");
 const REMIND_JS: &str = include_str!("ui/remind.js");
 // Pick lists drawn in the page, so an open list never swallows Blackout.
 const ART_JS: &str = include_str!("ui/art.js");
@@ -139,6 +142,8 @@ fn static_asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/av/css/link.css" => Some(("text/css; charset=utf-8", LINK_CSS.as_bytes())),
         "/av/js/link.js" => Some(("text/javascript; charset=utf-8", LINK_JS.as_bytes())),
         "/av/js/controls.js" => Some(("text/javascript; charset=utf-8", CONTROLS_JS.as_bytes())),
+        "/av/css/effects.css" => Some(("text/css; charset=utf-8", EFFECTS_CSS.as_bytes())),
+        "/av/js/effects.js" => Some(("text/javascript; charset=utf-8", EFFECTS_JS.as_bytes())),
         "/av/js/remind.js" => Some(("text/javascript; charset=utf-8", REMIND_JS.as_bytes())),
         "/av/fonts/dm-sans.woff2" => Some(("font/woff2", FONT_DM_SANS)),
         "/av/fonts/IBMPlexMono-Regular.woff2" => Some(("font/woff2", FONT_PLEX_REG)),
@@ -435,7 +440,7 @@ impl EngineInner {
     /// T131: the effect layers the current frame is drawn with: the active
     /// cue's stack while the look on air came from that cue. A pattern set
     /// directly (`/api/config`) that differs from the active cue plays bare.
-    pub fn active_effects(&self) -> Vec<EffectLayer> {
+    pub fn active_effects(&self) -> Vec<EffectUnit> {
         self.cues
             .iter()
             .find(|c| c.id == self.active_cue)
@@ -772,7 +777,7 @@ impl AppState {
             version: crate::showfile::VERSION,
             name: name.trim().chars().take(80).collect(),
             saved_utc: saved_utc.into(),
-            cues: inner.cues.clone(),
+            cues: inner.cues.iter().cloned().map(CuePad::for_file).collect(),
             active_cue: inner.active_cue,
             pps: inner.pps,
             safety,
@@ -1831,27 +1836,64 @@ impl AppState {
     /// T131: replace one cue pad's effect-layer stack (`[]` clears it). The
     /// stack is checked (at most `effects::MAX_EFFECT_LAYERS`) and every
     /// parameter clamped; on error nothing changes. Effects never arm and
-    /// never raise brightness, so this applies live like a cue change.
-    pub fn set_cue_effects(
+    /// never raise brightness, so this applies live like a cue change. A speed
+    /// change goes on from where the picture is, and a knob drag is one line in
+    /// the session log (T282).
+    pub fn set_cue_effects<L: Into<EffectUnit>>(
         &self,
         source: EventSource,
         cue_id: usize,
-        effects: Vec<EffectLayer>,
+        effects: Vec<L>,
     ) -> Result<(), String> {
-        let effects = crate::effects::sanitize_stack(effects)?;
+        let mut effects = crate::effects::sanitize_stack(effects)?;
         let summary = crate::effects::summary(&effects);
         let label = {
             let mut inner = self.inner.lock().unwrap();
+            let fx_t = inner.start_time.elapsed().as_secs_f64();
             let cue = inner
                 .cues
                 .iter_mut()
                 .find(|c| c.id == cue_id)
                 .ok_or_else(|| format!("no cue pad {cue_id}"))?;
+            carry_phases(&cue.effects, &mut effects, fx_t);
             cue.effects = effects;
             cue.label.clone()
         };
-        self.log_event(source, "cue", format!("Cue {cue_id}: {label} effects: {summary}"));
+        self.log_effects(source, "cue", cue_id, format!("Cue {cue_id}: {label} effects: {summary}"));
         Ok(())
+    }
+
+    /// One line for a whole knob drag, as the sliders do.
+    fn log_effects(&self, source: EventSource, kind: &'static str, cue_id: usize, message: String) {
+        let key = format!("effects-{kind}-{cue_id}");
+        self.events.lock().unwrap().push_keyed(source, kind, &key, message);
+    }
+
+    /// What the effects do to the look being edited: the staged one in Blind,
+    /// else the one on air. Reads only. `None` in Forge.
+    fn effects_status(&self) -> Option<EffectsStatus> {
+        let (cue, pps, effects, content) = {
+            let inner = self.inner.lock().unwrap();
+            if inner.op_mode != OperatorMode::Show {
+                return None;
+            }
+            let phase = (inner.start_time.elapsed().as_secs_f32() * 0.25) % 1.0;
+            if let Some(stage) = &inner.blind {
+                let (pts, effects) = stage.staged_look(phase);
+                (stage.active_cue, stage.pps, effects, Ok(pts))
+            } else {
+                let content = match inner.on_air_media() {
+                    Some(m) => Err((m.clip.clone(), m.started_at.elapsed().as_secs_f32())),
+                    None => Ok(generate_pattern(inner.pattern, phase)),
+                };
+                (inner.active_cue, inner.output_pps(), inner.active_effects(), content)
+            }
+        };
+        let pts = content.unwrap_or_else(|(clip, secs)| clip.frame_at(secs));
+        let mut skipped = Vec::new();
+        let points = apply_effects_noting(pts, &effects, 0.0, |i| skipped.push(i)).len().max(1);
+        let est_fps = frame_rate_hz(pps, points);
+        Some(EffectsStatus { cue, points, est_fps, flicker: est_fps < FLICKER_WARN_HZ, skipped })
     }
 
     pub fn trigger_cue_by(&self, source: EventSource, cue_id: usize) {
@@ -2466,7 +2508,7 @@ impl AppState {
             Pattern(PatternKind, f32),
             Media(Arc<Clip>, f32),
         }
-        type CueFrame = (Content, Vec<EffectLayer>);
+        type CueFrame = (Content, Vec<EffectUnit>);
         enum Src {
             /// Incoming cue, scene modulation, effect clock (s), optional
             /// outgoing cue with its fade progress.
@@ -2669,7 +2711,8 @@ impl AppState {
             let pps_blocked = stage.live_pps_blocked_staged(inner.pps);
             let kept_cue = inner.active_cue;
             let kept_pps = inner.pps;
-            kept_notes.extend(stage.merge_edited_cues(&mut inner.cues));
+            let fx_t = inner.start_time.elapsed().as_secs_f64();
+            kept_notes.extend(stage.merge_edited_cues(&mut inner.cues, fx_t));
             if look_blocked {
                 kept_notes.push(format!(
                     "Live cue {kept_cue} kept: it moved while Blind was on (staged cue {} not applied)",
@@ -3522,6 +3565,20 @@ struct StateResponse {
     next_preview: Vec<PreviewPoint>,
     /// Show timeline transport (entries only in `GET /api/timeline`).
     timeline: crate::timeline::TimelineSnapshot,
+    /// T282: what the effects do to the look being edited (`None` in Forge).
+    effects: Option<EffectsStatus>,
+}
+
+/// The effect rack's readout (T282).
+#[derive(Serialize)]
+struct EffectsStatus {
+    cue: usize,
+    /// Points in a frame with the effects drawn, and its redraws a second.
+    points: usize,
+    est_fps: f32,
+    flicker: bool,
+    /// Places in the cue's stack of mirrors left out for want of points.
+    skipped: Vec<usize>,
 }
 
 #[derive(Serialize)]
@@ -3636,7 +3693,12 @@ struct CueTrigger {
 struct CueEffectsUpdate {
     id: usize,
     #[serde(default)]
-    effects: Vec<EffectLayer>,
+    effects: Vec<EffectUnit>,
+    /// Whether the page was in Blind when the edit was made. An edit that
+    /// arrives after Blind went on or off is refused, so a staged edit can
+    /// never land on the live show.
+    #[serde(default)]
+    blind: Option<bool>,
 }
 
 fn playback_label(p: Playback) -> &'static str {
@@ -4616,13 +4678,19 @@ pub(crate) fn handle_connection(
             let result = serde_json::from_slice::<CueEffectsUpdate>(&body)
                 .map_err(|e| format!("cue effects: {e}"))
                 .and_then(|req| {
-                    if state.blind_on() {
+                    let blind = state.blind_on();
+                    if req.blind.is_some_and(|b| b != blind) {
+                        return Err(format!("Blind went {}, so the edit was dropped", if blind { "on" } else { "off" }));
+                    }
+                    if blind {
                         let effects = crate::effects::sanitize_stack(req.effects)?;
                         let summary = crate::effects::summary(&effects);
-                        let label = state.blind_edit(|b| b.set_cue_effects(req.id, effects))?;
-                        state.log_event(
+                        let fx_t = state.inner.lock().unwrap().start_time.elapsed().as_secs_f64();
+                        let label = state.blind_edit(|b| b.set_cue_effects(req.id, effects, fx_t))?;
+                        state.log_effects(
                             EventSource::Ui,
                             "blind",
+                            req.id,
                             format!("Blind: Cue {}: {label} effects {summary} staged (not live)", req.id),
                         );
                         Ok(())
@@ -5358,6 +5426,7 @@ fn build_state_response(state: &AppState) -> StateResponse {
     let events_rev = state.events.lock().unwrap().rev();
     // Before `inner` is held: the snapshot locks `inner` itself.
     let timeline = state.timeline_snapshot(false);
+    let effects = state.effects_status();
     let inner = state.inner.lock().unwrap();
     let out_state = state.safety.output_state();
     let clip_on_air = inner.pattern == PatternKind::Clip;
@@ -5375,6 +5444,7 @@ fn build_state_response(state: &AppState) -> StateResponse {
 
     StateResponse {
         timeline,
+        effects,
         blind: inner.blind.as_ref().map(|b| b.snapshot()),
         blind_preview,
         next_preview,
@@ -5821,6 +5891,7 @@ fn send_response(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::effects::EffectLayer;
 
     const PORT: u16 = 8765;
 
@@ -6628,6 +6699,161 @@ mod tests {
     }
 
     #[test]
+    fn t282_a_live_speed_edit_goes_on_from_where_the_picture_is() {
+        let state = AppState::new(false, 0);
+        // Ten hours in: a plain speed change would jump by hundreds of turns.
+        let long_ago = Instant::now().checked_sub(Duration::from_secs(36_000));
+        if let Some(t) = long_ago {
+            state.inner.lock().unwrap().start_time = t;
+        }
+        state.trigger_cue_by(EventSource::Ui, 2);
+        state.set_cue_effects(EventSource::Ui, 2, vec![EffectLayer::Rotate { speed: 0.25 }]).unwrap();
+        let turn = |state: &AppState| {
+            let inner = state.inner.lock().unwrap();
+            let u = inner.active_effects()[0];
+            (inner.start_time.elapsed().as_secs_f64() * u.layer.speed() as f64 + u.phase).rem_euclid(1.0)
+        };
+        let before = turn(&state);
+        state.set_cue_effects(EventSource::Ui, 2, vec![EffectLayer::Rotate { speed: 0.26 }]).unwrap();
+        let moved = (turn(&state) - before).rem_euclid(1.0);
+        assert!(moved < 0.2 || moved > 0.999, "jumped {moved} of a turn");
+
+        // In Blind the same edit is staged; Apply goes on from the live picture.
+        state.blind_enter_by(EventSource::Ui);
+        let t = state.inner.lock().unwrap().start_time.elapsed().as_secs_f64();
+        state.blind_edit(|b| b.set_cue_effects(2, vec![EffectLayer::Rotate { speed: 0.9 }.into()], t)).unwrap();
+        assert_eq!(state.inner.lock().unwrap().active_effects()[0].layer, EffectLayer::Rotate { speed: 0.26 });
+        let before = turn(&state);
+        state.blind_apply_by(EventSource::Ui);
+        assert_eq!(state.inner.lock().unwrap().active_effects()[0].layer, EffectLayer::Rotate { speed: 0.9 });
+        let moved = (turn(&state) - before).rem_euclid(1.0);
+        assert!(moved < 0.2 || moved > 0.999, "Apply jumped {moved} of a turn");
+    }
+
+    #[test]
+    fn t282_the_effect_route_changes_effects_and_nothing_else() {
+        let state = AppState::new(false, 0);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        {
+            let state = state.clone();
+            std::thread::spawn(move || {
+                for stream in listener.incoming().flatten() {
+                    let _ = handle_connection(stream, &state, port, &[]);
+                }
+            });
+        }
+        let post = |body: serde_json::Value| -> (String, serde_json::Value) {
+            let body = body.to_string();
+            let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            let raw = format!(
+                "POST /api/cue_effects HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            s.write_all(raw.as_bytes()).unwrap();
+            let text = read_http_response(&mut s);
+            let (head, body) = text.split_once("\r\n\r\n").unwrap();
+            (head.lines().next().unwrap().to_string(), serde_json::from_str(body).unwrap())
+        };
+        let rest = |state: &AppState| {
+            let inner = state.inner.lock().unwrap();
+            (
+                state.safety.output_state(),
+                serde_json::to_value(state.safety.config()).unwrap(),
+                inner.active_cue,
+                inner.pattern,
+                inner.pps,
+                inner.op_mode,
+            )
+        };
+        let stack = serde_json::json!([
+            { "kind": "rotate", "speed": 3, "key": 1 }, { "kind": "scale", "key": 2 }, { "kind": "wave", "key": 3 },
+            { "kind": "mirror", "key": 4, "on": false }, { "kind": "colour_cycle", "key": 5 }
+        ]);
+        // Dark, armed and lit: the route never moves the output state.
+        for step in 0..3 {
+            match step {
+                1 => state.safety.set_output_state(OutputState::Armed),
+                2 => state.safety.set_output_state(OutputState::LaserOn),
+                _ => {}
+            }
+            let before = rest(&state);
+            for id in [before.2, 3] {
+                let (status, st) = post(serde_json::json!({ "id": id, "effects": stack, "blind": false }));
+                assert!(status.contains("200"), "{status} {st}");
+                assert_eq!(rest(&state), before, "step {step}");
+            }
+        }
+        // An edit made in Blind that arrives after Blind was left goes nowhere.
+        let held = state.inner.lock().unwrap().cues.clone();
+        let (status, err) = post(serde_json::json!({ "id": 3, "effects": [], "blind": true }));
+        assert!(status.contains("400") && err["error"].as_str().unwrap().contains("Blind went off"), "{err}");
+        assert_eq!(state.inner.lock().unwrap().cues[2].effects, held[2].effects);
+        state.blind_enter_by(EventSource::Ui);
+        let (status, _) = post(serde_json::json!({ "id": 3, "effects": [], "blind": false }));
+        assert!(status.contains("400"));
+        let (status, st) = post(serde_json::json!({ "id": 3, "effects": [], "blind": true }));
+        assert!(status.contains("200"));
+        assert_eq!(state.inner.lock().unwrap().cues[2].effects, held[2].effects, "live is untouched");
+        assert_eq!(st["blind"]["edits"], 1);
+    }
+
+    #[test]
+    fn t282_a_knob_drag_is_one_line_in_the_session_log() {
+        let state = AppState::new(false, 0);
+        let lines = |state: &AppState| state.events.lock().unwrap().since(0).iter().filter(|e| e.message.contains("effects")).count();
+        for i in 0..50 {
+            state.set_cue_effects(EventSource::Ui, 2, vec![EffectLayer::Rotate { speed: i as f32 / 50.0 }]).unwrap();
+        }
+        assert_eq!(lines(&state), 1);
+        state.set_cue_effects(EventSource::Ui, 3, vec![EffectLayer::Rotate { speed: 1.0 }]).unwrap();
+        assert_eq!(lines(&state), 2, "another cue has its own line");
+    }
+
+    #[test]
+    fn t282_effects_save_and_load_and_old_shows_stay_byte_for_byte() {
+        let state = AppState::new(false, 0);
+        let bare = serde_json::to_string(&state.export_show("a", "b")).unwrap();
+        for word in ["effects", "phase", "\"key\"", "\"on\""] {
+            assert!(!bare.contains(word), "{word}");
+        }
+        let back: ShowFile = serde_json::from_str(&bare).unwrap();
+        assert_eq!(serde_json::to_string(&back.validated().unwrap()).unwrap(), bare);
+
+        let all: Vec<EffectUnit> = serde_json::from_str(
+            r#"[{"kind":"rotate","speed":0.3,"key":4},{"kind":"scale"},{"kind":"wave","on":false,"key":9},
+                {"kind":"mirror","axis":"xy"},{"kind":"colour_cycle","speed":-2.5}]"#,
+        )
+        .unwrap();
+        state.set_cue_effects(EventSource::Ui, 2, all.clone()).unwrap();
+        let saved = serde_json::to_string(&state.export_show("a", "b")).unwrap();
+        assert!(!saved.contains("\"key\"") && !saved.contains("phase"));
+        let show: ShowFile = serde_json::from_str(&saved).unwrap();
+        state.load_show(EventSource::Ui, show).unwrap();
+        let got = state.inner.lock().unwrap().cues.iter().find(|c| c.id == 2).unwrap().effects.clone();
+        let plain = |v: &[EffectUnit]| v.iter().map(|u| (u.layer, u.on)).collect::<Vec<_>>();
+        assert_eq!(plain(&got), plain(&all));
+        assert_eq!(serde_json::to_string(&state.export_show("a", "b")).unwrap(), saved);
+    }
+
+    #[test]
+    fn t282_the_state_says_which_mirror_was_left_out() {
+        let state = AppState::new(false, 0);
+        let fold = EffectLayer::Mirror { axis: crate::effects::MirrorAxis::X };
+        state.trigger_cue_by(EventSource::Ui, 2);
+        let own = state.effects_status().unwrap();
+        assert_eq!((own.cue, own.skipped.len()), (2, 0));
+        state.set_cue_effects(EventSource::Ui, 2, vec![fold; 5]).unwrap();
+        let st = state.effects_status().unwrap();
+        assert_eq!(st.skipped.last(), Some(&4));
+        assert!(st.points > own.points && st.points <= crate::effects::MAX_EFFECT_POINTS);
+        state.set_cue_effects(EventSource::Ui, 2, vec![fold]).unwrap();
+        assert!(state.effects_status().unwrap().skipped.is_empty());
+        state.inner.lock().unwrap().op_mode = OperatorMode::Burn;
+        assert!(state.effects_status().is_none());
+    }
+
+    #[test]
     fn cue_effects_api_sets_validates_and_round_trips_through_the_show() {
         // T131: POST /api/cue_effects edits one pad's layer stack; /api/state and
         // GET /api/show carry it; a bad stack is refused whole and changes nothing.
@@ -6694,7 +6920,7 @@ mod tests {
             let mut look = inner.cues[0].clone();
             look.id = 12;
             look.label = "Grid mirrored".into();
-            look.effects = vec![EffectLayer::Mirror { axis: crate::effects::MirrorAxis::Y }];
+            look.effects = vec![EffectLayer::Mirror { axis: crate::effects::MirrorAxis::Y }.into()];
             inner.cues.push(look);
         }
         state.trigger_cue_by(EventSource::Ui, 1);
@@ -6889,7 +7115,7 @@ mod tests {
         assert!(update.pattern.is_none() && update.pps.is_none(), "look edits leave the live update");
         state.apply_config_update(EventSource::Ui, update);
         state
-            .blind_edit(|b| b.set_cue_effects(2, vec![EffectLayer::Rotate { speed: 0.5 }]))
+            .blind_edit(|b| b.set_cue_effects(2, vec![EffectLayer::Rotate { speed: 0.5 }.into()], 0.0))
             .unwrap();
         let svg_gen = state.inner.lock().unwrap().svg_generation;
         let mut burn = BurnUpdate {
@@ -7164,7 +7390,7 @@ mod tests {
             state.trigger_cue_by(EventSource::Ui, 1);
             state.blind_enter_by(EventSource::Ui);
             state
-                .blind_edit(|b| b.set_cue_effects(2, vec![EffectLayer::Rotate { speed: 0.5 }]))
+                .blind_edit(|b| b.set_cue_effects(2, vec![EffectLayer::Rotate { speed: 0.5 }.into()], 0.0))
                 .unwrap();
             state.trigger_cue_with_fade(source, 4, 2_000);
             assert!(state.inner.lock().unwrap().crossfade.is_some(), "{source:?} fade");

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <script>try { var light = localStorage.getItem('lc-theme') === 'light'; document.documentElement.dataset.avTheme = light ? 'light' : 'dark'; if (light) document.documentElement.dataset.theme = 'light'; } catch (e) {}
 // A popped-out panel is this page with #pop=<panel> (panels.js).
-var pop = /^#pop=(preview|timeline|cues|clips|master|level|geometry|zones|color|inputs|log)$/.exec(location.hash); if (pop) document.documentElement.dataset.pop = pop[1];</script>
+var pop = /^#pop=(preview|timeline|cues|clips|effects|master|level|geometry|zones|color|inputs|log)$/.exec(location.hash); if (pop) document.documentElement.dataset.pop = pop[1];</script>
 <title>Laser Live</title>
 <link rel="icon" href="data:," />
 <link rel="stylesheet" href="/av/css/av-theme.css" />
@@ -23,6 +23,7 @@ var pop = /^#pop=(preview|timeline|cues|clips|master|level|geometry|zones|color|
 <link rel="stylesheet" href="/av/css/setup.css" />
 <link rel="stylesheet" href="/av/css/panels.css" />
 <link rel="stylesheet" href="/av/css/menubar.css" />
+<link rel="stylesheet" href="/av/css/effects.css" />
 </head>
 <body data-state="disarmed" data-op="live" data-blind="off">
   <!-- T231: browsers slow timers in a background tab, so the UI heartbeat can
@@ -537,6 +538,7 @@ var pop = /^#pop=(preview|timeline|cues|clips|master|level|geometry|zones|color|
     <div class="tabs" role="tablist" aria-label="Rack">
       <button id="tabShow" class="tab active" type="button" role="tab" aria-controls="panelShow">Cues</button>
       <button id="tabClips" class="tab" type="button" role="tab" aria-controls="panelClips">Clips</button>
+      <button id="tabEffects" class="tab" type="button" role="tab" aria-controls="panelEffects">Effects</button>
       <button id="tabTimeline" class="tab" type="button" role="tab" aria-controls="panelTimeline">Timeline</button>
     </div>
     <div class="rack-pane">
@@ -636,6 +638,23 @@ var pop = /^#pop=(preview|timeline|cues|clips|master|level|geometry|zones|color|
           </div>
           <details id="mediaWarnings" class="media-warnings" hidden><summary></summary><ul></ul></details>
         </div>
+      </div>
+
+      <!-- T282: the effects of one cue (effects.js). It never arms, lights or fires. -->
+      <div id="panelEffects" class="section" style="display:none">
+        <div class="fx-top">
+          <b id="fxCue"></b>
+          <button id="fxFollow" type="button" aria-pressed="true" title="Show the cue that is active. Off keeps this cue here.">Follow live</button>
+        </div>
+        <p id="fxRead" class="mono"></p>
+        <div class="fx-tools">
+          <button id="fxAdd" type="button" aria-haspopup="menu" aria-expanded="false">Add effect</button>
+          <button id="fxClear" type="button">Clear</button>
+          <span id="fxCount" class="mono"></span>
+        </div>
+        <p id="fxEmpty">No effects on this cue.</p>
+        <ol id="fxUnits" aria-label="Effects, drawn from top to bottom"></ol>
+        <span id="fxSay" role="status"></span>
       </div>
 
       <div id="panelTimeline" class="section" style="display:none"></div>
@@ -2375,6 +2394,7 @@ function render() {
   document.getElementById('btnFramePrev').disabled = !s.burn.gate_confirmed;
   document.getElementById('btnBurnStart').disabled = !s.burn.framing_ready;
   if (window.LCMedia) window.LCMedia.render(s, !!window.LCPanels && LCPanels.visible('clips'));
+  if (window.LCEffects) window.LCEffects.render(s, !!window.LCPanels && LCPanels.visible('effects'));
 
   tick('hudPts', s.point_count, 0);
   // Cube mode with no cube: nothing is sent, so the header shows no rate.
@@ -2878,6 +2898,7 @@ setInterval(() => { if (!document.hidden) loadLastSession(); }, 30000);
 <script src="/av/js/art.js"></script>
 <script src="/av/js/qr.js"></script>
 <script src="/av/js/setup.js"></script>
+<script src="/av/js/effects.js"></script>
 <script src="/av/js/menubar.js"></script>
 </body>
 </html>

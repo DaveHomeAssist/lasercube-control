@@ -1,4 +1,4 @@
-// Panels (menu system spec, S7 to S10): eleven panels in columns.
+// Panels (menu system spec, S7 to S10): twelve panels in columns.
 //
 // - A column holds stacks, and a stack holds one or more panels as tabs. Drag a
 //   tab, or use the panel's menu, to put a panel anywhere, in its own window,
@@ -37,6 +37,7 @@
     timeline: ['Timeline', 'tabTimeline', ['#deck'], [1200, 460]],
     cues: ['Cues', 'tabShow', ['#panelShow', '#panelBurn'], [460, 620]],
     clips: ['Clips', 'tabClips', ['#panelClips'], [460, 760]],
+    effects: ['Effects', 'tabEffects', ['#panelEffects'], [460, 760]],
     master: ['Master', 'tabMaster', ['.dim-pin', '#monitorCard'], [460, 260]],
     level: ['Level', 'dockTabLevel', ['#dockLevel'], [420, 220]],
     geometry: ['Geometry', 'dockTabGeometry', ['#dockGeometry'], [420, 460]],
@@ -55,10 +56,10 @@
   const TOOLS = ['level', 'geometry', 'zones', 'color', 'log'];
   const sideW = () => Math.round(Math.max(MIN_OUT, Math.min(innerWidth < 1440 ? innerWidth * 0.32 : 400, 400)));
   const BUILT_IN = {
-    Show: () => [col(900, 0, st(500, 'preview'), st(260, 'timeline')), col(sideW(), 1, st(330, 'cues', 'clips'), st(150, 'master'), st(172, ...TOOLS))],
-    Program: () => [col(300, 0, st(420, 'clips', 'log'), st(330, 'geometry', 'zones', 'color')), col(700, 0, st(500, 'preview'), st(260, 'timeline')), col(sideW(), 1, st(420, 'cues'), st(200, 'master', 'level'))],
-    'Big preview': () => [col(1100, 0, st(700, 'preview')), col(340, 1, st(430, 'cues', 'clips', 'timeline'), st(150, 'master'))],
-    'Inputs watch': () => [col(420, 0, st(300, 'inputs'), st(400, 'log')), col(600, 0, st(480, 'preview'), st(230, 'level', 'geometry', 'zones', 'color')), col(sideW(), 1, st(400, 'cues', 'clips'), st(150, 'master'))],
+    Show: () => [col(900, 0, st(500, 'preview'), st(260, 'timeline')), col(sideW(), 1, st(330, 'cues', 'clips', 'effects'), st(150, 'master'), st(172, ...TOOLS))],
+    Program: () => [col(300, 0, st(420, 'clips', 'log'), st(330, 'geometry', 'zones', 'color')), col(700, 0, st(500, 'preview'), st(260, 'timeline')), col(sideW(), 1, st(420, 'cues', 'effects'), st(200, 'master', 'level'))],
+    'Big preview': () => [col(1100, 0, st(700, 'preview')), col(340, 1, st(430, 'cues', 'clips', 'effects', 'timeline'), st(150, 'master'))],
+    'Inputs watch': () => [col(420, 0, st(300, 'inputs'), st(400, 'log')), col(600, 0, st(480, 'preview'), st(230, 'level', 'geometry', 'zones', 'color')), col(sideW(), 1, st(400, 'cues', 'clips', 'effects'), st(150, 'master'))],
   };
   // A layout from storage may be old, edited or broken. Returns null for one
   // that cannot be used: every panel at most once, one output column.
@@ -88,6 +89,10 @@
     if (m && typeof m === 'object') {
       cols = sound(m.cols);
       if (cols) name = typeof m.name === 'string' ? m.name : '';
+      // A built-in layout kept from before the effect rack gets its tab (T282).
+      // One that was changed, or where Effects was hidden, has no name.
+      const cues = cols && BUILT_IN[name] && !(m.mine || {})[name] && !find('effects') && find('cues');
+      if (cues) cues.s.tabs.push('effects');
       locked = m.locked === true;
       for (const [n, l] of Object.entries(m.mine || {})) { const c = l && sound(l.cols); if (c) mine[n] = { cols: c, out: (l.out || []).filter(t => PANELS[t]) }; }
     }
@@ -196,7 +201,7 @@
   }
 
   // ---------- Drawing the wide layout ----------
-  const FIRST = ['preview', 'cues', 'clips', 'timeline', 'log', 'inputs'];
+  const FIRST = ['preview', 'cues', 'clips', 'effects', 'timeline', 'log', 'inputs'];
   // The part that takes the room left over, so the others keep their size.
   function grower(list, tabs) {
     for (const id of FIRST) { const g = list.find(x => tabs(x).includes(id)); if (g) return g; }
@@ -298,7 +303,7 @@
     const forge = document.body.dataset.op === 'forge';
     $('panelShow').style.display = forge ? 'none' : 'flex';
     $('panelBurn').style.display = forge ? 'flex' : 'none';
-    $('panelClips').style.display = $('panelTimeline').style.display = 'flex';
+    $('panelClips').style.display = $('panelEffects').style.display = $('panelTimeline').style.display = 'flex';
   }
 
   // A tab was chosen, by click, key or code.
@@ -357,7 +362,7 @@
   function show(id) {
     if (find(id)) { front(id); return; }
     change(() => {
-      const c = outCol(cols), s = c.stacks[id === 'cues' || id === 'clips' ? 0 : c.stacks.length - 1];
+      const c = outCol(cols), s = c.stacks[['cues', 'clips', 'effects'].includes(id) ? 0 : c.stacks.length - 1];
       if (s) { s.tabs.push(id); s.on = id; } else c.stacks.push(st(300, id));
     });
   }
@@ -650,7 +655,7 @@
   });
 
   // ---------- Phone: the fixed tabs ----------
-  const RACK = ['cues', 'clips', 'timeline'];
+  const RACK = ['cues', 'clips', 'effects', 'timeline'];
   let rack = 'cues', tool = store.get('lc-dock-tab') || 'level', toolOpen = false;
   const toolKey = id => (id === 'log' ? 'show' : id);
   const phoneShows = id => (RACK.includes(id) ? !toolOpen && rack === id : id === 'preview' || id === 'master' || (toolOpen && toolKey(id) === tool));
@@ -684,6 +689,7 @@
     showBodies();
     if (rack !== 'cues') $('panelShow').style.display = $('panelBurn').style.display = 'none';
     if (rack !== 'clips') $('panelClips').style.display = 'none';
+    if (rack !== 'effects') $('panelEffects').style.display = 'none';
     if (rack !== 'timeline') $('panelTimeline').style.display = 'none';
   }
 

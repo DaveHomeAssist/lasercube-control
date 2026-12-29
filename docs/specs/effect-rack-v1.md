@@ -2,7 +2,7 @@
 title: Effect rack for Laser Live
 version: 1
 date: 2026-12-29
-status: proposed, nothing built
+status: built 2026-12-29 (T282), simulator only
 source: written in the repo (Dave, project chat 2026-12-20 01:04 UTC, "with the other nine", item 7 of that list)
 ---
 
@@ -151,6 +151,16 @@ needs a session with Nick.
   `key` in E2 leaves a place for both.
 - New kinds of effect, and effects on the whole show.
 
-## 8. Open for Dave
+## 8. As built, 2026-12-29
 
-Nothing blocks this one. Say "build" and it starts at step 1.
+Dave approved the build on 12-29. Section 1 describes the app before it.
+
+| Point | As built |
+|---|---|
+| Panel code | `src/ui/effects.js`, `src/ui/effects.css` |
+| Late edits | Each edit says if it was made in Blind. The engine refuses one that arrives after Blind went on or off |
+| A cue change in a drag | The knob keeps its own cue until it is let go, then the rack follows |
+| Home and End on a knob | Go to the ends of its range, as sliders do |
+| Pulse | Smallest and Largest stop at each other |
+| "Not drawn" and the readout | For the live cue only. In Blind, or on another pad, the rack says so instead |
+| Not checked | The cube's mirrors, and the packaged Mac and Windows apps by hand |

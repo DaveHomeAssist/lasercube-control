@@ -23,6 +23,13 @@ numbers (D1 to D6, P1, P2) to [docs/DECISIONS.md](docs/DECISIONS.md).
 On `main` after `v0.9.0-test.3`.
 
 ### Added
+- **Effect rack** (T282). A new **Effects** panel with knobs for Rotate, Pulse, Wave,
+  Mirror and Color cycle, up to eight on a cue. Switch one off and keep it, change the
+  order, follow the active cue or edit another pad without firing it. It never arms,
+  lights or fires. Changing a speed no longer makes the picture jump. A mirror left
+  out for want of points now says so. Shows without effects save as before; an older
+  version draws an effect that is off as if it were on.
+  `node scripts/effects_acceptance.js`. Simulator only.
 - **Soak test with media** (T207). `scripts/soak.js` now also fires pads that hold
   drawings, a sequence and a baked motion, checks each one is on air with light,
   and imports and deletes library items as it runs. Simulator only.

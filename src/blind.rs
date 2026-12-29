@@ -23,7 +23,7 @@
 use crate::burn::BurnConfig;
 use crate::clip::{Clip, ClipSnapshot, Playback};
 use crate::cues::{assign_media, assign_pattern, CuePad};
-use crate::effects::{apply_effects, EffectLayer};
+use crate::effects::{apply_effects, carry_phases, EffectUnit};
 use crate::media::MediaRef;
 use crate::patterns::{generate_pattern, PatternKind};
 use crate::svg_path::{burn_paths, parse_svg_polylines_with_warnings, Polyline};
@@ -219,14 +219,16 @@ impl BlindStage {
         true
     }
 
-    /// Stage one cue pad's effect stack (already checked by the caller).
-    pub fn set_cue_effects(&mut self, cue_id: usize, effects: Vec<EffectLayer>) -> Result<String, String> {
+    /// Stage one cue pad's effect stack (already checked by the caller) at
+    /// engine time `fx_t`. The Blind preview does not jump (T282).
+    pub fn set_cue_effects(&mut self, cue_id: usize, mut effects: Vec<EffectUnit>, fx_t: f64) -> Result<String, String> {
         let label = {
             let cue = self
                 .cues
                 .iter_mut()
                 .find(|c| c.id == cue_id)
                 .ok_or_else(|| format!("no cue pad {cue_id}"))?;
+            carry_phases(&cue.effects, &mut effects, fx_t);
             cue.effects = effects;
             cue.label.clone()
         };
@@ -271,8 +273,9 @@ impl BlindStage {
     /// Copy cue-pad content Blind actually edited onto the live pads.
     ///
     /// Pads Blind did not edit are left as they are live, so a cue change from
-    /// outside Blind is not overwritten by the enter snapshot.
-    pub fn merge_edited_cues(&self, live: &mut Vec<CuePad>) -> Vec<String> {
+    /// outside Blind is not overwritten by the enter snapshot. Effects go on
+    /// from where the live ones are at engine time `fx_t` (T282).
+    pub fn merge_edited_cues(&self, live: &mut Vec<CuePad>, fx_t: f64) -> Vec<String> {
         let mut notes = Vec::new();
         for &id in &self.edited_media {
             let media = self.cues.iter().find(|c| c.id == id).and_then(|c| c.media.clone());
@@ -294,7 +297,11 @@ impl BlindStage {
                 continue;
             };
             match live.iter_mut().find(|c| c.id == id) {
-                Some(slot) => slot.effects = staged.effects.clone(),
+                Some(slot) => {
+                    let mut effects = staged.effects.clone();
+                    carry_phases(&slot.effects, &mut effects, fx_t);
+                    slot.effects = effects;
+                }
                 None => notes.push(format!(
                     "Cue {id} is gone from the live show; its staged edit was not applied"
                 )),
@@ -361,6 +368,12 @@ impl BlindStage {
         if forge {
             return forge_preview(&self.burn_polylines, &self.burn_config);
         }
+        let (pts, effects) = self.staged_look(phase);
+        apply_effects(pts, &effects, fx_t)
+    }
+
+    /// The staged look's own points and the effects drawn on them.
+    pub fn staged_look(&self, phase: f32) -> (Vec<LaserPoint>, Vec<EffectUnit>) {
         let pad = self
             .cues
             .iter()
@@ -373,7 +386,7 @@ impl BlindStage {
             Some(clip) => clip.frame_at(self.media_started_at.elapsed().as_secs_f32()),
             None => generate_pattern(self.pattern, phase),
         };
-        apply_effects(pts, &effects, fx_t)
+        (pts, effects)
     }
 }
 
@@ -400,6 +413,7 @@ pub(crate) fn forge_preview(polylines: &[Polyline], cfg: &BurnConfig) -> Vec<Las
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::effects::EffectLayer;
     use crate::cues::default_cue_pads;
     use crate::safety::is_lit;
 
@@ -469,14 +483,14 @@ mod tests {
         let mut staged = stage();
         let mut live = staged.cues.clone();
         // A dirty snapshot of an unedited pad must not be written back.
-        staged.cues[0].effects = vec![EffectLayer::Rotate { speed: 1.0 }];
+        staged.cues[0].effects = vec![EffectLayer::Rotate { speed: 1.0 }.into()];
         staged
-            .set_cue_effects(2, vec![EffectLayer::Rotate { speed: 0.5 }])
+            .set_cue_effects(2, vec![EffectLayer::Rotate { speed: 0.5 }.into()], 0.0)
             .unwrap();
         assert!(!staged.look_edited);
         assert_eq!(staged.edited_cues, vec![2]);
         assert!(staged.staged_look_for_live(1, PatternKind::Blank).is_none());
-        assert!(staged.merge_edited_cues(&mut live).is_empty());
+        assert!(staged.merge_edited_cues(&mut live, 0.0).is_empty());
         assert!(live.iter().find(|c| c.id == 1).unwrap().effects.is_empty());
         assert_eq!(live.iter().find(|c| c.id == 2).unwrap().effects.len(), 1);
 

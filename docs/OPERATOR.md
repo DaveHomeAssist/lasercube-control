@@ -108,6 +108,19 @@ Nothing in the editor changes the output. More points in a frame means fewer red
 
 GO and BACK never arm and never turn the laser on. If the laser is on, they change what it draws.
 
+### Effect rack (Effects tab)
+
+Up to eight effects on a cue, drawn from top to bottom: **Rotate**, **Pulse**, **Wave**, **Mirror** and **Color cycle**.
+
+- **Which cue:** the rack shows the cue that is active. To set up another one, open its pad's menu (right click, or press and hold) and choose **Edit effects…**. That does not fire the pad. **Follow live** goes back to the active cue.
+- **Knobs:** drag up or down, with Shift for fine steps. Arrow keys take small steps, Page Up and Page Down large ones. Double click for the default. Click the number to type a value; speeds go from -10 to 10. The mouse wheel only scrolls.
+- **On / Off** keeps an effect's settings. Drag the grip or press the arrows to change the order. **Clear** removes all of them, and turns into **Undo** until the next change.
+- **When it shows:** on the active cue, at once. On another pad, when it fires. In Blind, after **Apply to Live**.
+- **"Not drawn: this would pass 1,250 points"** on a mirror means the picture would flicker, so the mirror was left out. Switch another mirror off to make room. It does not show in Blind or for a cue that is not live.
+- **It never arms, turns the laser on or fires a cue.** Dimmer, zones and masks still apply after the effects. Space and Esc black out in the middle of a drag.
+- **Rotate here and in Geometry add up.** This one spins one cue. Geometry turns the whole output to a set angle.
+- **Older versions of Laser Live** draw an effect that is off as if it were on. Remove it before you take a show to one.
+
 ### Media library (Clips tab)
 
 - **Two tabs.** **Scanner** holds content made for a laser: `.ild`, `.svg`, sequences, text and the built-in patterns. **Images & video** holds content traced from pictures.

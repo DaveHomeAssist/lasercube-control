@@ -15,7 +15,7 @@
 //!   blended frame.
 
 use crate::clip::Clip;
-use crate::effects::EffectLayer;
+use crate::effects::EffectUnit;
 use crate::patterns::PatternKind;
 use laser_dac::LaserPoint;
 use std::sync::Arc;
@@ -29,7 +29,7 @@ pub struct ActiveCrossfade {
     pub from_pattern: PatternKind,
     /// T131: the outgoing cue's effect layers, so the outgoing frame keeps its
     /// look while it fades (empty when it had none).
-    pub from_effects: Vec<EffectLayer>,
+    pub from_effects: Vec<EffectUnit>,
     /// T199: the outgoing cue's media and when it started, so it keeps playing
     /// while it fades.
     pub from_media: Option<(Arc<Clip>, Instant)>,
@@ -53,7 +53,7 @@ impl ActiveCrossfade {
     }
 
     /// The same fade, drawing the outgoing frame with `effects` (T131).
-    pub fn with_effects(mut self, effects: Vec<EffectLayer>) -> Self {
+    pub fn with_effects(mut self, effects: Vec<EffectUnit>) -> Self {
         self.from_effects = effects;
         self
     }
