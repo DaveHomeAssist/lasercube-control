@@ -102,3 +102,17 @@ Drawing: [prototypes/watch-remote-v1](../../prototypes/watch-remote-v1/index.htm
 | Version | Date | Status | File | Summary |
 |---|---|---|---|---|
 | v1 | 2026-12-27 | approved 12-28, engine and Apple apps built (T277, T278), no real watch tried yet | [watch-remote-v1.md](watch-remote-v1.md) | Apple Watch first, then Wear OS, through the phone to a separate paired listener. Blackout, Disarm, cues, GO, level and status. Cannot arm or turn the laser on. |
+
+## Show tools: effect rack, preview recorder, point budget helper
+
+Written in the repo. Three features Dave asked to have specced on 2026-12-20
+("with the other nine") that were missed until the 2026-12-29 history review.
+Nothing is built until Dave says so. RC1 and PB1 are open in
+[DECISIONS-PENDING.md](../DECISIONS-PENDING.md).
+Drawing: [prototypes/show-tools-v1](../../prototypes/show-tools-v1/index.html).
+
+| Version | Date | Status | File | Summary |
+|---|---|---|---|---|
+| v1 | 2026-12-29 | proposed, nothing built | [effect-rack-v1.md](effect-rack-v1.md) | A panel of knobs for the five effects the engine already has, stacked per cue. Speed changes stop jumping. |
+| v1 | 2026-12-29 | proposed, nothing built | [preview-recorder-v1.md](preview-recorder-v1.md) | Record the look or the exact output and save it as MP4 or GIF, no laser needed. |
+| v1 | 2026-12-29 | proposed, nothing built | [point-budget-helper-v1.md](point-budget-helper-v1.md) | Marks clips that will flicker before they are fired, and simplifies the ones it can. The original is kept. |

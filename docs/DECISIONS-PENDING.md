@@ -20,6 +20,8 @@ needs. Code facts only. Record the choice in the matching TASKS.md row.
 | U2 | Automatic update check on or off | T189 | Open. T189 says off. [spec](specs/in-app-updates-v1.md) section 10 | A: on, with a menu switch |
 | U3 | Add the `minisign-verify` library | T189 | Open. [spec](specs/in-app-updates-v1.md) section 10 | A: yes (MIT, no dependencies) |
 | U4 | Which update phases v1.0 needs | T189 | Open. [spec](specs/in-app-updates-v1.md) section 10 | A: phase 1 only; phases 2 and 3 when ready |
+| RC1 | Add the Mediabunny and gifenc libraries for the preview recorder | T283 | Open. [spec](specs/preview-recorder-v1.md) section 9 | Yes (MPL-2.0 and MIT, stored in the repo) |
+| PB1 | Ask or simplify right away when an imported file will flicker | T284 | Open. [spec](specs/point-budget-helper-v1.md) section 9 | Ask, with Simplify as the first button |
 
 ---
 
