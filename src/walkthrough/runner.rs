@@ -85,6 +85,8 @@ pub struct Settings {
     /// T195: the lock folder the pre-run check used; passed to `serve --lock-dir`
     /// so the server enforces the same lock for the whole run.
     pub lock_dir: Option<PathBuf>,
+    /// `--clips`: the folder `import_clips` reads.
+    pub clips: Option<PathBuf>,
 }
 
 /// One camera reading from `/api/live`.
@@ -147,6 +149,10 @@ pub struct Runner {
     /// The Windows Camera app was opened by a `camera_preview` step and is still open.
     preview_open: bool,
     gates: usize,
+    /// This run's own media library, removed when the run ends.
+    library: PathBuf,
+    /// Name and library id of each clip `import_clips` read.
+    clips: Vec<(String, String)>,
 }
 
 impl Runner {
@@ -177,6 +183,8 @@ impl Runner {
             captures: 0,
             preview_open: false,
             gates: 0,
+            library: std::env::temp_dir().join(format!("lasercube-walkthrough-{}-{}", std::process::id(), super::http::unix_ms())),
+            clips: Vec::new(),
         })
     }
 
@@ -352,7 +360,11 @@ impl Runner {
             text.replace('\n', " / ")
         ));
         if !timed {
-            self.log("  (no answer timeout: the software is DISARMED, no light possible)");
+            self.log(if self.server_up {
+                "  (no answer timeout: the software is DISARMED, no light possible)"
+            } else {
+                "  (no answer timeout: this run has no server running)"
+            });
         }
         self.prompter.begin(&v)?;
         let deadline = Instant::now() + self.s.answer_timeout;
@@ -470,6 +482,9 @@ impl Runner {
         if self.s.mode.hardware {
             cmd.arg("--allow-usb");
         }
+        // A run's own empty library: the clips and the autosave of the person whose
+        // computer this is stay as they are.
+        cmd.arg("--media-dir").arg(&self.library);
         if let Some(d) = &self.s.lock_dir {
             cmd.arg("--lock-dir").arg(d);
         }
@@ -710,7 +725,59 @@ impl Runner {
                     self.log(&format!("OSC {address} {args:?} -> {b}"));
                 }
             }
+            Op::ImportClips {} => self.import_clips()?,
+            Op::PlayClips { pad, hold_ms } => self.play_clips(*pad, *hold_ms)?,
+            Op::PutOnPad { name, pad } => {
+                let list = self.api.get("/api/media")?;
+                let items = list.get("items").and_then(Value::as_array).cloned().unwrap_or_default();
+                let id = items
+                    .iter()
+                    .find(|i| i["name"] == json!(name))
+                    .and_then(|i| i["id"].as_str())
+                    .ok_or_else(|| format!("the library has no item called '{name}'"))?;
+                self.post("/api/cue_media", &json!({ "cue": pad, "media": id }))?;
+                self.log(&format!("'{name}' is on pad {pad}"));
+            }
             Op::FinishPass { .. } => unreachable!("handled in run()"),
+        }
+        Ok(())
+    }
+
+    /// Read the `--clips` folder into this run's library. A file the engine
+    /// refuses stops the run here, before any light.
+    fn import_clips(&mut self) -> Result<(), String> {
+        let Some(dir) = self.s.clips.clone() else {
+            self.log("import_clips: no --clips folder, skipped");
+            return Ok(());
+        };
+        self.expect("DISARMED while the clips are read", &Cond { output_state: Some("disarmed".into()), ..Default::default() }, 0)?;
+        for path in clip_files(&dir)? {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let data = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let item = self.api.import_media(&name, &data)?;
+            let id = item["id"].as_str().ok_or_else(|| format!("import {name}: no item came back"))?;
+            self.log(&format!("clip read: {name} ({} frames)", item["frames"]));
+            self.clips.push((name, id.to_string()));
+        }
+        Ok(())
+    }
+
+    fn play_clips(&mut self, pad: usize, hold_ms: u64) -> Result<(), String> {
+        if self.clips.is_empty() {
+            self.log("play_clips: no clips were read, skipped");
+        }
+        for (n, (name, id)) in self.clips.clone().into_iter().enumerate() {
+            self.post("/api/cue_media", &json!({ "cue": pad, "media": id }))?;
+            self.post("/api/cue", &json!({ "id": pad }))?;
+            self.log(&format!("CLIP START: {name}"));
+            self.wait(Duration::from_millis(hold_ms / 2));
+            self.capture(&format!("clip-{}", n + 1));
+            let cam = self.api.get("/api/live").ok().and_then(|l| at(&l, "cam").cloned()).unwrap_or(Value::Null);
+            self.log(&format!("clip {name}: camera {cam}"));
+            self.wait(Duration::from_millis(hold_ms / 2));
+            let on = Cond { output_state: Some("laser_on".into()), ..Default::default() };
+            self.expect(&format!("still LASER ON after {name}"), &on, 0)?;
+            self.log(&format!("CLIP END: {name}"));
         }
         Ok(())
     }
@@ -1228,7 +1295,22 @@ impl Drop for Runner {
     fn drop(&mut self) {
         // Panics and early returns still end blacked out with the server stopped.
         emergency_stop();
+        let _ = std::fs::remove_dir_all(&self.library);
     }
+}
+
+/// The clip files `import_clips` reads from a `--clips` folder, in name order.
+pub fn clip_files(dir: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map_err(|e| format!("--clips {}: {e}", dir.display()))?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| ["llvclip", "ild", "svg"].iter().any(|k| x.eq_ignore_ascii_case(k))))
+        .collect();
+    if files.is_empty() {
+        return Err(format!("--clips {}: no .llvclip, .ild or .svg file in it", dir.display()));
+    }
+    files.sort();
+    Ok(files)
 }
 
 /// The closing pop-up. A laser walkthrough always ends with keys OFF and the E-stop in.

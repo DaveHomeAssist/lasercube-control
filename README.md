@@ -66,6 +66,8 @@ cargo run -- serve --port 8799 --osc-port 9799
 
 Open <http://127.0.0.1:8799>. The console boots **DISARMED** at 10% and the Live strip reads "Simulator only (USB output not enabled)". Press **1. ARM**, then **2. LASER ON**, pick a cue, then press **BLACKOUT** (or `Space` / `Esc`). Without `--allow-usb` nothing is ever sent to a cube. Use spare ports like these for testing; `8765` / `8766` / `9000` are the show ports.
 
+**Clips:** the **Clips** tab holds your media. **Add** imports `.ild`, `.svg`, images, `.llvclip` files and folders, converts a movie, makes text, and animates an SVG. Select an item, press **Assign to pad**, then press a pad. Nothing in the tab arms the laser, and each clip passes the same output filter as the built-in patterns. Steps: [media library](docs/OPERATOR.md#media-library-clips-tab) and [SVG motion](docs/OPERATOR.md#svg-motion-drawings-that-move).
+
 Checks (simulator only):
 
 ```bash

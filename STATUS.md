@@ -34,9 +34,9 @@ Read this first, then `TASKS.md` (the only work queue), then your inbox in `comm
 - LASERBOT research landed 12-17: T150-T154, T160, T161, T163, T164, T166, T167, T169, T170, T172, T173 (`docs/research/`).
 
 ## Next
-- T249 is approved for one bundled T250 session, then re-lock `PAUSE.json`. T250 still waits on T251 and Nick's bench sitting.
-- MICKEY queue: T168 session receipt, T188 adversarial ILDA.
-- CLOUD queue: T144/T145 decision UIs, T148/T149/T152; Media Picker + SVG Motion Converter build, next T206-T208 (spec `docs/specs/media-picker-and-svg-motion-spec-v2.md`, M1-M4 decided by Dave 12-20, L26-L29).
+- T249 is approved for one bundled T250 session, then re-lock `PAUSE.json`. T251 (step file and [sheet](docs/BENCH-SESSION.md)) is ready; T250 waits on Dave's go for the session and Nick's bench sitting.
+- MICKEY queue: T168 session receipt.
+- CLOUD queue: T144/T145 decision UIs, T148/T149/T152; Media Picker + SVG Motion Converter build, T188, T206 and T208 done, T207 rerun next (spec `docs/specs/media-picker-and-svg-motion-spec-v2.md`, M1-M4 decided by Dave 12-20, L26-L29).
 - ANTIGRAVITY queue: T130 WiFi LaserCube, T137 IDN, T158 Ether Dream.
 
 ## Blocked

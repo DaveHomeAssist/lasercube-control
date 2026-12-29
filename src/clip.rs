@@ -587,6 +587,19 @@ pub fn svg_show_frame_with(polylines: &[Polyline], budget: usize, opts: ShowFram
     out
 }
 
+/// Standard base64 with padding, as [`decode_base64`] reads it.
+pub fn encode_base64(bytes: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for c in bytes.chunks(3) {
+        let n = u32::from(c[0]) << 16 | u32::from(*c.get(1).unwrap_or(&0)) << 8 | u32::from(*c.get(2).unwrap_or(&0));
+        for i in 0..4 {
+            out.push(if i <= c.len() { T[(n >> (18 - 6 * i)) as usize & 63] as char } else { '=' });
+        }
+    }
+    out
+}
+
 /// Standard base64 decoder (RFC 4648 alphabet; whitespace ignored, padding optional).
 pub fn decode_base64(s: &str) -> Result<Vec<u8>, String> {
     fn val(c: u8) -> Option<u32> {
@@ -626,21 +639,7 @@ mod tests {
     use super::*;
     use crate::safety::is_lit;
 
-    fn b64(bytes: &[u8]) -> String {
-        const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-        let mut s = String::new();
-        for chunk in bytes.chunks(3) {
-            let n = chunk.iter().enumerate().fold(0u32, |acc, (i, &b)| acc | (b as u32) << (16 - 8 * i));
-            for i in 0..4 {
-                if i <= chunk.len() {
-                    s.push(A[((n >> (18 - 6 * i)) & 63) as usize] as char);
-                } else {
-                    s.push('=');
-                }
-            }
-        }
-        s
-    }
+    use super::encode_base64 as b64;
 
     /// Format 5 ILDA file with one frame per entry in `frames` (points per frame).
     fn ilda(frames: &[usize]) -> Vec<u8> {

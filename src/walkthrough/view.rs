@@ -131,12 +131,13 @@ pub fn build(i: &ViewInput) -> PromptView {
         (true, true, Some(false)) => "NOT CONNECTED".into(),
         (true, true, None) => "NO RESPONSE".into(),
     };
+    // With the unit ready to fire and no server of ours running, another program may
+    // light it (the remote bench tests do), so the header must not promise the dark.
     let light_expected = i.live
         && i.hardware
         && i.physical.can_emit()
         && i.physical.usb == Cable::Plugged
-        && connected == Some(true)
-        && output == Some("laser_on");
+        && (!i.server_up || connected == Some(true) && output == Some("laser_on"));
 
     let (mode, banner) = if i.live {
         ("LIVE", "LIVE TEST - REAL LASER LIGHT POSSIBLE".to_string())
@@ -263,6 +264,14 @@ mod tests {
         assert!(v.body.starts_with("*** DRY RUN - KEYS STAY OFF - NO LASER LIGHT ***"));
         assert!(v.body.contains("KEYS: OFF   |   E-STOP: PRESSED IN"));
         assert!(v.body.contains("LIGHT EXPECTED RIGHT NOW: NO"));
+    }
+
+    #[test]
+    fn light_is_expected_when_the_unit_is_ready_and_our_server_is_stopped() {
+        let stopped = ViewInput { server_up: false, ..input(true, ON, None) };
+        assert!(build(&stopped).body.contains("LIGHT EXPECTED RIGHT NOW: YES"));
+        assert!(!build(&ViewInput { server_up: false, ..input(true, Physical::SAFE, None) }).light_expected);
+        assert!(!build(&ViewInput { server_up: false, ..input(false, Physical::SAFE, None) }).light_expected);
     }
 
     #[test]

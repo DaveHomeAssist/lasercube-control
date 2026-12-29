@@ -90,10 +90,12 @@ If the clip is playing while you save, the output stays as it is until you fire 
 
 1. In the **Clips** tab press **Add**, then **Animate an SVG**, and choose the file. Or select an SVG in Clips and press **Animate**. If the SVG has animation of its own, that plays; a still drawing starts with **Draw on**.
 2. Pick a **New track** and press **Add track**. A track changes everything, or one shape if that shape has an id in the SVG. Untick a shape to leave it out.
-3. Drag the diamonds on the timeline to change when things happen. Select a key to set its size, turn, position, brightness or color. **Add at playhead** adds a key.
+3. Drag the diamonds on the timeline to change when things happen. **Draw on**, **Draw off** and **Trace** have a start and an end. **Move, turn, scale**, **Fade** and **Color** have keys: select one to set its size, turn, position, brightness or color, and press **Add at playhead** for another. **Show and hide** has parts instead of keys, added the same way.
 4. **P** plays and pauses, **[** and **]** step one frame. Space and Esc are Blackout everywhere in the editor, the name field included.
 5. **Preview: Through output filter** shows the frames with your zones, geometry and dimmer applied. **Source** shows the drawing alone. The dashed frame is the edge of the preview.
 6. **Put on a pad…** saves the clip and lets you press the pad for it. **Add to Clips** only saves it. A changed motion is saved as a new clip, so pads keep the one they have.
+
+The editor warns about frames that hold the beam still. Those spots go dark when the clip plays, so add movement or make the shape larger.
 
 Nothing in the editor changes the output. More points in a frame means fewer redraws a second and more flicker; the readout above the timeline shows both.
 
@@ -109,7 +111,7 @@ GO and BACK never arm and never turn the laser on. If the laser is on, they chan
 ### Media library (Clips tab)
 
 - **Two tabs.** **Scanner** holds content made for a laser: `.ild`, `.svg`, sequences, text and the built-in patterns. **Images & video** holds content traced from pictures.
-- **Add** has four choices. **Import files** takes `.ild`, `.svg`, `.llvclip`, `.preview` and images (PNG, JPG, GIF, WebP); a movie opens the Video studio. **Import folder** takes everything usable in a folder and the folders inside it, up to 500 files, and says how many files it left out. **Convert a movie** opens the Video studio. **Write text** opens the text editor.
+- **Add** has five choices. **Import files** takes `.ild`, `.svg`, `.llvclip`, `.preview` and images (PNG, JPG, GIF, WebP); a movie opens the Video studio. **Import folder** takes everything usable in a folder and the folders inside it, up to 500 files, and says how many files it left out. **Convert a movie** opens the Video studio. **Write text** opens the text editor. **Animate an SVG** opens the motion editor. **SVG framing**, below them, sets whether an imported drawing is fitted by its artwork or by its page.
 - **Drop files or folders** anywhere on the console. Numbered laser files in one folder come in as one sequence. Importing never changes a pad or the output. The library stays between runs, in a per-user folder or the one given with `--media-dir`.
 - **Images** are traced by their outlines, in the image's own hues at full drive. A GIF gives its first picture. An image with no clear edges is refused.
 - **Panels** go where you want them. Drag a tab onto another panel to join it, to an edge to sit beside it, or out of the window for its own window. Each panel's **...** button does the same without a drag. **Layout** (top right) holds four ready layouts and your own, brings back a hidden panel, undoes the last change, and locks the panels for a show. Arranging panels never changes the output, and Arm, Laser on, Disarm and Blackout stay in the main window.
@@ -123,6 +125,7 @@ GO and BACK never arm and never turn the laser on. If the laser is on, they chan
 - **Delete** is refused while a pad uses the item.
 - **Missing media:** a show from another machine loads even if it names items this library lacks. Those pads read "Missing: name" and play blank.
 - The preview shows the source, before zones, dimmer and guards. The Live view shows the output.
+- **Safety:** clips go through the same dimmer, zones and guards as the built-in patterns. Details: [Safety layer](SAFETY-AND-WORKFLOW.md#media-and-motion-use-the-same-filter).
 
 ### Console modes: Live, Forge and Blind
 

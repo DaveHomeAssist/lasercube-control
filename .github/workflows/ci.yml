@@ -179,6 +179,7 @@ jobs:
           node scripts/keys_acceptance.js
           node scripts/armed_rotate_acceptance.js
           node scripts/remote_acceptance.js
+          node scripts/operator_docs_check.js
 
       - name: Run Video studio acceptance (Chromium, then WebKit as in the Mac app)
         env:

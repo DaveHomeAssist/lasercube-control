@@ -23,6 +23,12 @@ numbers (D1 to D6, P1, P2) to [docs/DECISIONS.md](docs/DECISIONS.md).
 On `main` after `v0.9.0-test.3`.
 
 ### Added
+- **Bench session** (T251). One walkthrough for the whole hands-on session at the
+  cube, `tools/walkthrough/bench-session.json`, with a sheet for the person at the
+  PC, `docs/BENCH-SESSION.md`. New runner steps `import_clips`, `play_clips` and
+  `put_on_pad`, and `walkthrough run --clips FOLDER`. A run now uses its own empty
+  media library, so it leaves your clips and autosave alone. Rehearsed in the
+  simulator, not run on the cube.
 - **Armed reminder** (T280). Blackout keeps the laser armed, so the header now
   counts how long it has been armed with the laser off, and after 5 minutes a note
   says so, with **Disarm** and **Keep armed**. Keep armed puts it away for another

@@ -165,6 +165,9 @@ pub struct RunArgs {
     /// LIVE run without a camera feed: camera checks are logged as skipped instead of stopping the run
     #[arg(long)]
     pub no_cam: bool,
+    /// Folder of clips (.llvclip, .ild, .svg) that `import_clips` reads and `play_clips` plays, in name order
+    #[arg(long)]
+    pub clips: Option<PathBuf>,
     /// Port for the --prompter window page (0 = any free port)
     #[arg(long, default_value_t = 8768)]
     pub window_port: u16,
@@ -272,6 +275,15 @@ fn run(a: RunArgs) -> i32 {
         eprintln!("this LIVE walkthrough checks the camera: pass --cam-url <MJPEG stream> or --camwatch-log <camwatch.jsonl> (or --no-cam to log those checks as skipped)");
         return 1;
     }
+    if let Some(dir) = &a.clips {
+        if let Err(e) = runner::clip_files(dir) {
+            eprintln!("{e}");
+            return 1;
+        }
+    } else if mode.live && wt.steps.iter().any(|s| matches!(s.op, spec::Op::PlayClips { .. })) {
+        eprintln!("this LIVE walkthrough plays converted clips: pass --clips <folder with the .llvclip files>");
+        return 1;
+    }
     let mut lock_dir: Option<PathBuf> = None;
     if mode.hardware || mode.live {
         let step_path = a.mode.step_path();
@@ -365,6 +377,7 @@ fn run(a: RunArgs) -> i32 {
         cam_url: a.cam_url.clone(),
         no_cam: a.no_cam,
         lock_dir,
+        clips: a.clips.clone(),
     };
     let runner = match Runner::new(wt, settings, prompter) {
         Ok(r) => r,

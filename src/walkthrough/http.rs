@@ -122,6 +122,17 @@ impl Api {
         serde_json::from_str(&text).map_err(|e| format!("POST {path}: {e}"))
     }
 
+    /// Import one file into the engine's media library and return the item.
+    /// A large clip takes longer to read than any other call may take.
+    pub fn import_media(&self, name: &str, data: &[u8]) -> Result<Value, String> {
+        let body = serde_json::json!({ "action": "import", "files": [{ "name": name, "data": crate::clip::encode_base64(data) }] });
+        let (code, text) = self.request_within("POST", "/api/media", Some(&body), Duration::from_secs(60))?;
+        if code != 200 {
+            return Err(format!("import {name} -> HTTP {code}: {}", text.trim()));
+        }
+        serde_json::from_str(&text).map_err(|e| format!("import {name}: {e}"))
+    }
+
     pub fn state(&self) -> Result<Value, String> {
         let (code, text) = self.request("GET", "/api/state", None)?;
         if code != 200 {

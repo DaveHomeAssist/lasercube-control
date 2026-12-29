@@ -8,6 +8,7 @@ all the safety behaviour, so a step file cannot weaken it.
 |---|---|---|
 | `checklist-b-first-light.json` | Gate 2 Checklist B: first light at 10% or less, every kill path, zones, brightness ramp | Yes |
 | `checklist-a-step5-unplug.json` | Gate 2 Checklist A step 5: USB unplug auto-disarm, no re-arm on replug | No (keys OFF only) |
+| `bench-session.json` | The one bundled bench session (T250): Checklist A, E-stop on camera, brightness sweep, T76 stops, scan rates, circle photos, converted clips. Sheet: [docs/BENCH-SESSION.md](../../docs/BENCH-SESSION.md) | Yes |
 | `ask.ps1` | Windows pop-up + SFX helper the runner calls for each prompt | n/a |
 
 ## Run it
@@ -48,7 +49,7 @@ Options: `--set ramp=0.10,0.15,0.20` overrides a parameter, `--answer-timeout-se
 `--port` / `--osc-port` / `--window-port` (default 8766 / 9001 / 8768; 8765 is refused; 0 = any free port,
 which the timeline logs as `server up at ...` and the tests use), `--mute-sfx`,
 `--prompter popup|terminal|window` (popup is the Windows default, terminal elsewhere), `--evidence <dir>`. Without `--hardware` the
-server runs as the simulator. Exit code: 0 passed, 2 stopped, 1 refused or error.
+server runs as the simulator. The run's server uses its own empty media library, so the clips and autosave on that computer stay as they are. Exit code: 0 passed, 2 stopped, 1 refused or error.
 
 Evidence goes to `verification/<date>-<name>-<dry|live>-<sim|usb>-<HHMMSS>Z/`:
 `plan.txt`, `timeline.txt`, `serve-log.txt`, `serve-stdout.txt`, `result.json`.
@@ -107,6 +108,9 @@ A string that is exactly one template keeps its number type.
 | `relatch_check` | `trigger`, `cap`, `cue_id`, `rearm_steps`, `wait_ms` | LASER ON without the GREEN button, then the camera: LIGHT = no re-latch; DARK = re-latched, so blackout, a gate with `rearm_steps`, LASER ON, and LIGHT is required. Results go in `relatch.txt` |
 | `ensure_light` | `what`, `cap`, `cue_id`, `rearm_steps`, `wait_ms` | Camera check at a stage change. LIGHT: carry on. DARK: logged in `relatch.txt` as unexpected, blackout, the GREEN gate at once, LASER ON, LIGHT required. Not counted in "pop-up N of M" unless it shows |
 | `osc` | `address`, `args`, `settle_ms` (300; 0 = burst) | One OSC message to the run's own server (`/lasercube/...`; the dimmer stays within `cap_max`) |
+| `import_clips` | | Reads every `.llvclip`, `.ild` and `.svg` in the `--clips` folder into the run's own library. DISARMED only. No folder: skipped in a dry run, refused in a LIVE run that plays clips |
+| `play_clips` | `pad`, `hold_ms` | Fires each of those clips in name order, with a camera reading and a frame. Brightness and output state stay as they are |
+| `put_on_pad` | `name`, `pad` | Puts a library item on a pad by its name, for example one an `/api/motion` bake saved |
 | `sfx` / `log` | `cue` / `msg` | |
 | `for_each` | `var`, `in` (list param), `skip`, `steps` | Repeat steps per list item |
 | `finish_pass` | `text` | Must be last: blackout, disconnect, stop, final pop-up |

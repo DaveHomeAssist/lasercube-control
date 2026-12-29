@@ -360,6 +360,15 @@ pub enum Op {
         #[serde(default = "osc_settle")]
         settle_ms: u64,
     },
+    /// Import every clip file in the run's `--clips` folder into this run's own library,
+    /// in name order. Only while DISARMED: reading a large clip can hold up heartbeats.
+    ImportClips {},
+    /// Fire each clip `import_clips` read on pad `pad` for `hold_ms`, with a camera
+    /// reading and a frame for each. The brightness and the output state do not change.
+    PlayClips { pad: usize, hold_ms: u64 },
+    /// Put the library item called `name` (for example one an earlier
+    /// `/api/motion` bake saved) on pad `pad`. It plays at the next fire.
+    PutOnPad { name: String, pad: usize },
     /// End of a passed run: blackout, disconnect, stop server, final pop-up.
     FinishPass { text: String },
 }
@@ -382,6 +391,8 @@ impl Op {
             Op::BlackoutCheck { .. } => 1.0,
             Op::ExpectApi { within_ms, .. } => *within_ms as f64 / 2000.0,
             Op::CameraPreview {} => 3.0,
+            // Nobody knows how many clips the folder holds: count four.
+            Op::PlayClips { hold_ms, .. } => *hold_ms as f64 / 250.0,
             Op::CameraCheck { .. } => 6.0,
             Op::FinishPass { .. } => 15.0,
             _ => 0.0,
@@ -847,6 +858,9 @@ fn validate(wt: &Walkthrough, limits: &Limits, mode: RunMode) -> Result<(), Stri
                 }
                 first_on = false;
             }
+            Op::PlayClips { .. } if first_on || !wt.steps[..i].iter().any(|s| matches!(s.op, Op::ImportClips {})) => {
+                return fail(i, "play_clips needs an earlier import_clips and an earlier laser_on".into());
+            }
             Op::SetSafety { changes } => {
                 if let Some(c) = changes.get("brightness_cap") {
                     let c = c.as_f64().ok_or("brightness_cap must be a number")?;
@@ -870,6 +884,7 @@ fn validate(wt: &Walkthrough, limits: &Limits, mode: RunMode) -> Result<(), Stri
             Op::Expect { .. } | Op::SetSafety { .. } | Op::SaveSafety { .. } | Op::RestoreSafety { .. }
                 | Op::Record { .. } | Op::TryLaserOn {} | Op::Post { .. } | Op::WatchdogTest { .. }
                 | Op::ExpectCam { .. } | Op::Osc { .. } | Op::BlackoutCheck { .. } | Op::ExpectApi { .. }
+                | Op::ImportClips {} | Op::PlayClips { .. } | Op::PutOnPad { .. }
         );
         if needs_server && !server_up {
             return fail(i, "needs the server, but start_server has not run".into());
@@ -908,6 +923,7 @@ mod tests {
             (include_str!("../../tools/walkthrough/webcam-check.json"), false),
             (include_str!("../../tools/walkthrough/live-session-v1.json"), true),
             (include_str!("../../tools/walkthrough/live-session-v2.json"), true),
+            (include_str!("../../tools/walkthrough/bench-session.json"), true),
         ] {
             for live in [false, true] {
                 for hardware in [false, true] {
@@ -978,6 +994,19 @@ mod tests {
         ];
         for b in bad {
             assert!(load(&wrap(b, ""), &[], DRY_SIM_AUTO).is_err(), "{b}");
+        }
+    }
+
+    #[test]
+    fn clips_are_read_before_they_play_and_never_as_the_first_light() {
+        let ok = r#"{"do":"start_server"},{"do":"import_clips"},{"do":"laser_on","cap":0.1},{"do":"play_clips","pad":12,"hold_ms":100},{"do":"finish_pass","text":"x"}"#;
+        assert!(load(&wrap(ok, ""), &[], DRY_SIM_AUTO).is_ok());
+        for bad in [
+            r#"{"do":"start_server"},{"do":"import_clips"},{"do":"play_clips","pad":12,"hold_ms":100},{"do":"finish_pass","text":"x"}"#,
+            r#"{"do":"start_server"},{"do":"laser_on","cap":0.1},{"do":"play_clips","pad":12,"hold_ms":100},{"do":"finish_pass","text":"x"}"#,
+            r#"{"do":"put_on_pad","name":"a","pad":12},{"do":"finish_pass","text":"x"}"#,
+        ] {
+            assert!(load(&wrap(bad, ""), &[], DRY_SIM_AUTO).is_err(), "{bad}");
         }
     }
 

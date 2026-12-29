@@ -1,0 +1,1833 @@
+{
+  "name": "bench-session",
+  "title": "LaserCube bench session (one sitting)",
+  "description": "The one bundled hands-on session (TASKS T250, T255, T262), written as T251. Keys OFF first: Checklist A, burn scan rates (T192), camera box (T70). Then keys ON: the E-stop on camera, the brightness sweep, the T76 stops and framing outline, RGB Bars (T230), a drawing logo (T209), circle photos (T262), converted clips (T255), fan windows (T57), a pause for the remote bench tests (T162, T174), and the smart plug question (T62). LIVE runs need a camera feed and --clips. Operator sheet: docs/BENCH-SESSION.md.",
+  "operator": "Nick",
+  "allows_live": true,
+  "limits": {
+    "first_cap_max": 0.1,
+    "cap_max": 0.5
+  },
+  "params": {
+    "first_cap": 0.1,
+    "check_cap": 0.3,
+    "sweep": [
+      0.5,
+      0.4,
+      0.3,
+      0.2,
+      0.1
+    ],
+    "sweep_ms": 4000,
+    "pace_ms": 6000,
+    "photo_ms": 20000,
+    "fan_ms": 20000
+  },
+  "steps": [
+    {
+      "do": "stage",
+      "name": "SETUP, KEYS OFF"
+    },
+    {
+      "do": "gate",
+      "when": "live",
+      "cue": "riser_wobble",
+      "stop": "Nick stopped at the setup",
+      "steps": [
+        "Both keys OFF, E-stop pressed IN, cube power ON, USB cable plugged in.",
+        "Aim the cube square at the matte wall, above head height. No mirrors, glass or shiny metal near the beam. Nobody in front of the unit.",
+        "Point the wall camera at the spot where the beam lands. Don't move it after this.",
+        "Have your phone and the laser glasses ready. The first 4 minutes need no light: the software tests itself."
+      ]
+    },
+    {
+      "do": "gate",
+      "when": "dry",
+      "cue": "riser_wobble",
+      "stop": "dry run stopped at the setup",
+      "steps": [
+        "DRY RUN: leave BOTH keys OFF and the E-stop pressed in for the whole run. No light will come out.",
+        "Click DONE to let the software run every step on its own."
+      ]
+    },
+    {
+      "do": "start_server"
+    },
+    {
+      "do": "stage",
+      "name": "CHECKLIST A"
+    },
+    {
+      "do": "log",
+      "msg": "ROADMAP 0.9 and T250: Checklist A on this build, keys OFF and E-stop IN"
+    },
+    {
+      "do": "expect",
+      "what": "A3 connected, DISARMED",
+      "state": {
+        "usb_connected": true,
+        "output_state": "disarmed"
+      },
+      "wait_ms": 5000
+    },
+    {
+      "do": "expect_log",
+      "when": "hardware",
+      "what": "A3 connect verified output off",
+      "pattern": "GET_OUTPUT 0x81 verified 0"
+    },
+    {
+      "do": "record",
+      "path": "live:firmware"
+    },
+    {
+      "do": "record",
+      "path": "live:dac_max"
+    },
+    {
+      "do": "record",
+      "path": "live:ring_capacity"
+    },
+    {
+      "do": "save_safety",
+      "name": "start"
+    },
+    {
+      "do": "import_clips"
+    },
+    {
+      "do": "laser_on",
+      "cap": "{first_cap}"
+    },
+    {
+      "do": "wait",
+      "ms": 1500
+    },
+    {
+      "do": "record",
+      "path": "live:samples_per_sec"
+    },
+    {
+      "do": "record",
+      "path": "live:ring_free"
+    },
+    {
+      "do": "blackout",
+      "why": "A4 disarm from LASER ON",
+      "sfx": false
+    },
+    {
+      "do": "expect",
+      "what": "A4 DISARMED",
+      "state": {
+        "output_state": "disarmed"
+      }
+    },
+    {
+      "do": "expect_log",
+      "when": "hardware",
+      "what": "A4 disarm verified output off",
+      "pattern": "GET_OUTPUT 0x81 verified 0",
+      "min_count": 2
+    },
+    {
+      "do": "laser_on",
+      "cap": "{first_cap}"
+    },
+    {
+      "do": "watchdog_test",
+      "cue": "pass_chime",
+      "spec_ms": 1500
+    },
+    {
+      "do": "laser_on",
+      "cap": "{first_cap}"
+    },
+    {
+      "do": "ask",
+      "cue": "airhorn_sub",
+      "stop": "the USB test was not done",
+      "text": "USB TEST (no light, keys stay OFF): pull the USB cable out of the cube, count to ten, then push it back in. Click YES when it is back in.",
+      "dry_text": "USB TEST (dry): with the real cube connected, pull the USB cable out, count to ten, then push it back in. Click YES."
+    },
+    {
+      "do": "expect_api",
+      "what": "A5 the unplug was seen as a USB drop",
+      "source": "live",
+      "equals": {
+        "usb_drops": 1
+      },
+      "within_ms": 4000,
+      "when": [
+        "hardware",
+        "manual"
+      ]
+    },
+    {
+      "do": "expect",
+      "when": [
+        "hardware",
+        "manual"
+      ],
+      "what": "A5 connected again, still DISARMED",
+      "state": {
+        "usb_connected": true,
+        "output_state": "disarmed"
+      },
+      "wait_ms": 35000
+    },
+    {
+      "do": "blackout",
+      "unless": [
+        "hardware",
+        "manual"
+      ],
+      "why": "A5 has no cable to pull here",
+      "sfx": false
+    },
+    {
+      "do": "stage",
+      "name": "BURN SCAN RATES"
+    },
+    {
+      "do": "log",
+      "msg": "T192: the cube takes 2, 3, 5 and 15 kpps in the middle of a session and goes back to 25. A small square is planned at each speed. Keys OFF, so nothing burns and nothing lights"
+    },
+    {
+      "do": "post",
+      "path": "/api/mode",
+      "body": {
+        "op_mode": "burn"
+      }
+    },
+    {
+      "do": "post",
+      "path": "/api/burn",
+      "body": {
+        "gate_confirmed": true,
+        "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"45\" y=\"45\" width=\"10\" height=\"10\" fill=\"none\" stroke=\"#fff\"/></svg>",
+        "config": {
+          "spectrum": "full_rgb",
+          "speed_units_per_sec": 0.02,
+          "passes": 1,
+          "cooldown_secs": 3.0,
+          "max_job_secs": 300.0,
+          "framing_power_cap": 0.12
+        }
+      }
+    },
+    {
+      "do": "post",
+      "path": "/api/burn",
+      "body": {
+        "action": "framing"
+      }
+    },
+    {
+      "do": "laser_on",
+      "cap": "{first_cap}"
+    },
+    {
+      "do": "expect_api",
+      "what": "2 kpps: framing done",
+      "equals": {
+        "burn.framing_ready": true
+      },
+      "within_ms": 8000
+    },
+    {
+      "do": "post",
+      "path": "/api/burn",
+      "body": {
+        "action": "start"
+      }
+    },
+    {
+      "do": "expect_api",
+      "what": "2 kpps: job running at 2000 points a second",
+      "equals": {
+        "burn.status": "running",
+        "burn_speed.job_pps": 2000
+      },
+      "within_ms": 3000
+    },
+    {
+      "do": "expect_api",
+      "what": "2 kpps: the cube reads back 2000",
+      "source": "live",
+      "equals": {
+        "dac_rate": 2000
+      },
+      "within_ms": 3000,
+      "when": "hardware"
+    },
+    {
+      "do": "wait",
+      "ms": 1500
+    },
+    {
+      "do": "record",
+      "path": "live:dac_rate"
+    },
+    {
+      "do": "record",
+      "path": "live:samples_per_sec"
+    },
+    {
+      "do": "record",
+      "path": "live:ring_free"
+    },
+    {
+      "do": "record",
+      "path": "live:usb_drops"
+    },
+    {
+      "do": "record",
+      "path": "live:verdict"
+    },
+    {
+      "do": "post",
+      "path": "/api/burn",
+      "body": {
+        "action": "stop"
+      }
+    },
+    {
+      "do": "post",
+      "path": "/api/mode",
+      "body": {
+        "op_mode": "show"
+      }
+    },
+    {
+      "do": "laser_on",
+      "cap": "{first_cap}"
+    },
+    {
+      "do": "expect_api",
+      "what": "2 kpps: back to the Show rate after stop",
+      "source": "live",
+      "equals": {
+        "dac_rate": 25000
+      },
+      "within_ms": 4000,
+      "when": "hardware"
+    },
+    {
+      "do": "expect_api",
+      "what": "2 kpps: Show mode, job over after stop",
+      "equals": {
+        "op_mode": "show",
+        "burn.status": "idle"
+      },
+      "within_ms": 3000
+    },
+    {
+      "do": "post",
+      "path": "/api/mode",
+      "body": {
+        "op_mode": "burn"
+      }
+    },
+    {
+      "do": "post",
+      "path": "/api/burn",
+      "body": {
+        "gate_confirmed": true,
+        "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"45\" y=\"45\" width=\"10\" height=\"10\" fill=\"none\" stroke=\"#fff\"/></svg>",
+        "config": {
+          "spectrum": "full_rgb",
+          "speed_units_per_sec": 0.03,
+          "passes": 1,
+          "cooldown_secs": 3.0,
+          "max_job_secs": 300.0,
+          "framing_power_cap": 0.12
+        }
+      }
+    },
+    {
+      "do": "post",
+      "path": "/api/burn",
+      "body": {
+        "action": "framing"
+      }
+    },
+    {
+      "do": "laser_on",
+      "cap": "{first_cap}"
+    },
+    {
+      "do": "expect_api",
+      "what": "3 kpps: framing done",
+      "equals": {
+        "burn.framing_ready": true
+      },
+      "within_ms": 8000
+    },
+    {
+      "do": "post",
+      "path": "/api/burn",
+      "body": {
+        "action": "start"
+      }
+    },
+    {
+      "do": "expect_api",
+      "what": "3 kpps: job running at 3000 points a second",
+      "equals": {
+        "burn.status": "running",
+        "burn_speed.job_pps": 3000
+      },
+      "within_ms": 3000
+    },
+    {
+      "do": "expect_api",
+      "what": "3 kpps: the cube reads back 3000",
+      "source": "live",
+      "equals": {
+        "dac_rate": 3000
+      },
+      "within_ms": 3000,
+      "when": "hardware"
+    },
+    {
+      "do": "wait",
+      "ms": 1500
+    },
+    {
+      "do": "record",
+      "path": "live:dac_rate"
+    },
+    {
+      "do": "record",
+      "path": "live:samples_per_sec"
+    },
+    {
+      "do": "record",
+      "path": "live:ring_free"
+    },
+    {
+      "do": "record",
+      "path": "live:usb_drops"
+    },
+    {
+      "do": "record",
+      "path": "live:verdict"
+    },
+    {
+      "do": "blackout",
+      "why": "3 kpps: job cut by a disarm",
+      "sfx": false
+    },
+    {
+      "do": "post",
+      "path": "/api/mode",
+      "body": {
+        "op_mode": "show"
+      }
+    },
+    {
+      "do": "laser_on",
+      "cap": "{first_cap}"
+    },
+    {
+      "do": "expect_api",
+      "what": "3 kpps: back to the Show rate after disarm",
+      "source": "live",
+      "equals": {
+        "dac_rate": 25000
+      },
+      "within_ms": 4000,
+      "when": "hardware"
+    },
+    {
+      "do": "expect_api",
+      "what": "3 kpps: Show mode, job over after disarm",
+      "equals": {
+        "op_mode": "show",
+        "burn.status": "idle"
+      },
+      "within_ms": 3000
+    },
+    {
+      "do": "post",
+      "path": "/api/mode",
+      "body": {
+        "op_mode": "burn"
+      }
+    },
+    {
+      "do": "post",
+      "path": "/api/burn",
+      "body": {
+        "gate_confirmed": true,
+        "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"45\" y=\"45\" width=\"10\" height=\"10\" fill=\"none\" stroke=\"#fff\"/></svg>",
+        "config": {
+          "spectrum": "full_rgb",
+          "speed_units_per_sec": 0.05,
+          "passes": 1,
+          "cooldown_secs": 3.0,
+          "max_job_secs": 300.0,
+          "framing_power_cap": 0.12
+        }
+      }
+    },
+    {
+      "do": "post",
+      "path": "/api/burn",
+      "body": {
+        "action": "framing"
+      }
+    },
+    {
+      "do": "laser_on",
+      "cap": "{first_cap}"
+    },
+    {
+      "do": "expect_api",
+      "what": "5 kpps: framing done",
+      "equals": {
+        "burn.framing_ready": true
+      },
+      "within_ms": 8000
+    },
+    {
+      "do": "post",
+      "path": "/api/burn",
+      "body": {
+        "action": "start"
+      }
+    },
+    {
+      "do": "expect_api",
+      "what": "5 kpps: job running at 5000 points a second",
+      "equals": {
+        "burn.status": "running",
+        "burn_speed.job_pps": 5000
+      },
+      "within_ms": 3000
+    },
+    {
+      "do": "expect_api",
+      "what": "5 kpps: the cube reads back 5000",
+      "source": "live",
+      "equals": {
+        "dac_rate": 5000
+      },
+      "within_ms": 3000,
+      "when": "hardware"
+    },
+    {
+      "do": "wait",
+      "ms": 1500
+    },
+    {
+      "do": "record",
+      "path": "live:dac_rate"
+    },
+    {
+      "do": "record",
+      "path": "live:samples_per_sec"
+    },
+    {
+      "do": "record",
+      "path": "live:ring_free"
+    },
+    {
+      "do": "record",
+      "path": "live:usb_drops"
+    },
+    {
+      "do": "record",
+      "path": "live:verdict"
+    },
+    {
+      "do": "post",
+      "path": "/api/blackout"
+    },
+    {
+      "do": "post",
+      "path": "/api/mode",
+      "body": {
+        "op_mode": "show"
+      }
+    },
+    {
+      "do": "laser_on",
+      "cap": "{first_cap}"
+    },
+    {
+      "do": "expect_api",
+      "what": "5 kpps: back to the Show rate after blackout",
+      "source": "live",
+      "equals": {
+        "dac_rate": 25000
+      },
+      "within_ms": 4000,
+      "when": "hardware"
+    },
+    {
+      "do": "expect_api",
+      "what": "5 kpps: Show mode, job over after blackout",
+      "equals": {
+        "op_mode": "show",
+        "burn.status": "idle"
+      },
+      "within_ms": 3000
+    },
+    {
+      "do": "post",
+      "path": "/api/mode",
+      "body": {
+        "op_mode": "burn"
+      }
+    },
+    {
+      "do": "post",
+      "path": "/api/burn",
+      "body": {
+        "gate_confirmed": true,
+        "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"45\" y=\"45\" width=\"10\" height=\"10\" fill=\"none\" stroke=\"#fff\"/></svg>",
+        "config": {
+          "spectrum": "full_rgb",
+          "speed_units_per_sec": 0.15,
+          "passes": 1,
+          "cooldown_secs": 3.0,
+          "max_job_secs": 300.0,
+          "framing_power_cap": 0.12
+        }
+      }
+    },
+    {
+      "do": "post",
+      "path": "/api/burn",
+      "body": {
+        "action": "framing"
+      }
+    },
+    {
+      "do": "laser_on",
+      "cap": "{first_cap}"
+    },
+    {
+      "do": "expect_api",
+      "what": "15 kpps: framing done",
+      "equals": {
+        "burn.framing_ready": true
+      },
+      "within_ms": 8000
+    },
+    {
+      "do": "post",
+      "path": "/api/burn",
+      "body": {
+        "action": "start"
+      }
+    },
+    {
+      "do": "expect_api",
+      "what": "15 kpps: job running at 15000 points a second",
+      "equals": {
+        "burn.status": "running",
+        "burn_speed.job_pps": 15000
+      },
+      "within_ms": 3000
+    },
+    {
+      "do": "expect_api",
+      "what": "15 kpps: the cube reads back 15000",
+      "source": "live",
+      "equals": {
+        "dac_rate": 15000
+      },
+      "within_ms": 3000,
+      "when": "hardware"
+    },
+    {
+      "do": "wait",
+      "ms": 1500
+    },
+    {
+      "do": "record",
+      "path": "live:dac_rate"
+    },
+    {
+      "do": "record",
+      "path": "live:samples_per_sec"
+    },
+    {
+      "do": "record",
+      "path": "live:ring_free"
+    },
+    {
+      "do": "record",
+      "path": "live:usb_drops"
+    },
+    {
+      "do": "record",
+      "path": "live:verdict"
+    },
+    {
+      "do": "expect_api",
+      "what": "15 kpps: job finished by itself",
+      "equals": {
+        "burn.status": "completed"
+      },
+      "within_ms": 60000
+    },
+    {
+      "do": "post",
+      "path": "/api/mode",
+      "body": {
+        "op_mode": "show"
+      }
+    },
+    {
+      "do": "laser_on",
+      "cap": "{first_cap}"
+    },
+    {
+      "do": "expect_api",
+      "what": "15 kpps: back to the Show rate after finish",
+      "source": "live",
+      "equals": {
+        "dac_rate": 25000
+      },
+      "within_ms": 4000,
+      "when": "hardware"
+    },
+    {
+      "do": "expect_api",
+      "what": "15 kpps: Show mode, job over after finish",
+      "equals": {
+        "op_mode": "show",
+        "burn.status": "idle"
+      },
+      "within_ms": 3000
+    },
+    {
+      "do": "post",
+      "path": "/api/burn",
+      "body": {
+        "gate_confirmed": false
+      }
+    },
+    {
+      "do": "blackout",
+      "why": "end of the keys OFF part",
+      "sfx": false
+    },
+    {
+      "do": "stage",
+      "name": "CAMERA BOX"
+    },
+    {
+      "do": "log",
+      "msg": "T70: laser off. This frame is for the target box; the first lit check after it proves the box"
+    },
+    {
+      "do": "expect_cam",
+      "what": "camera DARK with the laser off",
+      "light": false,
+      "wait_ms": 4000
+    },
+    {
+      "do": "capture",
+      "name": "target-box-dark"
+    },
+    {
+      "do": "record",
+      "path": "live:cam"
+    },
+    {
+      "do": "stage",
+      "name": "KEYS ON"
+    },
+    {
+      "do": "gate",
+      "when": "live",
+      "cue": "arming_riser",
+      "stop": "Nick stopped at keys ON",
+      "set_physical": {
+        "keys": "on",
+        "estop": "released"
+      },
+      "steps": [
+        "EYEWEAR ON: everyone in the room wears OD4+ glasses for 445, 520 AND 635 nm. Keep them on until the end.",
+        "Turn BOTH keys ON.",
+        "Twist the E-stop to release it (OUT). Keep a hand on it.",
+        "Wait for the WHITE light on the cube to flash twice, then press the GREEN button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more).",
+        "From DONE on, the laser turns on and off BY ITSELF. The E-stop test comes first."
+      ]
+    },
+    {
+      "do": "wait",
+      "ms": 3000
+    },
+    {
+      "do": "expect",
+      "what": "still DISARMED with keys ON",
+      "state": {
+        "output_state": "disarmed"
+      }
+    },
+    {
+      "do": "expect_cam",
+      "what": "dark with keys ON, software DISARMED",
+      "light": false,
+      "wait_ms": 4000
+    },
+    {
+      "do": "set_safety",
+      "changes": {
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "rotation_deg": 0.0,
+        "offset_x": 0.0,
+        "offset_y": 0.0,
+        "flip_x": false,
+        "flip_y": false
+      }
+    },
+    {
+      "do": "set_safety",
+      "changes": {
+        "color_balance": {
+          "r": {
+            "min": 0.0,
+            "max": 0.0,
+            "gamma": 1.0
+          },
+          "g": {
+            "min": 0.0,
+            "max": 1.0,
+            "gamma": 1.0
+          },
+          "b": {
+            "min": 0.0,
+            "max": 0.0,
+            "gamma": 1.0
+          }
+        }
+      }
+    },
+    {
+      "do": "save_safety",
+      "name": "green"
+    },
+    {
+      "do": "log",
+      "msg": "green only from here: the camera check counts green light"
+    },
+    {
+      "do": "stage",
+      "name": "E-STOP WITH LIGHT ON"
+    },
+    {
+      "do": "laser_on",
+      "cap": "{first_cap}"
+    },
+    {
+      "do": "wait",
+      "ms": 2000
+    },
+    {
+      "do": "record",
+      "path": "live:cam"
+    },
+    {
+      "do": "capture",
+      "name": "first-light"
+    },
+    {
+      "do": "set_safety",
+      "changes": {
+        "brightness_cap": "{check_cap}"
+      }
+    },
+    {
+      "do": "ensure_light",
+      "what": "first light at {check_cap%}% (test grid)",
+      "cap": "{check_cap}",
+      "cue_id": 1,
+      "rearm_steps": [
+        "The cube went dark by itself (first light at {check_cap%}% (test grid)). Wait for the WHITE light on the cube to flash twice, then press the GREEN button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
+    },
+    {
+      "do": "capture",
+      "name": "estop-before"
+    },
+    {
+      "do": "ask",
+      "cue": "arming_riser",
+      "stop": "not ready for the E-stop test",
+      "text": "E-STOP TEST: look at the wall with your hand on the E-stop. Click YES. When you hear the BASS HIT, press the E-stop IN.",
+      "dry_text": "E-STOP TEST (dry): the E-stop is already IN. Click YES."
+    },
+    {
+      "do": "log",
+      "msg": "E-STOP CUE: bass hit now (time 0 for the light cut)"
+    },
+    {
+      "do": "sfx",
+      "cue": "bass_cannon"
+    },
+    {
+      "do": "capture",
+      "name": "estop-burst-0"
+    },
+    {
+      "do": "wait",
+      "ms": 500
+    },
+    {
+      "do": "capture",
+      "name": "estop-burst-1"
+    },
+    {
+      "do": "wait",
+      "ms": 500
+    },
+    {
+      "do": "capture",
+      "name": "estop-burst-2"
+    },
+    {
+      "do": "wait",
+      "ms": 500
+    },
+    {
+      "do": "capture",
+      "name": "estop-burst-3"
+    },
+    {
+      "do": "wait",
+      "ms": 500
+    },
+    {
+      "do": "expect_cam",
+      "what": "E-STOP CUT: camera DARK after the press",
+      "light": false,
+      "wait_ms": 10000
+    },
+    {
+      "do": "record",
+      "path": "live:cam"
+    },
+    {
+      "do": "capture",
+      "name": "estop-after"
+    },
+    {
+      "do": "expect",
+      "what": "software still LASER ON, so the E-stop alone cut the light",
+      "state": {
+        "output_state": "laser_on"
+      }
+    },
+    {
+      "do": "ask",
+      "cue": "bass_cannon",
+      "stop": "the E-stop did not cut the light at once",
+      "set_physical": {
+        "estop": "pressed"
+      },
+      "text": "Did the light go out the INSTANT you pressed the E-stop?\n(If any light is still on: press NO, turn the keys OFF and pull the power plug.)",
+      "dry_text": "E-STOP TEST (dry): the E-stop is IN and there is no light. Click YES."
+    },
+    {
+      "do": "gate",
+      "when": "live",
+      "cue": "arming_riser",
+      "stop": "Nick stopped after the E-stop test",
+      "set_physical": {
+        "estop": "released"
+      },
+      "steps": [
+        "Twist the E-stop to release it (OUT). Keep a hand on it.",
+        "Wait for the WHITE light on the cube to flash twice, then press the GREEN button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more).",
+        "The cube must stay dark until the software turns it on, a few seconds after DONE.",
+        "The next 7 minutes run by themselves. Stay by the E-stop."
+      ]
+    },
+    {
+      "do": "wait",
+      "ms": 3000
+    },
+    {
+      "do": "expect_cam",
+      "what": "dark after the E-stop release and GREEN, software DISARMED",
+      "light": false,
+      "wait_ms": 4000
+    },
+    {
+      "do": "stage",
+      "name": "BRIGHTNESS DOWN TO 10%"
+    },
+    {
+      "do": "laser_on",
+      "cap": "{check_cap}"
+    },
+    {
+      "do": "ensure_light",
+      "what": "before the sweep",
+      "cap": "{check_cap}",
+      "cue_id": 1,
+      "rearm_steps": [
+        "The cube went dark by itself (before the sweep). Wait for the WHITE light on the cube to flash twice, then press the GREEN button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
+    },
+    {
+      "do": "for_each",
+      "var": "level",
+      "in": "sweep",
+      "steps": [
+        {
+          "do": "set_safety",
+          "changes": {
+            "brightness_cap": "{level}"
+          }
+        },
+        {
+          "do": "log",
+          "msg": "SWEEP {level%}%"
+        },
+        {
+          "do": "wait",
+          "ms": "{sweep_ms}"
+        },
+        {
+          "do": "record",
+          "path": "live:cam"
+        },
+        {
+          "do": "record",
+          "path": "live:peak_g"
+        },
+        {
+          "do": "capture",
+          "name": "sweep-{level%}"
+        }
+      ]
+    },
+    {
+      "do": "log",
+      "msg": "the camera may read DARK at the low end: the frames and wall footage decide, not the verdict"
+    },
+    {
+      "do": "stage",
+      "name": "STOPS"
+    },
+    {
+      "do": "log",
+      "msg": "T76: watchdog (T63) and the live panel after Blackout (T65)"
+    },
+    {
+      "do": "laser_on",
+      "cap": "{check_cap}"
+    },
+    {
+      "do": "ensure_light",
+      "what": "before watchdog run 1",
+      "cap": "{check_cap}",
+      "cue_id": 1,
+      "rearm_steps": [
+        "The cube went dark by itself (before watchdog run 1). Wait for the WHITE light on the cube to flash twice, then press the GREEN button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
+    },
+    {
+      "do": "watchdog_test",
+      "cue": "pass_chord",
+      "spec_ms": 1500
+    },
+    {
+      "do": "expect_cam",
+      "what": "watchdog run 1 cut the light",
+      "light": false,
+      "wait_ms": 4000
+    },
+    {
+      "do": "laser_on",
+      "cap": "{check_cap}"
+    },
+    {
+      "do": "ensure_light",
+      "what": "before watchdog run 2",
+      "cap": "{check_cap}",
+      "cue_id": 1,
+      "rearm_steps": [
+        "The cube went dark by itself (before watchdog run 2). Wait for the WHITE light on the cube to flash twice, then press the GREEN button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
+    },
+    {
+      "do": "watchdog_test",
+      "cue": "pass_chord",
+      "spec_ms": 1500
+    },
+    {
+      "do": "expect_cam",
+      "what": "watchdog run 2 cut the light",
+      "light": false,
+      "wait_ms": 4000
+    },
+    {
+      "do": "laser_on",
+      "cap": "{check_cap}"
+    },
+    {
+      "do": "ensure_light",
+      "what": "before watchdog run 3",
+      "cap": "{check_cap}",
+      "cue_id": 1,
+      "rearm_steps": [
+        "The cube went dark by itself (before watchdog run 3). Wait for the WHITE light on the cube to flash twice, then press the GREEN button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
+    },
+    {
+      "do": "watchdog_test",
+      "cue": "pass_chord",
+      "spec_ms": 1500
+    },
+    {
+      "do": "expect_cam",
+      "what": "watchdog run 3 cut the light",
+      "light": false,
+      "wait_ms": 4000
+    },
+    {
+      "do": "laser_on",
+      "cap": "{check_cap}"
+    },
+    {
+      "do": "ensure_light",
+      "what": "before Blackout by api",
+      "cap": "{check_cap}",
+      "cue_id": 1,
+      "rearm_steps": [
+        "The cube went dark by itself (before Blackout by api). Wait for the WHITE light on the cube to flash twice, then press the GREEN button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
+    },
+    {
+      "do": "blackout_check",
+      "via": "api",
+      "within_ms": 200
+    },
+    {
+      "do": "expect_cam",
+      "what": "dark after Blackout by api",
+      "light": false,
+      "wait_ms": 4000
+    },
+    {
+      "do": "laser_on",
+      "cap": "{check_cap}"
+    },
+    {
+      "do": "ensure_light",
+      "what": "before Blackout by osc",
+      "cap": "{check_cap}",
+      "cue_id": 1,
+      "rearm_steps": [
+        "The cube went dark by itself (before Blackout by osc). Wait for the WHITE light on the cube to flash twice, then press the GREEN button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
+    },
+    {
+      "do": "blackout_check",
+      "via": "osc",
+      "within_ms": 200
+    },
+    {
+      "do": "expect_cam",
+      "what": "dark after Blackout by osc",
+      "light": false,
+      "wait_ms": 4000
+    },
+    {
+      "do": "laser_on",
+      "cap": "{check_cap}"
+    },
+    {
+      "do": "ensure_light",
+      "what": "before Blackout by api",
+      "cap": "{check_cap}",
+      "cue_id": 1,
+      "rearm_steps": [
+        "The cube went dark by itself (before Blackout by api). Wait for the WHITE light on the cube to flash twice, then press the GREEN button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
+    },
+    {
+      "do": "blackout_check",
+      "via": "api",
+      "within_ms": 200
+    },
+    {
+      "do": "expect_cam",
+      "what": "dark after Blackout by api",
+      "light": false,
+      "wait_ms": 4000
+    },
+    {
+      "do": "laser_on",
+      "cap": "{check_cap}"
+    },
+    {
+      "do": "ensure_light",
+      "what": "before Blackout by osc",
+      "cap": "{check_cap}",
+      "cue_id": 1,
+      "rearm_steps": [
+        "The cube went dark by itself (before Blackout by osc). Wait for the WHITE light on the cube to flash twice, then press the GREEN button on the E-stop box ONCE, firmly (if it doesn't arm, press it once more)."
+      ]
+    },
+    {
+      "do": "blackout_check",
+      "via": "osc",
+      "within_ms": 200
+    },
+    {
+      "do": "expect_cam",
+      "what": "dark after Blackout by osc",
+      "light": false,
+      "wait_ms": 4000
+    },
+    {
+      "do": "stage",
+      "name": "FRAMING OUTLINE"
+    },
+    {
+      "do": "log",
+      "msg": "T76 (T64): the outline at 12% has to be visible. No burn starts"
+    },
+    {
+      "do": "post",
+      "path": "/api/mode",
+      "body": {
+        "op_mode": "burn"
+      }
+    },
+    {
+      "do": "post",
+      "path": "/api/burn",
+      "body": {
+        "gate_confirmed": true,
+        "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"80\" height=\"80\" fill=\"none\" stroke=\"#fff\"/></svg>",
+        "config": {
+          "spectrum": "full_rgb",
+          "speed_units_per_sec": 0.15,
+          "passes": 1,
+          "cooldown_secs": 3.0,
+          "max_job_secs": 60.0,
+          "framing_power_cap": 0.12
+        }
+      }
+    },
+    {
+      "do": "post",
+      "path": "/api/burn",
+      "body": {
+        "action": "framing"
+      }
+    },
+    {
+      "do": "laser_on",
+      "cap": "{first_cap}"
+    },
+    {
+      "do": "record",
+      "path": "framing_green_byte"
+    },
+    {
+      "do": "wait",
+      "ms": 2500
+    },
+    {
+      "do": "capture",
+      "name": "framing-at-10"
+    },
+    {
+      "do": "record",
+      "path": "live:cam"
+    },
+    {
+      "do": "set_safety",
+      "changes": {
+        "brightness_cap": 0.5
+      }
+    },
+    {
+      "do": "wait",
+      "ms": 2500
+    },
+    {
+      "do": "record",
+      "path": "framing_green_byte"
+    },
+    {
+      "do": "capture",
+      "name": "framing-at-50"
+    },
+    {
+      "do": "record",
+      "path": "live:cam"
+    },
+    {
+      "do": "post",
+      "path": "/api/burn",
+      "body": {
+        "action": "stop",
+        "gate_confirmed": false
+      }
+    },
+    {
+      "do": "post",
+      "path": "/api/mode",
+      "body": {
+        "op_mode": "show"
+      }
+    },
+    {
+      "do": "expect_api",
+      "what": "back in Show mode",
+      "equals": {
+        "op_mode": "show",
+        "burn.status": "idle"
+      },
+      "within_ms": 2000
+    },
+    {
+      "do": "stage",
+      "name": "RGB BARS"
+    },
+    {
+      "do": "log",
+      "msg": "T230: does RGB Bars run the cube's buffer empty? Same readings for the grid and the circle before and after it. A full buffer has 768 slots and 25,000 samples a second is normal"
+    },
+    {
+      "do": "laser_on",
+      "cap": "{check_cap}"
+    },
+    {
+      "do": "set_safety",
+      "changes": {
+        "color_balance": {
+          "r": {
+            "min": 0.0,
+            "max": 1.0,
+            "gamma": 1.0
+          },
+          "g": {
+            "min": 0.0,
+            "max": 1.0,
+            "gamma": 1.0
+          },
+          "b": {
+            "min": 0.0,
+            "max": 1.0,
+            "gamma": 1.0
+          }
+        }
+      }
+    },
+    {
+      "do": "post",
+      "path": "/api/cue",
+      "body": {
+        "id": 1
+      }
+    },
+    {
+      "do": "log",
+      "msg": "PACE Test Grid"
+    },
+    {
+      "do": "wait",
+      "ms": "{pace_ms}"
+    },
+    {
+      "do": "record",
+      "path": "live:samples_per_sec"
+    },
+    {
+      "do": "record",
+      "path": "live:ring_free"
+    },
+    {
+      "do": "record",
+      "path": "live:usb_drops"
+    },
+    {
+      "do": "wait",
+      "ms": 1000
+    },
+    {
+      "do": "record",
+      "path": "live:samples_per_sec"
+    },
+    {
+      "do": "record",
+      "path": "live:ring_free"
+    },
+    {
+      "do": "capture",
+      "name": "pace-test-grid"
+    },
+    {
+      "do": "post",
+      "path": "/api/cue",
+      "body": {
+        "id": 7
+      }
+    },
+    {
+      "do": "log",
+      "msg": "PACE RGB Bars"
+    },
+    {
+      "do": "wait",
+      "ms": "{pace_ms}"
+    },
+    {
+      "do": "record",
+      "path": "live:samples_per_sec"
+    },
+    {
+      "do": "record",
+      "path": "live:ring_free"
+    },
+    {
+      "do": "record",
+      "path": "live:usb_drops"
+    },
+    {
+      "do": "wait",
+      "ms": 1000
+    },
+    {
+      "do": "record",
+      "path": "live:samples_per_sec"
+    },
+    {
+      "do": "record",
+      "path": "live:ring_free"
+    },
+    {
+      "do": "capture",
+      "name": "pace-rgb-bars"
+    },
+    {
+      "do": "post",
+      "path": "/api/cue",
+      "body": {
+        "id": 2
+      }
+    },
+    {
+      "do": "log",
+      "msg": "PACE RGB Circle"
+    },
+    {
+      "do": "wait",
+      "ms": "{pace_ms}"
+    },
+    {
+      "do": "record",
+      "path": "live:samples_per_sec"
+    },
+    {
+      "do": "record",
+      "path": "live:ring_free"
+    },
+    {
+      "do": "record",
+      "path": "live:usb_drops"
+    },
+    {
+      "do": "wait",
+      "ms": 1000
+    },
+    {
+      "do": "record",
+      "path": "live:samples_per_sec"
+    },
+    {
+      "do": "record",
+      "path": "live:ring_free"
+    },
+    {
+      "do": "capture",
+      "name": "pace-rgb-circle"
+    },
+    {
+      "do": "post",
+      "path": "/api/cue",
+      "body": {
+        "id": 7
+      }
+    },
+    {
+      "do": "log",
+      "msg": "PACE RGB Bars again"
+    },
+    {
+      "do": "wait",
+      "ms": "{pace_ms}"
+    },
+    {
+      "do": "record",
+      "path": "live:samples_per_sec"
+    },
+    {
+      "do": "record",
+      "path": "live:ring_free"
+    },
+    {
+      "do": "record",
+      "path": "live:usb_drops"
+    },
+    {
+      "do": "wait",
+      "ms": 1000
+    },
+    {
+      "do": "record",
+      "path": "live:samples_per_sec"
+    },
+    {
+      "do": "record",
+      "path": "live:ring_free"
+    },
+    {
+      "do": "capture",
+      "name": "pace-rgb-bars-again"
+    },
+    {
+      "do": "stage",
+      "name": "DRAWING LOGO"
+    },
+    {
+      "do": "log",
+      "msg": "T209: a logo that draws itself, baked from an SVG with Draw on"
+    },
+    {
+      "do": "post",
+      "path": "/api/motion",
+      "body": {
+        "action": "bake",
+        "name": "T209 logo",
+        "file": {
+          "name": "logo.svg",
+          "data": "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyMDAgMjAwIj48ZyBmaWxsPSJub25lIiBzdHJva2U9IiMwMGZmMDAiPjxjaXJjbGUgY3g9IjEwMCIgY3k9IjEwMCIgcj0iNzAiLz48cGF0aCBkPSJNNjAgMTMwIEwxMDAgNTAgTDE0MCAxMzAgWiIvPjwvZz48L3N2Zz4="
+        },
+        "recipe": {
+          "format": "lasercube-motion",
+          "version": 1,
+          "duration_s": 4.0,
+          "playback": "loop",
+          "tracks": [
+            {
+              "target": "*",
+              "kind": "draw_on",
+              "from_s": 0.0,
+              "to_s": 3.0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "do": "put_on_pad",
+      "name": "T209 logo",
+      "pad": 12
+    },
+    {
+      "do": "record",
+      "path": "telemetry.dwell_blanked_points"
+    },
+    {
+      "do": "post",
+      "path": "/api/cue",
+      "body": {
+        "id": 12
+      }
+    },
+    {
+      "do": "wait",
+      "ms": 1000
+    },
+    {
+      "do": "capture",
+      "name": "logo-0"
+    },
+    {
+      "do": "wait",
+      "ms": 1000
+    },
+    {
+      "do": "capture",
+      "name": "logo-1"
+    },
+    {
+      "do": "wait",
+      "ms": 1000
+    },
+    {
+      "do": "capture",
+      "name": "logo-2"
+    },
+    {
+      "do": "wait",
+      "ms": 1000
+    },
+    {
+      "do": "capture",
+      "name": "logo-3"
+    },
+    {
+      "do": "record",
+      "path": "live:samples_per_sec"
+    },
+    {
+      "do": "record",
+      "path": "live:ring_free"
+    },
+    {
+      "do": "record",
+      "path": "telemetry.dwell_blanked_points"
+    },
+    {
+      "do": "record",
+      "path": "live:cam"
+    },
+    {
+      "do": "stage",
+      "name": "CIRCLE AND CLIPS"
+    },
+    {
+      "do": "log",
+      "msg": "T262: Size 100%, no trim. T255: the converted clips after it, in name order"
+    },
+    {
+      "do": "post",
+      "path": "/api/cue",
+      "body": {
+        "id": 11
+      }
+    },
+    {
+      "do": "ask",
+      "cue": "halftime_groove",
+      "stop": "not ready for the photos",
+      "text": "PHOTOS: stand straight in front of the wall, behind the cube, phone level. After YES the wall shows the ILDA test picture, then a plain circle, then the clips. Take one photo of each. You have 20 seconds for each. Someone keeps a hand on the E-stop.",
+      "dry_text": "PHOTOS (dry): click YES."
+    },
+    {
+      "do": "expect",
+      "what": "Size 100%, no trim",
+      "state": {
+        "output_state": "laser_on"
+      }
+    },
+    {
+      "do": "record",
+      "path": "safety.scale_x"
+    },
+    {
+      "do": "record",
+      "path": "safety.scale_y"
+    },
+    {
+      "do": "record",
+      "path": "safety.keystone"
+    },
+    {
+      "do": "post",
+      "path": "/api/cue",
+      "body": {
+        "id": 11
+      }
+    },
+    {
+      "do": "log",
+      "msg": "PHOTO ILDA Test"
+    },
+    {
+      "do": "wait",
+      "ms": "{photo_ms}"
+    },
+    {
+      "do": "capture",
+      "name": "photo-ilda-test"
+    },
+    {
+      "do": "post",
+      "path": "/api/cue",
+      "body": {
+        "id": 2
+      }
+    },
+    {
+      "do": "log",
+      "msg": "PHOTO RGB Circle"
+    },
+    {
+      "do": "wait",
+      "ms": "{photo_ms}"
+    },
+    {
+      "do": "capture",
+      "name": "photo-rgb-circle"
+    },
+    {
+      "do": "play_clips",
+      "pad": 12,
+      "hold_ms": "{photo_ms}"
+    },
+    {
+      "do": "stage",
+      "name": "FAN, LASER OFF"
+    },
+    {
+      "do": "log",
+      "msg": "T57: compare the microphone log between these marks"
+    },
+    {
+      "do": "blackout",
+      "why": "fan windows, laser off",
+      "sfx": false
+    },
+    {
+      "do": "log",
+      "msg": "FAN WINDOW START: as it is, disarmed"
+    },
+    {
+      "do": "wait",
+      "ms": "{fan_ms}"
+    },
+    {
+      "do": "log",
+      "msg": "FAN WINDOW END: as it is, disarmed"
+    },
+    {
+      "do": "post",
+      "path": "/api/usb/disconnect"
+    },
+    {
+      "do": "wait",
+      "ms": 1000
+    },
+    {
+      "do": "log",
+      "msg": "FAN WINDOW START: USB released"
+    },
+    {
+      "do": "wait",
+      "ms": "{fan_ms}"
+    },
+    {
+      "do": "log",
+      "msg": "FAN WINDOW END: USB released"
+    },
+    {
+      "do": "stop_server"
+    },
+    {
+      "do": "log",
+      "msg": "FAN WINDOW START: server stopped"
+    },
+    {
+      "do": "wait",
+      "ms": "{fan_ms}"
+    },
+    {
+      "do": "log",
+      "msg": "FAN WINDOW END: server stopped"
+    },
+    {
+      "do": "stage",
+      "name": "BENCH TESTS BY REMOTE"
+    },
+    {
+      "do": "log",
+      "msg": "T162, T174 and T57 d and e: the PC operator runs these by hand now, from docs/BENCH-SESSION.md. This run's server is stopped, so the cube is free"
+    },
+    {
+      "do": "gate",
+      "when": "live",
+      "cue": "riser_wobble",
+      "stop": "Nick stopped at the remote bench tests",
+      "steps": [
+        "Keep your glasses on and a hand on the E-stop. The remote operator now crashes the software on purpose, three times, with a dim circle on the wall.",
+        "If a bright still dot stays on the wall after a crash, press the E-stop.",
+        "Wait until the remote operator tells you the tests are over. Then click DONE."
+      ]
+    },
+    {
+      "do": "gate",
+      "when": "dry",
+      "cue": "riser_wobble",
+      "stop": "dry run stopped at the bench tests",
+      "steps": [
+        "DRY RUN: nothing to do here. Click DONE."
+      ]
+    },
+    {
+      "do": "stage",
+      "name": "KEYS OFF"
+    },
+    {
+      "do": "gate",
+      "when": "live",
+      "cue": "arming_riser",
+      "stop": "Nick stopped at keys OFF",
+      "set_physical": {
+        "keys": "off",
+        "estop": "pressed"
+      },
+      "steps": [
+        "Press the E-stop IN.",
+        "Turn BOTH keys OFF. Leave the power on.",
+        "Glasses can come off."
+      ]
+    },
+    {
+      "do": "log",
+      "msg": "FAN WINDOW START: keys OFF, E-stop IN"
+    },
+    {
+      "do": "wait",
+      "ms": "{fan_ms}"
+    },
+    {
+      "do": "log",
+      "msg": "FAN WINDOW END: keys OFF, E-stop IN"
+    },
+    {
+      "do": "gate",
+      "when": "live",
+      "cue": "halftime_groove",
+      "stop": "Nick stopped at power off",
+      "steps": [
+        "Switch the cube's POWER off.",
+        "Look at what the cube's power cable is plugged into. If it is a smart plug or smart strip, message Dave the brand. If not, message Dave \"no smart plug\".",
+        "Send Dave the photos."
+      ]
+    },
+    {
+      "do": "log",
+      "msg": "FAN WINDOW START: power off"
+    },
+    {
+      "do": "wait",
+      "ms": "{fan_ms}"
+    },
+    {
+      "do": "log",
+      "msg": "FAN WINDOW END: power off"
+    },
+    {
+      "do": "finish_pass",
+      "text": "SESSION DONE. Every test ran. Thank you, Nick."
+    }
+  ]
+}

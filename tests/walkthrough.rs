@@ -823,3 +823,69 @@ fn venue_profile_runs_six_prechecks_in_the_simulator() {
         .expect("plan");
     assert!(!both.status.success());
 }
+
+/// T251: the one bundled bench session, as a keys-OFF rehearsal.
+#[test]
+fn bench_session_dry_run_covers_every_item() {
+    let clips = std::env::temp_dir().join(format!("lc-bench-clips-{}", std::process::id()));
+    std::fs::create_dir_all(&clips).unwrap();
+    for name in ["02 Second.svg", "01 FREQ.svg"] {
+        std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/svg/compat/lines_grid.svg"), clips.join(name)).unwrap();
+    }
+    let mut args = vec!["--clips", clips.to_str().unwrap()];
+    for fast in ["sweep_ms=100", "pace_ms=100", "photo_ms=200", "fan_ms=50"] {
+        args.extend(["--set", fast]);
+    }
+    let (code, tl, res) = dry_run("bench-session.json", "bench", &args);
+    let _ = std::fs::remove_dir_all(&clips);
+    assert_eq!(code, 0, "{tl}");
+    assert_eq!(res["result"], "passed");
+    let pid = tl.lines().find(|l| l.contains("server PID")).expect("server started");
+    assert!(!pid.contains("--allow-usb"), "{pid}");
+    for (item, sign) in [
+        ("Checklist A", "ok: A4 DISARMED"),
+        ("E-stop on camera", "E-STOP CUE: bass hit now"),
+        ("E-stop alone", "ok: software still LASER ON, so the E-stop alone cut the light"),
+        ("sweep down to 10%", "SWEEP 10%"),
+        ("T192", "ok: 15 kpps: job finished by itself"),
+        ("T70", "capture 'target-box-dark'"),
+        ("T64", "record framing_green_byte = 31"),
+        ("T230", "PACE RGB Bars again"),
+        ("T209", "'T209 logo' is on pad 12"),
+        ("T262", "PHOTO RGB Circle"),
+        ("T255", "CLIP END: 02 Second.svg"),
+        ("T162 and T174", "--- stage: BENCH TESTS BY REMOTE ---"),
+    ] {
+        assert!(tl.contains(sign), "{item}: no '{sign}' in {tl}");
+    }
+    assert_eq!(tl.matches("ok: watchdog trip ").count(), 4, "Checklist A once, T63 three times: {tl}");
+    assert_eq!(tl.matches("/api/live off and dark").count(), 4, "T65: {tl}");
+    assert_eq!(tl.matches("job running at ").count(), 4, "T192: {tl}");
+    assert_eq!(tl.matches("FAN WINDOW END").count(), 5, "T57: {tl}");
+    assert!(tl.find("CLIP START: 01 FREQ.svg") < tl.find("CLIP START: 02 Second.svg"), "clips play in name order: {tl}");
+}
+
+/// The smart plug question (T62) and the hands-on count, read from the LIVE plan. Runs nothing.
+#[test]
+fn bench_session_live_plan_is_one_sitting() {
+    let out = Command::new(BIN).args(["walkthrough", "plan"]).arg(file("bench-session.json")).args(["--live", "--hardware"]).output().unwrap();
+    let plan = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(plan.contains("smart plug") && plan.contains("press the GREEN button"), "{plan}");
+    assert!(plan.contains("| 11 pop-ups |"), "keep the hands-on steps bundled: {plan}");
+}
+
+#[test]
+fn bench_session_live_needs_the_clips_folder() {
+    let ev = evidence("bench-refuse");
+    let out = Command::new(BIN)
+        .args(["walkthrough", "run"])
+        .arg(file("bench-session.json"))
+        .args(["--live", "--hardware", "--no-cam", "--evidence"])
+        .arg(&ev)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--clips"), "{out:?}");
+    assert!(!ev.exists(), "nothing was started");
+}

@@ -25,6 +25,23 @@ Every presented point slice passes through a deterministic `SafetyFilter` right 
    - **Multi-point hot-spot guard (T139, R12):** the single-anchor guard never trips on a beam that alternates between 2 or 3 spots further apart than `dwell_radius`. This extra check tracks the last 4 small dwell cells (`HOTSPOT_CELL_RADIUS` `0.005`) and blanks lit samples once the recent lit run has stayed in 3 cells or fewer, coming back to them, for longer than the same dwell limit. Blank jumps between the spots do not reset it; moving on to fresh cells lights the beam again at once. It runs after the geometry transforms for every source (patterns, clips, burn, crossfades), again after path timing, only ever blanks, and counts into the same `dwell_blanked_points` telemetry. While a Burn job runs its window is `1.5 x 0.04 / planned_speed` (240 ms at 0.25 units/s, 3 s at the 0.02 units/s T22 floor), so a hatch fill at planned speed stays lit, and a cooldown longer than that window starts a fresh run. It is off whenever `dwell_guard_enabled` is off.
 5. **PPS Guard:** Clamps target point rate to `<= 25_000` PPS by default for Gen 1 1.2W AT-25K scanners (and always `<= device.max_dac_rate`).
 
+### Media and motion use the same filter
+
+An imported file has no path of its own to the laser. ILDA files, SVG drawings, image and movie clips, text and baked SVG motion are all stored as frames. Each frame goes through the cue effects, the crossfade and then the `SafetyFilter` above, at the moment it plays.
+
+| What a file can ask for | What happens |
+|---|---|
+| Full white | The dimmer still caps every channel |
+| Lines in a keep-out mask or outside the keep-in box | Dark there, the rest plays |
+| A parked beam, or two or three spots in turn | Dark after 10 ms of light |
+| A colour on a point marked as blanked | Dark |
+| A broken or oversized file | Refused, and the picture on air stays |
+
+- Import, preview, assign and the motion editor never arm, never turn the laser on, and never change the dimmer, zones, scan rate or hardware lock.
+- The check made when a motion is saved is advice only. It names frames that the dwell guard may cut. The filter decides again on every frame that plays.
+- **Known limit:** a tiny shape alone in the picture, less than about 0.015 across (the field is 2 wide), can stay lit longer than 10 ms if the file moves the dark beam away after each pass. Do not aim one at a spot that must not heat.
+- Tests: `src/usb_output/tests/media_safety.rs` plays hostile files and motions through the full path to a simulated cube. They do not replace a check on the real cube.
+
 ## 3. Fault, Disconnect, Crash & Restart Behavior
 - **USB stall / timeout / disconnect:** `laser-dac-rs` surfaces a fatal write timeout or disconnect -> engine immediately transitions to `DISARMED` and requires an explicit operator re-arm after reconnection.
   - **Auto-reconnect (T47, ON, decided by Dave 2026-12-18):** `src/reconnect.rs` `USB_AUTO_RECONNECT = true`. After a fault the engine blacks out, then retries the same verified connect (SET_OUTPUT(0) + `0x81` read-back, never SET_OUTPUT(1)) at 1, 2, 4 … 30 s and always comes back DISARMED, so light returns only through ARM -> LASER ON. Flap limit (T153): after 3 automatic reconnects in 10 minutes it stops retrying and a manual Connect is required. An operator connect or disconnect cancels retries. `/api/state` shows `usb_auto_reconnect` and `usb_reconnect_pending`. Simulator-verified only; a runtime off switch is T156.
