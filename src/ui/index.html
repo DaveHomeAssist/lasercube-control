@@ -955,14 +955,17 @@ let cuesBuiltKey = '';
 let editSeq = 0;     // bumps on every local control edit
 let dragging = null; // id of the range input the pointer is dragging
 
+// Every answer that carries the state comes through here before it is used.
+const inOrder = (next, sent) => LCLink.inOrder(next, sent, !!state && state.output_state === 'laser_on');
 async function post(url, body) {
+  const sent = LCLink.sending();
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body || {})
   });
   if (!res.ok) throw new Error(`${url}: ${res.status} ${await res.text()}`);
-  return res.json();
+  return inOrder(await res.json(), sent);
 }
 
 // T51: config POSTs go out one at a time, in edit order, so a stale edit (e.g.
@@ -1444,7 +1447,7 @@ document.getElementById('btnArm').onclick = async () => {
   if (needsEstopCheck(state) && !(await estopCheck())) return;
   state = await post('/api/arm_step'); render();
 };
-document.getElementById('btnLaserOn').onclick = async () => { state = await post('/api/laser_on'); render(); };
+document.getElementById('btnLaserOn').onclick = async () => { state = await LCLink.light(() => post('/api/laser_on')); render(); };
 // T235: Blackout cuts the light and stays ARMED (Laser on relights).
 // Disarm is the separate full stop (Arm, then Laser on, to relight).
 // Either one that the engine does not confirm says so on screen (link.js).
@@ -1739,6 +1742,7 @@ function renderDacs(s) {
 }
 async function clearDacFault(id) {
   const note = document.getElementById('dacNote');
+  const sent = LCLink.sending();
   try {
     const res = await fetch('/api/dac/' + encodeURIComponent(id) + '/clear_fault', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}'
@@ -1748,7 +1752,7 @@ async function clearDacFault(id) {
     note.textContent = res.status === 202
       ? `${id}: clear requested (DAC busy)`
       : `${id}: fault cleared · stays disarmed until Arm, then Laser on`;
-    state = body; render();
+    state = inOrder(body, sent); render();
   } catch (e) {
     note.textContent = 'Clear fault failed: ' + e.message;
   }
@@ -2540,6 +2544,7 @@ document.getElementById('showFileInput').onchange = async (ev) => {
     const show = JSON.parse(await f.text());
     dropGlide();
     editSeq++; // drop any edit in flight: the controls follow the loaded show
+    const sent = LCLink.sending();
     const res = await fetch('/api/show', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -2547,7 +2552,7 @@ document.getElementById('showFileInput').onchange = async (ev) => {
     });
     const body = await res.json();
     if (!res.ok) throw new Error(body.error || res.status);
-    state = body;
+    state = inOrder(body, sent);
     render();
     const lost = body.show_missing_media || [];
     showNote(`Loaded ${show.name || f.name}: disarmed, arm again to output` + (lost.length ? `. Missing media, plays blank: ${lost.join(', ')}` : ''));
@@ -2573,11 +2578,12 @@ async function decideLastShow(action) {
   try {
     if (action === 'restore') dropGlide();
     if (action === 'restore') editSeq++; // drop any edit in flight: the controls follow the show
+    const sent = LCLink.sending();
     const res = await fetch('/api/autosave', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }) });
     const body = await res.json();
     if (!res.ok) throw new Error(body.error || res.status);
     box.hidden = true;
-    state = body;
+    state = inOrder(body, sent);
     render();
     const lost = body.show_missing_media || [];
     if (lost.length) bgWarnShow(`Missing media, plays blank: ${lost.join(', ')}`);
@@ -2621,9 +2627,25 @@ async function poll() {
     // A poll answered while a config edit is still on its way would paint the
     // old values back over the operator's edit (e.g. a checkbox flipping back).
     if (seq !== editSeq || configPending > 0 || done0 !== configDone) return;
-    state = next;
+    state = inOrder(next, sent);
     render();
   } catch (_) {}
+}
+// The engine's state now, for a question that must not be decided on the last
+// poll. Null when it does not answer in time. The page itself keeps following
+// the poll, which knows about edits on their way.
+async function freshState() {
+  const cut = new AbortController();
+  const timer = setTimeout(() => cut.abort(), POLL_TIMEOUT_MS);
+  const sent = LCLink.sending();
+  try {
+    const res = await fetch('/api/state', { signal: cut.signal });
+    return res.ok ? inOrder(await res.json(), sent) : null;
+  } catch (_) {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 // Room camera verdict from /api/live, shown as LIGHT, DARK or NO CAM
 // (no --camwatch-log, stale reading, NO SIGNAL or CAMERA MOVED).

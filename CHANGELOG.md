@@ -222,6 +222,12 @@ On `main` after `v0.9.0-test.3`.
   cue had been fired since: up to 20 ms for a normal cue, a third of a second for the
   largest `.ild` frame. Now the first light is the cue that is up. Found by new tests
   that play hostile `.ild` files and motion clips at the mock cube (T188, T206).
+- **Late status answers** (follow-up to CI run 52263588896). An answer from before the
+  light went on could arrive after it and take the lit state off the page for a
+  moment, so DMX could go on, or DMX and MIDI off, without the question. The page
+  now keeps saying lit until an answer sent after that says otherwise, and those
+  questions read the engine's state at the click. With no answer, nothing is sent.
+  `node scripts/late_status_acceptance.js` holds and reorders the answers. Simulator only.
 - **The timeline's Loop box no longer flips back** for a moment after a click while
   the engine takes the change, as it could in the Mac app (T274).
 - **The mouse wheel no longer changes a setting** (T274). Over a slider, or a

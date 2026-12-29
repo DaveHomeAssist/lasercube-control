@@ -68,13 +68,14 @@
   let shownKey = '';
 
   async function call(url, body) {
+    const sent = LCLink.sending();
     const res = await fetch(url, body === undefined ? {} : {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: typeof body === 'string' ? body : JSON.stringify(body),
     });
     const j = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(j.error || `${url}: ${res.status}`);
-    return j;
+    return inOrder(j, sent);
   }
   function note(msg, bad) {
     const el = $('mediaNote');

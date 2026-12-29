@@ -54,8 +54,8 @@
   // A strobe drops the DMX gain to 0 several times a second. The chain and the
   // questions use the level between flashes, or they would read a random phase.
   const dmxGain = d => (d.strobe_hz && d.channels && !d.lost && d.channels[0] >= 32 && d.channels[0] <= 223 ? d.channels[1] / 255 : d.gain);
-  const gains = () => {
-    const s = S(), i = s && s.inputs;
+  const gains = (s = S()) => {
+    const i = s && s.inputs;
     if (!i) return null;
     return { dim: s.safety.brightness_cap, dmx: i.dmx.enabled ? dmxGain(i.dmx) : 1, midi: i.midi.gain, audio: i.audio.enabled ? i.audio.gain : 1 };
   };
@@ -249,10 +249,20 @@
   }
 
   // ---------- Questions while the laser is on ----------
+  // They go by the engine's state at the click, not the page's last poll, which
+  // can be from before the light went on. A Laser on with no answer yet counts
+  // as lit. With no answer about the state, nothing is sent.
+  async function litNow() {
+    const s = await freshState();
+    if (!s) { say('The engine is not answering. Nothing was sent.'); return null; }
+    return { s, lit: s.output_state === 'laser_on' || LCLink.lighting() };
+  }
   // `without`: the input whose level goes away. Resolves true to go ahead.
   async function mayRaise(without, title, what) {
-    const g = gains();
-    if (!lit() || !g) return true;
+    const at = await litNow();
+    if (!at) return false;
+    const g = gains(at.s);
+    if (!at.lit || !g) return true;
     const now = level(g), then = level(g, without);
     if (then <= now + 0.0005) return true;
     const v = await ask(title, `The laser is on. ${what} holds output at ${pct(now)}. This raises it to ${pct(then)}.`, [
@@ -267,7 +277,9 @@
     return v === 'go';
   }
   async function mayDarken(title) {
-    if (!lit()) return true;
+    const at = await litNow();
+    if (!at) return false;
+    if (!at.lit) return true;
     return await ask(title, 'The laser is on. Output goes dark until the desk sends a signal.', [
       { label: title.replace('?', ''), value: 'go', cls: 'go', focus: true }, { label: 'Cancel', value: 'no' },
     ]) === 'go';

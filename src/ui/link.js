@@ -76,6 +76,27 @@
     if (changed) paintBanner();
   }
 
+  // ---------- Answers that arrive late or out of order ----------
+  // An answer to a request that went out before the page heard that the light is
+  // on can predate the light. It must not take the lit state off the page: the
+  // rest of it is used, and the next answer sent after that settles it. So a
+  // page can say lit for one poll too long, never dark while an old answer lands.
+  let litAt = 0;
+  function inOrder(next, sent, wasLit) {
+    if (!next || !next.output_state) return next;
+    if (next.output_state === 'laser_on') {
+      if (!wasLit) litAt = sending();
+      return next;
+    }
+    return sent < litAt ? { ...next, output_state: 'laser_on' } : next;
+  }
+  // Laser on requests with no answer yet. The light may already be on.
+  let lighting = 0;
+  async function light(send) {
+    lighting++;
+    try { return await send(); } finally { lighting--; }
+  }
+
   function paintBanner() {
     const box = $('linkWarn');
     const head = open.size ? `${[...open.keys()].join(' and ')} not confirmed. Press the E-stop.` : lost ? 'Engine not answering. Laser state unknown.' : '';
@@ -109,5 +130,5 @@
     if (dlg.open) dlg.close(); // after inert is gone, so focus can go back
   }
 
-  window.LCLink = { seen, missed, lost: () => lost, repaint: () => { if (lost) paintLost(); }, sending, stop, settle, openDialog, closeDialog };
+  window.LCLink = { seen, missed, lost: () => lost, repaint: () => { if (lost) paintLost(); }, sending, stop, settle, inOrder, light, lighting: () => lighting > 0, openDialog, closeDialog };
 })();
