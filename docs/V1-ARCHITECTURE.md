@@ -9,7 +9,7 @@
 ## Module Map (`src/`)
 | Module | Responsibility |
 |---|---|
-| `safety.rs` | `OutputState` (`Disarmed` -> `Armed` -> `LaserOn`), master dimmer, X/Y flip, scale/offset, keep-in zone + keep-out masks, Show Mode dwell guard, 25 kpps cap |
+| `safety.rs` | `OutputState` (`Disarmed` -> `Armed` -> `LaserOn`), master dimmer, X/Y flip, scale/rotation/offset, keep-in zone + keep-out masks, Show Mode dwell guard, 25 kpps cap |
 | `patterns.rs` | Built-in 25 kpps geometric/beam generators (fans, tunnels, sheets, polygons, single-stroke vector text, test grid, RGB bars) |
 | `ilda.rs` | Pure-Rust ILDA `.ild` parser (Formats 0, 1, 4, 5; multi-frame animations; BGR -> RGB conversion) |
 | `svg_path.rs` | Pure-Rust SVG vector importer (single `.svg` & `frame1.svg..` sequences) + constant-velocity path resampler + bounding-box framing preview |

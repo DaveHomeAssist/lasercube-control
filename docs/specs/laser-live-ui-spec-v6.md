@@ -33,7 +33,7 @@ Files: `src/ui/controls.js` and `src/ui/controls.css`. Layout and input only: ev
 | Tab | Holds |
 |---|---|
 | Level | Master knob, peak RGB meters, scan rate |
-| Geometry | Position pad, Size, Flip X and Y, Center, Reset, X/Y trim, keystone |
+| Geometry | Position pad, Size, Rotate, Flip X and Y, Center, Reset, X/Y trim, keystone |
 | Zones | Keep-in horizon, Camera keep-out, Dwell guard, Blanked jumps, keep-out masks |
 | Color | Color balance and presets |
 | Show | Show file, session log |
@@ -191,6 +191,7 @@ Every revision bumps the version in the title and adds a row here, newest first.
 
 | Version | Date | Change |
 |---|---|---|
+| v6.3 | Dec 29, 2026 | Armed reminder: time armed with the laser off next to the state pill, and a banner after 5 minutes with Disarm and Keep armed; it never changes the output (T280). Rotate: slider and number in Geometry, turn buttons in the Move bar (T281). On a phone, banners sit under both header rows. |
 | v6.2 | Dec 24, 2026 | Dimmer eases over half a second on a far click (Dave agreed); the wheel never changes a slider or number (T274). |
 | v6.1 | Dec 23, 2026 | Audit findings 10 to 30 (T271): meters show simulated output, Undo on resets, 44 px touch targets, two rows of pads in low windows, side by side layout under 900 px wide and 600 px high, neutral question buttons. |
 | v6 | Dec 22, 2026 | Controls in reach: dimmer pinned, settings dock split into Level, Geometry, Zones, Color and Show tabs, position pad, Move tool on the preview (M). Safety rules unchanged from v5. |

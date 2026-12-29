@@ -177,6 +177,7 @@ jobs:
           node scripts/panels_acceptance.js
           node scripts/menubar_acceptance.js
           node scripts/keys_acceptance.js
+          node scripts/armed_rotate_acceptance.js
           node scripts/remote_acceptance.js
 
       - name: Run Video studio acceptance (Chromium, then WebKit as in the Mac app)
@@ -197,6 +198,7 @@ jobs:
           LC_BROWSER=webkit node scripts/panels_acceptance.js
           LC_BROWSER=webkit node scripts/menubar_acceptance.js
           LC_BROWSER=webkit node scripts/keys_acceptance.js
+          LC_BROWSER=webkit node scripts/armed_rotate_acceptance.js
           LC_BROWSER=webkit node scripts/remote_acceptance.js
 
   powershell-lint:

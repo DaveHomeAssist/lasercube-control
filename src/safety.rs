@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, RwLock, TryLockError};
+use std::time::Instant;
 
 pub const DEFAULT_MAX_PPS: u32 = 25_000;
 pub const MIN_PPS: u32 = 1_000;
@@ -771,6 +772,10 @@ pub struct SafetyConfig {
     pub flip_y: bool,
     pub scale_x: f32,
     pub scale_y: f32,
+    /// Turn of the picture around its own middle, in degrees. Positive turns
+    /// left, before any flip, as in the motion editor (T281).
+    #[serde(default)]
+    pub rotation_deg: f32,
     pub offset_x: f32,
     pub offset_y: f32,
     /// Keep-in bounding box (horizon floor = `y_min`).
@@ -803,6 +808,7 @@ impl Default for SafetyConfig {
             flip_y: false,
             scale_x: 1.0,
             scale_y: 1.0,
+            rotation_deg: 0.0,
             offset_x: 0.0,
             offset_y: 0.0,
             x_min: -0.60,
@@ -837,6 +843,11 @@ impl SafetyConfig {
         self.path_timing = self.path_timing.sanitized();
         self.scale_x = self.scale_x.clamp(0.1, 1.5);
         self.scale_y = self.scale_y.clamp(0.1, 1.5);
+        self.rotation_deg = if self.rotation_deg.is_finite() {
+            self.rotation_deg.clamp(-180.0, 180.0)
+        } else {
+            0.0
+        };
         self.offset_x = self.offset_x.clamp(-0.8, 0.8);
         self.offset_y = self.offset_y.clamp(-0.8, 0.8);
         self.x_min = self.x_min.clamp(-1.0, 1.0);
@@ -892,6 +903,9 @@ pub struct SafetyTelemetrySnapshot {
 #[derive(Clone)]
 pub struct SharedSafety {
     state: Arc<AtomicU8>,
+    /// When `state` last changed, in ms since `clock`. Display only (T280).
+    changed_ms: Arc<AtomicU64>,
+    clock: Instant,
     config: Arc<RwLock<SafetyConfig>>,
     /// Master dimmer (f32 bits, already sanitized). The output filter reads it
     /// lock-free on every chunk, so a dimmer change lands on the next chunk and
@@ -930,6 +944,8 @@ impl SharedSafety {
         let config = config.sanitized();
         Self {
             state: Arc::new(AtomicU8::new(OutputState::Disarmed as u8)),
+            changed_ms: Arc::new(AtomicU64::new(0)),
+            clock: Instant::now(),
             brightness_bits: Arc::new(AtomicU32::new(config.brightness_cap.to_bits())),
             config_gen: Arc::new(AtomicU64::new(0)),
             config: Arc::new(RwLock::new(config)),
@@ -966,7 +982,20 @@ impl SharedSafety {
     }
 
     pub fn set_output_state(&self, st: OutputState) {
-        self.state.store(st as u8, Ordering::SeqCst);
+        if self.state.swap(st as u8, Ordering::SeqCst) != st as u8 {
+            self.mark_change();
+        }
+    }
+
+    fn mark_change(&self) {
+        self.changed_ms.store(self.clock.elapsed().as_millis() as u64, Ordering::SeqCst);
+    }
+
+    /// How long the output has been in its present state. Asking for the state
+    /// it is already in (a second Blackout, Arm while armed) does not restart it.
+    /// For the console's timer and reminder only: nothing here acts on it.
+    pub fn output_state_ms(&self) -> u64 {
+        (self.clock.elapsed().as_millis() as u64).saturating_sub(self.changed_ms.load(Ordering::SeqCst))
     }
 
     /// True only when emission is live (`OutputState::LaserOn`).
@@ -981,9 +1010,14 @@ impl SharedSafety {
     /// Atomically move from `from` to `to`; returns false (and changes
     /// nothing) if the current state is not `from`.
     pub fn transition(&self, from: OutputState, to: OutputState) -> bool {
-        self.state
+        let moved = self
+            .state
             .compare_exchange(from as u8, to as u8, Ordering::SeqCst, Ordering::SeqCst)
-            .is_ok()
+            .is_ok();
+        if moved && from != to {
+            self.mark_change();
+        }
+        moved
     }
 
     #[cfg(test)]
@@ -1222,6 +1256,8 @@ impl SafetyFilter {
         }
         // Keystone matrix computed once per chunk; `None` skips the warp.
         let warp = cfg.keystone.as_ref().and_then(Keystone::matrix);
+        // No turn, no trigonometry: an unturned picture stays exact.
+        let turn = (cfg.rotation_deg != 0.0).then(|| cfg.rotation_deg.to_radians().sin_cos());
         let mut clipped = 0u64;
         let mut keep_out_hits = 0u64;
         let mut dwell_blanked = 0u64;
@@ -1233,9 +1269,14 @@ impl SafetyFilter {
         };
 
         for (i, p) in points.iter_mut().enumerate() {
-            // 1. Geometry transform: flip, scale, offset
-            let mut x = p.x * cfg.scale_x + cfg.offset_x;
-            let mut y = p.y * cfg.scale_y + cfg.offset_y;
+            // 1. Geometry transform: scale, turn, offset, flip
+            let mut x = p.x * cfg.scale_x;
+            let mut y = p.y * cfg.scale_y;
+            if let Some((sin, cos)) = turn {
+                (x, y) = (x * cos - y * sin, x * sin + y * cos);
+            }
+            x += cfg.offset_x;
+            y += cfg.offset_y;
             if cfg.flip_x {
                 x = -x;
             }
@@ -1650,6 +1691,7 @@ mod tests {
                 flip_y: case % 3 == 0,
                 scale_x: 0.5 + rnd(),
                 scale_y: 0.5 + rnd(),
+                rotation_deg: if case % 5 == 0 { 0.0 } else { rnd() * 360.0 - 180.0 },
                 offset_x: rnd() * 0.6 - 0.3,
                 offset_y: rnd() * 0.6 - 0.3,
                 x_min: -0.7,
@@ -1837,6 +1879,76 @@ mod tests {
         assert!(is_lit(&pts[0]), "outside keep-out mask remains lit");
         assert!(!is_lit(&pts[1]), "inside keep-out mask must be blanked");
         assert_eq!(shared.telemetry().keep_out_blanked_points, 1);
+    }
+
+    #[test]
+    fn rotation_turns_the_picture_around_its_own_middle() {
+        let run = |cfg: SafetyConfig, x: f32, y: f32| {
+            let shared = SharedSafety::new(SafetyConfig { x_min: -1.0, x_max: 1.0, y_min: -1.0, y_max: 1.0, ..cfg });
+            shared.set_output_state(OutputState::LaserOn);
+            let mut pts = vec![white(x, y)];
+            SafetyFilter::new(shared).apply(&mut pts, 25_000);
+            (pts[0].x, pts[0].y)
+        };
+        let near = |a: (f32, f32), b: (f32, f32)| assert!((a.0 - b.0).abs() < 1e-5 && (a.1 - b.1).abs() < 1e-5, "{a:?} is not {b:?}");
+        let turned = |deg: f32| SafetyConfig { rotation_deg: deg, ..SafetyConfig::default() };
+        // Positive turns left: a point on the right goes to the top.
+        near(run(turned(90.0), 0.4, 0.0), (0.0, 0.4));
+        near(run(turned(-90.0), 0.4, 0.0), (0.0, -0.4));
+        near(run(turned(180.0), 0.4, 0.2), (-0.4, -0.2));
+        // An X/Y trim belongs to the picture and turns with it; the position does not move.
+        let placed = SafetyConfig { scale_x: 0.5, offset_x: 0.3, offset_y: -0.1, ..turned(90.0) };
+        near(run(placed.clone(), 0.4, 0.0), (0.3, 0.1));
+        near(run(placed.clone(), 0.0, 0.0), (0.3, -0.1));
+        // A flip mirrors the finished picture, turn and position included.
+        near(run(SafetyConfig { flip_x: true, ..placed }, 0.4, 0.0), (-0.3, 0.1));
+        // No turn is bit for bit the old path.
+        assert_eq!(run(turned(0.0), 0.123, -0.456), (0.123, -0.456));
+    }
+
+    #[test]
+    fn zones_are_checked_after_the_turn() {
+        // Inside the default keep-in (x to 0.6) until it is turned over the horizon (y -0.5).
+        let shared = SharedSafety::new(SafetyConfig { rotation_deg: -90.0, ..SafetyConfig::default() });
+        shared.set_output_state(OutputState::LaserOn);
+        let mut pts = vec![white(0.55, 0.0)];
+        SafetyFilter::new(shared.clone()).apply(&mut pts, 25_000);
+        assert!(!is_lit(&pts[0]), "turned out of the keep-in zone but lit");
+        shared.set_config(SafetyConfig {
+            rotation_deg: 90.0,
+            keep_out_masks: vec![ZoneRect { label: "lens".into(), x_min: -0.1, x_max: 0.1, y_min: 0.3, y_max: 0.5 }],
+            ..SafetyConfig::default()
+        });
+        let mut pts = vec![white(0.4, 0.0)];
+        SafetyFilter::new(shared).apply(&mut pts, 25_000);
+        assert!(!is_lit(&pts[0]), "turned into a keep-out mask but lit");
+    }
+
+    #[test]
+    fn rotation_is_bounded_and_missing_in_older_shows() {
+        let deg = |v: f32| SafetyConfig { rotation_deg: v, ..SafetyConfig::default() }.sanitized().rotation_deg;
+        assert_eq!((deg(720.0), deg(-181.0), deg(f32::NAN), deg(37.5)), (180.0, -180.0, 0.0, 37.5));
+        let mut old = serde_json::to_value(SafetyConfig::default()).unwrap();
+        old.as_object_mut().unwrap().remove("rotation_deg");
+        assert_eq!(serde_json::from_value::<SafetyConfig>(old).unwrap(), SafetyConfig::default());
+    }
+
+    #[test]
+    fn output_state_time_restarts_only_on_a_change() {
+        let s = SharedSafety::default();
+        let pause = || std::thread::sleep(std::time::Duration::from_millis(60));
+        s.set_output_state(OutputState::LaserOn);
+        pause();
+        assert!(s.output_state_ms() >= 60);
+        assert!(s.transition(OutputState::LaserOn, OutputState::Armed));
+        let fresh = s.output_state_ms();
+        assert!(fresh < 60, "Blackout starts the dark time at 0, got {fresh}");
+        pause();
+        s.set_output_state(OutputState::Armed); // Arm again
+        assert!(!s.transition(OutputState::LaserOn, OutputState::Armed)); // Blackout again
+        assert!(s.output_state_ms() >= 60, "asking again must not restart it");
+        s.disarm();
+        assert!(s.output_state_ms() < 60);
     }
 
     #[test]

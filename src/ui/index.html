@@ -40,6 +40,12 @@ var pop = /^#pop=(preview|timeline|cues|clips|master|level|geometry|zones|color|
     <button id="lastShowRestore" type="button">Restore</button>
     <button id="lastShowDismiss" type="button">Not now</button>
   </div>
+  <!-- T280: Blackout keeps the laser armed. A reminder only (remind.js). -->
+  <div id="armedNote" class="bg-warn" role="status" hidden>
+    <span id="armedNoteText"></span>
+    <button id="armedNoteDisarm" type="button">Disarm</button>
+    <button id="armedNoteKeep" type="button" title="Hide this. It comes back if the laser stays armed and off.">Keep armed</button>
+  </div>
 <button id="skipBlackout" class="skip" type="button">Skip to Blackout</button>
 <div class="shell">
   <header class="status" aria-label="Status">
@@ -66,6 +72,7 @@ var pop = /^#pop=(preview|timeline|cues|clips|master|level|geometry|zones|color|
     </div>
     <div class="badges">
       <span id="statePill" class="pill pill-disarmed" role="status" aria-live="polite">Disarmed</span>
+      <span id="armedFor" class="armed-for mono" title="Armed with the laser off for this long" aria-hidden="true" hidden></span>
       <span id="modePill" class="pill pill-sim">
         <span id="unitBox" class="unit">
           <span id="unitLine1">Simulator</span>
@@ -87,7 +94,7 @@ var pop = /^#pop=(preview|timeline|cues|clips|master|level|geometry|zones|color|
       <div class="corner tr">
         <span class="wave">635 · 520 · 445 nm</span>
         <div class="overlay-tools" role="group" aria-label="View tools">
-          <button id="btnMove" class="move-btn" type="button" aria-pressed="false" aria-keyshortcuts="M" title="Move tool (M): drag the preview to place the picture, scroll to size it">Move</button>
+          <button id="btnMove" class="move-btn" type="button" aria-pressed="false" aria-keyshortcuts="M" title="Move tool (M): drag the preview to place the picture, scroll to size it, turn it with the arrows">Move</button>
         </div>
       </div>
       <span class="corner bl mono" id="zoneRead">±0.50</span>
@@ -99,6 +106,8 @@ var pop = /^#pop=(preview|timeline|cues|clips|master|level|geometry|zones|color|
       </div>
       <div id="moveHud" class="move-hud" hidden>
         <span class="mono" id="moveRead">100% X 0.00 Y 0.00</span>
+        <button id="btnTurnLeft" type="button" aria-label="Turn left 15 degrees" title="Turn left 15°">↺</button>
+        <button id="btnTurnRight" type="button" aria-label="Turn right 15 degrees" title="Turn right 15°">↻</button>
         <button id="btnMoveCenter" type="button">Center</button>
         <button id="btnMoveReset" type="button">Reset</button>
       </div>
@@ -759,6 +768,8 @@ var pop = /^#pop=(preview|timeline|cues|clips|master|level|geometry|zones|color|
         <div class="geo-side">
           <div class="row"><label for="geoSize">Size</label><span class="mono" id="geoSizeVal">100%</span></div>
           <input id="geoSize" type="range" min="10" max="150" value="100" title="Scales width and height together, so the picture keeps its shape." />
+          <div class="row"><label for="geoRot">Rotate</label><span class="mono" id="geoRotVal">0°</span></div>
+          <input id="geoRot" type="range" min="-180" max="180" value="0" title="Turns the picture around its own middle. Drag right to turn right. Stops at every quarter turn." />
           <div class="row"><span class="geo-label">Position</span><span class="mono" id="posRead">X 0.00 Y 0.00</span></div>
           <div class="toggles geo-flips">
         <div class="toggle"><label><input id="flipX" type="checkbox" /> Flip X</label></div>
@@ -766,7 +777,7 @@ var pop = /^#pop=(preview|timeline|cues|clips|master|level|geometry|zones|color|
           </div>
           <div class="btn-row">
             <button id="btnCenter" type="button" title="Put the picture back in the middle. Size stays.">Center</button>
-            <button id="btnGeoReset" type="button" title="Size 100%, position centered">Reset geometry</button>
+            <button id="btnGeoReset" type="button" title="Size 100%, no rotation, position centered">Reset geometry</button>
           </div>
         </div>
       </div>
@@ -779,6 +790,9 @@ var pop = /^#pop=(preview|timeline|cues|clips|master|level|geometry|zones|color|
           <span class="mono">Y</span>
           <input id="geoScaleY" type="number" min="10" max="150" step="5" value="100" aria-label="Scale Y percent" />
           <input id="geoOffY" type="number" min="-0.8" max="0.8" step="0.05" value="0" aria-label="Offset Y" />
+          <span class="mono">°</span>
+          <input id="geoTurn" type="number" min="-180" max="180" step="1" value="0" aria-label="Rotation in degrees, positive turns left" title="Positive turns left" />
+          <span class="hint">Rotation, + is left</span>
         </div>
         <div class="toggles">
           <div class="toggle"><label><input id="ksEdit" type="checkbox" /> Keystone: drag corners on the preview</label></div>
@@ -1056,6 +1070,7 @@ async function pushSafety() {
       y_min: ymin,
       scale_x: Number(document.getElementById('geoScaleX').value) / 100,
       scale_y: Number(document.getElementById('geoScaleY').value) / 100,
+      rotation_deg: rotDeg,
       offset_x: Number(document.getElementById('geoOffX').value),
       offset_y: Number(document.getElementById('geoOffY').value),
       keep_out_masks: masks,
@@ -1156,6 +1171,40 @@ document.getElementById('geoSize').addEventListener('input', e => {
   pushSafety();
 });
 document.getElementById('geoSize').addEventListener('change', () => { sizeFrom = null; });
+// Rotation. The engine turns before it flips, so with one flip on, its angle runs
+// the other way on screen. rotDeg is the engine's angle; the controls show what is
+// seen. The number is positive to the left, as in the motion editor; the slider
+// turns the way it is dragged.
+let rotDeg = 0;
+const rotSign = () => (document.getElementById('flipX').checked !== document.getElementById('flipY').checked ? -1 : 1);
+const rotSeen = () => Math.round(rotSign() * rotDeg * 10) / 10 || 0; // no "-0"
+function turnText() {
+  const v = rotSeen(), n = Math.abs(v);
+  return n === 0 || n === 180 ? `${n}°` : `${n}° ${v > 0 ? 'left' : 'right'}`;
+}
+function showTurn() {
+  const slider = document.getElementById('geoRot'), num = document.getElementById('geoTurn'), text = turnText();
+  if (dragging !== 'geoRot') slider.value = String(-rotSeen());
+  if (document.activeElement !== num) num.value = String(rotSeen());
+  slider.setAttribute('aria-valuetext', text);
+  document.getElementById('geoRotVal').textContent = text;
+}
+function setTurn(seen) {
+  rotDeg = rotSign() * Math.max(-180, Math.min(180, Number(seen) || 0));
+  showTurn();
+  pushSafety();
+}
+document.getElementById('geoRot').addEventListener('input', e => {
+  let v = Number(e.target.value);
+  const quarter = Math.round(v / 90) * 90;
+  // Easy to find while dragging; arrow keys and the number reach every degree.
+  if (dragging === 'geoRot' && Math.abs(v - quarter) <= 3) e.target.value = String(v = quarter);
+  setTurn(-v);
+});
+document.getElementById('geoTurn').addEventListener('change', e => {
+  setTurn(e.target.value);
+  e.target.value = String(rotSeen());
+});
 // A reset can be taken back: until that setting is changed again, its button
 // puts the old values back.
 const resets = [];
@@ -1180,10 +1229,12 @@ const settleResets = () => resets.forEach(f => f());
 const GEO_FIELDS = ['geoScaleX', 'geoScaleY', 'geoOffX', 'geoOffY'];
 const CB_FIELDS = ['R', 'G', 'B'].flatMap(c => ['Min', 'Max', 'Gamma'].map(k => `cb${c}${k}`));
 undoable('btnGeoReset', {
-  read: () => GEO_FIELDS.map(id => document.getElementById(id).value),
+  read: () => [...GEO_FIELDS.map(id => document.getElementById(id).value), rotDeg],
   plain: v => v.every((x, i) => Number(x) === (i < 2 ? 100 : 0)),
   write: v => {
     GEO_FIELDS.forEach((id, i) => { document.getElementById(id).value = v ? v[i] : i < 2 ? '100' : '0'; });
+    rotDeg = v ? v[4] : 0;
+    showTurn();
     pushSafety();
   },
 });
@@ -1283,6 +1334,8 @@ function syncControls(s) {
       put('geoSize', Math.max(gx, gy));
       showSize(gx, gy);
     }
+    if (dragging !== 'geoRot') rotDeg = s.safety.rotation_deg;
+    showTurn();
     setNum('geoOffX', Number(s.safety.offset_x.toFixed(2)));
     setNum('geoOffY', Number(s.safety.offset_y.toFixed(2)));
   }
@@ -2799,6 +2852,7 @@ setInterval(() => { if (!document.hidden) loadLastSession(); }, 30000);
 <script src="/av/js/panels.js"></script>
 <script src="/av/js/finish.js"></script>
 <script src="/av/js/controls.js"></script>
+<script src="/av/js/remind.js"></script>
 <script src="/av/js/art.js"></script>
 <script src="/av/js/qr.js"></script>
 <script src="/av/js/setup.js"></script>

@@ -1099,4 +1099,7 @@ body[data-blind="on"] .watermark { opacity: 0; }
   background: var(--av-surface); color: var(--av-text); border: 1px solid var(--av-warning-line);
 }
 .bg-warn:not([hidden]) ~ .bg-warn { top: calc(var(--header-h) + 76px); } /* two banners at once */
+.bg-warn:not([hidden]) ~ .bg-warn:not([hidden]) ~ .bg-warn { top: calc(var(--header-h) + 144px); }
+.armed-for { color: var(--av-warning); font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.armed-for[hidden] { display: none; }
 #showDlg button.go { border-color: var(--av-text); background: var(--av-text); color: var(--av-surface-1, var(--av-bg)); }

@@ -131,6 +131,17 @@
       if (p.scrollTop !== was) return;
     }
   }, { passive: false, capture: true });
+  // Steps of 15 degrees from wherever it is, past half a turn and on.
+  const STEP = 15;
+  function turn(dir) {
+    if (!state) return;
+    let v = (dir > 0 ? Math.floor(rotSeen() / STEP) + 1 : Math.ceil(rotSeen() / STEP) - 1) * STEP;
+    if (Math.abs(v) > 180) v -= Math.sign(v) * 360;
+    setTurn(v);
+    paint();
+  }
+  $('btnTurnLeft').addEventListener('click', () => turn(1));
+  $('btnTurnRight').addEventListener('click', () => turn(-1));
   $('btnMoveCenter').addEventListener('click', () => place(0, 0));
   $('btnMoveReset').addEventListener('click', e => { if (e.detail < 2) $('btnGeoReset').click(); paint(); });
 
@@ -157,7 +168,7 @@
     $('posDot').style.top = `${(1 - c.y / LIMIT) * 50}%`;
     if (!moving) return;
     const sx = $('geoScaleX').value, sy = $('geoScaleY').value;
-    put('moveRead', `${sx === sy ? sx + '%' : `${sx} × ${sy}%`} ${xy}`);
+    put('moveRead', `${sx === sy ? sx + '%' : `${sx} × ${sy}%`} ${rotSeen() ? turnText() + ' ' : ''}${xy}`);
   }
   setInterval(paint, 150);
   paint();

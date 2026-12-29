@@ -58,6 +58,7 @@ html .shell .safety-dock .dock-tab[aria-selected="true"] {
 
 .geo-main { display: grid; grid-template-columns: 116px minmax(0, 1fr); gap: var(--s3); align-items: start; }
 .geo-side { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+#geoRot { --fill-c: transparent; } /* it runs both ways from the middle */
 .geo-label { font-size: 13px; color: var(--av-text-2); }
 .geo-side .row { min-height: 26px; }
 .geo-flips { grid-template-columns: auto auto; justify-content: start; gap: var(--s4); }
@@ -133,7 +134,11 @@ html .shell .frame .move-hud button {
   html:not([data-pop]) body[data-dock="closed"] .shell .safety-dock .dock-tab { color: var(--av-text-2); background: transparent; box-shadow: none; }
   html:not([data-pop]) body[data-dock="open"] .safety-dock { flex: 1 1 0; padding-bottom: 0; }
   html:not([data-pop]) body[data-dock="open"] .rack-pane { display: none; }
-  .move-hud { bottom: 6px; }
+  /* The header has two rows here: banners go under both, full width. */
+  .bg-warn { margin-top: 48px; width: calc(100vw - 24px); box-sizing: border-box; }
+  .bg-warn > span { flex: 1; min-width: 0; }
+  .move-hud { bottom: 6px; flex-wrap: wrap; justify-content: center; width: max-content; max-width: calc(100% - 12px); box-sizing: border-box; padding: 4px; border-radius: 16px; }
+  .move-hud #moveRead { flex: 0 0 100%; text-align: center; }
 }
 /* No header row over an empty mask list. */
 #maskList:not(:has(.mask-cell)) { display: none; }

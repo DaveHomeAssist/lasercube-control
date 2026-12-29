@@ -78,6 +78,7 @@ const FINISH_JS: &str = include_str!("ui/finish.js");
 // Output filter tabs, position pad and Move tool (T260).
 const CONTROLS_CSS: &str = include_str!("ui/controls.css");
 const CONTROLS_JS: &str = include_str!("ui/controls.js");
+const REMIND_JS: &str = include_str!("ui/remind.js");
 // Pick lists drawn in the page, so an open list never swallows Blackout.
 const ART_JS: &str = include_str!("ui/art.js");
 const SETUP_CSS: &str = include_str!("ui/setup.css");
@@ -138,6 +139,7 @@ fn static_asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/av/css/link.css" => Some(("text/css; charset=utf-8", LINK_CSS.as_bytes())),
         "/av/js/link.js" => Some(("text/javascript; charset=utf-8", LINK_JS.as_bytes())),
         "/av/js/controls.js" => Some(("text/javascript; charset=utf-8", CONTROLS_JS.as_bytes())),
+        "/av/js/remind.js" => Some(("text/javascript; charset=utf-8", REMIND_JS.as_bytes())),
         "/av/fonts/dm-sans.woff2" => Some(("font/woff2", FONT_DM_SANS)),
         "/av/fonts/IBMPlexMono-Regular.woff2" => Some(("font/woff2", FONT_PLEX_REG)),
         "/av/fonts/IBMPlexMono-Medium.woff2" => Some(("font/woff2", FONT_PLEX_MED)),
@@ -3455,6 +3457,8 @@ struct StateResponse {
     usb: UsbStatusSnapshot,
     live: LiveTelemetry,
     output_state: OutputState,
+    /// How long it has been in that state, for the armed reminder (T280).
+    output_state_ms: u64,
     armed: bool,
     watchdog_ok: bool,
     /// Time since the last UI heartbeat, so the console can say why the
@@ -5163,6 +5167,7 @@ fn describe_config_change(
         ("Keep-in Y max", a.y_max, b.y_max),
         ("Scale X", a.scale_x, b.scale_x),
         ("Scale Y", a.scale_y, b.scale_y),
+        ("Rotation", a.rotation_deg, b.rotation_deg),
         ("Offset X", a.offset_x, b.offset_x),
         ("Offset Y", a.offset_y, b.offset_y),
         ("Dwell radius", a.dwell_radius, b.dwell_radius),
@@ -5385,6 +5390,7 @@ fn build_state_response(state: &AppState) -> StateResponse {
         usb,
         live: state.live_snapshot(),
         output_state: out_state,
+        output_state_ms: state.safety.output_state_ms(),
         armed: out_state == OutputState::LaserOn,
         watchdog_ok: state.heartbeat_age() <= WATCHDOG_TIMEOUT,
         heartbeat_age_ms: state.heartbeat_age().as_millis() as u64,

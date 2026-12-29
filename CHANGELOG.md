@@ -23,6 +23,16 @@ numbers (D1 to D6, P1, P2) to [docs/DECISIONS.md](docs/DECISIONS.md).
 On `main` after `v0.9.0-test.3`.
 
 ### Added
+- **Armed reminder** (T280). Blackout keeps the laser armed, so the header now
+  counts how long it has been armed with the laser off, and after 5 minutes a note
+  says so, with **Disarm** and **Keep armed**. Keep armed puts it away for another
+  5 minutes. A reminder only: it never disarms, blocks or changes the output.
+  `/api/state` has the time as `output_state_ms`.
+- **Rotate** (T281). Geometry has a **Rotate** slider and an exact number, and the
+  Move tool has turn left and turn right buttons, 15 degrees a press. The picture
+  turns around its own middle, live, for every cue. Safety zones are checked after
+  the turn. The angle is saved with the show as `safety.rotation_deg`; older shows
+  load unturned. On a phone, banners no longer cover the state pill.
 - **Watch remote, iPhone and Apple Watch apps** (T278): `remotes/apple`. Blackout on
   every page, Disarm, cues, GO, level on the crown and live status. "Laser is off"
   shows only once the engine confirms it; after 1 s without that the watch says to
