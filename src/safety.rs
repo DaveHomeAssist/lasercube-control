@@ -68,7 +68,8 @@ pub const HOTSPOT_BURN_SPAN: f32 = 2.0 * HOTSPOT_MIN_CELLS as f32 * HOTSPOT_CELL
 ///
 /// In Show mode (`show_guard == true`), the guard tracks a single anchor and blanks
 /// any lit run staying within `dwell_radius` for more than `max_dwell_pts` samples,
-/// keeping the anchor across blanked gaps at the same spot (T34).
+/// keeping the anchor across blanked gaps, at the same spot (T34) or anywhere
+/// else (T286).
 ///
 /// In Burn mode (`show_guard == false`), planned slow motion around a sharp corner
 /// or narrow U-turn can stay within `dwell_radius` of an anchor for longer than
@@ -93,16 +94,12 @@ impl DwellGuard {
         *self = Self::default();
     }
 
+    /// Record a non-lit sample (blank, zone-clipped, or keep-out masked). In
+    /// Show only light somewhere else ends a dwell, so a dark trip away and
+    /// back does not (T286).
     #[inline]
-    fn parked(&self, x: f32, y: f32, r2: f32) -> bool {
-        self.anchor
-            .is_some_and(|(ax, ay)| (x - ax) * (x - ax) + (y - ay) * (y - ay) <= r2)
-    }
-
-    /// Record a non-lit sample (blank, zone-clipped, or keep-out masked).
-    #[inline]
-    fn dark(&mut self, x: f32, y: f32, r2: f32, show_guard: bool) {
-        if !(show_guard && self.parked(x, y, r2)) {
+    fn dark(&mut self, show_guard: bool) {
+        if !show_guard {
             self.reset();
         }
     }
@@ -1304,7 +1301,7 @@ impl SafetyFilter {
                 if track_blocked {
                     blocked[i] = true;
                 }
-                self.dwell.dark(cx, cy, r2, show_guard);
+                self.dwell.dark(show_guard);
                 self.hotspot.dark();
                 continue;
             }
@@ -1332,7 +1329,7 @@ impl SafetyFilter {
                 if track_blocked {
                     blocked[i] = true;
                 }
-                self.dwell.dark(p.x, p.y, r2, show_guard);
+                self.dwell.dark(show_guard);
                 self.hotspot.dark();
                 continue;
             }
@@ -1398,8 +1395,7 @@ impl SafetyFilter {
                     dwell_blanked += 1;
                 }
             } else {
-                self.dwell
-                    .dark(p.x, p.y, r2, cfg.dwell_guard_enabled && show_guard);
+                self.dwell.dark(cfg.dwell_guard_enabled && show_guard);
                 self.hotspot.dark();
             }
 
@@ -1460,7 +1456,7 @@ impl SafetyFilter {
                             self.shared.dwell_blanked_points.fetch_add(1, Ordering::Relaxed);
                         }
                     } else {
-                        self.post_dwell.dark(p.x, p.y, r2, show_guard);
+                        self.post_dwell.dark(show_guard);
                         self.post_hotspot.dark();
                     }
                 }

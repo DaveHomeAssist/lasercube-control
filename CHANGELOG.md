@@ -213,6 +213,10 @@ On `main` after `v0.9.0-test.3`.
   the next tag's version, now that `v0.9.0-test.3` is cut (T234 rule).
 
 ### Fixed
+- **One tiny shape alone in the picture now goes dark after 10 ms**, like a parked
+  beam (T286, L48). A file that moved the dark beam away after each pass kept it lit
+  68% of the time. Any light outside the spot still resets the guard, so other
+  pictures are unchanged. Simulator only.
 - **LASER ON after a blackout no longer flashes the old picture** (T285). The cube
   first got the rest of the frame that was on air at the blackout, even when another
   cue had been fired since: up to 20 ms for a normal cue, a third of a second for the

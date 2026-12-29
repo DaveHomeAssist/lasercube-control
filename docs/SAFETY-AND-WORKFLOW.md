@@ -18,7 +18,7 @@ Every presented point slice passes through a deterministic `SafetyFilter` right 
    - Hard X/Y bounding box (`x_min..=x_max`, `y_min..=y_max`; default `-0.5..=0.5` for initial bench tests).
    - Any point outside the allowed zone (including below the horizon floor `y_min`) is clamped in position and **blanked** (`RGB 0,0,0`).
 4. **Static-Beam / Dwell Guard:** Tracks consecutive lit points within a small radius (`dwell_radius`, default `0.015`). If dwell exceeds the configured threshold (default `10 ms` at current PPS), subsequent lit points are blanked until the beam moves.
-   - **Show static-beam guard (T34):** in Show, a blanked or masked point only ends a dwell when the beam has left the spot. A stalled frame that flickers lit and blank on one coordinate, or sits on a keep-out mask edge, is counted as one dwell and blanked after the same 10 ms of light. Moving off the spot clears it at once. A running Burn job keeps the old reset, because a closed path resumes on the same spot after a cooldown.
+   - **Show static-beam guard (T34, T286):** in Show, a blanked or masked point never ends a dwell. Only light somewhere else does. A stalled frame that flickers lit and blank on one coordinate, or sits on a keep-out mask edge, is counted as one dwell and blanked after the same 10 ms of light. So is a picture whose only light is one shape smaller than the radius, even if the file moves the dark beam away after each pass. Light outside the spot clears it at once. A running Burn job keeps the old reset, because a closed path resumes on the same spot after a cooldown.
    - **Corner-pin / keystone (T77):** optional `safety.keystone` `{tl,tr,br,bl}` corners in `-1..1`. The projective warp runs after scale, rotation (T281), offset and flip and before the keep-in box and keep-out masks, so the zones always bound the warped beam. Concave, crossed, collapsed, non-finite or tiny (< 0.05 area) quads are dropped to no warp. `null` (default) leaves output unchanged. Set it through `POST /api/config`; it is saved in `.lcc`.
    - **Beam attenuation zones (T98, soft-dim):** up to 8 `safety.attenuation_zones` `{label, x_min, x_max, y_min, y_max, factor}`. A lit sample inside is scaled by the lowest factor among the zones it falls in. This happens after the dimmer and colour balance, so a zone can only dim, never brighten. Out-of-range factors are clamped to 0..1, and a NaN factor means dark. Hard keep-out masks still blank first, so use those for eyes and mirrors. The zones are saved in `.lcc`.
    - **Burn stall guard (running Burn job only, chosen by Dave 2026-12-17):** a burn deliberately crawls (0.15 units/s means about 100 ms inside one `0.015` radius), so while a job is `Running` the limit becomes `1.5 x dwell_radius / planned_speed` (never below the Show limit). A parked or slower-than-planned beam is still blanked. Show mode, framing, cooldown, completion and every blackout use the unchanged Show limit. Defaults are unchanged.
@@ -34,12 +34,12 @@ An imported file has no path of its own to the laser. ILDA files, SVG drawings, 
 | Full white | The dimmer still caps every channel |
 | Lines in a keep-out mask or outside the keep-in box | Dark there, the rest plays |
 | A parked beam, or two or three spots in turn | Dark after 10 ms of light |
+| One tiny shape alone (within 0.015 of a point, field 2 wide) | Dark after 10 ms of light, also with dark trips away |
 | A colour on a point marked as blanked | Dark |
 | A broken or oversized file | Refused, and the picture on air stays |
 
 - Import, preview, assign and the motion editor never arm, never turn the laser on, and never change the dimmer, zones, scan rate or hardware lock.
 - The check made when a motion is saved is advice only. It names frames that the dwell guard may cut. The filter decides again on every frame that plays.
-- **Known limit:** a tiny shape alone in the picture, less than about 0.015 across (the field is 2 wide), can stay lit longer than 10 ms if the file moves the dark beam away after each pass. Do not aim one at a spot that must not heat.
 - Tests: `src/usb_output/tests/media_safety.rs` plays hostile files and motions through the full path to a simulated cube. They do not replace a check on the real cube.
 
 ## 3. Fault, Disconnect, Crash & Restart Behavior

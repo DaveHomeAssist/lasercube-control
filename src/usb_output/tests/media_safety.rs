@@ -634,3 +634,10 @@ fn laser_on_after_a_blackout_never_shows_the_old_picture() {
     assert!(sent.iter().any(|s| s.blue() > 0), "the new cue plays");
     assert_eq!(sent.iter().filter(|s| s.red() > 0).count(), 0, "samples of the old picture");
 }
+
+/// T286: a dark trip away from a tiny shape does not buy it more light.
+#[test]
+fn t286_a_tiny_shape_with_a_trip_away_goes_dark() {
+    let frame = [circle(0.004, 60), (0..20).map(|i| dark(0.1 + i as f32 * 0.01, 0.1)).collect()].concat();
+    assert_lit_up_to(&Rig::full().play_ild(&[frame], 600), DWELL, "tiny circle and a trip");
+}
