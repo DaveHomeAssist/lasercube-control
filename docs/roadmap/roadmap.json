@@ -85,14 +85,25 @@
      "title_html": ""
     },
     {
-     "body_html": "Gate 3 re-run passes on latest <code>main</code> with 0 warnings",
+     "body_html": "Gate 3 re-run passes on latest <code>main</code> with 0 warnings: 2026-12-29 on <a href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/5233676\"><code>5233676</code></a>, with media and motion and a 30 minute soak. <a href=\"https://github.com/DaveHomeAssist/lasercube-control/blob/main/docs/verification/gate3-rerun-12-29/SUMMARY.md\">Evidence</a>",
      "children": [],
      "derived": null,
-     "evidence": [],
-     "status": "🔵",
-     "status_key": "queued",
-     "status_kind": "open",
-     "status_label": "Planned or queued",
+     "evidence": [
+      {
+       "kind": "doc",
+       "ref": "docs/verification/gate3-rerun-12-29/SUMMARY.md",
+       "url": "https://github.com/DaveHomeAssist/lasercube-control/blob/main/docs/verification/gate3-rerun-12-29/SUMMARY.md"
+      },
+      {
+       "kind": "commit",
+       "ref": "5233676",
+       "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/5233676"
+      }
+     ],
+     "status": "✅",
+     "status_key": "verified",
+     "status_kind": "closed",
+     "status_label": "Complete and verified",
      "title": "",
      "title_html": ""
     }
