@@ -1,4 +1,4 @@
-//! Pure-Rust ILDA (.ild) reader for the ILDA Image Data Transfer Format,
+//! Pure-Rust ILDA (.ild) reader and writer for the ILDA Image Data Transfer Format,
 //! IDTF Revision 011 (ILDA Technical Committee, 2014-11-16):
 //! <https://www.ilda.com/resources/StandardsDocs/ILDA_IDTF14_rev011.pdf>
 //!
@@ -372,6 +372,57 @@ fn decode_point(
     }
 }
 
+/// Write frames as an `.ild` file: Format 5 (2D, true colour), one section per
+/// frame in play order, then the end-of-file header.
+///
+/// An ILDA file has no frame rate and no loop setting, so neither is written.
+/// A frame with no points gets one dark point at the centre: a section with 0
+/// records would end the file there.
+pub fn write_ilda(name: &str, frames: &[Vec<LaserPoint>]) -> Result<Vec<u8>, String> {
+    if frames.is_empty() {
+        return Err("no frames to write".into());
+    }
+    let max = usize::from(u16::MAX);
+    let total = u16::try_from(frames.len()).map_err(|_| format!("{} frames is over the ILDA limit of {max}", frames.len()))?;
+    // Eight printable ASCII bytes, padded with spaces.
+    let mut label = [b' '; 8];
+    for (slot, c) in label.iter_mut().zip(name.chars()) {
+        *slot = if c == ' ' || c.is_ascii_graphic() { c as u8 } else { b'_' };
+    }
+    let mut out = Vec::with_capacity(frames.iter().map(|f| HEADER_LEN + 8 * f.len().max(1)).sum::<usize>() + HEADER_LEN);
+    let header = |out: &mut Vec<u8>, records: u16, frame: u16| {
+        out.extend_from_slice(b"ILDA\0\0\0\x05");
+        out.extend_from_slice(&label);
+        out.extend_from_slice(b"LASRLIVE");
+        for v in [records, frame, total] {
+            out.extend_from_slice(&v.to_be_bytes());
+        }
+        out.extend_from_slice(&[0, 0]); // projector 0, reserved
+    };
+    let dark = [LaserPoint::blanked(0.0, 0.0)];
+    for (k, frame) in (0u16..).zip(frames) {
+        let points = if frame.is_empty() { &dark[..] } else { frame };
+        let records = u16::try_from(points.len())
+            .map_err(|_| format!("frame {} has {} points, over the ILDA limit of {max}", k + 1, points.len()))?;
+        header(&mut out, records, k);
+        for (i, p) in points.iter().enumerate() {
+            let placed = p.x.is_finite() && p.y.is_finite();
+            for v in [p.x, p.y] {
+                // `as` turns NaN into 0; such a point is dark as well.
+                out.extend_from_slice(&((v.clamp(-1.0, 1.0) * 32767.0).round() as i16).to_be_bytes());
+            }
+            let level = |c: u16| ((f32::from(c) / 257.0) * (f32::from(p.intensity) / 65535.0)).round() as u8;
+            let bgr = if placed { [p.b, p.g, p.r].map(level) } else { [0; 3] };
+            let blanked = if bgr == [0; 3] { 0x40 } else { 0 };
+            let last = if i + 1 == points.len() { 0x80 } else { 0 };
+            out.push(blanked | last);
+            out.extend_from_slice(&bgr);
+        }
+    }
+    header(&mut out, 0, 0);
+    Ok(out)
+}
+
 /// Operator warning when any frame has more than [`BIG_FRAME_POINTS`]
 /// points, or `None`. `frame_points` are the frame sizes in play order; the
 /// frame number in the text counts from 1.
@@ -523,6 +574,94 @@ mod tests {
         assert!(frames[0].points[0].b < 3000);
         assert_eq!(frames[0].points[1].intensity, 0);
         assert!(parsed.warnings.is_empty());
+    }
+
+    #[test]
+    fn writes_format_5_byte_for_byte() {
+        let c = |v: u16| v * 257;
+        let frames = vec![
+            vec![
+                LaserPoint::blanked(-1.0, 1.0),
+                LaserPoint::new(0.5, -0.5, c(255), c(20), c(10), 65535),
+            ],
+            vec![LaserPoint::new(0.0, 0.0, c(1), c(2), c(3), 65535)],
+        ];
+        let mut want = vec![];
+        let head = |records: u16, frame: u16| {
+            let mut h = b"ILDA\0\0\0\x05EYE LOOPLASRLIVE".to_vec();
+            for v in [records, frame, 2] {
+                h.extend_from_slice(&v.to_be_bytes());
+            }
+            h.extend_from_slice(&[0, 0]);
+            assert_eq!(h.len(), HEADER_LEN);
+            h
+        };
+        want.extend(head(2, 0));
+        want.extend([0x80, 0x01, 0x7f, 0xff, 0x40, 0, 0, 0]); // x -32767, y 32767, blanked
+        want.extend([0x40, 0x00, 0xc0, 0x00, 0x80, 10, 20, 255]); // last point, B G R
+        want.extend(head(1, 1));
+        want.extend([0, 0, 0, 0, 0x80, 3, 2, 1]);
+        want.extend(head(0, 0)); // end of file
+        assert_eq!(write_ilda("EYE LOOPING", &frames).unwrap(), want);
+    }
+
+    #[test]
+    fn written_files_read_back_point_for_point() {
+        let mut rng = Rng(77);
+        let frames: Vec<Vec<LaserPoint>> = (0..40)
+            .map(|k| {
+                (0..1 + k * 12)
+                    .map(|_| {
+                        // The clip grid: ten thousandths of the field.
+                        let xy = [(); 2].map(|()| (rng.below(20_001) as i32 - 10_000) as f32 / 10_000.0);
+                        let rgb = [(); 3].map(|()| u16::from(rng.byte()) * 257);
+                        if rng.below(4) == 0 || rgb == [0; 3] {
+                            LaserPoint::blanked(xy[0], xy[1])
+                        } else {
+                            LaserPoint::new(xy[0], xy[1], rgb[0], rgb[1], rgb[2], 65535)
+                        }
+                    })
+                    .collect()
+            })
+            .collect();
+        let back = parse(&write_ilda("trip", &frames).unwrap()).unwrap();
+        assert!(back.warnings.is_empty(), "{:?}", back.warnings);
+        assert_eq!(back.frames.len(), frames.len());
+        let grid = |v: f32| (v * 10_000.0).round() as i32;
+        for (a, b) in frames.iter().zip(&back.frames) {
+            assert_eq!(a.len(), b.points.len());
+            for (p, q) in a.iter().zip(&b.points) {
+                assert_eq!((grid(p.x), grid(p.y)), (grid(q.x), grid(q.y)));
+                assert_eq!((rgb16(p), p.intensity), (rgb16(q), q.intensity));
+            }
+        }
+    }
+
+    #[test]
+    fn an_empty_frame_never_ends_the_file_early() {
+        // A header with 0 records means end of file, so later frames would be lost.
+        let lit = vec![LaserPoint::new(0.1, 0.1, 65535, 0, 0, 65535)];
+        let back = parse(&write_ilda("gap", &[lit.clone(), vec![], lit]).unwrap()).unwrap();
+        assert_eq!(back.frames.len(), 3);
+        assert_eq!(back.frames[1].points, [LaserPoint::blanked(0.0, 0.0)]);
+    }
+
+    #[test]
+    fn writing_refuses_what_the_format_cannot_hold_and_keeps_odd_points_safe() {
+        assert!(write_ilda("x", &[]).unwrap_err().contains("no frames"));
+        let dot = LaserPoint::blanked(0.0, 0.0);
+        assert!(write_ilda("x", &[vec![dot; 65_536]]).unwrap_err().contains("65535"));
+        assert!(write_ilda("x", &vec![vec![dot]; 65_536]).unwrap_err().contains("65535"));
+        let odd = vec![
+            LaserPoint::new(f32::NAN, 0.3, 65535, 65535, 65535, 65535), // nowhere: dark
+            LaserPoint::new(2.0, -9.0, 65535, 0, 0, 65535),
+            LaserPoint::new(0.0, 0.0, 65535, 0, 0, 0), // no intensity: dark
+        ];
+        let f = &parse(&write_ilda("Auge \u{e9}\n1", &[odd]).unwrap()).unwrap().frames[0];
+        assert_eq!(f.name, "Auge __1");
+        assert_eq!(f.points[0], LaserPoint::blanked(0.0, (0.3_f32 * 32767.0).round() / 32767.0));
+        assert_eq!((f.points[1].x, f.points[1].y), (1.0, -1.0));
+        assert_eq!(f.points[2], dot);
     }
 
     #[test]

@@ -171,6 +171,7 @@ function check(name, ok, detail = '') {
     await page.evaluate(() => { for (const id of ['studio', 'vsWork']) document.getElementById(id).hidden = false; });
     await each('#vsFps');
     await each('#vsPlayback');
+    await each('#vsFormat');
     await page.evaluate(() => { for (const id of ['studio', 'vsWork']) document.getElementById(id).hidden = true; });
 
     // ---------- Motion editor: a drawing with its first track ----------

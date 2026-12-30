@@ -5,6 +5,9 @@
 // the engine traces it (src/video_studio.rs). So a new look never reads the
 // movie again, and nothing has to be installed next to Laser Live.
 //
+// Export… saves the same clip as a file, .ild for other laser software or
+// .llvclip, where the operator says (T287).
+//
 // Nothing here changes the output. Add to Clips makes a library item, and it
 // plays only when the operator fires a pad that holds it. Space and Esc stay
 // BLACKOUT in here; no studio action uses either key.
@@ -56,6 +59,12 @@
     const j = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(j.error || `The engine answered ${res.status}`);
     return j;
+  }
+  /// The finished clip as a file: raw bytes, not JSON.
+  async function file(body) {
+    const res = await fetch('/api/video/export', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `The engine answered ${res.status}`);
+    return new Uint8Array(await res.arrayBuffer());
   }
   class Stopped extends Error {}
   const still = mine => { if (mine !== run) throw new Stopped(); };
@@ -114,6 +123,7 @@
     clip = movie = baked = single = saved = null;
     ready(false);
     progress(null);
+    note('');
   }
   function close() {
     queue = [];
@@ -568,7 +578,12 @@
     if (cut > n / 4) return status(`${length}. Busy picture: the faintest lines are left out so the rest stay bright and steady.`);
     status(`${length}. Ready.`, 'good');
   }
-  function ready(on) { $('vsAdd').disabled = !on; }
+  let finished = false, exporting = false;
+  function ready(on) {
+    finished = on;
+    $('vsAdd').disabled = !on;
+    $('vsExport').disabled = !on || exporting;
+  }
 
   // The three look cards, drawn for the frame on screen. One request at a time.
   let lookBusy = false, lookAgain = false;
@@ -931,8 +946,90 @@
       ready(!!(baked && baked.done));
     }
   }
+
+  // ---------- Exporting ----------
+  function note(text, kind) {
+    $('vsExportNote').textContent = text;
+    $('vsExportNote').dataset.kind = kind || '';
+  }
+  const KINDS = { ild: 'ILDA file', llvclip: 'Laser Live clip' };
+  const shellAsks = new Map();
+  let shellAsk = 0;
+  /// The answer from the native app's save window.
+  function savedByShell(r) {
+    const done = shellAsks.get(r.id);
+    shellAsks.delete(r.id);
+    if (done) done(r);
+  }
+  /// Ask where the file goes and write it there. Resolves to the place, or to
+  /// null when the operator cancels. The file is finished before anyone is
+  /// asked, so a clip that can't be written never empties an older file.
+  async function store(name, kind, bytes) {
+    if (window.LCShellSaves && window.ipc) {
+      // The native app has a save window of its own; the Mac's web view has none.
+      let text = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      const id = ++shellAsk;
+      const answer = new Promise(r => shellAsks.set(id, r));
+      window.ipc.postMessage('save:' + JSON.stringify({ id, name, kind, data: btoa(text) }));
+      const r = await answer;
+      if (r.error) throw new Error(r.error);
+      return r.cancelled ? null : r.path;
+    }
+    const full = `${name}.${kind}`;
+    if (window.showSaveFilePicker) {
+      let handle;
+      try {
+        handle = await window.showSaveFilePicker({ suggestedName: full, types: [{ description: KINDS[kind], accept: { 'application/octet-stream': ['.' + kind] } }] });
+      } catch (e) {
+        if (e.name === 'AbortError') return null;
+        throw e;
+      }
+      const out = await handle.createWritable();
+      try {
+        await out.write(bytes);
+        await out.close();
+      } catch (e) {
+        await out.abort().catch(() => {});
+        throw e;
+      }
+      return handle.name;
+    }
+    // This browser can't ask. It saves to its downloads folder, and never over another file.
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
+    a.download = full;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    return `${full} to your browser's downloads folder`;
+  }
+  async function exportClip() {
+    if (!finished || exporting) return;
+    const b = $('vsExport'), kind = $('vsFormat').value, fps = clip.fps, total = clip.total;
+    const name = $('vsName').value.trim() || 'Movie';
+    exporting = true;
+    b.disabled = true;
+    b.textContent = 'Exporting…';
+    note('Choose where the file goes.');
+    try {
+      const bytes = await file({ job: clip.job, bake: baked.id, name, playback: $('vsPlayback').value, format: kind });
+      // Signs no file name may hold on Windows or the Mac.
+      const where = await store(name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_'), kind, bytes);
+      if (where === null) note('Export cancelled. No file was saved.');
+      else note(`Saved ${where}. ${total} frames${kind === 'ild' ? `. ILDA files hold no speed: play it at ${fps} fps` : ''}.`, 'good');
+    } catch (e) {
+      note(`Export failed: ${e.message.replace(/\.$/, '')}.`, 'bad');
+    } finally {
+      exporting = false;
+      b.textContent = 'Export…';
+      ready(finished);
+    }
+  }
   function wireSave() {
     $('vsAdd').onclick = add;
+    $('vsExport').onclick = exportClip;
     $('vsName').addEventListener('keydown', e => { if (e.key === 'Enter' && !$('vsAdd').disabled) add(); });
     $('vsAgain').onclick = back;
     $('vsPad').onclick = () => {
@@ -966,5 +1063,5 @@
   });
   wireTrim(); wireTune(); wireTransport(); wireSave();
   requestAnimationFrame(tick);
-  window.LCStudio = { open, close };
+  window.LCStudio = { open, close, saved: savedByShell };
 })();

@@ -4270,6 +4270,13 @@ fn handle_video(stream: &mut TcpStream, state: &AppState, method: &str, path: &s
     }
     let num = |key| query_param(path, key).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
     let studio = &state.studio;
+    // A file, not JSON. The page asks where to put it.
+    if (method, path) == ("POST", "/api/video/export") {
+        return match read(body).and_then(|r| studio.export(r)) {
+            Ok(file) => send_response(stream, "200 OK", "application/octet-stream", &file),
+            Err(e) => send_error(stream, "400 Bad Request", &e),
+        };
+    }
     let result = match (method, path.split('?').next().unwrap_or(path)) {
         ("POST", "/api/video/open") => read(body).and_then(|r| studio.open(r)),
         ("POST", "/api/video/frames") => studio.put_frames(num("job"), num("at") as usize, body),
@@ -7758,17 +7765,20 @@ mod tests {
                 std::thread::spawn(move || handle_connection(stream, &s, port, &[]));
             }
         });
-        let send = |method: &str, path: &str, kind: &str, origin: &str, body: &[u8]| -> (u16, serde_json::Value) {
+        let send_raw = |method: &str, path: &str, kind: &str, origin: &str, body: &[u8]| -> (u16, Vec<u8>) {
             let mut c = TcpStream::connect(("127.0.0.1", port)).unwrap();
             write!(c, "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: {origin}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\r\n", body.len()).unwrap();
             // A refused request may close before the whole body is read.
             let _ = c.write_all(body);
             let mut raw = vec![];
             let _ = c.read_to_end(&mut raw);
-            let text = String::from_utf8_lossy(&raw).into_owned();
-            let status = text.split(' ').nth(1).and_then(|s| s.parse().ok()).unwrap_or(0);
-            let body = text.split_once("\r\n\r\n").map_or("", |p| p.1);
-            (status, serde_json::from_str(body).unwrap_or_default())
+            let head = raw.windows(4).position(|w| w == b"\r\n\r\n").map_or(raw.len(), |i| i + 4);
+            let status = String::from_utf8_lossy(&raw[..head]).split(' ').nth(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+            (status, raw.split_off(head))
+        };
+        let send = |method: &str, path: &str, kind: &str, origin: &str, body: &[u8]| -> (u16, serde_json::Value) {
+            let (status, body) = send_raw(method, path, kind, origin, body);
+            (status, serde_json::from_slice(&body).unwrap_or_default())
         };
         let own = format!("http://127.0.0.1:{port}");
         let post = |path: &str, v: serde_json::Value| send("POST", path, "application/json", &own, v.to_string().as_bytes());
@@ -7801,6 +7811,17 @@ mod tests {
         assert_eq!((item["name"].as_str(), item["kind"].as_str(), item["frames"].as_u64()), (Some("My clip"), Some("Video"), Some(10)));
         assert_eq!(item["playback"], "ping_pong");
         assert_eq!(state.media_list().unwrap().items.len(), 1);
+        let (_, r) = send("GET", &format!("/api/video/bake?job={job}&bake={bake}&from=0"), "", &own, b"");
+        let ask = |format: &str, bake: u64| serde_json::json!({ "job": job, "bake": bake, "name": "My clip", "playback": "loop", "format": format }).to_string();
+        let (status, ild) = send_raw("POST", "/api/video/export", "application/json", &own, ask("ild", bake).as_bytes());
+        assert_eq!(status, 200);
+        let file = crate::ilda::parse_ilda(&ild, &Default::default()).unwrap();
+        assert_eq!(file.frames.len(), 10);
+        assert_eq!(file.frames[3].points.len(), r["frames"][3]["points"].as_array().unwrap().len());
+        assert_eq!(send_raw("POST", "/api/video/export", "application/json", "http://evil.example", ask("ild", bake).as_bytes()).0, 403);
+        assert_eq!(post("/api/video/export", serde_json::from_str(&ask("ild", bake + 9)).unwrap()).0, 400);
+        assert_eq!(post("/api/video/export", serde_json::from_str(&ask("wmv", bake)).unwrap()).0, 400);
+        assert_eq!(state.media_list().unwrap().items.len(), 1, "an export adds nothing to the library");
         post("/api/video/close", serde_json::json!({ "job": job }));
         assert_eq!(post("/api/video/cancel", serde_json::json!({ "job": job })).0, 400);
         let after = (state.safety.output_state(), state.safety.config(), state.inner.lock().unwrap().active_cue);

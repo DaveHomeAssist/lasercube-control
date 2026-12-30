@@ -15,6 +15,7 @@
 use crate::engine::{self, Engine, Options};
 use crate::http;
 use crate::policy::{self, EngineState, HideAction, Output, PanelAsk, TrayLook};
+use crate::save::{self, SaveAsk};
 use crate::session_end::{self, Shared};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -45,6 +46,9 @@ enum UserEvent {
     Menu(MenuEvent),
     /// The page asked to pop a panel out, or to put it back.
     Panel(PanelAsk),
+    /// The page has a finished file for the operator to put somewhere.
+    Save(SaveAsk),
+    Saved(u64, Result<Option<std::path::PathBuf>, String>),
     HideDone(Result<(), String>),
     BlackoutDone(Result<(), String>),
     Stopped(Option<i32>),
@@ -66,6 +70,39 @@ fn panel_ipc(proxy: &EventLoopProxy<UserEvent>) -> impl Fn(wry::http::Request<St
             let _ = proxy.send_event(UserEvent::Panel(ask));
         }
     }
+}
+
+/// The main page may also ask to save a file (T287). Panels may not.
+fn main_ipc(proxy: &EventLoopProxy<UserEvent>) -> impl Fn(wry::http::Request<String>) + 'static {
+    let panels = panel_ipc(proxy);
+    let proxy = proxy.clone();
+    move |req| match save::save_ask(req.body()) {
+        Some(ask) => {
+            let _ = proxy.send_event(UserEvent::Save(ask));
+        }
+        None => panels(req),
+    }
+}
+
+/// Ask where the file goes, then write it. The window opens from here, as macOS
+/// needs, and the waiting and writing happen on another thread, so tray, state
+/// polling and Disarm keep working. On Windows the save window has no parent:
+/// the console stays usable beside it, Blackout included.
+fn save_file(ask: SaveAsk, proxy: &EventLoopProxy<UserEvent>) {
+    let what = if ask.kind == "ild" { "ILDA file" } else { "Laser Live clip" };
+    let picked = rfd::AsyncFileDialog::new()
+        .set_title("Export clip")
+        .set_file_name(&ask.name)
+        .add_filter(what, &[ask.kind])
+        .save_file();
+    let p = proxy.clone();
+    std::thread::spawn(move || {
+        let result = match save::wait_for(Box::pin(picked)) {
+            Some(file) => save::write_to(file.path(), &ask).map(Some),
+            None => Ok(None),
+        };
+        let _ = p.send_event(UserEvent::Saved(ask.id, result));
+    });
 }
 
 fn open_panel(
@@ -431,7 +468,8 @@ pub fn run(opts: Options) -> i32 {
             policy::allowed_url(&origin, &url)
         })
         .with_new_window_req_handler(|_url, _features| NewWindowResponse::Deny)
-        .with_ipc_handler(panel_ipc(&proxy))
+        .with_initialization_script(save::PAGE_FLAG)
+        .with_ipc_handler(main_ipc(&proxy))
         .build(&window)
         .expect("webview");
 
@@ -460,6 +498,7 @@ pub fn run(opts: Options) -> i32 {
     let mut exit_code = 0;
     let mut pops: Vec<PopOut> = Vec::new();
     let mut switching = false;
+    let mut saving = false;
     let mut ready = false;
 
     event_loop.run(move |event, target, control_flow| {
@@ -586,6 +625,19 @@ pub fn run(opts: Options) -> i32 {
                     tell_page(&webview, panel, false);
                 }
             },
+            Event::UserEvent(UserEvent::Save(ask)) => {
+                if saving {
+                    let busy = Err("another save window is still open".into());
+                    let _ = webview.evaluate_script(&save::reply(ask.id, &busy));
+                } else if !quitting.load(Ordering::SeqCst) {
+                    saving = true;
+                    save_file(ask, &proxy);
+                }
+            }
+            Event::UserEvent(UserEvent::Saved(id, result)) => {
+                saving = false;
+                let _ = webview.evaluate_script(&save::reply(id, &result));
+            }
             Event::UserEvent(UserEvent::HideDone(res)) => {
                 hiding = false;
                 match res {

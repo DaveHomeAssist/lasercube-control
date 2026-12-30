@@ -74,6 +74,9 @@ Open `http://127.0.0.1:8799`. The console boots **DISARMED** at 10% brightness. 
 3. Pick a look. **Outline** suits faces, logos and animation. **Shape** suits a bright subject on a dark background. **Moving** suits people or cars filmed with a fixed camera.
 4. If lines are missing, raise **Sensitivity**. If the picture is messy, lower it or raise **Drop small bits**. **Auto** starts over.
 5. Press **Add to Clips**, then **Put on a pad** and press the pad.
+6. To use the clip in another laser program, pick **ILDA (.ild)** under **File type**, press **Export** and choose where the file goes. An `.ild` holds no frame rate, so set the same rate in the other program. **Laser Live clip (.llvclip)** keeps everything and is for another copy of Laser Live.
+
+While the save window is open, Space and Esc go to that window. On Windows the Blackout button in Laser Live still works; on a Mac close the window first, or use **Disarm** in the menu bar.
 
 The studio never arms or changes the output. Arm, Laser on and Blackout stay on screen, and while the laser is on the live output shows in the corner. Details: [Video studio v1](specs/video-studio-v1.md).
 

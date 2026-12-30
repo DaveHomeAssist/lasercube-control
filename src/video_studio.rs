@@ -64,6 +64,26 @@ pub struct SaveRequest {
     pub playback: String,
 }
 
+/// What `Studio::export` writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportFormat {
+    /// ILDA, for other laser software.
+    Ild,
+    /// Laser Live's own clip file, the same one the library keeps.
+    Llvclip,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExportRequest {
+    pub job: u64,
+    pub bake: u64,
+    pub name: String,
+    pub playback: String,
+    pub format: ExportFormat,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BakeState {
@@ -364,6 +384,20 @@ impl Studio {
         let stem: String = name.chars().map(|c| if c.is_alphanumeric() || " -_()".contains(c) { c } else { '_' }).collect();
         Ok(SourceFile { name: format!("{stem}.llvclip"), bytes })
     }
+
+    /// The finished bake as a file for the operator to keep. The library and
+    /// the pads are not touched.
+    pub fn export(&self, req: ExportRequest) -> Result<Vec<u8>, String> {
+        let file = self.clip_file(&SaveRequest { job: req.job, bake: req.bake, name: req.name, playback: req.playback })?;
+        match req.format {
+            ExportFormat::Llvclip => Ok(file.bytes),
+            // Read back the way a pad would, so both files hold the same points.
+            ExportFormat::Ild => {
+                let clip = crate::video_clip::clip_from_bytes(&file.name, &file.bytes)?;
+                crate::ilda::write_ilda(&clip.name, &clip.frames)
+            }
+        }
+    }
 }
 
 /// Trace one still image into a one-frame clip file (T258). It has a studio of
@@ -500,6 +534,44 @@ mod tests {
             assert_eq!(a.len(), b["points"].as_array().unwrap().len());
             assert!((a[7].x * 10_000.0 - b["points"][7][0].as_f64().unwrap() as f32).abs() < 0.5);
         }
+    }
+
+    #[test]
+    fn an_exported_ild_holds_every_frame_of_the_bake() {
+        let s = Studio::default();
+        let job = open(&s, 4);
+        // The third frame is black, so it traces to nothing.
+        s.put_frames(job, 0, &[picture(20), picture(40), vec![0; frame_bytes(WIDTH)], picture(60)].concat()).unwrap();
+        let mut look = recipe();
+        look.stability = 0.0;
+        let bake = s.bake(BakeRequest { job, recipe: look }).unwrap()["bake"].as_u64().unwrap();
+        let r = wait(&s, job, bake);
+        let ask = |bake, format| ExportRequest { job, bake, name: "Eye".into(), playback: "loop".into(), format };
+        let ild = s.export(ask(bake, ExportFormat::Ild)).unwrap();
+        let file = crate::ilda::parse_ilda(&ild, &Default::default()).unwrap();
+        let want = r["frames"].as_array().unwrap();
+        assert_eq!((file.frames.len(), want.len()), (4, 4));
+        for (k, (a, b)) in file.frames.iter().zip(want).enumerate() {
+            let pts = b["points"].as_array().unwrap();
+            if pts.is_empty() {
+                assert_eq!((k, a.points.len(), a.points[0].intensity), (2, 1, 0), "an empty frame is one dark point");
+                continue;
+            }
+            assert_eq!(a.points.len(), pts.len(), "frame {k}");
+            for (p, q) in a.points.iter().zip(pts) {
+                let q: Vec<i64> = q.as_array().unwrap().iter().map(|v| v.as_i64().unwrap()).collect();
+                let lit = q[5] != 0 && q[2..5] != [0, 0, 0];
+                assert_eq!([(p.x * 10_000.0).round() as i64, (p.y * 10_000.0).round() as i64], q[..2]);
+                assert_eq!(p.intensity > 0, lit);
+                if lit {
+                    assert_eq!([p.r, p.g, p.b].map(|v| i64::from(v / 257)), q[2..5]);
+                }
+            }
+        }
+        // The other type is the very file Add to Clips stores.
+        let same = s.clip_file(&SaveRequest { job, bake, name: "Eye".into(), playback: "loop".into() }).unwrap();
+        assert_eq!(s.export(ask(bake, ExportFormat::Llvclip)).unwrap(), same.bytes);
+        assert!(s.export(ask(bake + 99, ExportFormat::Ild)).is_err(), "an old look is refused");
     }
 
     #[test]

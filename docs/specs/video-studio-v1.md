@@ -16,6 +16,7 @@ Nothing else has to be installed: no FFmpeg, no Python, no second app.
 | Trace | `src/video_studio.rs`, `src/video_trace.rs` | The engine finds the levels and draws up to 500 points per frame on its own thread |
 | Look | `POST /api/video/looks`, `/api/video/bake` | Every change traces again from the frames already held. The movie is not read twice |
 | Save | `POST /api/video/save` | The clip becomes a `.llvclip` v2 item in the media library, ready for any pad |
+| Export | `POST /api/video/export`, `src/ilda.rs`, `shell/src/save.rs` | The same clip as a file, `.ild` or `.llvclip`, in a place the operator picks (T287). The library and the pads stay as they are |
 
 ## Rules
 
@@ -46,6 +47,41 @@ Nothing else has to be installed: no FFmpeg, no Python, no second app.
 
 Vivid colour (the default) keeps the hue and drives the lines at full level. Movie
 uses the source colours, so dark areas draw dim. A fixed colour is also offered.
+
+## Export to a file
+
+**Add to Clips** keeps a clip inside Laser Live, in the media library's own folder.
+**Export** writes a file for somewhere else. Pick the **File type**, press **Export**
+and choose the name and place.
+
+| Where Laser Live runs | How the place is chosen |
+|---|---|
+| Windows and Mac app | The system's save window. It asks before it replaces a file |
+| Chrome or Edge | The browser's save window |
+| Other browsers | No window: the file goes to the browser's downloads folder, and the note says so |
+
+The engine builds the whole file before the window opens, and the app writes it next
+to its final place and then moves it over. A failed export leaves an older file as it was.
+
+A `.llvclip` is not an ILDA file with another name. It is JSON text; an `.ild` is
+binary. Renaming one gives a file that no ILDA program can read. The points are the same:
+
+| In the clip | In the `.ild` |
+|---|---|
+| Frame order and count | Same. One Format 5 section per frame, then the empty end section |
+| Points, their order and place | Same. Laser Live reads back the exact numbers. The picture keeps its size, the middle half of the field |
+| Color | Same 8 bit red, green and blue |
+| Blanked moves | The blanking bit, with color 0 |
+| End of a frame | The last point flag |
+| A frame with nothing in it | One blanked point in the middle, since an empty section would end the file |
+| Frame rate, loop or once, movie name, look settings | **Lost.** ILDA has no place for them. Set the frame rate again in the other program |
+| Name | First 8 characters, plain letters only |
+
+Format 5 is 2D true color. Programs that read only the older indexed formats (0 and 1)
+cannot open it. Files were read back by Laser Live and by a separate reader in the
+acceptance run. The `ilda-idtf` library (0.1.0) agrees on every frame, place and flag,
+but names the color bytes red first; the ILDA spec (IDTF14 rev 011) puts blue first, as
+Laser Live does. No other laser program has been tried yet.
 
 ## Limits
 

@@ -30,6 +30,41 @@ function check(name, ok, detail = '') {
   ok ? passed++ : failed++;
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail !== '' ? '  (' + detail + ')' : ''}`);
 }
+/// A reader of its own for Format 5 ILDA files, from IDTF revision 011, so the
+/// engine's writer is not checked with the engine's reader.
+function readIlda(b) {
+  const frames = [];
+  let at = 0;
+  for (;;) {
+    if (at + 32 > b.length || b.toString('latin1', at, at + 4) !== 'ILDA') throw new Error(`no section header at byte ${at}`);
+    const records = b.readUInt16BE(at + 24), head = { format: b[at + 7], name: b.toString('latin1', at + 8, at + 16).trim(), number: b.readUInt16BE(at + 26), total: b.readUInt16BE(at + 28) };
+    at += 32;
+    if (!records) return { frames, rest: b.length - at };
+    if (head.format !== 5) throw new Error(`format ${head.format}`);
+    const points = [];
+    for (let i = 0; i < records; i++, at += 8) points.push({ x: b.readInt16BE(at), y: b.readInt16BE(at + 2), status: b[at + 4], b: b[at + 5], g: b[at + 6], r: b[at + 7] });
+    frames.push({ ...head, points });
+  }
+}
+/// What is wrong with an exported file, against the frames the engine traced.
+function ildaFaults(file, want) {
+  const bad = [];
+  if (file.rest) bad.push(`${file.rest} bytes after the end`);
+  if (file.frames.length !== want.length) bad.push(`${file.frames.length} frames for ${want.length}`);
+  file.frames.forEach((f, k) => {
+    const pts = (want[k] || { points: [] }).points;
+    if (f.number !== k || f.total !== want.length) bad.push(`frame ${k} is numbered ${f.number} of ${f.total}`);
+    if (f.points.length !== (pts.length || 1)) return bad.push(`frame ${k}: ${f.points.length} points for ${pts.length}`);
+    f.points.forEach((p, i) => {
+      const [x, y, r, g, b, on] = pts[i] || [0, 0, 0, 0, 0, 0], lit = on && (r || g || b);
+      const ok = Math.round(p.x * 10000 / 32767) === x && Math.round(p.y * 10000 / 32767) === y
+        && !(p.status & 0x40) === !!lit && (lit ? p.r === r && p.g === g && p.b === b : !(p.r || p.g || p.b))
+        && !!(p.status & 0x80) === (i === f.points.length - 1) && !(p.status & 0x3f);
+      if (!ok) bad.push(`frame ${k} point ${i}: ${JSON.stringify(p)} for ${JSON.stringify(pts[i])}`);
+    });
+  });
+  return bad;
+}
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 (async () => {
@@ -276,6 +311,111 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     check('Auto finds the levels again and keeps the colour', recipe.threshold !== 82 && recipe.colour === '#00ffff', `level ${recipe.threshold}`);
     recipe = await bakeAfter(() => page.click('#vsLook-outline'));
 
+    // ---- Out to a file (T287) ----
+    const said = async want => {
+      await page.waitForFunction(() => !/^(Choose where|$)/.test(document.getElementById('vsExportNote').textContent) && !document.getElementById('vsExport').disabled, null, { timeout: 10000 }).catch(() => {});
+      const text = await page.textContent('#vsExportNote');
+      return { text, ok: want.test(text) };
+    };
+    const clearNote = () => page.evaluate(() => { document.getElementById('vsExportNote').textContent = ''; });
+    const exportAs = async kind => { await clearNote(); await page.selectOption('#vsFormat', kind, { force: true }); await page.click('#vsExport'); };
+    const before = (await api('GET', '/api/media')).json.items.length;
+    await page.fill('#vsName', 'Eye: take 1/2');
+    // Every hue the movie has, not one fixed colour.
+    await bakeAfter(() => page.click('#vsColours button >> nth=0'));
+    const shape = traced.map(f => f.points.length);
+    check('The clip to export has light, dark moves and frames of different sizes', new Set(shape).size > 5 && traced.some(f => f.points.some(p => p[5])) && traced.some(f => f.points.some(p => !p[5])));
+
+    // A browser that can't ask downloads the file.
+    await page.evaluate(() => { window.realPicker = window.showSaveFilePicker; delete window.showSaveFilePicker; window.showSaveFilePicker = undefined; });
+    let downloading = page.waitForEvent('download', { timeout: 10000 });
+    await exportAs('ild');
+    let download = await downloading;
+    const ildBytes = fs.readFileSync(await download.path());
+    let faults;
+    try { faults = ildaFaults(readIlda(ildBytes), traced); } catch (e) { faults = [e.message]; }
+    check('The .ild holds every frame, point, color, dark move and last point flag', faults.length === 0, faults.slice(0, 3).join('; ') || `${traced.length} frames, ${shape.reduce((a, n) => a + n, 0)} points, ${ildBytes.length} bytes`);
+    check('Its name is safe for Windows and the Mac', download.suggestedFilename() === 'Eye_ take 1_2.ild', download.suggestedFilename());
+    let told = await said(/^Saved Eye_ take 1_2\.ild to your browser's downloads folder\. 100 frames\. ILDA files hold no speed: play it at 25 fps\.$/);
+    check('The studio says where it went, and the speed the file cannot hold', told.ok, told.text);
+    downloading = page.waitForEvent('download', { timeout: 10000 });
+    await exportAs('llvclip');
+    download = await downloading;
+    const llv = JSON.parse(fs.readFileSync(await download.path(), 'utf8'));
+    check('The .llvclip export is the clip file Laser Live reads', download.suggestedFilename() === 'Eye_ take 1_2.llvclip' && llv.format === 'lasercube-video-clip' && llv.version === 2 && llv.name === 'Eye: take 1/2' && JSON.stringify(llv.frames.map(f => f.points)) === JSON.stringify(traced.map(f => f.points)));
+
+    // A browser that asks. Real file handles, in the page's private folder, stand
+    // in for the save window, which no test can press.
+    const picker = mode => page.evaluate(m => {
+      window.asked = null;
+      window.showSaveFilePicker = async o => {
+        window.asked = o;
+        if (m === 'cancel') throw new DOMException('The user aborted a request.', 'AbortError');
+        if (m === 'full') return { name: 'full.ild', createWritable: async () => ({ write: async () => { throw new DOMException('Not enough space', 'QuotaExceededError'); }, close: async () => {}, abort: async () => { window.aborted = true; } }) };
+        return (await navigator.storage.getDirectory()).getFileHandle('picked.ild', { create: true });
+      };
+    }, mode);
+    if (BROWSER === 'chromium') {
+      check('This browser has a save window', await page.evaluate(() => typeof window.realPicker === 'function'));
+      await page.evaluate(async () => {
+        const h = await (await navigator.storage.getDirectory()).getFileHandle('picked.ild', { create: true }), w = await h.createWritable();
+        await w.write(new Uint8Array(3000000).fill(65)); await w.close();
+      });
+      await picker('ok');
+      await exportAs('ild');
+      told = await said(/^Saved picked\.ild\. 100 frames/);
+      const put = Buffer.from(await page.evaluate(async () => {
+        const f = await (await (await navigator.storage.getDirectory()).getFileHandle('picked.ild')).getFile(), b = new Uint8Array(await f.arrayBuffer());
+        let t = ''; for (const x of b) t += String.fromCharCode(x);
+        return btoa(t);
+      }), 'base64');
+      const asked = await page.evaluate(() => window.asked);
+      check('The chosen file is written, and a longer old one is fully replaced', told.ok && put.equals(ildBytes) && asked.suggestedName === 'Eye_ take 1_2.ild' && asked.types[0].accept['application/octet-stream'][0] === '.ild', told.text);
+    }
+    await picker('cancel');
+    await exportAs('ild');
+    told = await said(/^Export cancelled\. No file was saved\.$/);
+    check('Cancel saves nothing and says so', told.ok, told.text);
+    await picker('full');
+    await exportAs('ild');
+    told = await said(/^Export failed: Not enough space\.$/);
+    check('A failed write says so and drops the half-written file', told.ok && await page.evaluate(() => window.aborted === true && !document.getElementById('vsExport').disabled), told.text);
+    await page.route('**/api/video/export', r => r.fulfill({ status: 400, contentType: 'application/json', body: '{"error":"a newer look replaced this one"}' }));
+    await picker('ok');
+    await exportAs('ild');
+    told = await said(/^Export failed: a newer look replaced this one\.$/);
+    check('A refused export never asks for a place', told.ok && await page.evaluate(() => window.asked === null), told.text);
+    await page.unroute('**/api/video/export');
+
+    // The native apps: the page hands the finished file to the shell.
+    const shell = answer => page.evaluate(a => {
+      window.LCShellSaves = true;
+      window.ipc = { postMessage: m => { window.toShell = m; const { id } = JSON.parse(m.slice(5)); setTimeout(() => LCStudio.saved({ id, ...a }), 50); } };
+    }, answer);
+    await shell({ path: 'C:\\Users\\nick\\Desktop\\eye.ild' });
+    await exportAs('ild');
+    told = await said(/^Saved C:\\Users\\nick\\Desktop\\eye\.ild\. 100 frames/);
+    const ask = await page.evaluate(() => window.toShell);
+    const msg = JSON.parse(ask.slice(5));
+    check('In the native app the shell gets the same bytes and its path is shown', told.ok && ask.startsWith('save:{') && msg.kind === 'ild' && msg.name === 'Eye_ take 1_2' && Buffer.from(msg.data, 'base64').equals(ildBytes), told.text);
+    await shell({ cancelled: true });
+    await exportAs('ild');
+    told = await said(/^Export cancelled/);
+    check('Cancel in the native save window says so', told.ok, told.text);
+    await shell({ error: 'could not write D:\\eye.ild: Access is denied. (os error 5)' });
+    await exportAs('ild');
+    told = await said(/^Export failed: could not write D:\\eye\.ild: Access is denied/);
+    check('A write error in the native app is shown', told.ok, told.text);
+    await shot('export');
+    await page.evaluate(() => { delete window.LCShellSaves; delete window.ipc; window.showSaveFilePicker = window.realPicker; });
+    s = await state();
+    check('Exporting changes nothing on air and adds nothing to Clips', s.output_state === 'disarmed' && s.active_cue === 1 && (await api('GET', '/api/media')).json.items.length === before);
+    // Laser Live reads its own .ild back, as another laser app would.
+    const back = await api('POST', '/api/media', { action: 'import', files: [{ name: 'round.ild', data: ildBytes.toString('base64') }] });
+    const shownBack = back.json && back.json.id && (await api('GET', `/api/media/preview?id=${back.json.id}&frame=57&max=500`)).json;
+    check('The file imports into Laser Live as a scanner clip', back.status === 200 && back.json.frames === 100 && !!shownBack, JSON.stringify(back.json).slice(0, 160));
+    if (back.json && back.json.id) await api('POST', '/api/media', { action: 'delete', id: back.json.id });
+
     // ---- Into the library and onto a pad ----
     await page.fill('#vsName', 'My first movie');
     await page.click('#vsAdd');
@@ -411,17 +551,17 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     // ---- Layout: light theme, laptop, phone, ultrawide ----
     await page.evaluate(() => applyTheme('light'));
     await shot('light');
-    for (const [w, h] of [[1280, 720], [1024, 768], [375, 812], [3840, 1080]]) {
+    for (const [w, h] of [[1280, 720], [1024, 768], [960, 640], [375, 812], [3840, 1080]]) {
       await page.setViewportSize({ width: w, height: h });
       await sleep(250);
       const add = await page.locator('#vsAdd');
       await add.scrollIntoViewIfNeeded();
-      const seen = await page.evaluate(() => ['vsAdd', 'btnBlackout'].every(id => {
+      const seen = await page.evaluate(() => ['vsAdd', 'vsExport', 'btnBlackout'].every(id => {
         const r = document.getElementById(id).getBoundingClientRect();
         const el = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
         return el && !!el.closest('#' + id);
       }));
-      check(`Fits ${w} x ${h} with Add to Clips and Blackout in reach`, await noScroll() && seen);
+      check(`Fits ${w} x ${h} with Add to Clips, Export and Blackout in reach`, await noScroll() && seen);
       await shot(`light-${w}`);
     }
     await page.setViewportSize({ width: 1440, height: 900 });

@@ -217,6 +217,13 @@ var pop = /^#pop=(preview|timeline|cues|clips|effects|master|level|geometry|zone
         <button id="vsAgain" type="button">Change this clip</button>
         <button id="vsNext" type="button">Next movie</button>
       </div>
+      <div class="vs-foot vs-export">
+        <p class="vs-status" id="vsExportNote" role="status"></p>
+        <label>File type
+          <select id="vsFormat"><option value="ild">ILDA (.ild)</option><option value="llvclip">Laser Live clip (.llvclip)</option></select>
+        </label>
+        <button id="vsExport" type="button" title="Save this clip as a file and choose where it goes. Clips and pads stay as they are." disabled>Export…</button>
+      </div>
       <div class="vs-progress" id="vsProgress" aria-hidden="true"><i></i></div>
     </div>
   </section>

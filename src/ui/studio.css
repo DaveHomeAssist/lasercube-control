@@ -103,10 +103,14 @@ body.dropping::after {
 .vs-status[data-kind="warn"] { color: var(--av-warning); }
 .vs-status[data-kind="bad"] { color: var(--av-danger); font-weight: 600; }
 .vs-foot { flex: none; display: flex; align-items: center; gap: var(--s3); min-height: 40px; }
+.vs-foot label { flex: none; white-space: nowrap; }
 .vs-foot .vs-name { flex: 1; min-width: 0; }
 .shell .studio .vs-foot .vs-name input { flex: 1; min-width: 0; width: 100%; }
 .shell .studio #vsAdd { height: 40px; padding: 0 22px; font-size: 16px; }
 .vs-done p { flex: 1; min-width: 0; margin: 0; font-size: 15px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vs-export { padding-top: var(--s2); border-top: 1px solid var(--av-line); }
+.vs-export .vs-status { flex: 1; min-width: 0; }
+.shell .studio #vsExport { height: 40px; padding: 0 22px; }
 .vs-progress { position: absolute; left: 0; right: 0; top: 0; height: 3px; opacity: 0; transition: opacity var(--fast) var(--ease); }
 .vs-progress[data-on="1"] { opacity: 1; }
 .vs-progress i { display: block; height: 100%; background: var(--mode); box-shadow: 0 0 8px var(--mode); transform: scaleX(0); transform-origin: 0 50%; }
@@ -122,6 +126,21 @@ body.dropping::after {
   .vs-time { flex-wrap: wrap; row-gap: var(--s2); }
   .vs-strip { order: 5; flex: 1 1 100%; }
   .vs-nums { margin-left: auto; }
+  /* The swatches take the label's place too: fewer rows, so the export row fits. */
+  .vs-row.vs-colours { grid-template-columns: minmax(0, 1fr) auto; }
+  #vsColLabel { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+/* The app window at its smallest (960 x 640): tighter rows, so Add to Clips and
+   Export stay on screen. Longer messages can scroll inside this box. */
+@media (min-width: 900px) and (max-width: 1200px) and (max-height: 720px) {
+  .vs-head { min-height: 42px; }
+  .vs-work { gap: 6px; padding: var(--s2) var(--s3); overflow-y: auto; overscroll-behavior: contain; }
+  .vs-monitors { min-height: 66px; }
+  .vs-strip { height: 32px; }
+  .shell .studio .vs-set input[type="range"] { height: 21px; min-height: 21px; }
+  .vs-foot { min-height: 34px; }
+  .shell .studio :is(#vsAdd, #vsExport) { height: 34px; }
+  .vs-export { padding-top: 6px; }
 }
 /* Stacked: the studio takes the preview and side panel; the safety bar stays. */
 @media (max-width: 899px), (orientation: portrait) and (max-width: 1100px) {
@@ -134,6 +153,8 @@ body.dropping::after {
   .vs-foot { flex-wrap: wrap; row-gap: var(--s2); }
   .vs-foot .vs-name { flex: 1 1 100%; }
   .shell .studio #vsAdd { margin-left: auto; }
+  .vs-export .vs-status { flex: 1 1 100%; }
+  .shell .studio #vsExport { margin-left: auto; }
   .vs-done p { flex: 1 1 100%; white-space: normal; }
   .vs-live { width: 72px; height: 72px; }
 }
