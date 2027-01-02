@@ -852,7 +852,8 @@ impl AppState {
             name: name.trim().chars().take(80).collect(),
             saved_utc: saved_utc.into(),
             cues: inner.cues.iter().cloned().map(CuePad::for_file).collect(),
-            active_cue: inner.active_cue,
+            // Not the calibration comb that may stand in for it (T175).
+            active_cue: inner.held_look.as_ref().map_or(inner.active_cue, |h| h.active_cue),
             pps: inner.pps,
             safety,
             midi_mappings: self.midi.lock().unwrap().mappings.clone(),
@@ -1383,6 +1384,9 @@ impl AppState {
             ("clear", Some(pad), _) => {
                 let cleared = self.set_cue_media(source, pad, None);
                 let mut inner = self.inner.lock().unwrap();
+                if let Some(held) = inner.held_look.as_mut().filter(|h| h.pattern == PatternKind::Clip) {
+                    held.playing = None;
+                }
                 if inner.blind.is_none() && inner.pattern == PatternKind::Clip {
                     // Unlike clearing a pad, Clear has always gone dark at once.
                     inner.playing = None;
@@ -7436,6 +7440,14 @@ mod tests {
         assert!(cue(&state, CUE_COMB).is_err());
         assert_eq!(look(&state), before);
         state.safety.set_output_state(OutputState::Disarmed);
+        // A show saved or autosaved meanwhile names the real cue, not the comb.
+        cue(&state, CUE_COMB).unwrap();
+        assert_eq!(state.export_show("x", "").active_cue, before.0);
+        // Clear goes for the clip that is set aside too.
+        let req = ClipRequest { action: "clear".into(), files: vec![], fps: None, playback: None, framing: None };
+        state.clip_request(EventSource::Ui, req);
+        cue(&state, CUE_PUT_BACK).unwrap();
+        assert!(state.inner.lock().unwrap().playing.is_none(), "a cleared clip stays cleared");
         // A cue fired over the comb stays.
         cue(&state, CUE_COMB).unwrap();
         state.trigger_cue_by(EventSource::Ui, 4);

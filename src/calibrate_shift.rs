@@ -558,6 +558,25 @@ pub fn measure_skew(dark: &[Frame], lit: &[Frame], white: &Measurement) -> Resul
     if off(&dashes) > 6.0 * white.px_per_point {
         return fail("camera_moved", "the colour comb is not where the white comb was");
     }
+    // A picture from before the colours came up shows three white columns, which
+    // would read as "all in step".
+    let (w, h) = (lit[0].w, lit[0].h);
+    let now = average(lit);
+    for (colour, start) in SHIFT_COMB_DASHES.into_iter().enumerate() {
+        let mut sum = [0f32; 3];
+        for d in dashes.iter().filter(|d| d.s == centre(start)) {
+            let (cx, cy) = (d.x.round() as usize, d.y.round() as usize);
+            for y in cy.saturating_sub(2)..=(cy + 2).min(h - 1) {
+                for x in cx.saturating_sub(2)..=(cx + 2).min(w - 1) {
+                    let i = (y * w + x) * 3;
+                    (0..3).for_each(|c| sum[c] += now[i + c] - base[i + c]);
+                }
+            }
+        }
+        if (0..3).any(|c| c != colour && sum[c] >= sum[colour]) {
+            return fail("stale_picture", "the picture does not show a red, a green and a blue column. The camera may be running late");
+        }
+    }
     // Each colour has its own column. Forward and back rows move apart by twice
     // the shift, whatever small drift there was in between.
     let column = |start: usize| {
@@ -902,7 +921,7 @@ impl Report {
     }
 }
 
-/// Run the check. `say` shows prompts; `stop` ends it early (Ctrl-C).
+/// Run the check. `say` shows prompts; `stop` ends it early (Ctrl-C, `kill`, a closed terminal).
 pub fn run(args: &CliArgs, say: &mut dyn FnMut(&str), stop: &AtomicBool) -> Report {
     let mut report = Report::new();
     match run_inner(args, say, stop, &mut report) {
@@ -932,6 +951,13 @@ fn run_inner(args: &CliArgs, say: &mut dyn FnMut(&str), stop: &AtomicBool, repor
     }
     if start["timeline"]["state"] == "playing" {
         return fail("not_ready", "the timeline is playing. Stop it and start again");
+    }
+    // These fire pads by themselves, and a pad goes out at the full dimmer.
+    if start["inputs"]["timecode"]["enabled"] == true {
+        return fail("not_ready", "timecode is on and can fire a cue at full level. Start the engine without --timecode and try again");
+    }
+    if start["cue_advance_every_beats"].as_u64().unwrap_or(0) > 0 {
+        return fail("not_ready", "cues change on the beat. Turn that off and start again");
     }
     if !matches!(output(&start), "disarmed" | "armed") {
         return fail("not_ready", "the laser is on. Press BLACKOUT in the console and start again");
@@ -1051,9 +1077,31 @@ fn capture(stop: &AtomicBool, engine: &Engine, camera: &Camera, lock_dir: &Path)
     Ok((frames, after))
 }
 
+static STOP: AtomicBool = AtomicBool::new(false);
+
+/// A plain `kill` or a closed terminal ends the check as Ctrl-C does, so the
+/// comb comes down. Here and not in the `ctrlc` crate's settings, because those
+/// would also change how `serve` reacts when its terminal closes.
+#[cfg(unix)]
+fn stop_on_kill_and_hangup() {
+    extern "C" fn stop(_: libc::c_int) {
+        STOP.store(true, Ordering::SeqCst);
+    }
+    for sig in [libc::SIGTERM, libc::SIGHUP] {
+        // SAFETY: the handler only stores to an atomic, which is allowed there.
+        unsafe {
+            // Under `nohup` a hangup stays ignored.
+            if libc::signal(sig, stop as extern "C" fn(libc::c_int) as libc::sighandler_t) == libc::SIG_IGN {
+                libc::signal(sig, libc::SIG_IGN);
+            }
+        }
+    }
+}
+
 /// Entry point for `main`. Returns the exit code: 0 measured, 1 not.
 pub fn run_cli(args: CliArgs) -> i32 {
-    static STOP: AtomicBool = AtomicBool::new(false);
+    #[cfg(unix)]
+    stop_on_kill_and_hangup();
     if let Err(e) = ctrlc::set_handler(|| STOP.store(true, Ordering::SeqCst)) {
         eprintln!("Ctrl-C will not clean up: {e}");
     }

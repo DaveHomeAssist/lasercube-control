@@ -372,5 +372,5 @@ fn fit(points: &VecDeque<(f64, f64)>) -> Option<(f64, f64, f64)> {
     let (st, sv) = points.iter().fold((0.0, 0.0), |(a, b), p| (a + (p.0 - first.0), b + (p.1 - first.1)));
     let (mt, mv) = (first.0 + st / n, first.1 + sv / n);
     let (tt, tv) = points.iter().fold((0.0, 0.0), |(a, b), p| (a + (p.0 - mt).powi(2), b + (p.0 - mt) * (p.1 - mv)));
-    (tt > 0.0).then(|| (tv / tt, mt, mv))
+    (tt > 0.0).then_some((tv / tt, mt, mv))
 }

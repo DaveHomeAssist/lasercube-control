@@ -89,6 +89,16 @@ fn colour_skew_is_reported_and_an_even_cube_reads_even() {
     }
 }
 
+/// A late camera can still show the white comb when the colours are measured.
+#[test]
+fn a_white_comb_is_not_read_as_colours_in_step() {
+    let (view, lag) = (View { yaw: 15.0, ..View::default() }, [4.2, 3.0, 3.0]);
+    let (dark, lit) = series(PatternKind::ShiftComb, lag, &view, 5);
+    let white = measure_shift(&dark, &lit).unwrap();
+    let r = measure_skew(&dark, &lit, &white);
+    assert_eq!(r.unwrap_err().code, "stale_picture");
+}
+
 #[test]
 fn a_bad_picture_gives_a_reason_and_never_a_number() {
     let view = View::default();
@@ -240,12 +250,17 @@ fn summary(raw: &[u8]) -> String {
 }
 
 fn rig(name: &str) -> Rig {
+    rig_with(name, &[])
+}
+
+fn rig_with(name: &str, extra: &[&str]) -> Rig {
     let dir = scratch(name);
     let tap = TcpListener::bind("127.0.0.1:0").unwrap();
     let tap_port = tap.local_addr().unwrap().port();
     let mut child = Command::new(BIN)
         .args(["serve", "--port", "0", "--osc-port", "0", "--allow-host", &format!("127.0.0.1:{tap_port}"), "--media-dir"])
         .arg(&dir)
+        .args(extra)
         .env("LASERCUBE_INPUTS_FILE", "no-saved-inputs.json")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -288,12 +303,13 @@ fn camera(rig: &Rig, lag: [f64; 3]) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/stream", listener.local_addr().unwrap());
     let (engine, stop) = (rig.port, rig.stop.clone());
+    let view = View { yaw: 18.0, pitch: 8.0, gain: 1600.0, ..View::default() };
+    let wall = room(0, 1.0);
+    let mut rng = Rng(4242);
+    let mut shot = move |l: &[f32]| -> Vec<Vec<u8>> { shoot(3, l, &wall, 4.0, &mut rng).iter().map(jpeg).collect() };
+    // Ready before anyone connects: on a busy machine drawing takes seconds.
+    let dark = shot(&vec![0.0; W * H * 3]);
     std::thread::spawn(move || {
-        let view = View { yaw: 18.0, pitch: 8.0, gain: 1600.0, ..View::default() };
-        let wall = room(0, 1.0);
-        let mut rng = Rng(4242);
-        let mut shot = |l: &[f32]| -> Vec<Vec<u8>> { shoot(3, l, &wall, 4.0, &mut rng).iter().map(jpeg).collect() };
-        let dark = shot(&vec![0.0; W * H * 3]);
         let mut known: Vec<(String, Vec<Vec<u8>>)> = Vec::new();
         for mut c in listener.incoming().map_while(Result::ok) {
             let _ = read_request(&mut c);
@@ -315,9 +331,20 @@ fn camera(rig: &Rig, lag: [f64; 3]) -> String {
                 let set = if points.iter().all(|p| p.rgb == [0.0; 3]) {
                     &dark
                 } else {
-                    let key = s["pattern"].to_string();
+                    // By what is in the preview: the pattern name can be a frame ahead.
+                    let key = format!("{:?}", points.iter().map(|p| p.rgb).collect::<Vec<_>>());
                     if !known.iter().any(|(k, _)| *k == key) {
-                        known.push((key.clone(), shot(&light(&points, lag, &view))));
+                        // Empty lines meanwhile, so the tool does not take a slow
+                        // test machine for a dead camera.
+                        let drawn = std::thread::scope(|t| {
+                            let job = t.spawn(|| shot(&light(&points, lag, &view)));
+                            while !job.is_finished() {
+                                let _ = c.write_all(b"\r\n");
+                                std::thread::sleep(Duration::from_millis(100));
+                            }
+                            job.join().unwrap()
+                        });
+                        known.push((key.clone(), drawn));
                     }
                     &known.iter().find(|(k, _)| *k == key).unwrap().1
                 };
@@ -464,14 +491,46 @@ fn nothing_is_measured_unless_the_person_turns_the_laser_on() {
     assert_harmless(&rig.seen.lock().unwrap());
 }
 
-/// Ctrl-C while it waits: the comb comes down and the earlier cue is back.
+/// Cues that fire by themselves could swap the comb for a full-bright look.
+#[test]
+fn cues_that_change_on_the_beat_are_refused() {
+    let dir = scratch("beat");
+    let (port, seen) = fake_engine(json!({
+        "allow_usb": false, "op_mode": "show", "blind": null, "output_state": "disarmed", "timeline": { "state": "stopped" },
+        "active_cue": 1, "pattern": "test_grid", "live": {}, "cue_advance_every_beats": 4,
+    }));
+    let out = calibrate(port, "http://127.0.0.1:1/stream", &dir, &[]);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("change on the beat"), "{out:?}");
+    assert_eq!(*seen.lock().unwrap(), ["GET /api/state"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn timecode_that_fires_cues_is_refused() {
+    let rig = rig_with("timecode", &["--timecode", "osc"]);
+    http(rig.port, "POST", "/api/cue", json!({ "id": 4 }));
+    let out = calibrate(rig.tap, "http://127.0.0.1:1/stream", &rig.dir, &[]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("timecode is on"), "{out:?}");
+    assert_eq!(*rig.seen.lock().unwrap(), ["GET /api/state"]);
+}
+
+/// Ctrl-C, a plain `kill` or a closed terminal while it waits: the comb comes
+/// down and the earlier cue is back.
 #[cfg(unix)]
 #[test]
-fn ctrl_c_puts_the_earlier_cue_back() {
-    let rig = rig("ctrl-c");
+fn being_stopped_puts_the_earlier_cue_back() {
+    for signal in ["-INT", "-TERM", "-HUP"] {
+        stopped_by(signal);
+    }
+}
+
+#[cfg(unix)]
+fn stopped_by(signal: &str) {
+    let rig = rig(&format!("stop{signal}"));
     http(rig.port, "POST", "/api/cue", json!({ "id": 5 }));
     let cam = camera(&rig, [3.0; 3]);
-    let child = Command::new(BIN)
+    let mut child = Command::new(BIN)
         .args(["calibrate-shift", "--json", "--port", &rig.tap.to_string(), "--cam-url", &cam])
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -479,13 +538,18 @@ fn ctrl_c_puts_the_earlier_cue_back() {
         .unwrap();
     let limit = Instant::now() + Duration::from_secs(60);
     while state(rig.port)["active_cue"] != 9001 {
+        if let Some(code) = child.try_wait().unwrap() {
+            let mut said = String::new();
+            let _ = child.stdout.take().unwrap().read_to_string(&mut said);
+            panic!("{signal}: the tool ended early, {code}: {said}");
+        }
         assert!(Instant::now() < limit, "the comb never came up");
         std::thread::sleep(Duration::from_millis(50));
     }
-    assert!(Command::new("kill").args(["-INT", &child.id().to_string()]).status().unwrap().success());
+    assert!(Command::new("kill").args([signal, &child.id().to_string()]).status().unwrap().success());
     let out = child.wait_with_output().unwrap();
     let r: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!((out.status.code(), &r["error"]["code"]), (Some(1), &json!("stopped")), "{r:#}");
+    assert_eq!((out.status.code(), &r["error"]["code"]), (Some(1), &json!("stopped")), "{signal}: {r:#}");
     let s = state(rig.port);
     assert_eq!((&s["active_cue"], &s["pattern"], &s["output_state"]), (&json!(5), &json!("liquid_sheet"), &json!("disarmed")));
     assert_harmless(&rig.seen.lock().unwrap());
@@ -494,15 +558,18 @@ fn ctrl_c_puts_the_earlier_cue_back() {
 /// An engine that says it drives hardware. It is only a listener with a canned
 /// answer: no test here starts `serve --allow-usb`.
 fn fake_hardware_engine(live: Value) -> (u16, Arc<Mutex<Vec<String>>>) {
+    fake_engine(json!({
+        "allow_usb": true, "op_mode": "show", "blind": null, "output_state": "disarmed", "timeline": { "state": "stopped" },
+        "active_cue": 1, "pattern": "test_grid", "live": live,
+    }))
+}
+
+fn fake_engine(answer: Value) -> (u16, Arc<Mutex<Vec<String>>>) {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = l.local_addr().unwrap().port();
     let seen = Arc::new(Mutex::new(Vec::new()));
     let log = seen.clone();
-    let body = json!({
-        "allow_usb": true, "op_mode": "show", "blind": null, "output_state": "disarmed", "timeline": { "state": "stopped" },
-        "active_cue": 1, "pattern": "test_grid", "live": live,
-    })
-    .to_string();
+    let body = answer.to_string();
     std::thread::spawn(move || {
         for mut c in l.incoming().map_while(Result::ok) {
             log.lock().unwrap().push(summary(&read_request(&mut c)));

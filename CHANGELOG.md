@@ -41,7 +41,8 @@ On `main` after `v0.9.0-test.3`.
   far red and blue sit from green. It changes no setting and cannot arm or turn the
   laser on: you do that in the console. It refuses while the hardware is locked, and
   gives a reason instead of a number when the picture is no good. Afterwards the laser
-  is off and the earlier cue is back. See `docs/OPERATOR.md`. Simulator and made-up
+  is off and the earlier cue is back. It does not start while timecode or the beat can
+  fire cues, and its comb comes down when its terminal closes (Mac). See `docs/OPERATOR.md`. Simulator and made-up
   pictures only, not tried on a real cube.
 - **LTC timecode input** (T152). `--timecode ltc --audio-device <name>` follows SMPTE
   timecode from an audio input at 24, 25, 29.97 drop-frame and 30 fps. It locks after 5

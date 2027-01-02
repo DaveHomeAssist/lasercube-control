@@ -274,10 +274,10 @@ Commit and push `PAUSE.json` so the other machines see it. A lock on `origin/mai
 
 The mirrors run a little behind the light. This check draws a comb of dashes both ways, looks at it with the webcam and suggests one blanking/colour shift in points. It needs a camera stream of 1280x720 or more.
 
-1. Aim the fixed webcam at a flat matte wall so the comb will fill about half the picture. Lock its exposure. Stop the timeline and keep the laser off.
+1. Aim the fixed webcam at a flat matte wall so the comb will fill about half the picture. Lock its exposure. Stop the timeline and keep the laser off. It refuses to start while `--timecode` or cue change on the beat is on, because those can swap the comb for a cue at full level.
 2. With the engine running, type `lasercube-control calibrate-shift --cam-url http://127.0.0.1:8770/stream`. Add `--port` if the engine is not on 8765, and `--json` for a script.
 3. It takes dark pictures, puts the comb up and waits up to 120 seconds (`--wait-secs`). Follow the normal arming order (section 3) in the console: **ARM**, then **LASER ON**. The tool cannot do this for you.
-4. Leave the console alone for a few seconds. **BLACKOUT** or Ctrl-C stops the check at any time.
+4. Leave the console alone for a few seconds. **BLACKOUT** or Ctrl-C stops the check at any time. On a Mac, closing its terminal does too. On Windows, or if it is force quit, the comb can stay up: press **BLACKOUT**.
 
 - **What you get:** the suggested shift (about +2 to +6 is expected at 25,000 points a second), how sure it is, and how far red and blue sit from green. The colours are only reported.
 - **It changes no setting.** The console has no control for this shift yet. It is `safety.path_timing.blanking_shift` in a show file.
