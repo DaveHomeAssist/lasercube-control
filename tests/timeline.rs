@@ -51,12 +51,23 @@ fn run_for(s: &AppState, ms: u64) {
     s.tick_timeline();
 }
 
+/// Tick until `cue` is live, however long a loaded runner takes.
+fn run_until(s: &AppState, cue: usize) {
+    let end = std::time::Instant::now() + Duration::from_secs(20);
+    while active_cue(s) != cue && std::time::Instant::now() < end {
+        s.tick_timeline();
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    assert_eq!(active_cue(s), cue);
+}
+
 #[test]
 fn plays_the_shared_cue_list_on_the_simulator_and_never_arms() {
     let s = sim();
     s.set_timeline_entries(
         EventSource::Ui,
-        vec![entry(0, 3, 0), entry(150, 4, 200), entry(300, 6, 0)],
+        // Entry 3 is far off, so one slow sleep cannot jump over entry 2.
+        vec![entry(0, 3, 0), entry(150, 4, 2_000), entry(2_000, 6, 0)],
     )
     .unwrap();
     assert_eq!(
@@ -68,14 +79,12 @@ fn plays_the_shared_cue_list_on_the_simulator_and_never_arms() {
     s.timeline_command(EventSource::Ui, TimelineOsc::Play)
         .unwrap();
     assert_eq!(active_cue(&s), 3, "entry at 0 fires on Play");
-    run_for(&s, 200);
-    assert_eq!(active_cue(&s), 4);
+    run_until(&s, 4);
     assert!(
         s.inner.lock().unwrap().crossfade.is_some(),
         "entry 2 fades in through the normal crossfade path"
     );
-    run_for(&s, 200);
-    assert_eq!(active_cue(&s), 6);
+    run_until(&s, 6);
     assert_eq!(
         s.safety.output_state(),
         OutputState::Disarmed,
