@@ -45,9 +45,24 @@ fn file_stem(name: &str) -> String {
         .collect();
     if clean.is_empty() {
         "clip".into()
+    } else if is_device(&clean) {
+        format!("_{clean}")
     } else {
         clean
     }
+}
+
+/// Windows keeps these names for devices, whatever ending follows.
+fn is_device(name: &str) -> bool {
+    let base = name.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
+    let port = base.strip_prefix("COM").or_else(|| base.strip_prefix("LPT"));
+    matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL") || port.is_some_and(|n| matches!(n.as_bytes(), [b'1'..=b'9']))
+}
+
+/// The unfinished file, beside the final one. Short, so that any name the
+/// folder takes can be written. One save runs at a time.
+fn part_name() -> String {
+    format!(".lc-export-{}.part", std::process::id())
 }
 
 /// Standard base64 with padding. `None` for anything malformed or empty.
@@ -97,7 +112,7 @@ pub fn write_to(picked: &Path, ask: &SaveAsk) -> Result<PathBuf, String> {
     let file = picked.file_name().ok_or("choose a file name")?.to_os_string();
     let mut path = picked.to_path_buf();
     if !picked.extension().is_some_and(|e| e.eq_ignore_ascii_case(ask.kind)) {
-        let mut full = file.clone();
+        let mut full = file;
         full.push(format!(".{}", ask.kind));
         path.set_file_name(full);
         // The save window asked about the name without the ending.
@@ -105,13 +120,14 @@ pub fn write_to(picked: &Path, ask: &SaveAsk) -> Result<PathBuf, String> {
             return Err(format!("{} is already there. Export again and pick that file to replace it", path.display()));
         }
     }
-    let mut part = std::ffi::OsString::from(".");
-    part.push(&file);
-    part.push(format!(".{}.part", std::process::id()));
-    let part = path.with_file_name(part);
-    let written = std::fs::File::create(&part)
+    // A link stays a link: the file it points at is the one replaced.
+    let target = if path.is_symlink() { path.canonicalize().unwrap_or_else(|_| path.clone()) } else { path.clone() };
+    let part = target.with_file_name(part_name());
+    // Never write through something that is already there.
+    let _ = std::fs::remove_file(&part);
+    let written = std::fs::File::create_new(&part)
         .and_then(|mut f| f.write_all(&ask.bytes).and_then(|()| f.sync_all()))
-        .and_then(|()| std::fs::rename(&part, &path));
+        .and_then(|()| std::fs::rename(&part, &target));
     if let Err(e) = written {
         let _ = std::fs::remove_file(&part);
         return Err(format!("could not write {}: {e}", path.display()));
@@ -218,6 +234,59 @@ mod tests {
         std::fs::write(d.join("Eye.ild").join("in"), b"x").unwrap();
         assert!(write_to(&d.join("Eye.ild"), &ask(b"new")).is_err());
         assert_eq!(names(&d), ["Eye.ild"], "no leftovers");
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_suggested_name_is_never_a_windows_device() {
+        let name = |n: &str| {
+            let m = json!({ "id": 1, "name": n, "kind": "ild", "data": "QQ==" });
+            save_ask(&format!("save:{m}")).unwrap().name
+        };
+        for (n, want) in [("CON", "_CON.ild"), ("nul", "_nul.ild"), ("Com1.take 2", "_Com1.take 2.ild"), ("LPT9 ", "_LPT9.ild"), ("aux .x", "_aux .x.ild")] {
+            assert_eq!(name(n), want);
+        }
+        for n in ["Console", "COM10", "Auxiliary", "com"] {
+            assert_eq!(name(n), format!("{n}.ild"));
+        }
+    }
+
+    #[test]
+    fn the_longest_name_a_folder_takes_can_be_written() {
+        let d = dir("long");
+        let to = d.join(format!("{}.ild", "e".repeat(251)));
+        assert_eq!(write_to(&to, &ask(b"new")), Ok(to.clone()));
+        assert_eq!(std::fs::read(&to).unwrap(), b"new");
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// Another program may have put a link where the unfinished file goes.
+    #[cfg(unix)]
+    #[test]
+    fn the_unfinished_file_never_writes_through_a_link() {
+        let d = dir("planted");
+        std::fs::write(d.join("other"), b"keep").unwrap();
+        let pid = std::process::id();
+        for part in [format!(".Eye.ild.{pid}.part"), part_name()] {
+            std::os::unix::fs::symlink(d.join("other"), d.join(part)).unwrap();
+        }
+        assert_eq!(write_to(&d.join("Eye.ild"), &ask(b"new")), Ok(d.join("Eye.ild")));
+        assert_eq!(std::fs::read(d.join("other")).unwrap(), b"keep");
+        assert!(!d.join("Eye.ild").is_symlink());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replacing_a_link_writes_the_file_it_points_at() {
+        let d = dir("link");
+        std::fs::create_dir(d.join("show")).unwrap();
+        std::fs::write(d.join("show").join("real.ild"), b"old").unwrap();
+        std::os::unix::fs::symlink(d.join("show").join("real.ild"), d.join("Eye.ild")).unwrap();
+        assert_eq!(write_to(&d.join("Eye.ild"), &ask(b"new")), Ok(d.join("Eye.ild")));
+        assert!(d.join("Eye.ild").is_symlink(), "the link stays");
+        assert_eq!(std::fs::read(d.join("show").join("real.ild")).unwrap(), b"new");
+        assert_eq!(names(&d.join("show")), ["real.ild"], "no leftovers");
         std::fs::remove_dir_all(d).unwrap();
     }
 
