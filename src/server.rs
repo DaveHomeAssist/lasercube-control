@@ -4487,6 +4487,10 @@ pub(crate) fn handle_connection(
             let done = match serde_json::from_slice::<crate::inputs::InputUpdate>(&body) {
                 Ok(up) => {
                     let mut c = state.input_control.lock().unwrap();
+                    if let Some(ask) = c.ask_first(state, &up) {
+                        drop(c);
+                        return send_ask_first(&mut stream, &ask);
+                    }
                     c.update(state, up).map(|()| c.page())
                 }
                 Err(e) => Err(format!("invalid input settings: {e}").into()),
@@ -4508,13 +4512,21 @@ pub(crate) fn handle_connection(
             }
         }
         ("POST", "/api/midi/learn") | ("POST", "/api/midi/unmap") => {
+            let mut ask = None;
             let done = if path == "/api/midi/learn" {
                 serde_json::from_slice(&body).map_err(|e| format!("invalid MIDI learn request: {e}")).and_then(|r| crate::inputs::midi_learn(state, r))
             } else {
                 serde_json::from_slice::<crate::inputs::UnmapRequest>(&body)
                     .map_err(|e| format!("invalid MIDI request: {e}"))
-                    .and_then(|r| crate::inputs::midi_unmap(state, r.target))
+                    .and_then(|r| {
+                        let _with_inputs = r.approved.is_some().then(|| state.input_control.lock().unwrap());
+                        ask = crate::inputs::unmap_ask_first(state, &r);
+                        if ask.is_some() { Ok(()) } else { crate::inputs::midi_unmap(state, r.target) }
+                    })
             };
+            if let Some(ask) = ask {
+                return send_ask_first(&mut stream, &ask);
+            }
             match done {
                 Ok(()) => send_json(&mut stream, &state.inputs_snapshot()),
                 Err(e) => send_json_status(&mut stream, "400 Bad Request", &serde_json::json!({ "error": e })),
@@ -5867,6 +5879,11 @@ fn handle_report_post(stream: &mut TcpStream, state: &AppState, path: &str, body
 
 fn send_json<T: Serialize>(stream: &mut TcpStream, value: &T) -> std::io::Result<()> {
     send_json_status(stream, "200 OK", value)
+}
+
+/// T288: nothing was changed. `light` holds the numbers for the question.
+fn send_ask_first(stream: &mut TcpStream, ask: &crate::inputs::AskFirst) -> std::io::Result<()> {
+    send_json_status(stream, "409 Conflict", &serde_json::json!({ "error": ask.message(), "light": ask }))
 }
 
 fn send_json_status<T: Serialize>(stream: &mut TcpStream, status: &str, value: &T) -> std::io::Result<()> {

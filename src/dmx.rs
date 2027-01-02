@@ -851,6 +851,11 @@ impl DmxReceiver {
     /// Stop listening and hand the level back: with DMX off, output must not
     /// stay at whatever the desk last said (B3).
     pub fn stop(mut self, state: &AppState) {
+        // The level goes back at once. Laser on can land while the thread ends,
+        // and the light must not jump after that (T288). The thread may still
+        // write one last level, so it is set again below.
+        self.stop.store(true, Ordering::SeqCst);
+        state.safety.set_dmx_gain(1.0);
         self.halt();
         state.safety.set_dmx_gain(1.0);
         let mut inp = state.inputs.lock().unwrap();

@@ -211,13 +211,14 @@
     const t = await r.text();
     let v = null;
     try { v = JSON.parse(t); } catch (_) { /* plain text error */ }
-    if (!r.ok) throw new Error((v && v.error) || t || `Error ${r.status}`);
+    if (!r.ok) throw Object.assign(new Error((v && v.error) || t || `Error ${r.status}`), { light: v && v.light });
     return v;
   }
   async function refresh() {
     try { info = await call('/api/inputs'); paint(); } catch (_) { /* the next tick asks again */ }
   }
   // One change at a time per input. On refusal the engine kept what it had.
+  // Returns true, false, or the engine's numbers when the operator must be asked.
   async function save(n, change) {
     if (busy[n]) return false;
     busy[n] = true;
@@ -228,6 +229,7 @@
       if (info.save_error) say(info.save_error);
       return true;
     } catch (e) {
+      if (e.light) return e.light;
       failed[n] = e.message;
       return false;
     } finally {
@@ -252,19 +254,27 @@
   // They go by the engine's state at the click, not the page's last poll, which
   // can be from before the light went on. A Laser on with no answer yet counts
   // as lit. With no answer about the state, nothing is sent.
+  // The light can still change before the change lands, so what was approved goes
+  // with it: {} when nobody had to be asked. The engine compares that with its
+  // own light and refuses with fresh numbers, and the question comes again. An
+  // approval is used for one request only (T288).
   async function litNow() {
     const s = await freshState();
     if (!s) { say('The engine is not answering. Nothing was sent.'); return null; }
     return { s, lit: s.output_state === 'laser_on' || LCLink.lighting() };
   }
-  // `without`: the input whose level goes away. Resolves true to go ahead.
+  // `without`: the input whose level goes away. Resolves to what was approved, or null.
   async function mayRaise(without, title, what) {
     const at = await litNow();
-    if (!at) return false;
+    if (!at) return null;
     const g = gains(at.s);
-    if (!at.lit || !g) return true;
-    const now = level(g), then = level(g, without);
-    if (then <= now + 0.0005) return true;
+    if (!at.lit || !g) return {};
+    // Without audio, which moves with every beat and scales both.
+    const still = { ...g, audio: 1 };
+    return (level(g, without) <= level(g) + 0.0005) ? {} : askRaise(title, what, { from: level(still), to: level(still, without), audio: g.audio });
+  }
+  async function askRaise(title, what, { from, to, audio }) {
+    const now = from * audio, then = to * audio;
     const v = await ask(title, `The laser is on. ${what} holds output at ${pct(now)}. This raises it to ${pct(then)}.`, [
       { label: 'Blackout first', value: 'dark', cls: 'go', focus: true },
       { label: 'Keep light', value: 'go' },
@@ -272,26 +282,38 @@
     ]);
     if (v === 'dark') {
       await blackout(); // says so on screen when the engine does not confirm it
-      return !LCLink.lost() && !lit();
+      return !LCLink.lost() && !lit() ? {} : null;
     }
-    return v === 'go';
+    return v === 'go' ? { raise: { from, to } } : null;
   }
   async function mayDarken(title) {
     const at = await litNow();
-    if (!at) return false;
-    if (!at.lit) return true;
+    if (!at) return null;
+    return at.lit ? askDark(title) : {};
+  }
+  async function askDark(title) {
     return await ask(title, 'The laser is on. Output goes dark until the desk sends a signal.', [
       { label: title.replace('?', ''), value: 'go', cls: 'go', focus: true }, { label: 'Cancel', value: 'no' },
-    ]) === 'go';
+    ]) === 'go' ? { dark: true } : null;
+  }
+  // `send(approved)` resolves to the engine's numbers when it wants the question.
+  async function withApproval(approved, title, what, send) {
+    while (approved) {
+      const r = await send(approved);
+      if (!r || !r.change) return r;
+      approved = await (r.change === 'dark' ? askDark(title) : askRaise(title, what, r));
+    }
+    return false;
   }
 
   async function turn(n, on) {
     if (LCLink.lost()) { say('The engine is not answering. Nothing was sent.'); return; }
     if (n === 'midi' && on && !info.settings.midi.device) { failed.midi = 'Choose a MIDI device first.'; paint(); return; }
-    if (n === 'dmx' && on && !await mayDarken('Turn DMX on?')) return;
-    if (n !== 'osc' && n !== 'watch' && !on && !await mayRaise(n, `Turn ${NAME[n]} off?`, NAME[n])) return;
     const more = n === 'watch' && on ? { network: watchNow().network || undefined, port: num(watchNow().port) || undefined } : {};
-    if (await save(n, { enabled: on, ...more })) { if (n === 'watch') { draft.watch = null; paint(); } } else return;
+    const title = `Turn ${NAME[n]} ${on ? 'on' : 'off'}?`;
+    const done = n === 'osc' || n === 'watch' ? await save(n, { enabled: on, ...more })
+      : await withApproval(on ? (n === 'dmx' ? await mayDarken(title) : {}) : await mayRaise(n, title, NAME[n]), title, NAME[n], approved => save(n, { enabled: on, approved }));
+    if (done) { if (n === 'watch') { draft.watch = null; paint(); } } else return;
     say(`${NAME[n]} ${on ? 'on' : 'off'}.`);
   }
 
@@ -444,9 +466,9 @@
   $('suDmxNet').addEventListener('change', e => editDmx('network', e.target.value));
   $('su_dmx_revert').onclick = () => { draft.dmx = null; failed.dmx = ''; $('su_dmx_uni').value = info.settings.dmx.universe; $('su_dmx_addr').value = info.settings.dmx.start_address; paint(); };
   $('su_dmx_apply').onclick = async () => {
-    if (info.settings.dmx.enabled && !await mayDarken('Apply DMX settings?')) return;
+    const title = 'Apply DMX settings?', first = info.settings.dmx.enabled ? await mayDarken(title) : {};
     const d = dmxNow();
-    if (await save('dmx', { protocol: d.protocol, universe: num(d.universe), start_address: num(d.start_address), network: d.network })) { draft.dmx = null; paint(); say('DMX settings applied.'); }
+    if (await withApproval(first, title, 'DMX', approved => save('dmx', { protocol: d.protocol, universe: num(d.universe), start_address: num(d.start_address), network: d.network, approved }))) { draft.dmx = null; paint(); say('DMX settings applied.'); }
   };
   root.addEventListener('click', async e => {
     const b = e.target.closest('[data-fixture]');
@@ -543,9 +565,10 @@
     learning = L.state;
   }
   $('suMidiDev').addEventListener('change', async e => {
-    const d = e.target.value;
-    if (info.settings.midi.enabled && !await mayRaise('midi', 'Change the MIDI device?', 'MIDI')) { paint(); return; }
-    if (await save('midi', { device: d })) say(d ? `MIDI device: ${d}` : 'No MIDI device.');
+    const d = e.target.value, title = 'Change the MIDI device?';
+    const first = info.settings.midi.enabled ? await mayRaise('midi', title, 'MIDI') : {};
+    if (await withApproval(first, title, 'MIDI', approved => save('midi', { device: d, approved }))) say(d ? `MIDI device: ${d}` : 'No MIDI device.');
+    else paint();
   });
   async function onTile(e) {
     const b = e.target.closest('[data-act]');
@@ -556,8 +579,8 @@
       else if (b.dataset.act === 'cancel') { learning = null; await call('/api/midi/learn', { action: 'cancel' }); }
       else if (b.dataset.act === 'save') { learning = null; await call('/api/midi/learn', { action: 'confirm' }); say(`${nameOf(t, s)} has a MIDI control.`); }
       else {
-        if (t.kind === 'gain' && !await mayRaise('midi', 'Remove the Level control?', 'MIDI')) return;
-        await call('/api/midi/unmap', { target: t });
+        const title = 'Remove the Level control?', unmap = more => call('/api/midi/unmap', { target: t, ...more }).catch(err => { if (err.light) return err.light; throw err; });
+        if (!await (t.kind === 'gain' ? withApproval(await mayRaise('midi', title, 'MIDI'), title, 'MIDI', approved => unmap({ approved })) : unmap())) return;
         say(`${nameOf(t, s)} has no MIDI control now.`);
       }
     } catch (err) { failed.midi = err.message; paint(); }
@@ -671,7 +694,8 @@
   }
   for (const n of Object.keys(NAME)) {
     $(`su_${n}_on`).onclick = () => { if (info) turn(n, !info.settings[n].enabled); };
-    $(`su_${n}_note`).lastElementChild.onclick = () => save(n, { enabled: true });
+    // Try again sends the change that failed, so it asks like the switch does.
+    $(`su_${n}_note`).lastElementChild.onclick = () => (n === 'dmx' ? turn(n, true) : save(n, { enabled: true }));
   }
 
   // Radio rows: arrows move and choose, Tab leaves.

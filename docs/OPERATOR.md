@@ -150,6 +150,7 @@ The header holds a **LIVE / FORGE** switch and a **BLIND** key. Each mode has it
 - **Live (teal), "Laser Live":** shows, cues and clips.
 - **Forge (violet), "Laser Forge":** Burn / Engrave.
 - **Switching Live and Forge always blacks out and disarms.** While the laser is on, the console asks first.
+- **Changing DMX or MIDI while the laser is on** asks first when the output would go dark or get brighter. If the light or the level changes before you answer, nothing is changed and it asks again with the new level.
 - **Blind (striped orchid):** like the Eos Blind key. Cue, pattern, PPS, clip and Forge settings you change are staged, and nothing staged reaches the DAC. The live show keeps running, and OSC, MIDI, DMX, timecode and audio still drive it. Dimmer, zones, flips, colour balance, BLACKOUT, disarm and the hardware lock always act live. Forge framing or start, and loading a show file, are refused while Blind is on.
 - **Blind views:** the main view draws the staged look, labelled "Blind preview · not sent to laser". An inset draws the live output from the frame the engine handed the DAC, and stays dark unless LASER ON.
 - **Leaving Blind:** **Apply to Live** (asks first while lit) or **Discard**. Neither one ever arms. Blind stays on across a Live/Forge switch, and BLACKOUT does not leave it.

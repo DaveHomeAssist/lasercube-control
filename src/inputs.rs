@@ -94,9 +94,80 @@ pub struct InputFlags {
 #[serde(tag = "input", rename_all = "snake_case", deny_unknown_fields)]
 pub enum InputUpdate {
     Osc { enabled: Option<bool>, port: Option<u32>, feedback: Option<Vec<String>> },
-    Dmx { enabled: Option<bool>, protocol: Option<DmxProtocol>, universe: Option<u32>, start_address: Option<u32>, network: Option<Ipv4Addr> },
-    Midi { enabled: Option<bool>, device: Option<String> },
+    Dmx { enabled: Option<bool>, protocol: Option<DmxProtocol>, universe: Option<u32>, start_address: Option<u32>, network: Option<Ipv4Addr>, approved: Option<Approved> },
+    Midi { enabled: Option<bool>, device: Option<String>, approved: Option<Approved> },
     Watch { enabled: Option<bool>, port: Option<u32>, network: Option<Ipv4Addr> },
+}
+
+/// What the operator agreed to before a change that can raise or darken a lit
+/// laser (T288). Empty: nobody was asked, because the sender saw no such change.
+/// Left out of a request, nothing is compared.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Approved {
+    /// Output may go dark until the desk sends.
+    pub dark: bool,
+    pub raise: Option<Raise>,
+}
+
+/// Output levels before and after a change, without the audio level: that one
+/// moves with every beat and scales both.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Raise {
+    pub from: f32,
+    pub to: f32,
+}
+
+/// The question to ask before sending the change again.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(tag = "change", rename_all = "snake_case")]
+pub enum AskFirst {
+    Dark,
+    Raise { from: f32, to: f32, audio: f32 },
+}
+
+impl AskFirst {
+    pub fn message(&self) -> &'static str {
+        match self {
+            Self::Dark => "The laser is on and this change makes it dark. Nothing was changed",
+            Self::Raise { .. } => "The laser is on and this change raises it more than was approved. Nothing was changed",
+        }
+    }
+}
+
+/// Level differences up to this are rounding. The console uses the same.
+const LEVEL_TOLERANCE: f32 = 0.0005;
+
+/// The DMX and MIDI levels, and dimmer and audio. Same rules as `gains()` in
+/// `ui/setup.js`: a strobing desk counts at its level between flashes.
+struct Levels {
+    dim: f32,
+    dmx: f32,
+    midi: f32,
+    audio: f32,
+}
+
+impl Levels {
+    fn now(state: &AppState) -> Self {
+        let inp = state.inputs.lock().unwrap();
+        let dmx = match inp.dmx.channels {
+            _ if !inp.dmx_enabled => 1.0,
+            Some(ch) if inp.dmx.strobe_hz.is_some() && !inp.dmx.lost && (32..=223).contains(&ch[0]) => f32::from(ch[1]) / 255.0,
+            _ => state.safety.dmx_gain(),
+        };
+        let audio = if inp.audio_enabled { state.safety.audio_gain() } else { 1.0 };
+        Self { dim: state.safety.brightness_cap(), dmx, midi: state.safety.midi_gain(), audio }
+    }
+
+    /// The question for a change that takes the output to `to`, unless it is no
+    /// raise or the operator agreed to one at least this big.
+    fn raise(&self, to: f32, approved: &Approved) -> Option<AskFirst> {
+        let from = self.dim * self.dmx * self.midi;
+        let covered = |r: Raise| to <= r.to + LEVEL_TOLERANCE && to - from <= r.to - r.from + LEVEL_TOLERANCE;
+        let raises = (to - from) * self.audio > LEVEL_TOLERANCE;
+        (raises && !approved.raise.is_some_and(covered)).then_some(AskFirst::Raise { from, to, audio: self.audio })
+    }
 }
 
 /// `POST /api/midi/learn`.
@@ -113,6 +184,7 @@ pub enum LearnRequest {
 #[serde(deny_unknown_fields)]
 pub struct UnmapRequest {
     pub target: MidiTarget,
+    pub approved: Option<Approved>,
 }
 
 /// One line of the OSC message list.
@@ -345,6 +417,37 @@ impl InputsControl {
         }
     }
 
+    /// T288: the light can change after the console looked, or after the
+    /// operator answered. `Some` when `up` would now darken or raise a lit laser
+    /// beyond what was approved: then ask, and do not call `update`. Call both
+    /// under one lock. Never `Some` for a request without `approved`.
+    pub fn ask_first(&self, state: &AppState, up: &InputUpdate) -> Option<AskFirst> {
+        let lit = state.safety.is_laser_on();
+        match up {
+            InputUpdate::Dmx { enabled, protocol, universe, start_address, network, approved: Some(ok) } if lit => {
+                let was = &self.live.dmx;
+                if !enabled.unwrap_or(was.enabled) {
+                    let l = Levels::now(state);
+                    return l.raise(l.dim * l.midi, ok);
+                }
+                // A start or any new setting waits in the dark for the desk.
+                let restarts = self.dmx.is_none()
+                    || protocol.is_some_and(|v| v != was.protocol)
+                    || universe.is_some_and(|v| v != u32::from(was.universe))
+                    || start_address.is_some_and(|v| v != u32::from(was.start_address))
+                    || network.is_some_and(|v| v != was.network);
+                (restarts && !ok.dark).then_some(AskFirst::Dark)
+            }
+            InputUpdate::Midi { enabled, device, approved: Some(ok) } if lit => {
+                let was = &self.live.midi;
+                let resets = !enabled.unwrap_or(was.enabled) || device.as_ref().is_some_and(|d| d.trim() != was.device);
+                let l = Levels::now(state);
+                resets.then(|| l.raise(l.dim * l.dmx, ok)).flatten()
+            }
+            _ => None,
+        }
+    }
+
     /// Check, apply and save one input's settings. On `Err` nothing changed.
     pub fn update(&mut self, state: &Arc<AppState>, up: InputUpdate) -> Result<(), Refused> {
         let input = match up {
@@ -359,7 +462,7 @@ impl InputsControl {
                 self.saved.osc = self.live.osc.clone();
                 "osc"
             }
-            InputUpdate::Dmx { enabled, protocol, universe, start_address, network } => {
+            InputUpdate::Dmx { enabled, protocol, universe, start_address, network, .. } => {
                 let mut s = self.live.dmx.clone();
                 s.enabled = enabled.unwrap_or(s.enabled);
                 s.protocol = protocol.unwrap_or(s.protocol);
@@ -377,7 +480,7 @@ impl InputsControl {
                 self.saved.dmx = self.live.dmx.clone();
                 "dmx"
             }
-            InputUpdate::Midi { enabled, device } => {
+            InputUpdate::Midi { enabled, device, .. } => {
                 let mut s = self.live.midi.clone();
                 s.enabled = enabled.unwrap_or(s.enabled);
                 s.device = device.map(|d| d.trim().chars().take(120).collect()).unwrap_or(s.device);
@@ -531,6 +634,11 @@ impl InputsControl {
         if s.enabled && self.midi.is_some() && s == self.live.midi {
             return Ok(());
         }
+        if !s.enabled || s.device != self.live.midi.device {
+            // Now, not only once the listener has ended: Laser on can land while
+            // it does, and the light must not jump after that (T288).
+            state.safety.set_midi_gain(1.0);
+        }
         let was_on = self.midi.take().is_some();
         {
             // The level a fader left behind must not outlive its input.
@@ -657,6 +765,16 @@ pub fn midi_learn(state: &AppState, req: LearnRequest) -> Result<(), String> {
             Ok(())
         }
     }
+}
+
+/// `InputsControl::ask_first` for removing the MIDI Level control.
+pub fn unmap_ask_first(state: &AppState, req: &UnmapRequest) -> Option<AskFirst> {
+    let ok = req.approved.as_ref()?;
+    if req.target != MidiTarget::Gain || !state.safety.is_laser_on() {
+        return None;
+    }
+    let l = Levels::now(state);
+    l.raise(l.dim * l.dmx, ok)
 }
 
 /// `POST /api/midi/unmap`. Without a Level control nothing could raise the
@@ -1197,5 +1315,153 @@ mod tests {
         assert!(page["networks"].as_array().is_some_and(|n| !n.is_empty()));
         assert!(http(port, "GET", "/api/fixtures/gdtf", "", "127.0.0.1").1.starts_with(b"PK"));
         state.input_control.lock().unwrap().stop_all();
+    }
+
+    /// T288: one engine behind HTTP, and a POST that returns the status and the body.
+    fn served() -> (Arc<AppState>, impl Fn(&str, Value) -> (u16, Value)) {
+        let state = AppState::new(false, 0);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let st = state.clone();
+        std::thread::spawn(move || crate::server::serve_http(listener, st, Vec::new().into()));
+        (state, move |path: &str, body: Value| {
+            let (code, got) = http(port, "POST", path, &body.to_string(), "127.0.0.1");
+            (code, serde_json::from_slice(&got).unwrap())
+        })
+    }
+
+    fn close(v: &Value, want: f32) -> bool {
+        (v.as_f64().unwrap() as f32 - want).abs() < 1e-4
+    }
+
+    /// T288: the console looked while armed, the light came on, then the change landed.
+    #[test]
+    fn light_that_came_on_after_the_check_is_asked_about() {
+        let (state, post) = served();
+        let dmx = |enabled: bool, approved: Value| json!({"input": "dmx", "enabled": enabled, "network": "127.0.0.1", "approved": approved});
+        let on = |s: &AppState| s.inputs_snapshot().dmx.enabled;
+        go_live(&state);
+        let (code, body) = post("/api/inputs", dmx(true, json!({})));
+        assert_eq!((code, &body["light"]["change"]), (409, &json!("dark")), "{body}");
+        assert!(!on(&state) && state.safety.dmx_gain() == 1.0, "nothing changed");
+        // An approval for something else is no approval for this.
+        assert_eq!(post("/api/inputs", dmx(true, json!({"raise": {"from": 0.0, "to": 1.0}}))).0, 409);
+        assert_eq!(post("/api/inputs", dmx(true, json!({"dark": true}))).0, 200);
+        assert!(on(&state) && state.safety.dmx_gain() == 0.0);
+        // The same settings again restart nothing, so there is nothing to ask.
+        assert_eq!(post("/api/inputs", dmx(true, json!({}))).0, 200);
+        assert_eq!(post("/api/inputs", json!({"input": "dmx", "universe": 5, "approved": {}})).0, 409);
+
+        // Off raises it. Waiting for a desk that never came counts as 0%.
+        let (code, body) = post("/api/inputs", dmx(false, json!({})));
+        assert_eq!((code, &body["light"]["change"]), (409, &json!("raise")), "{body}");
+        assert!(close(&body["light"]["from"], 0.0) && close(&body["light"]["to"], 0.1), "{body}");
+        assert!(on(&state) && state.safety.dmx_gain() == 0.0, "nothing changed");
+        // Dark: no question, however the approval reads.
+        state.operator_blackout_by(EventSource::Ui, None);
+        assert_eq!(post("/api/inputs", dmx(false, json!({}))).0, 200);
+        assert!(!on(&state) && state.safety.dmx_gain() == 1.0);
+        // Without the new field nothing is compared, lit or not.
+        go_live(&state);
+        for enabled in [true, false] {
+            assert_eq!(post("/api/inputs", json!({"input": "dmx", "enabled": enabled, "network": "127.0.0.1"})).0, 200);
+            assert_eq!(on(&state), enabled);
+        }
+        assert_eq!(state.safety.output_state(), OutputState::LaserOn);
+        state.input_control.lock().unwrap().stop_all();
+    }
+
+    /// T288: an answer covers the raise it was given for, and no bigger one.
+    #[test]
+    fn an_answer_from_before_a_level_change_is_asked_again() {
+        let (state, post) = served();
+        assert_eq!(post("/api/inputs", json!({"input": "dmx", "enabled": true, "network": "127.0.0.1"})).0, 200);
+        go_live(&state);
+        let off = |from: f32, to: f32| json!({"input": "dmx", "enabled": false, "approved": {"raise": {"from": from, "to": to}}});
+        // Approved at dimmer 10%, desk 50%.
+        state.safety.set_dmx_gain(0.5);
+        state.safety.set_dimmer(0.4);
+        let (code, body) = post("/api/inputs", off(0.05, 0.1));
+        assert!(code == 409 && close(&body["light"]["from"], 0.2) && close(&body["light"]["to"], 0.4), "{body}");
+        // Same end level, but the desk has faded since: a bigger jump.
+        state.safety.set_dmx_gain(0.1);
+        assert_eq!(post("/api/inputs", off(0.2, 0.4)).0, 409);
+        state.safety.set_dmx_gain(0.5);
+        assert_eq!(post("/api/inputs", off(0.2, 0.4 - 0.002)).0, 409, "over the tolerance");
+        assert_eq!(state.safety.dmx_gain(), 0.5, "nothing changed");
+        assert_eq!(post("/api/inputs", off(0.2, 0.4 - 0.0003)).0, 200, "rounding");
+        assert_eq!(state.safety.dmx_gain(), 1.0);
+        state.input_control.lock().unwrap().stop_all();
+    }
+
+    /// T288: flashes and beats are not level changes.
+    #[test]
+    fn strobe_phase_and_audio_do_not_bring_the_question_back() {
+        let state = AppState::new(false, 0);
+        let mut c = InputsControl::default();
+        update(&mut c, &state, json!({"input": "dmx", "enabled": true, "network": "127.0.0.1"})).unwrap();
+        go_live(&state);
+        {
+            let mut inp = state.inputs.lock().unwrap();
+            inp.dmx.channels = Some(desk(204)); // 80%
+            inp.dmx.strobe_hz = Some(5.0);
+            inp.audio_enabled = true;
+        }
+        let asks = |c: &InputsControl, approved: Value| c.ask_first(&state, &serde_json::from_value(json!({"input": "dmx", "enabled": false, "approved": approved})).unwrap());
+        for (flash, audio) in [(0.0, 1.0), (0.8, 0.3), (0.0, 0.6)] {
+            state.safety.set_dmx_gain(flash);
+            state.safety.set_audio_gain(audio);
+            assert_eq!(asks(&c, json!({"raise": {"from": 0.08, "to": 0.1}})), None);
+            let Some(AskFirst::Raise { from, to, audio: a }) = asks(&c, json!({})) else { panic!("no question") };
+            assert!((from - 0.08).abs() < 1e-5 && (to - 0.1).abs() < 1e-5 && a == audio, "{from} {to} {a}");
+        }
+        // A desk that went away holds the output at 0, strobing before or not.
+        state.inputs.lock().unwrap().dmx.lost = true;
+        state.safety.set_dmx_gain(0.0);
+        assert!(asks(&c, json!({"raise": {"from": 0.08, "to": 0.1}})).is_some());
+        c.stop_all();
+    }
+
+    /// T288, MIDI: off, another device and removing Level all hand the level back.
+    #[test]
+    fn midi_changes_are_asked_about_too() {
+        let (state, post) = served();
+        pad_connected(&state);
+        learn(&state, MidiTarget::Gain, &[0xB0, 7, 127]);
+        state.safety.set_midi_gain(0.5);
+        go_live(&state);
+        let unmap = |approved: Value| json!({"target": {"kind": "gain"}, "approved": approved});
+        for approved in [json!({}), json!({"dark": true}), json!({"raise": {"from": 0.08, "to": 0.1}})] {
+            for (path, mut body) in [
+                ("/api/inputs", json!({"input": "midi", "enabled": false})),
+                ("/api/inputs", json!({"input": "midi", "device": "Other pad"})),
+                ("/api/midi/unmap", unmap(json!(null))),
+            ] {
+                body["approved"] = approved.clone();
+                let (code, got) = post(path, body);
+                assert!(code == 409 && close(&got["light"]["from"], 0.05) && close(&got["light"]["to"], 0.1), "{path} {got}");
+            }
+        }
+        assert_eq!((state.safety.midi_gain(), state.inputs_snapshot().midi.mapping_count), (0.5, 1), "nothing changed");
+        assert_eq!(post("/api/midi/unmap", unmap(json!({"raise": {"from": 0.05, "to": 0.1}}))).0, 200);
+        assert_eq!((state.safety.midi_gain(), state.inputs_snapshot().midi.mapping_count), (1.0, 0));
+        // A level already at 100% is no raise.
+        assert_eq!(post("/api/inputs", json!({"input": "midi", "enabled": false, "approved": {}})).0, 200);
+    }
+
+    /// T288: Blackout and Disarm never wait for an input change.
+    #[test]
+    fn stops_do_not_wait_for_an_input_change() {
+        let (state, post) = served();
+        for (path, want) in [("/api/blackout", OutputState::Armed), ("/api/disarm", OutputState::Disarmed)] {
+            go_live(&state);
+            let _changing = state.input_control.lock().unwrap();
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::scope(|s| {
+                s.spawn(|| tx.send(post(path, json!({})).0).unwrap());
+                wait_until("the stop", || state.safety.output_state() == want);
+            });
+            assert_eq!(rx.recv().unwrap(), 200);
+        }
     }
 }

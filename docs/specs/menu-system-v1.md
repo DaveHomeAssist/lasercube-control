@@ -299,7 +299,7 @@ In any other state these act at once. Inputs and MIDI maps act at once in Blind 
 |---|---|---|
 | E1 | Start, stop and reconfigure OSC, DMX and MIDI while running | Each is a thread with no stop today |
 | E2 | `GET /api/inputs`: settings, state, networks, MIDI devices | Fills the forms and pick lists |
-| E3 | `POST /api/inputs`: one input's settings, checked, applied, saved. Refused settings change nothing | C3, C4 |
+| E3 | `POST /api/inputs`: one input's settings, checked, applied, saved. Refused settings change nothing. With `approved`, a DMX or MIDI change that darkens or raises a lit laser beyond it answers 409 with `light` and changes nothing (T288) | C3, C4 |
 | E4 | `POST /api/midi/learn` (start, confirm, cancel) and `POST /api/midi/unmap` | The engine can learn but has no route, and no remove |
 | E5 | Save input settings in the per-user data folder. Command line flags win for that session and are not saved | Nothing stores them today |
 | E6 | State adds: DMX channel values, sender, packet age at any level, two senders; MIDI connected, last message, pickup; OSC last messages with result | C1, C8, C9, C10, C12 |

@@ -240,6 +240,14 @@ On `main` after `v0.9.0-test.3`.
   now keeps saying lit until an answer sent after that says otherwise, and those
   questions read the engine's state at the click. With no answer, nothing is sent.
   `node scripts/late_status_acceptance.js` holds and reorders the answers. Simulator only.
+- **The DMX and MIDI questions hold until the change lands** (T288). The light or the
+  level could change after the page looked, or after the operator answered, and the
+  change still went through. The page now sends what was approved (`approved` in
+  `POST /api/inputs` and `/api/midi/unmap`). If the change would darken a lit laser
+  or raise it more than that, the engine changes nothing and answers 409 with its
+  numbers, and the page asks again. A request without `approved` works as before.
+  **Try again** on a DMX error asked nothing while the laser was on; now it asks.
+  `node scripts/late_status_acceptance.js`. Simulator only.
 - **The timeline's Loop box no longer flips back** for a moment after a click while
   the engine takes the change, as it could in the Mac app (T274).
 - **The mouse wheel no longer changes a setting** (T274). Over a slider, or a
