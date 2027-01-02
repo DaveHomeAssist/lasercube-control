@@ -74,7 +74,7 @@ binary. Renaming one gives a file that no ILDA program can read. The points are 
 | Blanked moves | The blanking bit, with color 0 |
 | End of a frame | The last point flag |
 | A frame with nothing in it | One blanked point in the middle, since an empty section would end the file |
-| Frame rate, loop or once, movie name, look settings | **Lost.** ILDA has no place for them. Set the frame rate again in the other program |
+| Frame rate, playback (loop, once, once and hold, back and forth), movie name, look settings | **Lost.** ILDA has no place for them. Set the frame rate again in the other program |
 | Name | First 8 characters, plain letters only |
 
 Format 5 is 2D true color. Programs that read only the older indexed formats (0 and 1)

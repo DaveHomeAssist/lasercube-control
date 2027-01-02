@@ -225,6 +225,12 @@ On `main` after `v0.9.0-test.3`.
   the next tag's version, now that `v0.9.0-test.3` is cut (T234 rule).
 
 ### Fixed
+- **Export from the Video studio, after a review** (T289). The Windows and Mac apps no
+  longer write through a link or file that sits where the unfinished file goes, take the
+  longest names a folder allows, replace the file behind a link and keep the link, and
+  suggest no name Windows keeps for devices. A long movie name cut inside an emoji
+  exports. The Export button keeps the keyboard focus. The `.ild` contents are unchanged.
+  [Review](docs/verification/t287-ilda-export-review/REVIEW.md). Simulator only.
 - **One tiny shape alone in the picture now goes dark after 10 ms**, like a parked
   beam (T286, L48). A file that moved the dark beam away after each pass kept it lit
   68% of the time. Any light outside the spot still resets the guard, so other
