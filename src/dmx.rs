@@ -746,6 +746,9 @@ pub struct DmxSignal {
 /// The loss, hold and strobe checks run at least this often, however busy the port is.
 const TICK_EVERY: Duration = Duration::from_millis(50);
 
+/// How long a start waits for a port that is still closing.
+const PORT_WAIT: Duration = Duration::from_millis(400);
+
 /// A running DMX receiver. Dropping it stops the thread and leaves the gain alone.
 pub struct DmxReceiver {
     cfg: DmxConfig,
@@ -780,6 +783,18 @@ fn bind(addr: SocketAddr) -> Result<UdpSocket, DmxStartError> {
     Ok(sock)
 }
 
+/// `bind`, for a port we may have closed a moment ago: Windows can still hold it
+/// then. A port that stays taken is refused after `PORT_WAIT`.
+fn bind_when_free(addr: SocketAddr) -> Result<UdpSocket, DmxStartError> {
+    let from = Instant::now();
+    loop {
+        match bind(addr) {
+            Err(e) if e.port_in_use && from.elapsed() < PORT_WAIT => std::thread::sleep(Duration::from_millis(20)),
+            done => return done,
+        }
+    }
+}
+
 impl DmxReceiver {
     pub fn config(&self) -> &DmxConfig {
         &self.cfg
@@ -798,7 +813,7 @@ impl DmxReceiver {
     /// Start on a chosen port (0 lets the system pick, for tests).
     pub fn start_on(state: &Arc<AppState>, cfg: DmxConfig, port: u16) -> Result<Self, DmxStartError> {
         let addr = SocketAddr::from((cfg.bind_ip, port));
-        Ok(Self::run(state, cfg, addr, bind(addr)?))
+        Ok(Self::run(state, cfg, addr, bind_when_free(addr)?))
     }
 
     /// Change to `cfg`. The new settings open first; if they can't, this
@@ -831,9 +846,9 @@ impl DmxReceiver {
                 let (old_cfg, old_addr) = (self.cfg.clone(), self.bind_addr);
                 self.halt();
                 drop(self);
-                match bind(addr) {
+                match bind_when_free(addr) {
                     Ok(sock) => (Self::run(state, cfg, addr, sock), Ok(())),
-                    Err(e) => match bind(old_addr) {
+                    Err(e) => match bind_when_free(old_addr) {
                         Ok(sock) => (Self::run(state, old_cfg, old_addr, sock), Err(e)),
                         Err(gone) => {
                             // Nothing to listen on: fail dark, and say so.
@@ -1317,5 +1332,25 @@ mod tests {
         assert_eq!(DmxShowLayer::decode(&ch).timeline, None);
         ch[15] = 0;
         assert_eq!(DmxShowLayer::decode(&ch).timeline, None);
+    }
+
+    /// Windows can hold a port for a moment after its socket closed, so DMX off
+    /// and straight back on must not be refused.
+    #[test]
+    fn start_waits_for_a_port_that_is_just_closing() {
+        let state = AppState::new(false, 0);
+        let cfg = DmxConfig { protocol: DmxProtocol::Artnet, universe: 0, start_address: 1, bind_ip: Ipv4Addr::LOCALHOST };
+        let held = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let port = held.local_addr().unwrap().port();
+        let e = DmxReceiver::start_on(&state, cfg.clone(), port).err().expect("a port another program keeps is refused");
+        assert!(e.port_in_use, "{e:?}");
+        let closing = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(60));
+            drop(held);
+        });
+        let rx = DmxReceiver::start_on(&state, cfg, port).unwrap();
+        assert!(rx.is_running());
+        rx.stop(&state);
+        closing.join().unwrap();
     }
 }

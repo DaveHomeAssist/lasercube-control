@@ -1374,7 +1374,8 @@ mod tests {
         // Without the new field nothing is compared, lit or not.
         go_live(&state);
         for enabled in [true, false] {
-            assert_eq!(post("/api/inputs", json!({"input": "dmx", "enabled": enabled, "network": "127.0.0.1"})).0, 200);
+            let (code, body) = post("/api/inputs", json!({"input": "dmx", "enabled": enabled, "network": "127.0.0.1"}));
+            assert_eq!(code, 200, "{body}");
             assert_eq!(on(&state), enabled);
         }
         assert_eq!(state.safety.output_state(), OutputState::LaserOn);

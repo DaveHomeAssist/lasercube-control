@@ -255,6 +255,9 @@ On `main` after `v0.9.0-test.3`.
   the next tag's version, now that `v0.9.0-test.3` is cut (T234 rule).
 
 ### Fixed
+- **DMX off and straight back on.** On Windows the second start could be refused, saying
+  the port was in use by another program. The start now waits up to 0.4 seconds for a port
+  that is still closing. Seen once, in a test on GitHub's Windows machine.
 - **Export from the Video studio, after a review** (T289). The Windows and Mac apps no
   longer write through a link or file that sits where the unfinished file goes, take the
   longest names a folder allows, replace the file behind a link and keep the link, and
