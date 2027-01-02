@@ -177,7 +177,7 @@
       tuned = {};
       $('vsFps').value = '25';
       look = LOOKS[0];
-      $('vsName').value = file.name.replace(/\.[^.]*$/, '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 40) || 'Movie';
+      $('vsName').value = file.name.replace(/\.[^.]*$/, '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 40).replace(/[\ud800-\udbff]$/, '') || 'Movie'; // never half an emoji: the engine refuses it
       $('vsSrcInfo').textContent = `${video.videoWidth} × ${video.videoHeight} · ${secs(d)}`;
       $('vsFilm').width = 1;
       drawLooks(); drawColours(); syncTune(); syncTrim();
@@ -1008,7 +1008,7 @@
   async function exportClip() {
     if (!finished || exporting) return;
     const b = $('vsExport'), kind = $('vsFormat').value, fps = clip.fps, total = clip.total;
-    const name = $('vsName').value.trim() || 'Movie';
+    const name = $('vsName').value.trim() || 'Movie', focused = document.activeElement === b;
     exporting = true;
     b.disabled = true;
     b.textContent = 'Exporting…';
@@ -1025,6 +1025,8 @@
       exporting = false;
       b.textContent = 'Export…';
       ready(finished);
+      // A disabled button loses the keyboard focus. Give it back unless it moved on.
+      if (focused && document.activeElement === document.body) b.focus({ preventScroll: true });
     }
   }
   function wireSave() {
