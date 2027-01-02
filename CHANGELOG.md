@@ -23,6 +23,12 @@ numbers (D1 to D6, P1, P2) to [docs/DECISIONS.md](docs/DECISIONS.md).
 On `main` after `v0.9.0-test.3`.
 
 ### Added
+- **LTC timecode input** (T152). `--timecode ltc --audio-device <name>` follows SMPTE
+  timecode from an audio input at 24, 25, 29.97 drop-frame and 30 fps. It locks after 5
+  frames, jumps after 2, runs through a 0.5 s dropout, then holds the cue. Off by
+  default; it never arms. `/api/state` shows lock state, rate, offset and next cue.
+  Options: offset in frames, freewheel length, and the Blank pad after a long loss (off).
+  Simulator only: no sound card, LTC generator or cube was used.
 - **Export from the Video studio** (T287). Save the clip as an ILDA `.ild` file, or as
   a `.llvclip`, and choose where it goes: a system save window in the Windows and Mac
   apps, the browser's own in Chrome and Edge, the downloads folder elsewhere. Frames,
@@ -201,6 +207,9 @@ On `main` after `v0.9.0-test.3`.
   are unchanged, and the cause of the exit 70 is still unknown.
 
 ### Changed
+- **MTC waits for a lock** (T152). `--timecode mtc` now fires after 5 frames in a row, not
+  after the first label. A locate while the source is stopped only moves the displayed
+  time; `--tc-chase-on-locate` makes it pick the cue.
 - **The master dimmer eases** (T274): a click far along it, or Home, End and Page
   keys, takes half a second to reach the new level. Drags, small steps, DMX, MIDI
   and OSC act at once. Blackout or Disarm on the way up stops it where it is.
@@ -225,6 +234,9 @@ On `main` after `v0.9.0-test.3`.
   the next tag's version, now that `v0.9.0-test.3` is cut (T234 rule).
 
 ### Fixed
+- **MTC labels** (T152). A lost quarter frame no longer makes a wrong time, 29.97
+  drop-frame skips the right labels, playing backwards is read as going back, and a
+  short dropout no longer stops the clock.
 - **One tiny shape alone in the picture now goes dark after 10 ms**, like a parked
   beam (T286, L48). A file that moved the dark beam away after each pass kept it lit
   68% of the time. Any light outside the spot still resets the guard, so other
