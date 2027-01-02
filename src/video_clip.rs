@@ -454,6 +454,7 @@ fn frames_to_clip(_file_name: &str, parsed: ParsedClip) -> Result<Clip, String> 
         warnings,
         playback: parsed.playback,
         framing: Framing::default(),
+        ilda: false,
     })
 }
 

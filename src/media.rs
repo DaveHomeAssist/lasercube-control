@@ -577,6 +577,7 @@ fn item_clip(item: &MediaItem, frames: Frames) -> Clip {
         warnings: item.warnings.clone(),
         playback: item.playback,
         framing: item.framing,
+        ilda: crate::clip::has_ilda(item.files.iter()),
     }
 }
 

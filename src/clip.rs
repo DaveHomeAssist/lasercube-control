@@ -111,6 +111,9 @@ pub struct Clip {
     pub warnings: Vec<String>,
     pub playback: Playback,
     pub framing: Framing,
+    /// Holds ILDA frames. Their author placed every point for the scanners, so
+    /// the path optimizer leaves the clip alone (T186).
+    pub ilda: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -286,6 +289,7 @@ pub fn load_files(mut files: Vec<SourceFile>, opts: ClipOptions) -> Result<Clip,
             return Err(format!("Clip has more than {MAX_CLIP_FRAMES} frames"));
         }
     }
+    let ilda = has_ilda(files.iter().map(|f| &f.name));
     render_svg_frames(&mut frames, &mut warnings, svgs, opts.framing)?;
     if let Some((i, fr)) = frames.iter().enumerate().find(|(_, fr)| fr.len() > MAX_FRAME_POINTS) {
         return Err(format!(
@@ -316,7 +320,13 @@ pub fn load_files(mut files: Vec<SourceFile>, opts: ClipOptions) -> Result<Clip,
         warnings,
         playback: opts.playback,
         framing: opts.framing,
+        ilda,
     })
+}
+
+/// True when any of a clip's source files is an ILDA file.
+pub fn has_ilda<'a>(mut names: impl Iterator<Item = &'a String>) -> bool {
+    names.any(|n| n.to_ascii_lowercase().ends_with(".ild"))
 }
 
 /// Map every SVG of the clip with one shared mapping and render its frame.

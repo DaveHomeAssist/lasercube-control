@@ -43,7 +43,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
     // A non-default show: dimmer 37%, flip X, a keep-out mask, cue 3 active.
     const s0 = (await api('GET', '/api/state')).body;
-    const cfg = { ...s0.safety, brightness_cap: 0.37, flip_x: true,
+    const cfg = { ...s0.safety, brightness_cap: 0.37, flip_x: true, path_optimizer: true,
       keep_out_masks: [{ label: 'door', x_min: 0.1, x_max: 0.3, y_min: -0.1, y_max: 0.2 }] };
     await api('POST', '/api/config', { safety: cfg });
     await api('POST', '/api/cue', { id: 3 });
@@ -74,6 +74,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     const s1 = (await api('GET', '/api/state')).body;
     check('load restores dimmer, flip and mask', Math.abs(s1.safety.brightness_cap - 0.37) < 1e-6 && s1.safety.flip_x
       && s1.safety.keep_out_masks.length === 1, JSON.stringify(s1.safety.keep_out_masks));
+    check('path optimizer: off in a new show, saved and restored', s0.safety.path_optimizer === false
+      && saved.safety.path_optimizer === true && s1.safety.path_optimizer === true);
     check('load restores the active cue', s1.active_cue === 3, String(s1.active_cue));
     check('load leaves the engine DISARMED', s1.output_state === 'disarmed', s1.output_state);
     await sleep(600);
