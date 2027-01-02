@@ -7,6 +7,7 @@ Read this first, then `TASKS.md` (the only work queue), then your inbox in `comm
 **Lock rule (T195):** the hardware lock is `PAUSE.json`, managed only with `lasercube-control pause set|clear|status`. With `--allow-usb` the engine refuses ARM / LASER ON while it is locked (missing or unreadable counts as locked), and blacks out within 500 ms if a lock appears while lit. A lock pushed to main reaches a running engine on its own within about 20 to 35 s. NICK-PC: when `pause status` says HARDWARE LOCKED, stop every run and pop-up and start nothing on the cube. The old `PAUSED` first line and `PAUSED` file no longer do anything.
 
 ## Now
+- 01-02: Sprint (T152, T175, T179, T186, T288, T289): LTC timecode input, webcam shift check, bow and wide angle correction, path optimizer (off by default), Admin questions settled by the engine, ILDA export faults fixed. Independent [review](docs/verification/sprint-2027-01-02/REVIEW.md). Simulator-verified only, not released, not run on the cube.
 - 12-30: Video studio exports `.ild` and `.llvclip` files to a place you pick (T287): `scripts/video_acceptance.js`. Simulator-verified only; no other laser program has opened a file yet, and the save windows have not been tried by hand.
 - 12-29: Effect rack (T282): knobs for the five cue effects, in a new Effects panel. `scripts/effects_acceptance.js`. Simulator-verified only.
 - 12-29: Armed reminder (T280) and Rotate (T281): a timer and a note while the laser is armed but off, and a set angle for the live picture. `scripts/armed_rotate_acceptance.js`. Simulator-verified only.
@@ -38,7 +39,7 @@ Read this first, then `TASKS.md` (the only work queue), then your inbox in `comm
 ## Next
 - T249 is approved for one bundled T250 session, then re-lock `PAUSE.json`. T251 (step file and [sheet](docs/BENCH-SESSION.md)) is ready; T250 waits on Dave's go for the session and Nick's bench sitting.
 - MICKEY queue: T168 session receipt.
-- CLOUD queue: T144/T145 decision UIs, T148/T149/T152; Media Picker + SVG Motion Converter build, T188, T206, T207 and T208 done ([Gate 3 rerun](docs/verification/gate3-rerun-12-29/SUMMARY.md)) (spec `docs/specs/media-picker-and-svg-motion-spec-v2.md`, M1-M4 decided by Dave 12-20, L26-L29).
+- CLOUD queue: T145 waits on D6, T148/T149 are after v1; Media Picker + SVG Motion Converter build, T188, T206, T207 and T208 done ([Gate 3 rerun](docs/verification/gate3-rerun-12-29/SUMMARY.md)) (spec `docs/specs/media-picker-and-svg-motion-spec-v2.md`, M1-M4 decided by Dave 12-20, L26-L29).
 - ANTIGRAVITY queue: T130 WiFi LaserCube, T137 IDN, T158 Ether Dream.
 
 ## Blocked

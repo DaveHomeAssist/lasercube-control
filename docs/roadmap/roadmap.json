@@ -889,24 +889,30 @@
          "title_html": ""
         },
         {
-         "body_html": "Calibration wizard, part 2 (T179)",
+         "body_html": "Calibration wizard, part 2: bow and wide angle (T179) <a href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/b9a9834\"><code>b9a9834</code></a>",
          "children": [],
          "derived": null,
-         "evidence": [],
-         "status": "🔵",
-         "status_key": "queued",
-         "status_kind": "open",
-         "status_label": "Planned or queued",
+         "evidence": [
+          {
+           "kind": "commit",
+           "ref": "b9a9834",
+           "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/b9a9834"
+          }
+         ],
+         "status": "🔀",
+         "status_key": "merged",
+         "status_kind": "landed",
+         "status_label": "Merged to target branch",
          "title": "",
          "title_html": ""
         }
        ],
-       "derived": "🚧",
+       "derived": "🔀",
        "evidence": [],
-       "status": "🚧",
-       "status_key": "building",
-       "status_kind": "active",
-       "status_label": "Hands-on work underway",
+       "status": "🔀",
+       "status_key": "merged",
+       "status_kind": "landed",
+       "status_label": "Merged to target branch",
        "title": "ILDA test pattern",
        "title_html": "ILDA test pattern"
       },
@@ -1169,7 +1175,7 @@
    "notes_html": [],
    "progress": {
     "closed": 1,
-    "landed": 10,
+    "landed": 11,
     "total": 14
    },
    "status": "🚧",
@@ -1816,14 +1822,20 @@
          "title_html": ""
         },
         {
-         "body_html": "LTC input (T152)",
+         "body_html": "LTC input (T152) <a href=\"https://github.com/DaveHomeAssist/lasercube-control/commit/15d347b\"><code>15d347b</code></a>",
          "children": [],
          "derived": null,
-         "evidence": [],
-         "status": "🔵",
-         "status_key": "queued",
-         "status_kind": "open",
-         "status_label": "Planned or queued",
+         "evidence": [
+          {
+           "kind": "commit",
+           "ref": "15d347b",
+           "url": "https://github.com/DaveHomeAssist/lasercube-control/commit/15d347b"
+          }
+         ],
+         "status": "🔀",
+         "status_key": "merged",
+         "status_kind": "landed",
+         "status_label": "Merged to target branch",
          "title": "",
          "title_html": ""
         },
@@ -1879,7 +1891,7 @@
    "notes_html": [],
    "progress": {
     "closed": 0,
-    "landed": 6,
+    "landed": 7,
     "total": 14
    },
    "status": "🚧",

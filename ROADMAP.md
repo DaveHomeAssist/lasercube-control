@@ -91,7 +91,7 @@ goal: Zero-CLI, optically calibrated, repeatable live show operation on macOS an
 - **ILDA test pattern** — circle-in-square linearity and corner check, plus a corner-pin/keystone, scale, offset and X/Y flip wizard.
   - [🔀] Test pattern cue (T19) `760bdc2`
   - [🔀] Corner-pin / keystone warp (T77) `32f0706`
-  - [🔵] Calibration wizard, part 2 (T179)
+  - [🔀] Calibration wizard, part 2: bow and wide angle (T179) `b9a9834`
 - **Per-diode color calibration** — R/G/B max-power trim, threshold and gamma so white stays neutral across the ~200/300/700 mW diodes.
   - [🔀] Presets from the diode powers (T20) `4c7b9fa`
   - [🔵] Hardware check on the cube
@@ -179,7 +179,7 @@ goal: Scale from a single USB LaserCube to synchronized multi-projector theatric
   - [🔀] MTC/OSC timecode in the server and `.lcc` (T122) `604ff4e`
   - [🔀] Crossfades with blanked transit (T125) `1726551`
   - [🔀] Per-cue effect layers (T131) `70422b9` `47b2de7`
-  - [🔵] LTC input (T152)
+  - [🔀] LTC input (T152) `15d347b`
   - [🔵] Live busking pages (T149)
 
 ### Remote monitoring
