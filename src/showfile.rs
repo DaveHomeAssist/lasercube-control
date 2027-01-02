@@ -230,6 +230,27 @@ mod tests {
     }
 
     #[test]
+    fn bow_and_wide_angle_round_trip_are_bounded_and_old_files_still_load() {
+        let mut s = base();
+        (s.safety.bow_x, s.safety.bow_y, s.safety.flat_field_half_angle_deg) = (-0.125, 0.25, 22.5);
+        let back = ShowFile::parse(&serde_json::to_vec(&s).unwrap()).unwrap();
+        assert_eq!(back.safety, s.safety);
+        // Out of range, and a number too big for the field (it reads as infinite).
+        let mut v = serde_json::to_value(base()).unwrap();
+        v["safety"]["bow_x"] = serde_json::json!(-9.0);
+        v["safety"]["bow_y"] = serde_json::json!(1e300);
+        v["safety"]["flat_field_half_angle_deg"] = serde_json::json!(90.0);
+        let back = ShowFile::parse(&serde_json::to_vec(&v).unwrap()).unwrap();
+        assert_eq!((back.safety.bow_x, back.safety.bow_y, back.safety.flat_field_half_angle_deg), (-0.25, 0.0, 35.0));
+        // Files saved before T179 have none of the three.
+        for k in ["bow_x", "bow_y", "flat_field_half_angle_deg"] {
+            v["safety"].as_object_mut().unwrap().remove(k).unwrap();
+        }
+        let old = ShowFile::parse(&serde_json::to_vec(&v).unwrap()).unwrap();
+        assert_eq!(old.safety, base().safety);
+    }
+
+    #[test]
     fn values_are_clamped_like_any_ui_edit() {
         let mut s = base();
         s.safety.brightness_cap = 7.0;

@@ -633,6 +633,49 @@ pub fn keystone_warp(m: &[f32; 8], x: f32, y: f32) -> (f32, f32) {
     )
 }
 
+/// Largest pincushion / barrel bow, either way (T179).
+pub const BOW_LIMIT: f32 = 0.25;
+/// Largest flat-field half angle in degrees (T179).
+pub const FLAT_FIELD_MAX_DEG: f32 = 35.0;
+/// Below this the flat-field correction moves nothing and is off (it also
+/// keeps the division by the angle well away from zero).
+const FLAT_FIELD_MIN_DEG: f32 = 0.01;
+
+/// Pincushion / barrel bow (T179) on the placed picture, before the
+/// keystone. Minus pulls the corners in, plus pushes them out. The point is
+/// held inside the field first: within it, a bow up to [`BOW_LIMIT`] cannot
+/// fold the picture over itself. Further out it could.
+#[inline]
+pub fn bow_warp(bow_x: f32, bow_y: f32, x: f32, y: f32) -> (f32, f32) {
+    let (x, y) = (x.clamp(-1.0, 1.0), y.clamp(-1.0, 1.0));
+    (x * (1.0 + bow_x * y * y), y * (1.0 + bow_y * x * x))
+}
+
+/// Wide-angle flat-field inverse (T179), after the keystone: turns a place on a
+/// flat wall into the two mirror angles that reach it. X is taken as the first
+/// mirror (not yet checked on a cube).
+#[derive(Clone, Copy, Debug)]
+pub struct FlatField {
+    alpha: f32,
+    tan: f32,
+}
+
+impl FlatField {
+    /// `None` when the angle is 0 (off).
+    pub fn new(half_angle_deg: f32) -> Option<Self> {
+        (half_angle_deg >= FLAT_FIELD_MIN_DEG).then(|| {
+            let alpha = half_angle_deg.min(FLAT_FIELD_MAX_DEG).to_radians();
+            Self { alpha, tan: alpha.tan() }
+        })
+    }
+
+    #[inline]
+    pub fn warp(&self, x: f32, y: f32) -> (f32, f32) {
+        let (xt, yt) = (x.clamp(-1.0, 1.0) * self.tan, y.clamp(-1.0, 1.0) * self.tan);
+        (xt.atan() / self.alpha, (yt / (1.0 + xt * xt).sqrt()).atan() / self.alpha)
+    }
+}
+
 /// Maximum allowed blanking or per-channel colour timing shift (samples, +/-32 = +/-1.28 ms @ 25 kpps).
 pub const TIMING_SHIFT_LIMIT: i16 = 32;
 /// Delay-line history depth across chunks (covers max `blanking_shift + channel_shift`).
@@ -789,6 +832,15 @@ pub struct SafetyConfig {
     /// Optional corner-pin / keystone warp (T77). `None` = no warp.
     #[serde(default)]
     pub keystone: Option<Keystone>,
+    /// Pincushion / barrel bow (T179), `-0.25..=0.25`. 0 = off.
+    #[serde(default)]
+    pub bow_x: f32,
+    #[serde(default)]
+    pub bow_y: f32,
+    /// Wide-angle flat-field correction (T179): half the scan angle in
+    /// degrees, `0..=35`. 0 = off.
+    #[serde(default)]
+    pub flat_field_half_angle_deg: f32,
     pub dwell_guard_enabled: bool,
     pub dwell_radius: f32,
     pub dwell_max_ms: f32,
@@ -815,6 +867,9 @@ impl Default for SafetyConfig {
             keep_out_masks: Vec::new(),
             attenuation_zones: Vec::new(),
             keystone: None,
+            bow_x: 0.0,
+            bow_y: 0.0,
+            flat_field_half_angle_deg: 0.0,
             dwell_guard_enabled: true,
             dwell_radius: 0.015,
             dwell_max_ms: 10.0,
@@ -864,6 +919,10 @@ impl SafetyConfig {
             .map(ZoneRect::sanitized)
             .collect();
         self.keystone = self.keystone.and_then(Keystone::sanitized);
+        let bounded = |v: f32, lo: f32, hi: f32| if v.is_finite() { v.clamp(lo, hi) } else { 0.0 };
+        self.bow_x = bounded(self.bow_x, -BOW_LIMIT, BOW_LIMIT);
+        self.bow_y = bounded(self.bow_y, -BOW_LIMIT, BOW_LIMIT);
+        self.flat_field_half_angle_deg = bounded(self.flat_field_half_angle_deg, 0.0, FLAT_FIELD_MAX_DEG);
         self.attenuation_zones = self
             .attenuation_zones
             .into_iter()
@@ -1253,6 +1312,9 @@ impl SafetyFilter {
         }
         // Keystone matrix computed once per chunk; `None` skips the warp.
         let warp = cfg.keystone.as_ref().and_then(Keystone::matrix);
+        // Bow and flat field (T179): at 0 they are skipped, so the output is exact.
+        let bow = (cfg.bow_x != 0.0 || cfg.bow_y != 0.0).then_some((cfg.bow_x, cfg.bow_y));
+        let flat = FlatField::new(cfg.flat_field_half_angle_deg);
         // No turn, no trigonometry: an unturned picture stays exact.
         let turn = (cfg.rotation_deg != 0.0).then(|| cfg.rotation_deg.to_radians().sin_cos());
         let mut clipped = 0u64;
@@ -1280,9 +1342,17 @@ impl SafetyFilter {
             if cfg.flip_y {
                 y = -y;
             }
-            // 1b. Corner-pin / keystone, before any zone check.
+            // 1b. Bow, 1c. corner-pin / keystone, 1d. flat field: all before any
+            // zone check. The beam runs straight between two corrected points, and
+            // that straight line is what the keep-out check below tests.
+            if let Some((bx, by)) = bow {
+                (x, y) = bow_warp(bx, by, x, y);
+            }
             if let Some(m) = &warp {
                 (x, y) = keystone_warp(m, x, y);
+            }
+            if let Some(f) = &flat {
+                (x, y) = f.warp(x, y);
             }
             p.x = x.clamp(-1.0, 1.0);
             p.y = y.clamp(-1.0, 1.0);

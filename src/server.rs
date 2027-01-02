@@ -5364,6 +5364,9 @@ fn describe_config_change(
         ("Rotation", a.rotation_deg, b.rotation_deg),
         ("Offset X", a.offset_x, b.offset_x),
         ("Offset Y", a.offset_y, b.offset_y),
+        ("Bow X", a.bow_x, b.bow_x),
+        ("Bow Y", a.bow_y, b.bow_y),
+        ("Wide angle", a.flat_field_half_angle_deg, b.flat_field_half_angle_deg),
         ("Dwell radius", a.dwell_radius, b.dwell_radius),
         ("Dwell max ms", a.dwell_max_ms, b.dwell_max_ms),
     ];
@@ -6481,6 +6484,9 @@ mod tests {
         b.keystone = Some(crate::safety::Keystone { tl: [-0.9, 0.9], ..crate::safety::Keystone::identity() });
         assert!(log(&b).starts_with("Keystone off → (-0.90, 0.90)"), "{}", log(&b));
         let mut b = a.clone();
+        (b.bow_x, b.flat_field_half_angle_deg) = (-0.1, 25.0);
+        assert_eq!(log(&b), "Bow X 0.00 → -0.10 · Wide angle 0.00 → 25.00");
+        let mut b = a.clone();
         b.path_timing.blanking_shift = 4;
         assert!(log(&b).contains("Blanking offset 0 (R 0 G 0 B 0) → 4"), "{}", log(&b));
         let mut b = a.clone();
@@ -6680,6 +6686,48 @@ mod tests {
         assert!((live["color_balance"]["g"]["gamma"].as_f64().unwrap() - 1.20).abs() < 1e-5);
         assert!(live.get("cam").is_none(), "cam must be absent when --camwatch-log is unset");
     }
+
+    /// T179: bad values over the API are held in range or refused, as for the
+    /// other geometry settings, and leave the output state alone.
+    #[test]
+    fn bow_and_wide_angle_are_bounded_over_the_api() {
+        let state = AppState::new(false, 0);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let srv_state = state.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let _ = handle_connection(stream, &srv_state, port, &[]);
+            }
+        });
+        // Sends the running config with the three values written in as given.
+        let post = |x: &str, y: &str, deg: &str| {
+            let mut v = serde_json::to_value(state.safety.config()).unwrap();
+            for k in ["bow_x", "bow_y", "flat_field_half_angle_deg"] {
+                v[k] = serde_json::json!(k);
+            }
+            let b = serde_json::json!({ "safety": v }).to_string();
+            let b = b.replace(":\"bow_x\"", &format!(":{x}")).replace(":\"bow_y\"", &format!(":{y}"));
+            let b = b.replace(":\"flat_field_half_angle_deg\"", &format!(":{deg}"));
+            let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            let raw = format!(
+                "POST /api/config HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}",
+                b.len()
+            );
+            s.write_all(raw.as_bytes()).unwrap();
+            let ok = read_http_response(&mut s).starts_with("HTTP/1.1 200");
+            let c = state.safety.config();
+            (ok, c.bow_x, c.bow_y, c.flat_field_half_angle_deg)
+        };
+        assert_eq!(post("-0.1", "0.2", "25"), (true, -0.1, 0.2, 25.0));
+        assert_eq!(post("-7", "7", "90"), (true, -0.25, 0.25, 35.0));
+        assert_eq!(post("0.1", "1e300", "-5"), (true, 0.1, 0.0, 0.0), "too big for the field reads as infinite");
+        for bad in ["NaN", "1e999", "null", "\"x\""] {
+            assert_eq!(post(bad, "0", "0"), (false, 0.1, 0.0, 0.0), "{bad} is refused, nothing changes");
+        }
+        assert_eq!(state.safety.output_state(), OutputState::Disarmed);
+    }
+
     #[test]
     fn every_built_in_cue_builds_within_the_frame_budget() {
         // T45: frame build + safety filter, best of 15 runs per cue so a busy CI
