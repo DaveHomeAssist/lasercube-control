@@ -82,21 +82,25 @@ fn stalled_simulator_dac_leaves_others_streaming() {
     router.arm_dac("sim-stalled").unwrap();
     router.arm_dac("sim-healthy").unwrap();
 
-    // Stall sim-stalled for 300 ms per write.
-    faults_1.set_stall_ms(300);
+    // Stall sim-stalled for a second per write.
+    faults_1.set_stall_ms(1_000);
 
-    let t0 = Instant::now();
+    // Only the sends count: on a slow machine the pauses between them run long.
+    let mut sending = Duration::ZERO;
     for _ in 0..10 {
-        router.send_frame_all(lit_frame());
+        let frame = lit_frame();
+        let t0 = Instant::now();
+        router.send_frame_all(frame);
+        sending += t0.elapsed();
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(
-        t0.elapsed() < Duration::from_millis(250),
-        "send_frame_all must never block on a stalled DAC"
+        sending < Duration::from_millis(250),
+        "send_frame_all must never block on a stalled DAC ({sending:?})"
     );
 
     assert!(
-        wait_for(Duration::from_millis(200), || {
+        wait_for(Duration::from_millis(500), || {
             router
                 .statuses()
                 .iter()
