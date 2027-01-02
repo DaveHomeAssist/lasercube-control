@@ -1,4 +1,4 @@
-use lasercube_control::{dmx, inputs, midi, pause, probe, server, supervisor, timecode, walkthrough};
+use lasercube_control::{calibrate_shift, dmx, inputs, midi, pause, probe, server, supervisor, timecode, walkthrough};
 
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
@@ -136,6 +136,9 @@ enum Command {
         #[command(subcommand)]
         cmd: walkthrough::WalkCmd,
     },
+    /// Measure the blanking/colour shift with a webcam and a running engine. Suggests a value,
+    /// never changes a setting, never arms: you press ARM and LASER ON in the console
+    CalibrateShift(calibrate_shift::CliArgs),
     /// Create a virtual MIDI output port sending 140 BPM clock + CC 7 sweeps (for stress testing)
     StressMidi {
         /// Virtual MIDI output port name (match with `serve --midi-port`)
@@ -233,6 +236,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             )
         }
         Command::Walkthrough { cmd } => std::process::exit(walkthrough::run_cli(cmd)),
+        Command::CalibrateShift(args) => std::process::exit(calibrate_shift::run_cli(args)),
         Command::StressMidi { port_name, seconds } => {
             if let Err(e) = midi::run_virtual_midi_stress(&port_name, seconds) {
                 eprintln!("{e}");

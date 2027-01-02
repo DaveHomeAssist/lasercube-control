@@ -363,6 +363,17 @@ pub struct EngineInner {
     /// Blind mode: console edits staged off the live show (`None` = Blind off).
     /// Nothing in it ever reaches the output path (see `blind.rs`).
     pub blind: Option<BlindStage>,
+    /// T175: what was on air before a `calibrate-shift` comb, put back as it
+    /// was. Dropped as soon as any pad fires.
+    held_look: Option<HeldLook>,
+}
+
+/// The look a calibration comb stands in for (T175).
+struct HeldLook {
+    active_cue: usize,
+    pattern: PatternKind,
+    fired_pattern: Option<PatternKind>,
+    playing: Option<PlayingMedia>,
 }
 
 /// A media item on air (T199).
@@ -471,7 +482,62 @@ impl EngineInner {
         self.active_cue = cue_id;
         self.pattern = pad.pattern;
         self.fired_pattern = Some(pad.pattern);
+        self.held_look = None;
         true
+    }
+
+    /// T175: put a calibration comb on air, or take it off again. The comb is
+    /// not a pad, so the show is not edited. `output` is the output state now:
+    /// a comb never replaces a look that is lit, and the earlier look never
+    /// comes back while the laser is on, so neither step can relight or
+    /// brighten anything.
+    fn calibration_cue(&mut self, id: usize, output: OutputState) -> Result<String, String> {
+        use crate::calibrate_shift::{CUE_COMB, CUE_COMB_RGB, CUE_PUT_BACK};
+        let lit = output == OutputState::LaserOn;
+        if id == CUE_PUT_BACK {
+            if lit {
+                return Err("the laser is on: turn it off before the earlier cue comes back".into());
+            }
+            let Some(held) = self.held_look.take() else {
+                return Ok("nothing to put back".into());
+            };
+            // A pattern set directly while the comb was up stays.
+            if self.pattern.is_shift_comb() {
+                self.pattern = held.pattern;
+                self.playing = held.playing;
+            }
+            self.active_cue = held.active_cue;
+            self.fired_pattern = held.fired_pattern;
+            return Ok(format!("cue {} is back", held.active_cue));
+        }
+        let pattern = match id {
+            CUE_COMB => PatternKind::ShiftComb,
+            CUE_COMB_RGB => PatternKind::ShiftCombRgb,
+            _ => return Err(format!("no calibration cue {id}")),
+        };
+        if self.op_mode != OperatorMode::Show {
+            return Err("the console is not in Live mode".into());
+        }
+        if self.blind.is_some() {
+            return Err("Blind is on: Apply or Discard it first".into());
+        }
+        let comb_up = self.held_look.is_some() && self.pattern.is_shift_comb();
+        if lit && !comb_up {
+            return Err("the laser is on: turn it off first".into());
+        }
+        if !comb_up {
+            self.held_look = Some(HeldLook {
+                active_cue: self.active_cue,
+                pattern: self.pattern,
+                fired_pattern: self.fired_pattern,
+                playing: self.playing.take(),
+            });
+        }
+        self.active_cue = id;
+        self.pattern = pattern;
+        self.fired_pattern = Some(pattern);
+        self.crossfade = None;
+        Ok(format!("{pattern:?} on air at framing level"))
     }
 
     /// What the next fire of the active pad plays, when that is not what is on
@@ -600,6 +666,7 @@ impl AppState {
                 tempo: TapTempo::default(),
                 crossfade: None,
                 blind: None,
+                held_look: None,
             }),
             last_output: Mutex::new(None),
             events: Mutex::new(EventLog::new()),
@@ -1935,6 +2002,22 @@ impl AppState {
         }
     }
 
+    /// `POST /api/cue` with one of the ids `calibrate-shift` uses (T175). Only
+    /// that route reaches it: OSC, MIDI, DMX and timecode cannot. Never arms.
+    fn calibration_cue_by(&self, source: EventSource, id: usize) -> Result<(), String> {
+        let done = {
+            let mut inner = self.inner.lock().unwrap();
+            let output = self.safety.output_state();
+            inner.calibration_cue(id, output)
+        };
+        let (msg, result) = match done {
+            Ok(m) => (format!("Shift calibration: {m}"), Ok(())),
+            Err(e) => (format!("Shift calibration refused: {e}"), Err(e)),
+        };
+        self.log_event(source, "cue", msg);
+        result
+    }
+
     /// The one clock allowed to drive the shared cue list (T239).
     pub fn active_timecode_source_kind(&self) -> crate::timecode::TimecodeSourceKind {
         let enabled = self.timecode.lock().unwrap().enabled;
@@ -2575,6 +2658,12 @@ impl AppState {
         // T125 crossfade blend; the SafetyFilter runs on the result later.
         // Media plays as authored: scene geometry shapes the built-in patterns.
         let cue_frame = |(content, effects): CueFrame, sm: SceneModulation, fx_t: f64| match content {
+            // A calibration comb (T175) stays still and at framing level.
+            Content::Pattern(kind, phase) if kind.is_shift_comb() => {
+                let mut pts = generate_pattern(kind, phase);
+                crate::patterns::cap_to_framing_level(&mut pts, self.safety.brightness_cap());
+                pts
+            }
             Content::Pattern(kind, phase) => {
                 let mut pts = apply_effects(generate_pattern(kind, phase), &effects, fx_t);
                 apply_scene_geometry(&mut pts, sm);
@@ -2903,6 +2992,7 @@ impl AppState {
         };
         let mut pts = match look {
             Look::Media(clip, secs) => apply_effects(clip.frame_at(secs), &effects, fx_t),
+            Look::Pattern(kind, phase) if kind.is_shift_comb() => generate_pattern(kind, phase),
             Look::Pattern(kind, phase) => {
                 let now_ms = crate::live::now_ms();
                 let (shaped, scene) = {
@@ -4669,7 +4759,11 @@ pub(crate) fn handle_connection(
         }
         ("POST", "/api/cue") => {
             if let Ok(req) = serde_json::from_slice::<CueTrigger>(&body) {
-                if state.blind_on() {
+                if crate::calibrate_shift::is_calibration_cue(req.id) {
+                    if let Err(e) = state.calibration_cue_by(EventSource::Ui, req.id) {
+                        return send_error(&mut stream, "409 Conflict", &e);
+                    }
+                } else if state.blind_on() {
                     let msg = match state.blind_edit(|b| b.trigger_cue(req.id)) {
                         Ok(label) => format!("Blind: Cue {}: {label} staged (not live)", req.id),
                         Err(e) => format!("Blind: Cue {} not staged: {e}", req.id),
@@ -7166,6 +7260,79 @@ mod tests {
         state.blind_discard_by(EventSource::Ui);
         assert!(!state.blind_on());
         assert_eq!(state.inner.lock().unwrap().pattern, PatternKind::Blank);
+    }
+
+    /// T175: a calibration comb stands in for the look on air and gives it
+    /// back untouched, and neither step can light or brighten anything.
+    #[test]
+    fn calibration_comb_never_lights_and_gives_the_look_back_as_it_was() {
+        use crate::calibrate_shift::{CUE_COMB, CUE_COMB_RGB, CUE_PUT_BACK};
+        let cue = |s: &AppState, id| s.calibration_cue_by(EventSource::Ui, id);
+        let state = AppState::new(false, 0);
+        state.clip_request(
+            EventSource::Ui,
+            ClipRequest {
+                action: "load".into(),
+                files: vec![ClipFile { name: "a.svg".into(), data: crate::clip::encode_base64(br##"<svg viewBox="0 0 9 9"><path d="M1 1L8 8" stroke="#fff"/></svg>"##) }],
+                fps: None,
+                playback: Some(Playback::Once),
+                framing: None,
+            },
+        );
+        state.trigger_cue_by(EventSource::Ui, 10);
+        let look = |s: &AppState| {
+            let i = s.inner.lock().unwrap();
+            (i.active_cue, i.pattern, i.fired_pattern, i.playing.as_ref().map(|p| (p.media.id.clone(), p.started_at)))
+        };
+        let before = look(&state);
+        assert!(before.3.is_some(), "a clip is on air");
+
+        for prior in [OutputState::Disarmed, OutputState::Armed] {
+            state.safety.set_output_state(prior);
+            for id in [CUE_COMB, CUE_COMB_RGB, CUE_COMB] {
+                cue(&state, id).unwrap();
+                assert_eq!(state.safety.output_state(), prior, "the comb moved {prior:?}");
+            }
+            // Framing level whatever the dimmer, and never above it.
+            for (dimmer, want) in [(1.0f32, 0.12f32), (0.5, 0.12), (0.12, 0.12), (0.05, 0.05), (0.0, 0.0)] {
+                state.safety.set_dimmer(dimmer);
+                let (mut pts, pps) = state.current_raw_frame();
+                let copy = SharedSafety::new(state.safety.config());
+                copy.set_output_state(OutputState::LaserOn);
+                SafetyFilter::new(copy).apply(&mut pts, pps);
+                let top = pts.iter().map(|p| p.intensity).max().unwrap() as f32 / 65535.0;
+                assert!((top - want).abs() < 0.001, "dimmer {dimmer}: {top}");
+            }
+            // Lit: the earlier look does not come back, the other comb may come.
+            state.safety.set_output_state(OutputState::LaserOn);
+            assert!(cue(&state, CUE_PUT_BACK).is_err());
+            assert_eq!(state.inner.lock().unwrap().pattern, PatternKind::ShiftComb);
+            cue(&state, CUE_COMB_RGB).unwrap();
+            state.safety.set_output_state(prior);
+            cue(&state, CUE_PUT_BACK).unwrap();
+            assert_eq!(state.safety.output_state(), prior);
+            // The same clip at the same place: a finished Once clip stays finished.
+            assert_eq!(look(&state), before);
+        }
+        // A lit show is never swapped for the comb.
+        state.safety.set_output_state(OutputState::LaserOn);
+        assert!(cue(&state, CUE_COMB).is_err());
+        assert_eq!(look(&state), before);
+        state.safety.set_output_state(OutputState::Disarmed);
+        // A cue fired over the comb stays.
+        cue(&state, CUE_COMB).unwrap();
+        state.trigger_cue_by(EventSource::Ui, 4);
+        cue(&state, CUE_PUT_BACK).unwrap();
+        assert_eq!(state.inner.lock().unwrap().active_cue, 4);
+        // Only the HTTP route knows these ids: as a cue from OSC or MIDI they are no pad.
+        state.trigger_cue_by(EventSource::Osc, CUE_COMB);
+        assert_eq!(state.inner.lock().unwrap().active_cue, 4);
+        // Blind and Forge refuse.
+        state.blind_enter_by(EventSource::Ui);
+        assert!(cue(&state, CUE_COMB).is_err());
+        state.blind_discard_by(EventSource::Ui);
+        state.set_operator_mode_by(EventSource::Ui, OperatorMode::Burn);
+        assert!(cue(&state, CUE_COMB).is_err());
     }
 
     #[test]
