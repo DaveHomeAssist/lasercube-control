@@ -255,6 +255,9 @@ On `main` after `v0.9.0-test.3`.
   the next tag's version, now that `v0.9.0-test.3` is cut (T234 rule).
 
 ### Fixed
+- **A repeated question could vanish.** With the laser on, answering a DMX or MIDI
+  question could make the next one close by itself, as if Cancel was pressed. Nothing
+  changed, but nobody was asked. The second question now stays until it is answered.
 - **DMX off and straight back on.** On Windows the second start could be refused, saying
   the port was in use by another program. The start now waits up to 0.4 seconds for a port
   that is still closing. Seen once, in a test on GitHub's Windows machine.

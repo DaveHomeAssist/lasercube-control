@@ -257,6 +257,23 @@ const gate = () => { let open; const p = new Promise(r => { open = r; }); return
       check('each answer was sent once', JSON.stringify(sent.slice(-3).map(s => Math.round(s.approved?.raise?.to * 100))) === '[10,40,60]', sent.slice(-3));
     }
     await dimmer(0.1);
+    await answerIfAsked('no');
+    // A question asked right after an answer stays: the browser reports the
+    // close of the one before late, and that must not cancel it.
+    check('a question right after an answer stays open', await page.evaluate(async () => {
+      const buttons = [{ label: 'Go', value: 'go' }, { label: 'Cancel', value: 'no' }];
+      const press = v => document.querySelector(`#askBtns [data-v="${v}"]`).click();
+      const first = ask('First?', '', buttons);
+      press('go');
+      await first;
+      let early = null;
+      const second = ask('Second?', '', buttons).then(v => { early = v; });
+      await new Promise(r => setTimeout(r, 200));
+      const stayed = document.getElementById('askDlg').open && early === null;
+      if (stayed) press('no');
+      await second;
+      return stayed && early === 'no';
+    }));
 
     // Blackout first, and the light is back before the change lands.
     await armed();

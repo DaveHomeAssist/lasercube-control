@@ -1601,7 +1601,9 @@ function ask(title, body, buttons) {
       row.append(el);
       if (b.focus) first = el;
     }
-    dlg.onclose = () => done(null);
+    // The browser reports a close late: the one from the question before must
+    // not cancel this one.
+    dlg.onclose = () => { if (!dlg.open) done(null); };
     LCLink.openDialog(dlg);
     (first || row.firstElementChild).focus();
   });
