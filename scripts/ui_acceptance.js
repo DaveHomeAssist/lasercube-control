@@ -689,6 +689,74 @@ async function goLive(page) {
       s = await waitFor(page, s => s.safety.keystone === null, 1500);
       check('Reset Keystone clears to no warp', s.safety.keystone === null && (await page.textContent('#ksRead')).startsWith('off'));
       await page.uncheck('#ksEdit');
+
+      // ---- T179: bow and wide angle (sliders, arrow keys, Reset and Undo) ----
+      {
+        const lens = s => [s.safety.bow_x, s.safety.bow_y, s.safety.flat_field_half_angle_deg].map(v => Math.round(v * 1000) / 1000).join(' ');
+        const want = v => waitFor(page, s => lens(s) === v, 1500);
+        const reads = () => page.evaluate(() => ['bowXVal', 'bowYVal', 'flatFieldVal'].map(id => document.getElementById(id).textContent).join(' '));
+        const reach = s => Math.max(...s.preview.filter(p => p.lit).map(p => Math.hypot(p.x, p.y)));
+        const lit = (await state(page)).output_state;
+        const flat = reach(await state(page));
+        await page.focus('#bowX');
+        for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowLeft');
+        s = await want('-0.03 0 0');
+        check('Bow X: arrow keys step 1%, and the engine has it', lens(s) === '-0.03 0 0' && await reads() === '-3% 0% 0°', `${lens(s)} · ${await reads()}`);
+        await page.keyboard.press('Home');
+        await page.focus('#bowY');
+        await page.keyboard.press('End');
+        await page.focus('#flatField');
+        await page.keyboard.press('End');
+        s = await want('-0.25 0.25 35');
+        check('Bow and wide angle stop at 25% and 35°', lens(s) === '-0.25 0.25 35' && await reads() === '-25% 25% 35°', `${lens(s)} · ${await reads()}`);
+        check('A screen reader hears the unit', await page.getAttribute('#flatField', 'aria-valuetext') === '35°');
+        await page.focus('#bowY');
+        await page.keyboard.press('Home');
+        await want('-0.25 -0.25 35');
+        s = await waitFor(page, s => Math.abs(reach(s) - flat) > 0.005, 1500);
+        check('The preview shows the corrected picture, the output state does not change', Math.abs(reach(s) - flat) > 0.005 && s.output_state === lit, `reach ${flat.toFixed(3)} to ${reach(s).toFixed(3)} · ${s.output_state}`);
+        await page.click('#btnLensReset');
+        s = await want('0 0 0');
+        check('Reset bow and angle clears all three', lens(s) === '0 0 0' && await reads() === '0% 0% 0°', `${lens(s)} · ${await reads()}`);
+        await sleep(500); // a second click inside 500 ms is a double click
+        await page.click('#btnLensReset');
+        s = await want('-0.25 -0.25 35');
+        check('Undo brings them back', lens(s) === '-0.25 -0.25 35', lens(s));
+        // A finer value from a show file is kept when something else is edited.
+        await api(page, 'POST', '/api/config', { safety: { ...s.safety, bow_x: 0.125, bow_y: 0, flat_field_half_angle_deg: 22.5 } });
+        await page.waitForFunction(() => document.getElementById('bowXVal').textContent === '12.5%', null, { timeout: 2000 }).catch(() => {});
+        await page.fill('#geoOffX', '0.1');
+        await page.dispatchEvent('#geoOffX', 'change');
+        s = await waitFor(page, s => Math.abs(s.safety.offset_x - 0.1) < 1e-3, 1500);
+        check('Another edit does not round them', lens(s) === '0.125 0 22.5' && Math.abs(s.safety.offset_x - 0.1) < 1e-3, lens(s));
+        const bad = [];
+        const was = page.viewportSize();
+        for (const light of [false, true]) {
+          await page.evaluate(l => applyTheme(l ? 'light' : 'dark'), light);
+          for (const [w, h] of [[1440, 900], [1280, 720], [375, 812]]) {
+            await page.setViewportSize({ width: w, height: h });
+            if (!await page.isVisible('#dockGeometry')) await page.click('#dockTabGeometry');
+            for (const id of ['bowX', 'bowY', 'flatField', 'btnLensReset']) {
+              const m = await page.evaluate(id => {
+                const el = document.getElementById(id);
+                el.scrollIntoView({ block: 'nearest' });
+                const r = el.getBoundingClientRect(), hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+                return { hit: hit === el, wide: r.width > 60 && r.right <= innerWidth, scroll: document.documentElement.scrollHeight > innerHeight + 1 };
+              }, id);
+              if (!m.hit || !m.wide || m.scroll) bad.push(`${light ? 'light' : 'dark'} ${w}x${h} ${id} ${JSON.stringify(m)}`);
+            }
+            if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/bow-${light ? 'light' : 'dark'}-${w}x${h}.png` });
+            if (w === 375) await page.click('#dockTabGeometry'); // phone: leave the tab closed again
+          }
+        }
+        await page.evaluate(() => applyTheme('dark'));
+        await page.setViewportSize(was);
+        check('Bow controls can be reached at every size in both themes, no page scroll', bad.length === 0, bad.join(' · '));
+        await page.click('#btnLensReset');
+        await page.click('#btnGeoReset');
+        s = await waitFor(page, s => lens(s) === '0 0 0' && s.safety.offset_x === 0, 1500);
+        check('And back to none', lens(s) === '0 0 0' && s.safety.offset_x === 0, lens(s));
+      }
       await api(page, 'POST', '/api/disarm');
     }
 

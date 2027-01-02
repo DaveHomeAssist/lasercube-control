@@ -23,6 +23,11 @@ numbers (D1 to D6, P1, P2) to [docs/DECISIONS.md](docs/DECISIONS.md).
 On `main` after `v0.9.0-test.3`.
 
 ### Added
+- **Bow and wide angle correction** (T179). Three sliders under keystone in Geometry
+  straighten a picture with curved edges: **Bow X**, **Bow Y** (-25% to 25%) and **Wide
+  angle** (0 to 35°). They run before the zones, masks, dimmer and guards, so a masked
+  place stays dark. Saved in the show file; older shows load as before, and at 0 the
+  output is bit for bit what it was. Simulator only, not tried on the cube.
 - **Shift check with the webcam** (T175). `lasercube-control calibrate-shift --cam-url
   URL` draws a dashed comb both ways at framing level, averages ten 1280x720 pictures
   and suggests one blanking/colour shift in points, with a second pass that reports how

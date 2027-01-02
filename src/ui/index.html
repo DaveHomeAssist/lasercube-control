@@ -762,7 +762,7 @@ var pop = /^#pop=(preview|timeline|cues|clips|effects|master|level|geometry|zone
       </div>
       <div class="dock-tabs" role="tablist" aria-label="Output filter">
         <button id="dockTabLevel" class="dock-tab" type="button" role="tab" data-dock="level" aria-controls="dockLevel" aria-selected="true" title="Output level, peak color meters and scan rate">Level</button>
-        <button id="dockTabGeometry" class="dock-tab" type="button" role="tab" data-dock="geometry" aria-controls="dockGeometry" aria-selected="false" tabindex="-1" title="Size, position, flip, trim and keystone">Geometry</button>
+        <button id="dockTabGeometry" class="dock-tab" type="button" role="tab" data-dock="geometry" aria-controls="dockGeometry" aria-selected="false" tabindex="-1" title="Size, position, flip, trim, keystone and bow">Geometry</button>
         <button id="dockTabZones" class="dock-tab" type="button" role="tab" data-dock="zones" aria-controls="dockZones" aria-selected="false" tabindex="-1" title="Keep-in horizon, keep-out masks and guards">Zones</button>
         <button id="dockTabColor" class="dock-tab" type="button" role="tab" data-dock="color" aria-controls="dockColor" aria-selected="false" tabindex="-1" title="Color balance">Color</button>
         <button id="dockTabShow" class="dock-tab" type="button" role="tab" data-dock="show" aria-controls="dockShow" aria-selected="false" tabindex="-1" title="Session log">Log</button>
@@ -826,6 +826,21 @@ var pop = /^#pop=(preview|timeline|cues|clips|effects|master|level|geometry|zone
         <div class="hint mono" id="ksRead" role="status">off</div>
         <div class="btn-row">
           <button id="btnKsReset" type="button">Reset keystone</button>
+        </div>
+        <h3 class="dock-sub" id="lensHead">Bow and wide angle</h3>
+        <div class="geo-lens" role="group" aria-labelledby="lensHead">
+          <label for="bowX">Bow X</label>
+          <input id="bowX" type="range" min="-25" max="25" value="0" title="Bends the left and right sides. Minus pulls the corners in." />
+          <span class="mono" id="bowXVal">0%</span>
+          <label for="bowY">Bow Y</label>
+          <input id="bowY" type="range" min="-25" max="25" value="0" title="Bends the top and bottom. Minus pulls the corners in." />
+          <span class="mono" id="bowYVal">0%</span>
+          <label for="flatField">Wide angle</label>
+          <input id="flatField" type="range" min="0" max="35" value="0" title="For a wide picture on a flat wall: half the scan angle. 0 is off." />
+          <span class="mono" id="flatFieldVal">0°</span>
+        </div>
+        <div class="btn-row">
+          <button id="btnLensReset" type="button" title="Bow 0%, wide angle 0°">Reset bow and angle</button>
         </div>
       </div>
       </div>
@@ -1100,6 +1115,7 @@ async function pushSafety() {
       scale_x: Number(document.getElementById('geoScaleX').value) / 100,
       scale_y: Number(document.getElementById('geoScaleY').value) / 100,
       rotation_deg: rotDeg,
+      ...lens,
       offset_x: Number(document.getElementById('geoOffX').value),
       offset_y: Number(document.getElementById('geoOffY').value),
       keep_out_masks: masks,
@@ -1234,6 +1250,25 @@ document.getElementById('geoTurn').addEventListener('change', e => {
   setTurn(e.target.value);
   e.target.value = String(rotSeen());
 });
+// Bow and wide angle (T179). lens holds the engine's own values, so a finer one
+// from a show file is not rounded by another edit.
+const LENS = { bowX: ['bow_x', 100, '%'], bowY: ['bow_y', 100, '%'], flatField: ['flat_field_half_angle_deg', 1, '°'] };
+const lens = { bow_x: 0, bow_y: 0, flat_field_half_angle_deg: 0 };
+function showLens() {
+  for (const [id, [key, k, unit]] of Object.entries(LENS)) {
+    const el = document.getElementById(id), v = Math.round(lens[key] * k * 10) / 10 || 0, text = `${v}${unit}`;
+    if (dragging !== id) el.value = String(v);
+    el.setAttribute('aria-valuetext', text);
+    document.getElementById(id + 'Val').textContent = text;
+  }
+}
+for (const [id, [key, k]] of Object.entries(LENS)) {
+  document.getElementById(id).addEventListener('input', e => {
+    lens[key] = Number(e.target.value) / k;
+    showLens();
+    pushSafety();
+  });
+}
 // A reset can be taken back: until that setting is changed again, its button
 // puts the old values back.
 const resets = [];
@@ -1264,6 +1299,16 @@ undoable('btnGeoReset', {
     GEO_FIELDS.forEach((id, i) => { document.getElementById(id).value = v ? v[i] : i < 2 ? '100' : '0'; });
     rotDeg = v ? v[4] : 0;
     showTurn();
+    pushSafety();
+  },
+});
+
+undoable('btnLensReset', {
+  read: () => ({ ...lens }),
+  plain: v => Object.values(v).every(x => x === 0),
+  write: v => {
+    Object.assign(lens, v || { bow_x: 0, bow_y: 0, flat_field_half_angle_deg: 0 });
+    showLens();
     pushSafety();
   },
 });
@@ -1365,6 +1410,8 @@ function syncControls(s) {
     }
     if (dragging !== 'geoRot') rotDeg = s.safety.rotation_deg;
     showTurn();
+    for (const [id, [key]] of Object.entries(LENS)) if (dragging !== id) lens[key] = s.safety[key];
+    showLens();
     setNum('geoOffX', Number(s.safety.offset_x.toFixed(2)));
     setNum('geoOffY', Number(s.safety.offset_y.toFixed(2)));
   }
