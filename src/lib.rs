@@ -25,6 +25,7 @@ pub mod midi;
 pub mod modulation;
 pub mod osc;
 pub mod osc_feedback;
+pub mod path_optimizer;
 pub mod patterns;
 pub mod pause;
 pub mod probe;

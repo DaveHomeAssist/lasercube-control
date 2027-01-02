@@ -159,6 +159,7 @@ pub fn bake(recipe: &Recipe) -> Result<Clip, String> {
         warnings,
         playback: Playback::Loop,
         framing: Framing::Content,
+        ilda: false,
     })
 }
 

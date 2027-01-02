@@ -272,6 +272,9 @@ pub struct AppState {
     /// Unix ms of the last hard blackout that sent SET_OUTPUT(0) to a connected
     /// cube (0 = none since start). Drives `relatch_risk` in `/api/live` (T59).
     pub last_hard_off_ms: AtomicU64,
+    /// The path optimizer left the last frame as drawn: it would have
+    /// flickered (T186). Display only.
+    path_too_dense: AtomicBool,
     /// The hardware lock folder (holds `PAUSE.json`). `run_server` resolves it
     /// once at start (`pause::resolve_dir`); `None` resolves on every read.
     pub pause_dir: Mutex<Option<PathBuf>>,
@@ -680,6 +683,7 @@ impl AppState {
             frame_build_us_last: AtomicU64::new(0),
             frame_build_us_max: AtomicU64::new(0),
             last_hard_off_ms: AtomicU64::new(0),
+            path_too_dense: AtomicBool::new(false),
             // Unit tests must not read the repo's own PAUSE.json (locked while
             // the cube is): they point at an unlocked temp folder unless a test
             // sets its own.
@@ -1942,7 +1946,7 @@ impl AppState {
     /// What the effects do to the look being edited: the staged one in Blind,
     /// else the one on air. Reads only. `None` in Forge.
     fn effects_status(&self) -> Option<EffectsStatus> {
-        let (cue, pps, effects, content) = {
+        let (cue, pps, effects, content, as_drawn) = {
             let inner = self.inner.lock().unwrap();
             if inner.op_mode != OperatorMode::Show {
                 return None;
@@ -1950,18 +1954,28 @@ impl AppState {
             let phase = (inner.start_time.elapsed().as_secs_f32() * 0.25) % 1.0;
             if let Some(stage) = &inner.blind {
                 let (pts, effects) = stage.staged_look(phase);
-                (stage.active_cue, stage.pps, effects, Ok(pts))
+                let clip = stage
+                    .cues
+                    .iter()
+                    .find(|c| c.id == stage.active_cue && c.pattern.is_media())
+                    .and_then(|c| stage.media.get(&c.media.as_ref()?.id));
+                (stage.active_cue, stage.pps, effects, Ok(pts), clip.is_some_and(|c| c.ilda))
             } else {
+                let as_drawn = inner.on_air_media().map_or(inner.pattern.is_shift_comb(), |m| m.clip.ilda);
                 let content = match inner.on_air_media() {
                     Some(m) => Err((m.clip.clone(), m.started_at.elapsed().as_secs_f32())),
                     None => Ok(generate_pattern(inner.pattern, phase)),
                 };
-                (inner.active_cue, inner.output_pps(), inner.active_effects(), content)
+                (inner.active_cue, inner.output_pps(), inner.active_effects(), content, as_drawn)
             }
         };
         let pts = content.unwrap_or_else(|(clip, secs)| clip.frame_at(secs));
         let mut skipped = Vec::new();
-        let points = apply_effects_noting(pts, &effects, 0.0, |i| skipped.push(i)).len().max(1);
+        let mut pts = apply_effects_noting(pts, &effects, 0.0, |i| skipped.push(i));
+        if self.safety.path_optimizer() && !as_drawn {
+            pts = crate::path_optimizer::optimize(pts, pps).points;
+        }
+        let points = pts.len().max(1);
         let est_fps = frame_rate_hz(pps, points);
         Some(EffectsStatus { cue, points, est_fps, flicker: est_fps < FLICKER_WARN_HZ, skipped })
     }
@@ -2676,14 +2690,31 @@ impl AppState {
             }
             Content::Media(clip, secs) => apply_effects(clip.frame_at(secs), &effects, fx_t),
         };
+        // T186: a calibration comb and an ILDA clip play as drawn, also while
+        // they fade. Forge never gets here.
+        let may_optimize = |(content, _): &CueFrame| match content {
+            Content::Pattern(kind, _) => !kind.is_shift_comb(),
+            Content::Media(clip, _) => !clip.ilda,
+        };
+        let mut too_dense = false;
         let pts = match src {
             Src::Show(cue, sm, fx_t, fade) => {
+                let optimize = self.safety.path_optimizer()
+                    && may_optimize(&cue)
+                    && fade.as_ref().is_none_or(|(from, _)| may_optimize(from));
                 let incoming = cue_frame(cue, sm, fx_t);
-                if let Some((from, alpha)) = fade {
+                let pts = if let Some((from, alpha)) = fade {
                     let outgoing = cue_frame(from, sm, fx_t);
                     crate::crossfade::blend_frames(&outgoing, &incoming, alpha)
                 } else {
                     incoming
+                };
+                if optimize {
+                    let o = crate::path_optimizer::optimize(pts, pps);
+                    too_dense = o.too_dense;
+                    o.points
+                } else {
+                    pts
                 }
             }
             Src::Framing(polylines, cap) => compute_bounds(&polylines)
@@ -2692,6 +2723,7 @@ impl AppState {
             Src::BurnJob => self.burn_job().as_ref().clone(),
             Src::Blank => vec![LaserPoint::blanked(0.0, 0.0)],
         };
+        self.path_too_dense.store(too_dense, Ordering::Relaxed);
         (pts, pps)
     }
 
@@ -3651,6 +3683,9 @@ struct StateResponse {
     est_fps: f32,
     /// `est_fps` below [`FLICKER_WARN_HZ`]: the frame visibly flickers (T82).
     flicker_warn: bool,
+    /// T186: the path optimizer is on but would make this frame flicker, so it
+    /// plays as drawn.
+    path_too_dense: bool,
     /// Live view: what the output path sends to the DAC, post-filter. Blank
     /// when DISARMED, ARMED or blacked out.
     preview: Vec<PreviewPoint>,
@@ -5398,6 +5433,9 @@ fn describe_config_change(
         let t = |t: &crate::safety::PathTiming| format!("{} (R {} G {} B {})", t.blanking_shift, t.r_shift, t.g_shift, t.b_shift);
         out.push(format!("Blanking offset {} → {} points", t(&a.path_timing), t(&b.path_timing)));
     }
+    if a.path_optimizer != b.path_optimizer {
+        out.push(format!("Path optimizer {}", onoff(b.path_optimizer)));
+    }
     if a.attenuation_zones != b.attenuation_zones {
         let z = |z: &[crate::safety::AttenuationZone]| {
             if z.is_empty() {
@@ -5658,6 +5696,7 @@ fn build_state_response(state: &AppState) -> StateResponse {
         point_count,
         est_fps,
         flicker_warn: est_fps < FLICKER_WARN_HZ,
+        path_too_dense: state.path_too_dense.load(Ordering::Relaxed),
         preview,
     }
 }

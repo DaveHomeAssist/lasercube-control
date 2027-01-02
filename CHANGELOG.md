@@ -28,6 +28,13 @@ On `main` after `v0.9.0-test.3`.
   angle** (0 to 35°). They run before the zones, masks, dimmer and guards, so a masked
   place stays dark. Saved in the show file; older shows load as before, and at 0 the
   output is bit for bit what it was. Simulator only, not tried on the cube.
+- **Path optimizer, off by default** (T186). A switch in Setup, Diagnostics, saved in the
+  show file as `safety.path_optimizer`. It runs on Show frames before the SafetyFilter:
+  lit steps up to 0.03, dark steps up to 0.05, waits of 6 and 2 points around a jump,
+  holds at line ends and by angle at corners, and at least 200 points a frame. ILDA
+  clips, Forge and the shift comb play as drawn, and so does a frame that would fall
+  below 20 redraws a second. The numbers are inferred, not measured on a cube (T187).
+  With it off, output is unchanged.
 - **Shift check with the webcam** (T175). `lasercube-control calibrate-shift --cam-url
   URL` draws a dashed comb both ways at framing level, averages ten 1280x720 pictures
   and suggests one blanking/colour shift in points, with a second pass that reports how

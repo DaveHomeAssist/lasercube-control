@@ -14,7 +14,7 @@
 use laser_dac::{LaserPoint, OutputFilter, OutputFilterContext, OutputResetReason};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, RwLock, TryLockError};
 use std::time::Instant;
 
@@ -808,6 +808,10 @@ pub struct SafetyConfig {
     /// 25 kpps path optimizer blanking and RGB colour-shift timing offsets (T40).
     #[serde(default)]
     pub path_timing: PathTiming,
+    /// Run Show frames through [`crate::path_optimizer`] before this filter
+    /// (T186). The filter itself never reads it.
+    #[serde(default)]
+    pub path_optimizer: bool,
     pub flip_x: bool,
     pub flip_y: bool,
     pub scale_x: f32,
@@ -853,6 +857,7 @@ impl Default for SafetyConfig {
             brightness_cap: 0.10,
             color_balance: ColorBalance::default(),
             path_timing: PathTiming::default(),
+            path_optimizer: false,
             flip_x: false,
             flip_y: false,
             scale_x: 1.0,
@@ -975,6 +980,8 @@ pub struct SharedSafety {
     zone_clipped_points: Arc<AtomicU64>,
     keep_out_blanked_points: Arc<AtomicU64>,
     dwell_blanked_points: Arc<AtomicU64>,
+    /// Same as `config.path_optimizer`, so building a frame takes no lock (T186).
+    path_optimizer: Arc<AtomicBool>,
     /// Planned vector speed (f32 bits, units/s) of the running Burn job, or 0
     /// when no job is running. Selects the stall guard in the dwell check.
     burn_speed_bits: Arc<AtomicU32>,
@@ -1004,6 +1011,7 @@ impl SharedSafety {
             clock: Instant::now(),
             brightness_bits: Arc::new(AtomicU32::new(config.brightness_cap.to_bits())),
             config_gen: Arc::new(AtomicU64::new(0)),
+            path_optimizer: Arc::new(AtomicBool::new(config.path_optimizer)),
             config: Arc::new(RwLock::new(config)),
             total_points: Arc::new(AtomicU64::new(0)),
             zone_clipped_points: Arc::new(AtomicU64::new(0)),
@@ -1109,6 +1117,7 @@ impl SharedSafety {
             let mut cfg = self.config.write().unwrap();
             self.brightness_bits
                 .store(config.brightness_cap.to_bits(), Ordering::SeqCst);
+            self.path_optimizer.store(config.path_optimizer, Ordering::SeqCst);
             probe.brightness_cap = cfg.brightness_cap;
             let changed = probe != *cfg;
             *cfg = config;
@@ -1169,6 +1178,11 @@ impl SharedSafety {
     /// External audio-reactive gain multiplier (`0.0..=1.0`, default `1.0` when audio is off).
     pub fn audio_gain(&self) -> f32 {
         sanitize_brightness(f32::from_bits(self.audio_gain_bits.load(Ordering::SeqCst)))
+    }
+
+    /// Whether Show frames go through the path optimizer (T186).
+    pub fn path_optimizer(&self) -> bool {
+        self.path_optimizer.load(Ordering::SeqCst)
     }
 
     pub fn telemetry(&self) -> SafetyTelemetrySnapshot {

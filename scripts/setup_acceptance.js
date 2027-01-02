@@ -78,6 +78,22 @@ const osc = a => Buffer.concat([pad(Buffer.from(a)), pad(Buffer.from(','))]);
     }));
     check('the output bar is not covered', (await clear()).length === 0, await clear());
 
+    // ---- Path optimizer (T186): off, and a live setting like the others.
+    await page.click('.setup nav [data-page="diag"]');
+    check('path optimizer starts off', !(await page.isChecked('#pathOpt')) && (await state()).safety.path_optimizer === false);
+    await live();
+    await page.click('.setup nav [data-page="diag"]');
+    const drawn = (await state()).point_count;
+    await page.check('#pathOpt');
+    await until('path optimizer turns on and the frame changes', async () => { const v = await state(); return v.safety.path_optimizer && v.point_count !== drawn && v.output_state === 'laser_on'; });
+    check('path optimizer: no flicker note for a built-in cue', await page.isHidden('#pathOptDense'));
+    if (process.env.SHOT_DIR) await page.screenshot({ path: path.join(process.env.SHOT_DIR, 'path-optimizer.png') });
+    await page.uncheck('#pathOpt');
+    await until('path optimizer turns off and the frame is as before', async () => { const v = await state(); return !v.safety.path_optimizer && v.point_count === drawn && v.output_state === 'laser_on'; });
+    await api('/api/disarm', {});
+    await until('disarmed again', async () => (await state()).output_state === 'disarmed');
+    await page.waitForFunction(() => document.body.dataset.state === 'disarmed');
+
     // ---- Every lamp state (C1): word and shape.
     const LAMPS = {
       osc: [['off', 'off', 'Off'], ['listening', 'wait', 'Listening'], ['receiving', 'ok', 'Receiving'], ['error', 'err', 'Port in use']],

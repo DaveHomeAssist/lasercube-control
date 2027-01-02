@@ -397,6 +397,11 @@ var pop = /^#pop=(preview|timeline|cues|clips|effects|master|level|geometry|zone
           <div class="cell" title="Share of samples with any color in the last USB write"><span class="label">Lit points</span><span class="v" id="lvLit">-</span></div>
         </div>
 
+        <h3>Scanner path</h3>
+        <div class="toggle"><label><input id="pathOpt" type="checkbox" aria-describedby="pathOptHint pathOptDense" /> Path optimizer</label></div>
+        <p class="hint" id="pathOptHint">Smaller steps, and short holds at corners and line ends. It can change the look at once. Starting values, not yet measured on a cube. ILDA clips and Forge play as drawn.</p>
+        <p class="hint" id="pathOptDense" role="status" hidden>This picture has too many points for it, so it plays as drawn.</p>
+
         <h3>Camera</h3>
         <div class="grid-read">
           <div class="cell c-cam" id="camTile" data-cam="nocam" title="Room camera (camwatch). Light = beam seen, Dark = nothing seen, No cam = no fresh camera reading.">
@@ -1119,7 +1124,8 @@ async function pushSafety() {
       offset_x: Number(document.getElementById('geoOffX').value),
       offset_y: Number(document.getElementById('geoOffY').value),
       keep_out_masks: masks,
-      dwell_guard_enabled: document.getElementById('dwellGuard').checked
+      dwell_guard_enabled: document.getElementById('dwellGuard').checked,
+      path_optimizer: document.getElementById('pathOpt').checked
     }
   });
   if (!next || mySeq !== editSeq) return;
@@ -1313,7 +1319,7 @@ undoable('btnLensReset', {
   },
 });
 
-['dimmer', 'pps', 'ymin', 'flipX', 'flipY', 'dwellGuard',
+['dimmer', 'pps', 'ymin', 'flipX', 'flipY', 'dwellGuard', 'pathOpt',
  'cbRMin', 'cbRMax', 'cbRGamma', 'cbGMin', 'cbGMax', 'cbGGamma', 'cbBMin', 'cbBMax', 'cbBGamma',
  'geoScaleX', 'geoScaleY', 'geoOffX', 'geoOffY'
 ].forEach(id => {
@@ -1416,6 +1422,8 @@ function syncControls(s) {
     setNum('geoOffY', Number(s.safety.offset_y.toFixed(2)));
   }
   put('dwellGuard', s.safety.dwell_guard_enabled);
+  put('pathOpt', s.safety.path_optimizer);
+  document.getElementById('pathOptDense').hidden = !s.path_too_dense;
   if (s.safety.color_balance) {
     const syncCh = (p, c) => {
       const setNum = (id, v) => {
