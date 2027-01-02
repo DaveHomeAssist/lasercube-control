@@ -87,6 +87,8 @@ pub struct InputFlags {
     pub osc_feedback: Vec<String>,
     pub dmx: Option<DmxConfig>,
     pub midi_port: Option<String>,
+    /// How `--timecode` follows its source (T152). Unused without it.
+    pub timecode: crate::timecode::TimecodeFlags,
 }
 
 /// `POST /api/inputs`: one input, and only the settings to change.
@@ -716,7 +718,7 @@ fn receive_osc(state: &AppState, sock: &UdpSocket, stop: &AtomicBool) {
             let (acts, got) = {
                 let mut tc = state.timecode.lock().unwrap();
                 let prev = tc.last_timecode();
-                let acts = tc.handle_osc(packet, crate::timecode::TimecodeFps::Fps30, now_wall);
+                let acts = tc.handle_osc(packet, crate::timecode::TimecodeFps::Fps30, crate::timecode::clock_ms());
                 let got = tc.last_timecode() != prev || !acts.is_empty();
                 (acts, got)
             };

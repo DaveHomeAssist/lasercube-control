@@ -19,6 +19,9 @@ midir = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 if-addrs = "0.16.0"
+# T152: LTC demodulation only, behind `ltc::LtcSource`. Exact pin: every line was
+# read at this version, so a bump needs a new read.
+timecode-tools = "=0.1.0"
 
 # T159: local patch of laser-dac 0.14.2 that bounds LaserCube USB data writes.
 # What changed and when to drop it: vendor/laser-dac/PATCHES.md.

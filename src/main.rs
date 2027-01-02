@@ -1,4 +1,4 @@
-use lasercube_control::{dmx, inputs, midi, pause, probe, server, supervisor, timecode, walkthrough};
+use lasercube_control::{chase, dmx, inputs, ltc, midi, pause, probe, server, supervisor, timecode, walkthrough};
 
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
@@ -65,7 +65,7 @@ enum Command {
         /// Enable v1.5 audio-reactive input via cpal (off by default; can only dim, never arms).
         #[arg(long = "audio", default_value_t = false)]
         audio: bool,
-        /// Optional audio input device name (or substring) when `--audio` is enabled.
+        /// Optional audio input device name (or substring) for `--audio` and `--timecode ltc`.
         #[arg(long = "audio-device", value_name = "NAME")]
         audio_device: Option<String>,
         /// T156: disable USB auto-reconnect for this session (overrides T47 default-on).
@@ -74,12 +74,35 @@ enum Command {
         /// Enable v2.0 multi-DAC routing through DacRouter (off by default).
         #[arg(long = "multi-dac", default_value_t = false)]
         multi_dac: bool,
-        /// Optional v2.0 timecode input mode (`mtc` or `osc`, off by default). Never arms.
+        /// Optional v2.0 timecode input mode (`mtc`, `osc` or `ltc`, off by default). Never arms.
+        /// `ltc` listens on `--audio-device`, or on the default audio input.
         #[arg(long = "timecode", value_enum)]
         timecode_mode: Option<timecode::TimecodeMode>,
         /// MIDI input port name (or substring) for `--timecode mtc` (defaults to `--midi-port`).
         #[arg(long = "timecode-port", value_name = "NAME")]
         timecode_port: Option<String>,
+        /// LTC channel, from 1, or `auto` for the first one that carries LTC.
+        #[arg(long = "ltc-channel", value_name = "N|auto", default_value = "auto", value_parser = ltc::parse_channel)]
+        ltc_channel: ltc::ChannelChoice,
+        /// LTC frame rate: `auto`, `24`, `25`, `29.97df` or `30`.
+        #[arg(long = "ltc-fps", value_name = "RATE", default_value = "auto", value_parser = ltc::parse_fps)]
+        ltc_fps: ltc::FpsChoice,
+        /// MTC and LTC: fire cues this many frames early (negative: late).
+        #[arg(long = "tc-offset-frames", value_name = "N", default_value_t = 0, allow_negative_numbers = true,
+              value_parser = clap::value_parser!(i32).range(-250..=250))]
+        tc_offset_frames: i32,
+        /// MTC and LTC: keep running this long through a dropout.
+        #[arg(long = "tc-freewheel-ms", value_name = "MS", default_value_t = 500, value_parser = clap::value_parser!(u64).range(0..=2000))]
+        tc_freewheel_ms: u64,
+        /// MTC and LTC: frames in a row needed before cues follow.
+        #[arg(long = "tc-lock-frames", value_name = "N", default_value_t = 5, value_parser = clap::value_parser!(u32).range(2..=25))]
+        tc_lock_frames: u32,
+        /// MTC: a locate while the source is stopped also picks the cue. Off unless given.
+        #[arg(long = "tc-chase-on-locate", default_value_t = false)]
+        tc_chase_on_locate: bool,
+        /// Fire the Blank pad when timecode has been lost this many seconds. Off unless given.
+        #[arg(long = "tc-blank-after-s", value_name = "S", value_parser = clap::value_parser!(u64).range(1..=3600))]
+        tc_blank_after_s: Option<u64>,
         /// Run the server as a child of a small supervisor (T165, opt-in). If the server stops
         /// heartbeating for 1 s, or crashes, the supervisor kills it and (with --allow-usb) sends
         /// SET_OUTPUT(0), clears the ring and checks 0x81 on Interface 0. If it cannot verify the
@@ -172,6 +195,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             multi_dac,
             timecode_mode,
             timecode_port,
+            ltc_channel,
+            ltc_fps,
+            tc_offset_frames,
+            tc_freewheel_ms,
+            tc_lock_frames,
+            tc_chase_on_locate,
+            tc_blank_after_s,
             supervised,
             lock_dir,
             media_dir,
@@ -209,10 +239,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 None => None,
             };
+            let timecode_flags = timecode::TimecodeFlags {
+                chase: chase::ChaseOptions {
+                    lock_frames: tc_lock_frames,
+                    freewheel_ms: tc_freewheel_ms,
+                    offset_frames: tc_offset_frames,
+                    chase_on_locate: tc_chase_on_locate,
+                    blank_after_ms: tc_blank_after_s.map(|s| s * 1_000),
+                },
+                ltc_channel: ltc_channel.0,
+                ltc_fps: ltc_fps.0,
+            };
             server::run_server(
                 port,
                 allow_usb,
-                inputs::InputFlags { osc_port, osc_feedback, dmx: dmx_cfg, midi_port },
+                inputs::InputFlags { osc_port, osc_feedback, dmx: dmx_cfg, midi_port, timecode: timecode_flags },
                 &allow_host,
                 camwatch_log,
                 cam_url,

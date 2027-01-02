@@ -41,6 +41,8 @@ pub mod svg_xml;
 pub mod tempo;
 pub mod text_clip;
 pub mod timecode;
+pub mod chase;
+pub mod ltc;
 pub mod timeline;
 pub mod usb_output;
 pub mod video_clip;
