@@ -349,3 +349,36 @@ Both the Clips tab and Forge read SVG through the same importer (`src/svg_doc.rs
 ## 13. Bug reports
 
 Choose **Help, Report a problem**, or open `/report` if the console fails to load. Opening the composer freezes the last 60 seconds immediately. Save a report, then **Copy for Support**. Reports stay on this machine. Record what you physically saw; the engine never treats USB or software state as proof of physical safety. Space and Esc still Blackout on the live console. The `/report` recovery page does not send laser or engine commands.
+
+## 14. Timecode input (`serve --timecode mtc|ltc|osc`)
+
+Off by default. With it on, an external clock picks the cues of the show timeline by their start times, and the timeline's own Play, GO and BACK are refused. It never arms, never turns the laser on and never changes a limit. BLACKOUT always wins.
+
+```bash
+# LTC: a line or interface input. Leave out --audio-device for the default input
+lasercube-control serve --timecode ltc --audio-device "Scarlett"
+# MTC: a MIDI input
+lasercube-control serve --timecode mtc --timecode-port "IAC"
+```
+
+LTC and MTC are followed the same way:
+
+- **Lock:** 5 frames in a row (`--tc-lock-frames`). Then the cue for that position fires, as a normal cue pick.
+- **Jump:** 2 frames in a row on the new position. One odd frame is ignored. Going back fires the earlier cue as a cut, without its crossfade.
+- **Dropout:** the clock runs on for 0.5 s (`--tc-freewheel-ms`, 0 to 2000). Then it stops and the current cue holds. After 1 s the log says `Timecode lost` once.
+- **Offset:** `--tc-offset-frames 2` fires cues 2 frames early, to make up for the time to the light. Negative is later. The default is 0.
+- **Blank after a long loss:** `--tc-blank-after-s 10` fires the show's Blank pad 10 s after the last good frame, unless you picked another cue. The next lock brings the cue back, so light can return by itself if LASER ON is still on. Off unless given.
+
+LTC only:
+
+- Turn off sound enhancements, noise reduction and automatic gain on that input. They bend the signal.
+- The frame rate and channel are found by themselves. Set them with `--ltc-fps 24|25|29.97df|30` and `--ltc-channel N` if you know them.
+- Tape speed from 90 to 110% is followed. Outside that the cue holds and the log says so. A wrong `--ltc-fps` shows up the same way.
+- Played backwards, LTC is not read: the cue holds until it plays forwards again.
+- A missing or unplugged input is tried again every 2 s.
+
+MTC only: a locate while the source is stopped moves the displayed time and nothing else. With `--tc-chase-on-locate` it also picks the cue.
+
+`/api/state` shows it under `inputs.timecode`: `source`, `lock_state` (`unlocked`, `locked`, `freewheel`, `hold`, `lost`), `fps`, `timecode`, `offset_frames` and `next_cue_id`.
+
+Checked in the simulator with a made-up LTC signal and two libltc recordings. It has not been tried with a real sound card, LTC generator or cube. Before a show, play your own timecode at framing level and check the lock, the label and the offset.

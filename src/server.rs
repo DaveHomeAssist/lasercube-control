@@ -242,6 +242,8 @@ pub struct AppState {
     pub multi_dac: Mutex<Option<crate::dac_router::DacRouter>>,
     /// T122 v2.0 timecode cue-stack engine (off by default unless `--timecode` is passed).
     pub timecode: Mutex<crate::timecode::TimecodeEngine>,
+    /// Held while timecode actions are applied, so they land in order (T152).
+    pub timecode_order: Mutex<()>,
     /// Show timeline: internal transport for the same cue list as `timecode`.
     /// Lock order: never hold it while locking `timecode` or `inner`.
     pub timeline: Mutex<crate::timeline::Timeline>,
@@ -639,6 +641,7 @@ impl AppState {
             audio_cue_log: Mutex::new(AudioCueLogThrottle::default()),
             multi_dac: Mutex::new(None),
             timecode: Mutex::new(crate::timecode::TimecodeEngine::new(false, Vec::new())),
+            timecode_order: Mutex::new(()),
             timeline: Mutex::new(crate::timeline::Timeline::default()),
             media: Mutex::new(MediaLibrary::open(test_or_default_media_dir())),
             studio: Studio::default(),
@@ -2021,14 +2024,11 @@ impl AppState {
     /// The one clock allowed to drive the shared cue list (T239).
     pub fn active_timecode_source_kind(&self) -> crate::timecode::TimecodeSourceKind {
         let enabled = self.timecode.lock().unwrap().enabled;
-        let mtc = self
-            .inputs
-            .lock()
-            .unwrap()
-            .timecode_source
-            .as_deref()
-            .is_some_and(|s| s.starts_with("mtc:"));
-        crate::timecode::select_clock_kind(enabled, mtc)
+        let source = self.inputs.lock().unwrap().timecode_source.clone().unwrap_or_default();
+        if enabled && source.starts_with("ltc:") {
+            return crate::timecode::TimecodeSourceKind::Ltc;
+        }
+        crate::timecode::select_clock_kind(enabled, source.starts_with("mtc:"))
     }
 
     /// Why the timeline transport may not move the show right now, if so.
@@ -2310,7 +2310,7 @@ impl AppState {
             }
         };
         let audio_snap = self.audio.snapshot();
-        let (tc_enabled, tc_str, tc_active, tc_count, tc_lost) = {
+        let (tc_enabled, tc_str, tc_active, tc_count, tc_lost, tc_clock) = {
             let tc = self.timecode.lock().unwrap();
             (
                 tc.enabled || tracker.timecode_enabled,
@@ -2318,6 +2318,7 @@ impl AppState {
                 tc.active_cue_id(),
                 tc.cues().len(),
                 tc.is_lost(),
+                tc.enabled.then(|| tc.clock_status()),
             )
         };
         let age = |ts: Option<u64>| ts.map(|t| now.saturating_sub(t));
@@ -2364,6 +2365,10 @@ impl AppState {
                 cue_count: tc_count,
                 lost: tc_lost,
                 last_loss_event: tracker.timecode_last_loss,
+                lock_state: tc_clock.map(|c| c.lock_state),
+                fps: tc_clock.and_then(|c| c.fps).map(|f| f.name()),
+                offset_frames: tc_clock.map_or(0, |c| c.offset_frames),
+                next_cue_id: tc_clock.and_then(|c| c.next_cue_id),
             },
         }
     }
@@ -3121,10 +3126,7 @@ impl AppState {
         }
 
         // 4c. T122 timecode loss check (holds current cue and logs once).
-        let tc_loss_acts = self.timecode.lock().unwrap().tick(crate::live::now_ms());
-        if !tc_loss_acts.is_empty() {
-            crate::timecode::apply_timecode_actions(self, &tc_loss_acts);
-        }
+        crate::timecode::drive(self, false, |tc, now| tc.tick(now as u64));
 
         // 4d. Show timeline transport (never arms; pauses itself on blackout).
         self.tick_timeline();
@@ -3537,6 +3539,12 @@ pub struct TimecodeInputSnapshot {
     pub cue_count: usize,
     pub lost: bool,
     pub last_loss_event: Option<String>,
+    /// `unlocked`, `locked`, `freewheel`, `hold` or `lost`. Null while off.
+    pub lock_state: Option<crate::timecode::TimecodeLockState>,
+    /// `24`, `25`, `29.97df` or `30`, once known.
+    pub fps: Option<&'static str>,
+    pub offset_frames: i32,
+    pub next_cue_id: Option<usize>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -4051,6 +4059,7 @@ pub fn run_server(
         start_supervisor_link(&state);
     }
     let mtc_port = input_flags.midi_port.clone();
+    let tc_flags = input_flags.timecode;
     {
         // T146: OSC binds before anything reports its port, so with
         // `--osc-port 0` (a free port from the OS, as the tests use) the event
@@ -4130,7 +4139,11 @@ pub fn run_server(
     }
 
     if let Some(tc_mode) = timecode_mode {
+        state.timecode.lock().unwrap().set_options(tc_flags.chase);
         match tc_mode {
+            crate::timecode::TimecodeMode::Ltc => {
+                crate::ltc::spawn_ltc_listener(state.clone(), audio_device.clone(), tc_flags);
+            }
             crate::timecode::TimecodeMode::Mtc => {
                 if let Some(port) = timecode_port.or(mtc_port) {
                     crate::timecode::spawn_mtc_listener(state.clone(), port);

@@ -659,6 +659,7 @@ dependencies = [
  "midir",
  "serde",
  "serde_json",
+ "timecode-tools",
 ]
 
 [[package]]
@@ -1185,6 +1186,12 @@ dependencies = [
  "rustversion",
  "windows 0.62.2",
 ]
+
+[[package]]
+name = "timecode-tools"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1e4473fcc65323d2cb641884acbbada04ee07bdc0e01b06bcfca54271b14b8c9"
 
 [[package]]
 name = "tokio"
