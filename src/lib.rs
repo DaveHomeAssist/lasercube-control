@@ -2,6 +2,7 @@ pub mod audio;
 pub mod autosave;
 pub mod blind;
 pub mod burn;
+pub mod calibrate_shift;
 pub mod cam;
 pub mod clip;
 pub mod color_presets;

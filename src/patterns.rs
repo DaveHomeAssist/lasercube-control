@@ -26,9 +26,19 @@ pub enum PatternKind {
     /// linearity / aspect), corner dwell marks (corner overshoot) and a centre
     /// cross. Static, white/green/red, evenly spaced points.
     IldaTest,
+    /// T175: white bidirectional dashed comb for `calibrate-shift`. Drawn at
+    /// framing level, whatever the dimmer (see [`cap_to_framing_level`]).
+    ShiftComb,
+    /// T175: the same comb with a red, a green and a blue dash column.
+    ShiftCombRgb,
 }
 
 impl PatternKind {
+    /// A comb only `calibrate-shift` puts on air. Never offered for a pad.
+    pub fn is_shift_comb(self) -> bool {
+        matches!(self, PatternKind::ShiftComb | PatternKind::ShiftCombRgb)
+    }
+
     /// Draws a media library item instead of a built-in pattern.
     pub fn is_media(self) -> bool {
         matches!(self, PatternKind::Clip | PatternKind::Media)
@@ -47,7 +57,7 @@ impl PatternKind {
             PatternKind::RgbBars => "RGB Bars",
             PatternKind::VectorText => "LASER Text",
             PatternKind::IldaTest => "ILDA Test",
-            PatternKind::Blank | PatternKind::Clip | PatternKind::Media => return None,
+            PatternKind::Blank | PatternKind::Clip | PatternKind::Media | PatternKind::ShiftComb | PatternKind::ShiftCombRgb => return None,
         })
     }
 }
@@ -66,6 +76,75 @@ pub fn generate_pattern(kind: PatternKind, phase: f32) -> Vec<LaserPoint> {
         // Media frames come from the engine; without an item the pad is blank.
         PatternKind::Clip | PatternKind::Media => vec![LaserPoint::blanked(0.0, 0.0)],
         PatternKind::IldaTest => build_ilda_test(),
+        PatternKind::ShiftComb => build_shift_comb(false),
+        PatternKind::ShiftCombRgb => build_shift_comb(true),
+    }
+}
+
+/// Rows of the shift comb, top to bottom. Even rows run left to right, odd
+/// rows right to left.
+pub const SHIFT_COMB_ROWS: usize = 4;
+/// Constant-speed points in one row, blanked overscan included.
+pub const SHIFT_COMB_SWEEP: usize = 100;
+/// Blanked points that turn the beam from one row to the next.
+const SHIFT_COMB_TURN: usize = 25;
+/// Half the width of a row, and the height of the top row.
+const SHIFT_COMB_HALF_W: f32 = 0.45;
+const SHIFT_COMB_TOP: f32 = 0.24;
+/// Points in one lit dash.
+pub const SHIFT_COMB_DASH: usize = 8;
+/// First point of each dash, counted from the left end of the row whichever
+/// way it is swept. The gaps are uneven on purpose, so a mirrored picture
+/// cannot pass for a straight one.
+pub const SHIFT_COMB_DASHES: [usize; 3] = [24, 38, 68];
+/// One more dash, on the top row only: it tells the top from the bottom.
+pub const SHIFT_COMB_MARK: usize = 53;
+
+/// Dash starts on `row`, left to right.
+pub fn shift_comb_dashes(row: usize) -> Vec<usize> {
+    let [a, b, c] = SHIFT_COMB_DASHES;
+    if row == 0 { vec![a, b, SHIFT_COMB_MARK, c] } else { vec![a, b, c] }
+}
+
+/// 500 points, 20 ms at 25 kpps. Light that comes N points early lands N points
+/// behind the beam, so left-to-right rows move left and the others move right.
+fn build_shift_comb(rgb: bool) -> Vec<LaserPoint> {
+    let w = 65535;
+    let last = (SHIFT_COMB_SWEEP - 1) as f32;
+    let row_y = |row: usize| SHIFT_COMB_TOP * (1.0 - 2.0 * row as f32 / (SHIFT_COMB_ROWS - 1) as f32);
+    let mut pts = Vec::with_capacity(SHIFT_COMB_ROWS * (SHIFT_COMB_SWEEP + SHIFT_COMB_TURN));
+    for row in 0..SHIFT_COMB_ROWS {
+        let back = row % 2 == 1;
+        let y = row_y(row);
+        let dashes = shift_comb_dashes(row);
+        for i in 0..SHIFT_COMB_SWEEP {
+            let s = if back { SHIFT_COMB_SWEEP - 1 - i } else { i };
+            let x = SHIFT_COMB_HALF_W * (2.0 * s as f32 / last - 1.0);
+            pts.push(match dashes.iter().find(|&&d| (d..d + SHIFT_COMB_DASH).contains(&s)) {
+                None => LaserPoint::blanked(x, y),
+                Some(_) if !rgb => LaserPoint::new(x, y, w, w, w, w),
+                Some(&d) if d == SHIFT_COMB_DASHES[0] => LaserPoint::new(x, y, w, 0, 0, w),
+                Some(&d) if d == SHIFT_COMB_DASHES[2] => LaserPoint::new(x, y, 0, 0, w, w),
+                Some(_) => LaserPoint::new(x, y, 0, w, 0, w),
+            });
+        }
+        let x = if back { -SHIFT_COMB_HALF_W } else { SHIFT_COMB_HALF_W };
+        let next = row_y((row + 1) % SHIFT_COMB_ROWS);
+        for i in 1..=SHIFT_COMB_TURN {
+            let t = i as f32 / SHIFT_COMB_TURN as f32;
+            let ease = 0.5 - 0.5 * (std::f32::consts::PI * t).cos();
+            pts.push(LaserPoint::blanked(x, y + (next - y) * ease));
+        }
+    }
+    pts
+}
+
+/// Scale a frame so it leaves the output filter at `min(framing level, dimmer)`,
+/// as the Forge framing outline does: never above the dimmer, dark at 0.
+pub fn cap_to_framing_level(pts: &mut [LaserPoint], dimmer: f32) {
+    let rel = if dimmer > 0.0 { (crate::burn::FRAMING_LEVEL_DEFAULT / dimmer).min(1.0) } else { 0.0 };
+    for p in pts {
+        p.intensity = (p.intensity as f32 * rel).round() as u16;
     }
 }
 
@@ -332,6 +411,8 @@ mod tests {
             PatternKind::RgbBars,
             PatternKind::VectorText,
             PatternKind::IldaTest,
+            PatternKind::ShiftComb,
+            PatternKind::ShiftCombRgb,
         ] {
             let pts = generate_pattern(kind, 0.25);
             assert!(!pts.is_empty());
@@ -341,6 +422,37 @@ mod tests {
                 pts.len()
             );
         }
+    }
+
+    #[test]
+    fn shift_comb_is_500_points_at_constant_speed_and_lines_up_both_ways() {
+        for kind in [PatternKind::ShiftComb, PatternKind::ShiftCombRgb] {
+            let pts = generate_pattern(kind, 0.3);
+            assert_eq!(pts.len(), 500);
+            let row = |r: usize| &pts[r * 125..r * 125 + 100];
+            let step = row(0)[1].x - row(0)[0].x;
+            for r in 0..4 {
+                let dir = if r % 2 == 0 { 1.0 } else { -1.0 };
+                for p in row(r).windows(2) {
+                    assert!((p[1].x - p[0].x - dir * step).abs() < 1e-5, "{kind:?} row {r}");
+                }
+                // Blanked overscan at both ends leaves room for a big shift.
+                let lit: Vec<usize> = (0..100).filter(|&i| row(r)[i].intensity > 0).collect();
+                assert!(lit[0] >= 20 && *lit.last().unwrap() < 80, "{kind:?} row {r}: {lit:?}");
+            }
+            // The turns are dark.
+            for r in 0..4 {
+                assert!(pts[r * 125 + 100..(r + 1) * 125].iter().all(|p| p.intensity == 0));
+            }
+            let lit_x = |r: usize| {
+                let mut v: Vec<i32> = row(r).iter().filter(|p| p.intensity > 0).map(|p| (p.x * 1e4).round() as i32).collect();
+                v.sort_unstable();
+                v
+            };
+            assert_eq!(lit_x(1), lit_x(2));
+            assert_eq!(lit_x(0).len(), lit_x(1).len() + SHIFT_COMB_DASH);
+        }
+        assert!(PatternKind::ShiftComb.built_in_name().is_none(), "never offered for a pad");
     }
 
     fn lit_pts(kind: PatternKind) -> Vec<LaserPoint> {

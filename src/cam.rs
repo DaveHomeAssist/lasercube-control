@@ -23,9 +23,9 @@ pub const CAM_NPX: usize = CAM_W * CAM_H;
 const BLOCK_W: usize = 8;
 const BLOCK_H: usize = 9;
 const SHIFT_CELL: usize = 4;
-const MAX_JPEG_BYTES: usize = 8 * 1024 * 1024;
+pub(crate) const MAX_JPEG_BYTES: usize = 8 * 1024 * 1024;
 const MIN_DECODE_INTERVAL: Duration = Duration::from_secs(2);
-const STREAM_IO_TIMEOUT: Duration = Duration::from_secs(3);
+pub(crate) const STREAM_IO_TIMEOUT: Duration = Duration::from_secs(3);
 const RECONNECT_BACKOFF: Duration = Duration::from_secs(1);
 const BASELINE_FRAMES: usize = 5;
 
@@ -141,8 +141,8 @@ impl SharedCam {
     }
 }
 
-/// Decode a JPEG byte slice into a `320x180` RGB24 buffer (`320 * 180 * 3` bytes).
-pub fn decode_jpeg_rgb(jpeg: &[u8]) -> Result<Vec<u8>, String> {
+/// Decode a JPEG byte slice at its own size: RGB24 pixels, width, height.
+pub(crate) fn decode_jpeg_native(jpeg: &[u8]) -> Result<(Vec<u8>, usize, usize), String> {
     let mut decoder = Decoder::new(Cursor::new(jpeg));
     let pixels = decoder.decode().map_err(|e| format!("jpeg decode: {e}"))?;
     let info = decoder
@@ -184,7 +184,12 @@ pub fn decode_jpeg_rgb(jpeg: &[u8]) -> Result<Vec<u8>, String> {
     if rgb.len() < src_w * src_h * 3 {
         return Err("decoded jpeg buffer shorter than expected".into());
     }
+    Ok((rgb, src_w, src_h))
+}
 
+/// Decode a JPEG byte slice into a `320x180` RGB24 buffer (`320 * 180 * 3` bytes).
+pub fn decode_jpeg_rgb(jpeg: &[u8]) -> Result<Vec<u8>, String> {
+    let (rgb, src_w, src_h) = decode_jpeg_native(jpeg)?;
     if src_w == CAM_W && src_h == CAM_H {
         return Ok(rgb[..CAM_NPX * 3].to_vec());
     }
@@ -1078,7 +1083,7 @@ pub fn extract_next_jpeg(buf: &mut Vec<u8>) -> Option<Vec<u8>> {
 }
 
 /// Parse `http://host[:port][/path]` into `(host, port, path)`.
-fn parse_http_url(url: &str) -> Result<(String, u16, String), String> {
+pub(crate) fn parse_http_url(url: &str) -> Result<(String, u16, String), String> {
     let rest = url
         .trim()
         .strip_prefix("http://")
