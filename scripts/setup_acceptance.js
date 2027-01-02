@@ -63,6 +63,10 @@ const osc = a => Buffer.concat([pad(Buffer.from(a)), pad(Buffer.from(','))]);
     const state = () => api('/api/state');
     const until = async (name, f) => { let v; for (let i = 0; i < 100; i++) { v = await f(); if (v) break; await sleep(60); } check(name, !!v); };
     const txt = sel => page.locator(sel).innerText();
+    // A poll answered before a Blackout can reach the page after it. The page then
+    // says lit until the next poll, and a click that started just before is lost.
+    // Two more polls: the second went out after the first had arrived.
+    const settled = async () => { for (let i = 0; i < 2; i++) await page.waitForResponse(r => r.url().endsWith('/api/state')); await page.waitForFunction(() => document.body.dataset.state === 'armed' && !document.getElementById('btnLaserOn').disabled); };
     const live = async () => { await page.click('#btnArm'); await until('armed', async () => (await state()).output_state === 'armed'); await page.click('#btnLaserOn'); await until('laser on', async () => (await state()).output_state === 'laser_on'); await page.waitForFunction(() => document.body.dataset.state === 'laser_on'); }; // the page asks by what it knows, which can lag the engine
     const asks = async (name, words) => { await page.waitForSelector('#askDlg[open]', { timeout: 3000 }).then(() => check(name, true), () => check(name, false)); check(`${name}: words`, words.test(await txt('#askDlg')), await txt('#askDlg')); };
 
@@ -186,6 +190,7 @@ const osc = a => Buffer.concat([pad(Buffer.from(a)), pad(Buffer.from(','))]);
     for (const key of ['Space', 'Escape']) {
       if ((await state()).output_state !== 'armed') await page.click('#btnArm');
       await until(`${key}: armed`, async () => (await state()).output_state === 'armed');
+      await settled();
       await page.click('#btnLaserOn');
       await until(`${key}: lit`, async () => (await state()).output_state === 'laser_on');
       await page.focus(key === 'Space' ? '#su_dmx_on' : '#su_dmx_uni');
