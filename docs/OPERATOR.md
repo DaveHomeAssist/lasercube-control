@@ -258,6 +258,23 @@ Commit and push `PAUSE.json` so the other machines see it. A lock on `origin/mai
 - **Latched warning:** If lit data flows for 3 seconds while a fresh camera frame reads `DARK`, `/api/live` sets `latched: true` and prompts to press the green RESET button once after two white flashes.
 - **Aiming and LEDs:** Aim the webcam at a matte surface in the beam path (not directly into the aperture). Back-panel status LEDs are masked out by the detector, but a bright reflective object near the cube can still confuse readings.
 
+### Shift check with the webcam (`calibrate-shift`)
+**Not tried on a real cube yet.** It passes in the simulator with made-up camera pictures only. Confirm what it suggests by eye.
+
+The mirrors run a little behind the light. This check draws a comb of dashes both ways, looks at it with the webcam and suggests one blanking/colour shift in points. It needs a camera stream of 1280x720 or more.
+
+1. Aim the fixed webcam at a flat matte wall so the comb will fill about half the picture. Lock its exposure. Stop the timeline and keep the laser off.
+2. With the engine running, type `lasercube-control calibrate-shift --cam-url http://127.0.0.1:8770/stream`. Add `--port` if the engine is not on 8765, and `--json` for a script.
+3. It takes dark pictures, puts the comb up and waits up to 120 seconds (`--wait-secs`). Follow the normal arming order (section 3) in the console: **ARM**, then **LASER ON**. The tool cannot do this for you.
+4. Leave the console alone for a few seconds. **BLACKOUT** or Ctrl-C stops the check at any time.
+
+- **What you get:** the suggested shift (about +2 to +6 is expected at 25,000 points a second), how sure it is, and how far red and blue sit from green. The colours are only reported.
+- **It changes no setting.** The console has no control for this shift yet. It is `safety.path_timing.blanking_shift` in a show file.
+- **Brightness:** the comb goes out at framing level, 12% at most and never above the dimmer.
+- **Afterwards** it turns the laser off: DISARMED if it was disarmed before, else ARMED. Only then does the earlier cue come back. If you fire another cue during the check, yours stays and the laser is left as you have it.
+- **No number without a good picture.** It says what is wrong: too dark, too bright, out of the picture, something else lit, the camera or the room light changed, or the laser not on.
+- **Hardware lock:** with USB output on it refuses to run while the hardware is locked (section 7). The simulator is never locked.
+
 ### `PRESS E-STOP NOW` banner (supervised mode)
 - Only `serve --supervised` prints it (section 9). It means the server stopped (hung, crashed or was killed) and the supervisor could not confirm the cube's output is off.
 - **Press the red E-stop and turn both keys OFF first.** Then read the line under the banner: `GET_OUTPUT (0x81) still reads 1`, `could not open the cube` (USB still held, driver stuck) or `no LaserCube ... found`.

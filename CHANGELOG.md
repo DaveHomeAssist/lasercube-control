@@ -23,6 +23,14 @@ numbers (D1 to D6, P1, P2) to [docs/DECISIONS.md](docs/DECISIONS.md).
 On `main` after `v0.9.0-test.3`.
 
 ### Added
+- **Shift check with the webcam** (T175). `lasercube-control calibrate-shift --cam-url
+  URL` draws a dashed comb both ways at framing level, averages ten 1280x720 pictures
+  and suggests one blanking/colour shift in points, with a second pass that reports how
+  far red and blue sit from green. It changes no setting and cannot arm or turn the
+  laser on: you do that in the console. It refuses while the hardware is locked, and
+  gives a reason instead of a number when the picture is no good. Afterwards the laser
+  is off and the earlier cue is back. See `docs/OPERATOR.md`. Simulator and made-up
+  pictures only, not tried on a real cube.
 - **Export from the Video studio** (T287). Save the clip as an ILDA `.ild` file, or as
   a `.llvclip`, and choose where it goes: a system save window in the Windows and Mac
   apps, the browser's own in Chrome and Edge, the downloads folder elsewhere. Frames,
