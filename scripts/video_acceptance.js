@@ -399,6 +399,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     const msg = JSON.parse(ask.slice(5));
     check('In the native app the shell gets the same bytes and its path is shown', told.ok && ask.startsWith('save:{') && msg.kind === 'ild' && msg.name === 'Eye_ take 1_2' && Buffer.from(msg.data, 'base64').equals(ildBytes), told.text);
     await shell({ cancelled: true });
+    await clearNote();
+    await page.focus('#vsExport');
+    await page.keyboard.press('Enter');
+    await said(/./);
+    check('The Export button keeps the keyboard focus', await page.evaluate(() => document.activeElement.id === 'vsExport'), await page.evaluate(() => document.activeElement.tagName));
     await exportAs('ild');
     told = await said(/^Export cancelled/);
     check('Cancel in the native save window says so', told.ok, told.text);
@@ -539,6 +544,15 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     await shot('broken');
     await open(path.join(FIX, `coded.${ext}`));
     check('The next movie opens after a broken one', codes().length === 100 && !(await page.isVisible('#vsError')));
+    // 39 letters and a picture sign: the 40 unit cut falls inside the sign.
+    await page.setInputFiles('#vsPickFile', { name: `${'n'.repeat(39)}\u{1F3AC} take.${ext}`, mimeType: `video/${ext}`, buffer: fs.readFileSync(path.join(FIX, `coded.${ext}`)) });
+    await page.waitForFunction(() => /take/.test(document.getElementById('vsFile').textContent), null, { timeout: 15000 });
+    await ready();
+    const cut = await page.evaluate(() => { window.LCShellSaves = true; window.ipc = { postMessage: m => setTimeout(() => LCStudio.saved({ id: JSON.parse(m.slice(5)).id, path: 'x.ild' }), 0) }; return document.getElementById('vsName').value; });
+    await exportAs('ild');
+    told = await said(/^Saved x\.ild/);
+    check('A long movie name cut inside an emoji still exports', told.ok && cut === 'n'.repeat(39), told.text);
+    await page.evaluate(() => { delete window.LCShellSaves; delete window.ipc; });
     // Two changes of mind in a row: only the last one counts.
     page.setInputFiles('#vsPickFile', path.join(FIX, `uneven.${ext}`));
     await sleep(120);
