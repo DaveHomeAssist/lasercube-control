@@ -1319,6 +1319,13 @@ mod tests {
         state.input_control.lock().unwrap().stop_all();
     }
 
+    /// Tests that turn DMX on as the console does share the real Art-Net port,
+    /// which Windows gives to one of them at a time.
+    fn artnet_port() -> std::sync::MutexGuard<'static, ()> {
+        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        ONE.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// T288: one engine behind HTTP, and a POST that returns the status and the body.
     fn served() -> (Arc<AppState>, impl Fn(&str, Value) -> (u16, Value)) {
         let state = AppState::new(false, 0);
@@ -1339,6 +1346,7 @@ mod tests {
     /// T288: the console looked while armed, the light came on, then the change landed.
     #[test]
     fn light_that_came_on_after_the_check_is_asked_about() {
+        let _port = artnet_port();
         let (state, post) = served();
         let dmx = |enabled: bool, approved: Value| json!({"input": "dmx", "enabled": enabled, "network": "127.0.0.1", "approved": approved});
         let on = |s: &AppState| s.inputs_snapshot().dmx.enabled;
@@ -1376,6 +1384,7 @@ mod tests {
     /// T288: an answer covers the raise it was given for, and no bigger one.
     #[test]
     fn an_answer_from_before_a_level_change_is_asked_again() {
+        let _port = artnet_port();
         let (state, post) = served();
         assert_eq!(post("/api/inputs", json!({"input": "dmx", "enabled": true, "network": "127.0.0.1"})).0, 200);
         go_live(&state);
@@ -1399,6 +1408,7 @@ mod tests {
     /// T288: flashes and beats are not level changes.
     #[test]
     fn strobe_phase_and_audio_do_not_bring_the_question_back() {
+        let _port = artnet_port();
         let state = AppState::new(false, 0);
         let mut c = InputsControl::default();
         update(&mut c, &state, json!({"input": "dmx", "enabled": true, "network": "127.0.0.1"})).unwrap();

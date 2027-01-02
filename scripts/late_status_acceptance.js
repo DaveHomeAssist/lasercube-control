@@ -200,6 +200,9 @@ const gate = () => { let open; const p = new Promise(r => { open = r; }); return
     const sent = [];
     page.on('request', r => { if (r.method() === 'POST' && r.url().endsWith('/api/inputs')) sent.push(r.postDataJSON()); });
 
+    // The heartbeat comes from here too: on a slow machine the page's own can be
+    // late, the watchdog then disarms, and in the dark there is nothing to ask.
+    const beat = setInterval(() => engine('/api/heartbeat', {}).catch(() => {}), 250);
     await armed();
     let change = holdRequest('/api/inputs');
     await page.click('#su_dmx_on');
@@ -246,7 +249,7 @@ const gate = () => { let open; const p = new Promise(r => { open = r; }); return
       await change.caught;
       await dimmer(0.6);
       change.open();
-      check('a level change on the way is asked about', await page.waitForFunction(() => /raises it to 60%/.test(document.getElementById('askDlg').textContent), null, { timeout: 2000 }).then(() => true, () => false) && await dmx());
+      check('a level change on the way is asked about', await page.waitForFunction(() => /raises it to 60%/.test(document.getElementById('askDlg').textContent), null, { timeout: 2000 }).then(() => true, () => false) && await dmx(), await truth());
       await answerIfAsked('go');
       check('a fresh answer turns DMX off', await until(async () => !await dmx()) && await closed());
       check('each answer was sent once', JSON.stringify(sent.slice(-3).map(s => Math.round(s.approved?.raise?.to * 100))) === '[10,40,60]', sent.slice(-3));
@@ -308,6 +311,8 @@ const gate = () => { let open; const p = new Promise(r => { open = r; }); return
     check('Try again sends nothing before the answer', sent.length === before && !await dmx());
     await answerIfAsked('go');
     check('Try again still works', await until(dmx));
+
+    clearInterval(beat);
 
     // ---- The interlocks still act at once, and the lit state does not stick.
     for (const [btn, want] of [['#btnBlackout', 'armed'], ['#btnDisarm', 'disarmed']]) {

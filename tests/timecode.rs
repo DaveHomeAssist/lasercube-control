@@ -256,12 +256,17 @@ fn mtc_virtual_midir_port_fires_show_cues_and_loss_holds_cue() {
     }
 
     // Stream 30 fps MTC Quarter-Frame bytes from 00:00:00:00 through 00:00:01:06.
+    // Each message goes out at its own time, so a slow machine's long sleeps do
+    // not add up to timecode at the wrong speed.
+    let (started, mut sent) = (Instant::now(), 0u32);
     let mut frame_idx = 0u32;
     while frame_idx < 36 {
         let tc = Timecode::new(0, 0, (frame_idx / 30) as u8, (frame_idx % 30) as u8, TimecodeFps::Fps30);
         for msg in encode_mtc_quarter_frames(tc) {
+            let due = started + Duration::from_micros(u64::from(sent) * 1_000_000 / 120);
+            std::thread::sleep(due.saturating_duration_since(Instant::now()));
             conn.send(&msg).expect("send MTC QF");
-            std::thread::sleep(Duration::from_millis(4));
+            sent += 1;
         }
         frame_idx += 2;
     }
