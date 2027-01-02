@@ -47,9 +47,12 @@ const gate = () => { let open; const p = new Promise(r => { open = r; }); return
     const asked = () => page.waitForSelector('#askDlg[open]', { timeout: 1500 }).then(() => true, () => false);
     const answer = v => page.click(`#askBtns [data-v="${v}"]`);
     // One handler for every hold, each taking only the next request to its address.
+    // The DMX page also reads its settings all the time, and a read caught in
+    // place of the change would let the change through early.
     let holds = [], silent = false;
+    const isRead = (r, url) => url === '/api/inputs' && r.request().method() === 'GET';
     await page.route('**/api/**', async r => {
-      const url = new URL(r.request().url()).pathname, i = holds.findIndex(h => h.url === url);
+      const url = new URL(r.request().url()).pathname, i = isRead(r, url) ? -1 : holds.findIndex(h => h.url === url);
       if (i >= 0) return holds.splice(i, 1)[0].take(r);
       if (silent && url === '/api/state') return r.abort();
       return r.continue().catch(() => {}); // the page may have closed
@@ -200,8 +203,7 @@ const gate = () => { let open; const p = new Promise(r => { open = r; }); return
     const sent = [];
     page.on('request', r => { if (r.method() === 'POST' && r.url().endsWith('/api/inputs')) sent.push(r.postDataJSON()); });
 
-    // The heartbeat comes from here too: on a slow machine the page's own can be
-    // late, the watchdog then disarms, and in the dark there is nothing to ask.
+    // The heartbeat comes from here too: late on a slow machine, it would disarm.
     const beat = setInterval(() => engine('/api/heartbeat', {}).catch(() => {}), 250);
     await armed();
     let change = holdRequest('/api/inputs');
